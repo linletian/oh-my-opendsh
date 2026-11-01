@@ -92,11 +92,28 @@
 - **退出标准**：一个 3 成员团队（lead + 2 个 category worker）在脚本化并行任务中完成协作，消息交换在 web UI 可见；嵌套 `team_create` 被拒；拆除后无孤儿会话。
 - **观察**：上游 mass-ulw DAG 拓扑为 senpi 独占且与 `dsh-workflow` 重叠；只有当具体需求挺过"DSH 原生优先"检查时才重议。
 
-### Phase 6 —— MCP 与编辑
+### Phase 6 —— MCP 与编辑 ✅（2026-10-26 结项）
 
 - **目标**：LSP（**经 dsh 自带 `@deepseek-ai/dsh-mcp-client` 挂载 vendored `lsp-core` 引擎**——`dsh-lsp` 经 P6-T1/T4 实测在安装树不存在，原生优先检查留痕；fork L = (L-B)，D20）、ast-grep（上游的活方向 = MCP 形态 selective lift 的**可选性**——P6-T1 F-2 实测在册：v4.19.4 冻结基线内 `packages/` 下无 ast-grep MCP 包，故该形态是**可选而非必须**；**已裁 = (G-A) 语义移植钩 + provisioning 层，D21**；(G-B)（MCP 面叠加）记「未来考虑」差异条目，举证责任在叠加面）、web 搜索/抓取（DSH 内建），以及编辑模型决策：hashline（`hashline-core`，Phase 1 已 vendor）vs DSH 编辑面——按原则一以 A/B 证据记录裁定（**已裁 = (E-A) 原生面，D19**；`str-replace-editor` 经 P6-T1 实测在树未挂载，比对基线 = 实际挂载的 `dsh-tool-fs` edit）。
 - **明确排除**：codegraph（上游已删，§16.2）。
 - **退出标准**：每个入选能力在脚本化场景中被 agent 真实使用。
+
+### Phase 6.5 —— DSH 0.2.1 运行时适配（subagent 组成重写）
+
+> 2026-11-01 插入，位于 Phase 6 结项（2026-10-26）之后、Phase 7 之前。刻意编号 6.5：给周边阶段重排号会让每一处既有引用无谓翻动，语义收益为零。范围与证据见 [`dsh-0.2.1-rc.5-review_zh-CN.md`](./dsh-0.2.1-rc.5-review_zh-CN.md)（静态复核 + 安装树行为探针）与实施计划 [`docs/plans/phase6.5-dev/`](./plans/phase6.5-dev/)。**本阶段结项前，CI pin 保持 `0.2.0-rc.2`；`0.2.1-rc.5` 在本阶段第一步才登记为 `untested` 矩阵行，不是受支持的运行时。**
+
+- **目标**：让 Phase 2–6 的既有面——协奏 preset、名册、hooks、commands、Team Mode 与 Phase 6 四腿——在 dsh `0.2.1-rc.5` 上重新完整可用、全门转绿，然后在同一变更里按 D7 翻 pin。这是**适配阶段，不是能力阶段**：Phase 2–6 的语义与 D18–D21 结论全部保留，只换承载方式。
+- **为何是现在**：npm `latest` 已是 `0.2.1-rc.5`（2026-10-29），而本项目仍 pin `0.2.0-rc.2`。0.2.1 线重写了 subagent 委派模型（`startContinuable`/`start` 删除，所有委派改为受管 activation，前台/Job 委派消失），把子 agent 的 persona/工具组成移入逐子 Agent Preset（`dsh-tool-subagent` 直接拒绝 `persona`/`toolFilter`），并删除了协奏 persona 后缀仍在使用的 `{{cwd}}` 提示变量。两个是硬 P0（preset 挂不上，或首轮 prompt 组装不了），三个是静默 P1（descriptor persona 身份、subagent Job 通知、前台委派结果）。今天安装 DSH 的新用户拿到的就是本项目跑不动的运行时，而安装器的版本门没有已测试上界。
+- **范围**（强制顺序——先守卫、再解阻、再修静默面）：
+  1. **先守卫**：登记 `0.2.1-rc.5` 的 `untested` 行；给 `scripts/install-concerto.sh` 加已测试上界；在本阶段结项前冻结 `v0.2` 别名与 v0.2.2 发布（或显式重定范围）；建立 tag 固定的 `dsh-v0.2.1-rc.5` worktree 与一次性安装树供钉测。
+  2. **P0 解阻**：**只在新形（0.2.1）**删除协奏与 1+1 静态 preset 的 `{{cwd}}` persona 后缀（改由 required working-directory runtime context 提供）；0.2.0 旧形保留该后缀到 T12b（删除它是真实的 legacy prompt 变化）。把 `session.header.cwd` 消费点迁到 `ctx.workingDirectory.ensure()`，并保留“未解析 `{{cwd}}` 仍抛错”的负向金丝雀。
+  3. **子组成**：由 `roster.ts` 单一来源为每个席位生成一个 child Agent Preset（persona + 按类工具组成；read-only/worker 不挂委派行，atlas 保留，multimodal-looker 只保留 `read`/`read_image`）；委派行改为 `agentPreset` + `agentOptions` + `maxDepth`；按叶子→atlas→协奏顺序注册并持有全部 disposer；断言 11 个 preset 的 `broken` 全部缺席。省略 `agentPreset` 会让子 agent 继承父协奏名册，因此 F1 加固必须从组合后的 agent 树重新证明。**Host global 工具不会因省略子 preset 行而消失**（base 的 `tool-*` 与 bundle 注册的委派工具仍可见），因此**插件线必须**加 per-child `ctx.tools.restrict` 限制层；具名支持边界只允许用在 1+1 安装器线。**翻 pin 前**，渲染器在一次性显式 shape 参数下同时保留 0.2.0 旧形与 0.2.1 child preset 新形，让 CI 在当前 pin 上保持绿；旧形在 flip 后删除（D17(c)）。
+  4. **身份面**：先判 child（`origin=subagent`/descriptor），再读 effective `agentPreset` 投影；只有已知的逐席 child preset id 才作为新身份，0.2.0 旧 child（header 仍写 `concerto`）回退 descriptor persona；顶层会话选择内部 preset 不算 child。金丝雀按 `prometheus-md-only`/`ulw-execute`/`keyword-detector` 三个消费者拆分。
+  5. **委派与 Team**：e2e 夹具与 proofs 迁到 activation 结果形状（`{kind:'activation', subagentId}` + parent 完成通知，无 `run_in_background`、无 subagent Job）；按原生覆盖重定或退役 `background-notification`/`task-resume-info`/`empty-task-response`；改写 atlas/sisyphus 的前台-后台文案、`remove-ai-slops` 模板，并在**消费边界**（skill 注册 + `read` 结果 + keyword 消息构造，不改 vendor）适配仍教旧 API 的 active shared skills，使两形都得到正确指引；`omo-team`（含 `stop-continuation-guard` 的成员级联）改接 `startActivation` + `drainChildren` 与席位 preset，裁定 `delivery: 'parent' | 'caller'`，并证明通知既不重复也不丢失。
+  6. **安装器、门与 pin**：declarative 安装器线只携带 **1+1 的 explore child preset + 协奏**（10 席全量下推是 Phase 7 的发布节奏决定；1+1 无 restriction owner，登记 host-global 具名边界，并把 bundle 委派工具写为具名不支持组合），用**精确运行时版本**选形态；doctor-lite 做 removed-key + **静态** absent-id 检查，`resolve`/broken 健康交给 Host 外 post-boot probe；c10/roster/probe 改读组合后的子工具面 + Host global 层；在**同一 HEAD** 上对 0.2.0 与 0.2.1 各跑完整 8 门 L1，L2 只在目标 0.2.1 上跑；compat 行迁 `tested`；翻 D7 pin；最后删旧形并在最终 HEAD 重跑受影响 L2（T12a/T12b）。
+- **退出标准**：(a) `{{cwd}}` P0 在真实 boot 上关闭，未解析变量的负向金丝雀仍抛错；(b) 11 个 preset 注册且 `broken` 全部缺席，每个 `agentPreset` 引用 `resolve` 无 `broken`，委派行只含 `provider`/`toolName`/`agentPreset`/`agentOptions`/`maxDepth`；(c) 插件线每个子 agent 的组合工具面符合类——read-only/worker 无委派工具、atlas 有、multimodal-looker 仅 `read`/`read_image`（对 Host global 工具也成立），bundle-enabled 场景覆盖；1+1 线登记 host-global 具名边界（write/edit 隐藏；`working_directory` 与 bundle 委派工具可见；bundle 组合为具名不支持/警告，bundle 关闭时断言缺席）；(d) 身份闸在新 child 上触发、反例不触发、仍识别 6.5 之前 `header=concerto + descriptor.persona` 的旧 child、不误判顶层内部 preset 会话；(e) activation 语义成立（child id + parent 通知、无 subagent Job、`/stop-continuation` 仍取消 bash job 且 team 级联 interrupt+drain 无降级 NOTE/无 orphan、background-notification 处置有正/负证据）；(f) 3 成员 Team Mode 在 0.2.1 完成，消息交换可见、无孤儿、嵌套 `team_create` 被拒、完成通知不重复；(g) Phase 6 四腿（LSP/ast-grep/web/edit）既有 e2e 与门原样通过，D20 的“安装树无 `dsh-lsp*`”重新实测而非假设；(h) 真实 fresh-install 驱动脚本调用 `install-concerto.sh`，在 0.2.1 注册 `concerto`（含 1+1 的 explore child preset）并完成首轮 prompt + 真实委派，越界版本被具名拒绝或警告，L1+L2 证据链全绿，compat 行 `tested`，D7 pin 与安装器上界同一次变更翻转；(i) 过渡期双形态不回归——flip 前同一 HEAD 在 0.2.0 与 0.2.1 上各 8/8 L1 绿（L2 仅目标 0.2.1），flip 后旧分支删除，且最终 HEAD 有自己的 L1+L2 证据（T12b）。
+- **明确不在范围**：新的 OMO 能力移植（Phase 7+ 的事）；重开 D18/D19/D20/D21；采用 0.2.2 alpha 特性；在固定 tag 之外追更多 0.2.1 rc；Windows；任何 OMO 侧变动；新增 vendor。
+- **观察**：0.2.1 是 rc 线——pin 固定 `dsh-v0.2.1-rc.5` tag，执行前按复核方法重验 tag 级引用，不自动跟随 rc.6/0.2.2 alpha。10 个内部 child preset 会出现在 Web preset 选择器（定义类型无 hidden 字段）；若不可接受，记为差异而非改上游。安装器的已测试上界必须单一来源，防止未来 bump 绕过。
 
 ### Phase 7 —— 硬化与节奏
 
@@ -117,4 +134,4 @@
 
 ## 7. 估算
 
-§10 的工量数字（含全量移植约 16 周的粗估，R3：无 buffer、非承诺）仍为参照。v5 调查带来两处修正：Team Mode（Phase 5）**下调**（v5 模型天然是 DSH 形状）；vendor 验证（Phase 1）是**新增但很小**的一步，为后续每个阶段去风险。0.2.x 复核（2026-10-02）带来第三处修正：Phase 4.5 体量**小到中**（两个小项、两个中项、一个可延后的对齐项——§4 Phase 4.5 范围）但**闸住其后一切**，因为它的面全部静默失效，只有完整证据链能证明修复。
+§10 的工量数字（含全量移植约 16 周的粗估，R3：无 buffer、非承诺）仍为参照。v5 调查带来两处修正：Team Mode（Phase 5）**下调**（v5 模型天然是 DSH 形状）；vendor 验证（Phase 1）是**新增但很小**的一步，为后续每个阶段去风险。0.2.x 复核（2026-10-02）带来第三处修正：Phase 4.5 体量**小到中**（两个小项、两个中项、一个可延后的对齐项——§4 Phase 4.5 范围）但**闸住其后一切**，因为它的面全部静默失效，只有完整证据链能证明修复。0.2.1 复核（2026-11-01）带来第四处修正：Phase 6.5 体量**小到中**（评审轮次前约 19.5–28.5 人日）但同样**闸住 Phase 7**，因为 0.2.1 的 subagent 重写正落在 Phase 2/3/5 的承重面上，npm `latest` 已经提供 `0.2.1-rc.5`，且过渡期双形态（flip 前保留 0.2.0 旧组成并保持绿）本身有成本。
