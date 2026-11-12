@@ -290,6 +290,10 @@ function runInstaller(sbx: Sandbox, opts: { withDsh: boolean; extraEnv?: Record<
     EXPLORE_PROVIDER: '',
     EXPLORE_MODEL: '',
     CONCERTO_TAG: '',
+    // T33's guard reads this one too: a host/CI that exports it would turn
+    // EVERY refusal case here into a warning-and-install, so it is blanked
+    // HERMETIC like the three above (T33's override case sets it explicitly).
+    OMO_ALLOW_UNTESTED_DSH: '',
     ...opts.extraEnv,
   }
   // The guard runs on the FINAL env — the same one the installer is about to
@@ -1106,18 +1110,35 @@ describe('T12 route overrides do not rescue a refused dsh < 0.2', () => {
 })
 
 // ---------------------------------------------------------------------------
-// T13 — the version gate on the MAJOR > 0 branch.
-// `[ "$DSH_MAJOR" -gt 0 ] || [ "$DSH_MINOR" -ge 2 ]` sends every 1.x / 2.x
-// install to the declaration face; until now only 0.2.x exercised it. A
-// flipped comparison there silently sends 1.x users off the declaration face —
-// since P4.5-T13 that means the < 0.2 refusal branch (the file-discovery face
-// this comparison used to select for MINOR==1 is deleted; ruling D17). Either
-// way the test goes red on a flipped comparison, which is what it exists for.
+// T13 — the version gate on the MAJOR > 0 branch (P6.5-T0 rewrite).
+// `[ "$DSH_MAJOR" -gt 0 ] || [ "$DSH_MINOR" -ge 2 ]` still sends every 1.x /
+// 2.x install past the lower gate — but since phase 6.5 T0-6 the tested-upper-
+// bound guard (TESTED_MAX=0.2.0-rc.2) then refuses 1.0.0 BY NAME, before any
+// write. So this case now pins BOTH halves of that route: ① 1.0.0 is refused
+// by the upper bound (a flipped LOWER comparison would still land here, and a
+// flipped UPPER comparison turns this red), and ② under the dev override the
+// MAJOR > 0 branch really reaches the declaration face — never file discovery.
+// Before P6.5-T0 this case asserted 1.0.0 installed green; that contract is
+// superseded by TESTED_MAX, not deleted: the install route survives as case ②.
 // ---------------------------------------------------------------------------
-describe('T13 the version gate sends MAJOR > 0 to the declaration face', () => {
-  it('dsh 1.0.0 installs as a declared row, never into .agent-presets/', { timeout: 60_000 }, () => {
+describe('T13 the version gate routes MAJOR > 0 past the lower gate and into the tested-upper-bound refusal', () => {
+  it('dsh 1.0.0 is REFUSED by name above TESTED_MAX, and creates nothing', { timeout: 60_000 }, () => {
     const sbx = makeSandbox({ dshVersion: '1.0.0' })
     const r = runWithDsh(sbx)
+    expect(r.stderr).not.toContain(NETWORK_ATTEMPTED)
+    expect(r.status, `stdout:\n${r.stdout}\nstderr:\n${r.stderr}`).not.toBe(0)
+    // The refusal names BOTH sides of the bound and the dev-only escape.
+    expect(r.stderr).toContain('1.0.0')
+    expect(r.stderr).toContain('TESTED_MAX=0.2.0-rc.2')
+    expect(r.stderr).toContain('OMO_ALLOW_UNTESTED_DSH=1')
+    expect(r.stdout).not.toContain('install face:')
+    expect(existsSync(join(sbx.home, '.agent-presets'))).toBe(false)
+    expect(readdirSync(sbx.home)).toEqual([])
+  })
+
+  it('dsh 1.0.0 + OMO_ALLOW_UNTESTED_DSH=1 still routes to the declaration face, never .agent-presets/', { timeout: 60_000 }, () => {
+    const sbx = makeSandbox({ dshVersion: '1.0.0' })
+    const r = runWithDsh(sbx, { OMO_ALLOW_UNTESTED_DSH: '1' })
     expect(r.stderr).not.toContain(NETWORK_ATTEMPTED)
     expect(r.status, `stdout:\n${r.stdout}\nstderr:\n${r.stderr}`).toBe(0)
     expect(r.stdout).toContain('detected dsh 1.0.0 — install face: declaration')
@@ -2871,5 +2892,175 @@ describe('T32 a nested target that declares itself a group is refused even disab
     expect(second.status, `stderr:\n${second.stderr}`).toBe(0)
     expect(countOccurrences(readFileSync(patchPath(sbx), 'utf8'), `- id: ${TARGET}`)).toBe(2)
     expect(asArray(parseFile(patchPath(sbx))).filter(refsTarget)).toHaveLength(1)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// T33 — the tested-upper-bound guard (phase 6.5 T0-6; plan §T0 第 6 条, M-1).
+//
+// WHY THIS EXISTS. The version gate's own sed only extracts MAJOR.MINOR —
+// it files 0.2.1-rc.5, 0.2.2-rc.2 and 0.2.0-rc.2 on the SAME side (">= 0.2"),
+// which is correct for the lower bound and silently WRONG for an upper bound:
+// an installer that "tested up to 0.2.0-rc.2" must NOT quietly install onto
+// 0.2.2-rc.2 the day that lands on npm (npm next already points there while
+// the compat row says untested). So the guard brings its own prerelease-aware
+// comparator, and THIS block pins every tricky pair the spec names:
+//   0.2.0-rc.1 < 0.2.0-rc.2 = TESTED_MAX              → pass
+//   0.2.0-rc.2 = TESTED_MAX                            → pass
+//   0.2.0 (RELEASE of TESTED_MAX's own triple)        → pass — 主线程裁定
+//     (plan §T0 完成判定「正例（0.2.0 通过）」): TESTED_MAX bounds the
+//     tested MAJOR.MINOR.PATCH triple INCLUSIVELY; the stable release ON
+//     that triple sits on the bound, it does NOT outrank its own rc line
+//   0.2.0-rc.3 (HIGHER prerelease of the same triple)  → REFUSE
+//   0.2.1-rc.2 / 0.2.2-rc.2 / 1.0.0 (cross-triple)     → REFUSE
+//   OMO_ALLOW_UNTESTED_DSH=1                           → install WITH a WARNING (M-1)
+// Refusals must be named (version + TESTED_MAX + the override name) and land
+// BEFORE any write — `readdir(home)` stays empty, same zero-write contract as
+// T7/T8/T14.
+//
+// WHY THE COMPARATOR IS TESTED TWICE. The installer-level cases prove the
+// guard fires in reality; the sourced-block cases prove the comparator's ORDER
+// (rc.9 < rc.10 is arithmetic, not lexicographic — a string sort there puts
+// rc.10 first and flips the whole guard), padding ("0.2" = "0.2.0"), and the
+// banner tolerance ("dsh 0.2.0-rc.2" from a real `dsh --version`). The block
+// between the TESTED-MAX-CMP-FUNCS markers is sourced VERBATIM over `sh -s`
+// — the markers are the contract: renaming them here and in the installer must
+// happen together, and the fixture case below goes red the moment they drift.
+// ---------------------------------------------------------------------------
+const CMP_MARKER_BEGIN = 'TESTED-MAX-CMP-FUNCS-BEGIN'
+const CMP_MARKER_END = 'TESTED-MAX-CMP-FUNCS-END'
+const cmpSrcLines = installerSource.split('\n')
+const cmpBegin = cmpSrcLines.findIndex((ln) => ln.includes(CMP_MARKER_BEGIN))
+const cmpEnd = cmpSrcLines.findIndex((ln) => ln.includes(CMP_MARKER_END))
+const CMP_BLOCK = cmpBegin >= 0 && cmpEnd > cmpBegin ? cmpSrcLines.slice(cmpBegin + 1, cmpEnd).join('\n') : ''
+
+/** Run the sourced comparator block and answer `dsh_ver_cmp A B` verbatim. */
+function verCmp(a: string, b: string): { status: number | null; stdout: string; stderr: string } {
+  const r = spawnSync('sh', ['-s', a, b], {
+    input: `${CMP_BLOCK}\ndsh_ver_cmp "$1" "$2"\n`,
+    encoding: 'utf8',
+    timeout: 30_000,
+  })
+  return { status: r.status, stdout: (r.stdout ?? '').trim(), stderr: r.stderr ?? '' }
+}
+
+describe('T33 the tested-upper-bound guard (TESTED_MAX) refuses anything newer than the tested row', () => {
+  it('the comparator block is extractable and parses with sh -n (marker contract)', { timeout: 60_000 }, () => {
+    // Markers exist, the block is non-trivial, and it parses — if either
+    // marker is renamed on one side only, CMP_BLOCK goes empty and THIS is
+    // the first red, with the fix spelled out.
+    expect(cmpBegin, `installer must carry '${CMP_MARKER_BEGIN}'`).toBeGreaterThan(-1)
+    expect(cmpEnd, `installer must carry '${CMP_MARKER_END}'`).toBeGreaterThan(cmpBegin)
+    expect(CMP_BLOCK).toContain('dsh_ver_cmp')
+    expect(CMP_BLOCK).toContain('_pre_cmp')
+    // A REAL `sh -n` on the extracted block, staged in the sandbox — `.
+    // /dev/stdin` under `-c` is not dependable with a spawned stdin pipe
+    // (measured: "cannot open /dev/stdin"); the file form parses for real.
+    const sbx = makeSandbox({ dshVersion: '0.2.0-rc.2' })
+    const blockFile = join(sbx.root, 'cmp-block.sh')
+    writeFileSync(blockFile, `${CMP_BLOCK}\n`, 'utf8')
+    const r = spawnSync('sh', ['-n', blockFile], { encoding: 'utf8', timeout: 30_000 })
+    expect(r.stderr, `sh -n on the extracted block:\n${r.stderr}`).toBe('')
+    expect(r.status).toBe(0)
+  })
+
+  it('the comparator orders the pairs the spec names — arithmetic on rc numbers, release ON its own triple', { timeout: 60_000 }, () => {
+    const MAX = '0.2.0-rc.2'
+    const pairs: Array<[string, string, string]> = [
+      ['0.2.0-rc.1', MAX, '-1'],   // below max → guard passes it
+      ['0.2.0-rc.2', MAX, '0'],    // equal max → guard passes it
+      ['0.2.0', MAX, '0'],         // RELEASE of the bound's own triple sits ON it — 裁定: pass
+      ['0.2.0-rc.3', MAX, '1'],    // a HIGHER prerelease of that triple is still above
+      ['0.2.1-rc.2', MAX, '1'],
+      ['0.2.2-rc.2', MAX, '1'],
+      ['1.0.0', MAX, '1'],
+      ['0.1.9', MAX, '-1'],        // lower-bound territory — still ordered
+      ['0.2.0-rc.9', '0.2.0-rc.10', '-1'], // NUMERIC, not lexicographic
+      ['0.2.2-alpha.3', '0.2.2-rc.1', '-1'], // alpha < rc (ASCII tag compare)
+      ['0.2', '0.2.0', '0'],       // missing PATCH pads to 0
+      ['0.2-rc.2', '0.2.0-rc.2', '0'], // padded PATCH + prerelease survive
+      ['dsh 0.2.0-rc.2', MAX, '0'], // a banner prefix is stripped, not guessed
+    ]
+    for (const [a, b, want] of pairs) {
+      const r = verCmp(a, b)
+      expect(r.stdout, `dsh_ver_cmp '${a}' '${b}' (stderr: ${r.stderr})`).toBe(want)
+      expect(r.status, `dsh_ver_cmp '${a}' '${b}' must exit 0`).toBe(0)
+    }
+    // Fail-closed: a non-numeric core is refused by the comparator (status 2),
+    // and the guard's caller turns that into its own named refusal.
+    const junk = verCmp('0.2.0x', '0.2.0')
+    expect(junk.status, `junk core must be refused, stdout was '${junk.stdout}'`).not.toBe(0)
+  })
+
+  it('dsh 0.2.0-rc.1 installs — below TESTED_MAX, no warning, declaration face', { timeout: 60_000 }, () => {
+    const sbx = makeSandbox({ dshVersion: '0.2.0-rc.1' })
+    const r = runWithDsh(sbx)
+    expect(r.status, `stdout:\n${r.stdout}\nstderr:\n${r.stderr}`).toBe(0)
+    expect(r.stdout).toContain('install face: declaration')
+    expect(r.stdout).not.toContain('untested dsh, dev override')
+    expect(existsSync(patchPath(sbx))).toBe(true)
+  })
+
+  it('dsh 0.2.0-rc.2 (= TESTED_MAX) is the boundary that still installs, warning-free', { timeout: 60_000 }, () => {
+    const sbx = makeSandbox({ dshVersion: '0.2.0-rc.2' })
+    const r = runWithDsh(sbx)
+    expect(r.status, `stdout:\n${r.stdout}\nstderr:\n${r.stderr}`).toBe(0)
+    expect(r.stdout).toContain('detected dsh 0.2.0-rc.2 — install face: declaration')
+    expect(r.stdout).not.toContain('WARNING: OMO_ALLOW_UNTESTED_DSH')
+    expect(countOccurrences(readFileSync(patchPath(sbx), 'utf8'), TARGET)).toBe(1)
+  })
+
+  it('dsh 0.2.0 (release of TESTED_MAX\'s own triple) installs warning-free — 裁定 正例', { timeout: 60_000 }, () => {
+    // 主线程裁定 (plan §T0 完成判定「正例（0.2.0 通过）」): TESTED_MAX=
+    // 0.2.0-rc.2 bounds the tested 0.2.0 TRIPLE inclusively — the stable
+    // release ON that triple installs, warning-free (an install inside the
+    // bound is not a dev override), and it is THIS guard — not the MAJOR.
+    // MINOR sed — that answers.
+    const sbx = makeSandbox({ dshVersion: '0.2.0' })
+    const r = runWithDsh(sbx)
+    expect(r.status, `stdout:\n${r.stdout}\nstderr:\n${r.stderr}`).toBe(0)
+    expect(r.stdout).toContain('detected dsh 0.2.0 — install face: declaration')
+    expect(r.stdout).not.toContain('WARNING: OMO_ALLOW_UNTESTED_DSH')
+    expect(countOccurrences(readFileSync(patchPath(sbx), 'utf8'), TARGET)).toBe(1)
+  })
+
+  it('dsh 0.2.0-rc.3, 0.2.1-rc.2 and 0.2.2-rc.2 REFUSE by name with zero writes (plan 完成判定 负例)', { timeout: 60_000 }, () => {
+    // 0.2.0-rc.3 is the same-triple case the 裁定 keeps refused: triple-
+    // inclusion admits the stable 0.2.0 ONLY, never a higher prerelease.
+    for (const v of ['0.2.0-rc.3', '0.2.1-rc.2', '0.2.2-rc.2']) {
+      const sbx = makeSandbox({ dshVersion: v })
+      const r = runWithDsh(sbx)
+      expect(r.status, `${v}: stdout:\n${r.stdout}\nstderr:\n${r.stderr}`).not.toBe(0)
+      expect(r.stderr, `${v}: refusal must name the version`).toContain(v)
+      expect(r.stderr, `${v}: refusal must name the bound`).toContain('TESTED_MAX=0.2.0-rc.2')
+      expect(r.stderr, `${v}: refusal must name the dev-only escape`).toContain('OMO_ALLOW_UNTESTED_DSH=1')
+      expect(r.stdout).not.toContain('install face:')
+      expect(readdirSync(sbx.home), `${v}: refused run must create nothing`).toEqual([])
+    }
+  })
+
+  it('0.2.2-rc.2 + OMO_ALLOW_UNTESTED_DSH=1 installs WITH the loud WARNING line (M-1 dev override)', { timeout: 60_000 }, () => {
+    const sbx = makeSandbox({ dshVersion: '0.2.2-rc.2' })
+    const r = runWithDsh(sbx, { OMO_ALLOW_UNTESTED_DSH: '1' })
+    expect(r.status, `stdout:\n${r.stdout}\nstderr:\n${r.stderr}`).toBe(0)
+    // One explicit WARNING naming itself — the override never installs quietly.
+    expect(r.stdout).toContain('WARNING')
+    expect(r.stdout).toContain('untested dsh, dev override')
+    expect(r.stdout).toContain('TESTED_MAX=0.2.0-rc.2')
+    expect(r.stdout).toContain('0.2.2-rc.2')
+    // And it really installed: declaration face, exactly one target row.
+    expect(r.stdout).toContain('install face: declaration')
+    expect(countOccurrences(readFileSync(patchPath(sbx), 'utf8'), TARGET)).toBe(1)
+  })
+
+  it('TESTED_MAX is declared at the top and equals the compat matrix TESTED row (pin coherence)', { timeout: 60_000 }, () => {
+    // The guard's constant and .omo/compat.yaml's tested row must agree —
+    // T12a flips BOTH in one change; drift here is that flip going half-done.
+    const m = installerSource.match(/^TESTED_MAX="([^"]+)"/m)
+    expect(m, 'installer must declare TESTED_MAX="..." at the top level').not.toBeNull()
+    expect(m![1]).toBe('0.2.0-rc.2')
+    const compatText = readFileSync(join(REPO_ROOT, '.omo', 'compat.yaml'), 'utf8')
+    expect(compatText).toContain('dsh: "0.2.0-rc.2"')
+    expect(compatText).toContain('dsh: "0.2.2-rc.2"') // registered as UNTESTED at T0
   })
 })

@@ -89,3 +89,33 @@ untested:
     since: "2026-09-05"
     note_en: "static review done (docs/archived/dsh-0.1.2-review); runtime probe pending via scripts/compat-probe.sh; gates the D7 CI pin flip (PRD §12) — SUPERSEDED by 0.1.5-rc.1, retained as the historical record"
     note_zh: "静态复核已完成（docs/archived/dsh-0.1.2-review_zh-CN）；运行时探测待 scripts/compat-probe.sh；D7 的 CI pin 翻转以此行为门（PRD §12）——已被 0.1.5-rc.1 取代，保留为历史记录"
+
+  # P6.5-T0-6 (plan docs/plans/phase6.5-dev/phase6.5-tasks.md §T0 第 6 条): the
+  # phase 6.5 TARGET runtime plus the auxiliary upstream versions seen at T0 —
+  # ALL untested. `omo: "4.19.4"` is the D14 frozen-baseline spelling, same as
+  # every other row. The installer's tested-upper-bound guard (TESTED_MAX in
+  # scripts/install-concerto.sh) stays at 0.2.0-rc.2 until the 0.2.2-rc.2 row
+  # below moves to `tested:` — which happens ONLY at T12a.
+  - dsh: "0.2.2-rc.2"
+    omo: "4.19.4"
+    since: "2026-11-12"
+    note_en: "phase 6.5 target runtime — NOT verified up to and including 0.2.2-rc.2 (registered at T0; turns tested only at T12a). Static review report: docs/dsh-0.2.2-rc.2-review_zh-CN.md; isolated probe tree / DSH_HOME evidence: .omo/evidence/p65t0/. The global dsh stays 0.2.0-rc.2 until T12a (no npm i -g); npm next points here while latest is still 0.2.2-rc.1"
+    note_zh: "phase 6.5 目标运行时——0.2.2-rc.2 以内未验证（T0 登记，T12a 才转 tested）。静态复核报告：docs/dsh-0.2.2-rc.2-review_zh-CN.md；隔离安装树 / DSH_HOME 证据：.omo/evidence/p65t0/。全局 dsh 在 T12a 前保持 0.2.0-rc.2（禁止 npm i -g）；npm next 指向本行而 latest 仍是 0.2.2-rc.1"
+
+  - dsh: "0.2.2-rc.1"
+    omo: "4.19.4"
+    since: "2026-11-12"
+    note_en: "npm latest at T0 — an implicit-latest install lands HERE, not on the rc.2 target (plan §T0 第 1 条); registered for awareness, no adapt probe (T0 discipline: probe only in the isolated rc.2 tree)"
+    note_zh: "T0 时的 npm latest——隐式 latest 安装会落到本行而非 rc.2 目标（计划书 §T0 第 1 条）；仅登记感知，不做适配探针（T0 纪律：只在隔离 rc.2 树上探测）"
+
+  - dsh: "0.2.2-alpha.3"
+    omo: "4.19.4"
+    since: "2026-11-12"
+    note_en: "npm alpha dist-tag at T0 — same 0.2.2 family below rc.1; registered for awareness, no adapt probe"
+    note_zh: "T0 时的 npm alpha dist-tag——rc.1 以下的 0.2.2 同族版本；仅登记感知，不做适配探针"
+
+  - dsh: "0.2.1-rc.5"
+    omo: "4.19.4"
+    since: "2026-11-12"
+    note_en: "historical /tmp/dsh021 install tree — replay reference only, no adapt probe (plan §T0 第 3 条)"
+    note_zh: "历史 /tmp/dsh021 安装树——仅供复核回放，不做适配探针（计划书 §T0 第 3 条）"

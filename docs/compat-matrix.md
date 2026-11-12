@@ -34,6 +34,10 @@ Status legend: ✅ tested · 🔬 untested · ❌ broken · 🪦 dropped.
 | dsh | omo | since | note |
 |---|---|---|---|
 | 0.1.2-rc.1 | 4.19.4 | 2026-09-05 | static review done (docs/archived/dsh-0.1.2-review); runtime probe pending via scripts/compat-probe.sh; gates the D7 CI pin flip (PRD §12) — SUPERSEDED by 0.1.5-rc.1, retained as the historical record |
+| 0.2.2-rc.2 | 4.19.4 | 2026-11-12 | phase 6.5 target runtime — NOT verified up to and including 0.2.2-rc.2 (registered at T0; turns tested only at T12a). Static review report: docs/dsh-0.2.2-rc.2-review_zh-CN.md; isolated probe tree / DSH_HOME evidence: .omo/evidence/p65t0/. The global dsh stays 0.2.0-rc.2 until T12a (no npm i -g); npm next points here while latest is still 0.2.2-rc.1 |
+| 0.2.2-rc.1 | 4.19.4 | 2026-11-12 | npm latest at T0 — an implicit-latest install lands HERE, not on the rc.2 target (plan §T0 第 1 条); registered for awareness, no adapt probe (T0 discipline: probe only in the isolated rc.2 tree) |
+| 0.2.2-alpha.3 | 4.19.4 | 2026-11-12 | npm alpha dist-tag at T0 — same 0.2.2 family below rc.1; registered for awareness, no adapt probe |
+| 0.2.1-rc.5 | 4.19.4 | 2026-11-12 | historical /tmp/dsh021 install tree — replay reference only, no adapt probe (plan §T0 第 3 条) |
 
 ## How to update
 

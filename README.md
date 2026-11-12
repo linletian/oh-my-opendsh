@@ -72,6 +72,14 @@ targets**, each on its own route binding.
   > fetches the PRE-cutover installer, which writes into `.agent-presets/` — a directory dsh ≥ 0.2
   > never reads (silent no-op). Until then, install from a repo checkout instead (Option C in the
   > guide). PR #12 review; watched by the weekly compat-probe sentinel.
+  >
+  > 🧪 **Phase 6.5 T0 runtime note (2026-11-12):** the compat `tested` dsh upper bound remains
+  > **0.2.0-rc.2**. The **0.2.2 line through 0.2.2-rc.2 inclusive is unverified**; this covers both
+  > npm **`next` = `0.2.2-rc.2`** and **`latest` = `0.2.2-rc.1`** (`latest` is not rc.2). The `v0.2`
+  > alias stays frozen. Until T12a flips the pin, do not run `npm i -g @deepseek-ai/dsh` for Phase 6.5.
+  > Install rc.2 only in an isolated prefix/temporary install tree, explicitly naming
+  > `@deepseek-ai/dsh@0.2.2-rc.2` and a fixed `--before`; every rc.2 boot, probe, and e2e run must use
+  > isolated `DSH_HOME`, profile, and session store paths, never the global 0.2.0 daily environment.
 
 - **Let DSH install itself** — send any DSH session the copy-paste prompt from
   [docs/install-concerto.md](./docs/install-concerto.md) and it sets itself up.

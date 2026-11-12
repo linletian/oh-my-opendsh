@@ -16,6 +16,9 @@
 #                            agentOptions at your own second route instead)
 #   EXPLORE_PROVIDER / EXPLORE_MODEL
 #                            override the explore route inside agentOptions
+#   OMO_ALLOW_UNTESTED_DSH=1 dev-only override of the tested-upper-bound guard
+#                            (TESTED_MAX below): installs anyway, with a loud
+#                            WARNING line; never set this for a real install
 #
 # Requirements:
 #   dsh >= 0.2 (the only supported face — declaration): python3 WITH PyYAML
@@ -39,6 +42,16 @@ D="${DSH_HOME:-${HOME}/.dsh}"
 #                0.2 would install nothing and say nothing.
 DECL_PATCH="${D}/profiles/web/cordis.patch.yml"
 SET="${D}/settings.yaml"
+
+# TESTED_MAX — the tested-upper-bound gate (phase 6.5 T0-6; plan
+# docs/plans/phase6.5-dev/phase6.5-tasks.md §T0 第 6 条, review M-1). This is
+# the highest dsh version this installer is tested on: every newer version is
+# refused BY NAME until it becomes a `tested` row in .omo/compat.yaml. The
+# guard lives in the compat matrix's shadow — it is the promise of that row,
+# enforced at the one place every user actually touches.
+# T12a flips this pin to "0.2.2-rc.2" in the SAME change that moves the
+# 0.2.2-rc.2 row of .omo/compat.yaml to `tested:` — never earlier, never later.
+TESTED_MAX="0.2.0-rc.2"
 
 # F3 (PR #1 review): route overrides are written into agentOptions verbatim —
 # reject anything that is not a YAML-safe identifier loudly, instead of
@@ -76,6 +89,142 @@ if [ "$DSH_MAJOR" -gt 0 ] || [ "$DSH_MINOR" -ge 2 ]; then
 else
   echo "error: unsupported dsh version '${DSH_VER}' — dsh < 0.2 is NOT supported: 0.1.x compatibility was dropped by ruling D17 (presets must be DECLARED; 0.1.x file-discovered installs would materialize files no runtime reads). Install dsh >= 0.2 (the D7 pin) and re-run." >&2
   exit 1
+fi
+
+# ---- tested-upper-bound guard (phase 6.5 T0-6; plan §T0 第 6 条, M-1) ------
+# The lower gate above only extracts MAJOR.MINOR — it files 0.2.1-rc.5 and
+# 0.2.0-rc.2 on the SAME side (">= 0.2"). Correct for a lower bound, WRONG for
+# an upper bound, so this block brings its own prerelease-aware comparator
+# (dsh_ver_cmp). Semantics, pinned by T33 in
+# tests/omo-agents/installer-declaration-face.test.ts:
+#   • numeric MAJOR.MINOR.PATCH on the core; missing fields pad to 0, so
+#     "0.2" reads as "0.2.0"; leading junk ("dsh 0.2.0-rc.2") is stripped;
+#   • TESTED_MAX is the INCLUSIVE bound of its tested MAJOR.MINOR.PATCH
+#     TRIPLE (主线程裁定, plan phase6.5-tasks.md §T0 完成判定「正例（0.2.0
+#     通过）」): everything ≤ TESTED_MAX passes (0.2.0-rc.1, 0.2.0-rc.2),
+#     AND the stable release of that same triple passes too — 0.2.0 compares
+#     EQUAL to TESTED_MAX=0.2.0-rc.2, it sits ON the tested bound, not above
+#     it, and installs warning-free;
+#   • a HIGHER prerelease of the same triple still REFUSES (0.2.0-rc.3 >
+#     0.2.0-rc.2), and every cross-triple bump REFUSES (0.2.1-rc.2,
+#     0.2.2-rc.2, 1.0.0 — ahead of the whole tested triple; 0.1.x stays the
+#     lower gate's job);
+#   • two prereleases compare dot-separated identifier by identifier: digit
+#     runs numerically (rc.9 < rc.10), other text by ASCII (alpha < rc).
+# The refusal is BY NAME (version + TESTED_MAX) and lands BEFORE any download,
+# directory, or file — a refused run writes nothing. OMO_ALLOW_UNTESTED_DSH=1
+# is the dev-only override kept SEPARATE from compat `tested` (M-1) so the
+# T11 fresh-install driver is never blocked by its own guard: it installs,
+# but prints a loud WARNING naming itself on every run.
+#
+# F-11 INTENT REGISTER (behaviour lands in the T11 overlay, NOT here — this
+# comment adds no behaviour): when a new runtime turns the native agent-team /
+# tool-agent-team rows hostile, the T11 installer overlay disables or isolates
+# them (native-team disable / per-team isolation), and TESTED_MAX flips only
+# with the compat `tested` row — never before.
+# >>> TESTED-MAX-CMP-FUNCS-BEGIN (T33 sources this block verbatim via sh -s) >>>
+_ver_digits() { case "$1" in ''|*[!0-9]*) return 1 ;; *) return 0 ;; esac; }
+_ver_head() { # <version> — first digit-starting field: 'dsh 0.2.0-rc.2' → '0.2.0-rc.2'
+  printf '%s' "$1" | sed -e 's/^[^0-9]*//' -e 's/[[:space:]].*$//'
+}
+# _ver_mmp <core> — echo "MAJOR MINOR PATCH", each field a plain integer:
+# missing fields pad to 0 ("0.2" → "0 2 0"), so the caller's word-split of
+# the output ALWAYS yields exactly three fields. A non-digit field is echoed
+# verbatim and REFUSED by the caller's digit check — the guard fails closed.
+# A core with more than two dots keeps the first triple's tail semantics:
+# "0.2.0.1" answers PATCH=1 — garbage npm will not produce, and the refusal
+# of a non-numeric version (T14) is the lower gate's job, not this one's.
+_ver_mmp() {
+  local _n1 _n2 _n3
+  case "$1" in
+    *.*.*) _n1="${1%%.*}"; _n2="${1#*.}"; _n2="${_n2%%.*}"; _n3="${1##*.}" ;;
+    *.*)   _n1="${1%%.*}"; _n2="${1#*.}"; _n3="0" ;;
+    *)     _n1="$1"; _n2="0"; _n3="0" ;;
+  esac
+  printf '%s %s %s' "$_n1" "$_n2" "$_n3"
+}
+# _pre_cmp <A> <B> — both prerelease strings NON-EMPTY; echo -1|0|1 per the
+# semver identifier walk (digit run < text run; shorter < longer on prefix).
+_pre_cmp() {
+  local _ia _ib _ra _rb
+  _ia="${1%%.*}"; _ra="${1#*.}"; [ "$_ra" = "$1" ] && _ra=""
+  _ib="${2%%.*}"; _rb="${2#*.}"; [ "$_rb" = "$2" ] && _rb=""
+  if [ "$_ia" != "$_ib" ]; then
+    if _ver_digits "$_ia" && _ver_digits "$_ib"; then
+      [ "$_ia" -gt "$_ib" ] && { echo 1; return; }
+      echo -1; return
+    fi
+    _ver_digits "$_ia" && { echo -1; return; }   # digit run sorts BEFORE text
+    _ver_digits "$_ib" && { echo 1; return; }
+    # F (p65t0-b3): pin LC_ALL=C LOCALLY (subshell scope) for this text run.
+    # `[ ... < ... ]` sorts via the shell's collation; under e.g. en_US.UTF-8
+    # that is NOT byte order and could flip alpha/beta/rc ordering. A subshell
+    # assignment confines C collation to this comparison alone, not the shell's
+    # own order; `[` is a POSIX regular builtin, so a prefix stays local too.
+    ( LC_ALL=C; [ "$_ia" '<' "$_ib" ] ) && { echo -1; return; } # ASCII (alpha < beta < rc)
+    echo 1; return
+  fi
+  if [ -z "$_ra" ] && [ -z "$_rb" ]; then echo 0; return; fi
+  [ -z "$_ra" ] && { echo -1; return; }   # fewer identifiers LOSE on a prefix
+  [ -z "$_rb" ] && { echo 1; return; }
+  _pre_cmp "$_ra" "$_rb"
+}
+# dsh_ver_cmp <A> <B> — echo -1|0|1 (A<B, equal, A>B) under the semantics
+# above; exit 2 on a version with no parseable MAJOR(.MINOR(.PATCH)) core.
+dsh_ver_cmp() {
+  local _ha _hb _ca _cb _ab _bb _f
+  _ha="$(_ver_head "$1")"; _hb="$(_ver_head "$2")"
+  [ -n "$_ha" ] || { printf 'dsh_ver_cmp: no digit core in %s\n' "$1" >&2; return 2; }
+  [ -n "$_hb" ] || { printf 'dsh_ver_cmp: no digit core in %s\n' "$2" >&2; return 2; }
+  _ca="${_ha%%-*}"; _cb="${_hb%%-*}"
+  _ab="$(_ver_mmp "$_ca")"; _bb="$(_ver_mmp "$_cb")"
+  # shellcheck disable=SC2086 # _ver_mmp emits exactly three integer fields
+  set -- $_ab $_bb
+  # args now: $1-$3 = A's core triple, $4-$6 = B's — all plain integers or a
+  # verbatim non-digit field, which the digit check below REFUSES (fail-closed).
+  for _f in "$1" "$2" "$3" "$4" "$5" "$6"; do
+    _ver_digits "$_f" || { printf 'dsh_ver_cmp: non-numeric core field %s (from %s vs %s)\n' "$_f" "$_ha" "$_hb" >&2; return 2; }
+  done
+  if [ "$1" -gt "$4" ]; then echo 1; return; fi
+  if [ "$1" -lt "$4" ]; then echo -1; return; fi
+  if [ "$2" -gt "$5" ]; then echo 1; return; fi
+  if [ "$2" -lt "$5" ]; then echo -1; return; fi
+  if [ "$3" -gt "$6" ]; then echo 1; return; fi
+  if [ "$3" -lt "$6" ]; then echo -1; return; fi
+  _ca="${_ha#*-}"; [ "$_ca" = "$_ha" ] && _ca=""
+  _cb="${_hb#*-}"; [ "$_cb" = "$_hb" ] && _cb=""
+  if [ -z "$_ca" ] && [ -z "$_cb" ]; then echo 0; return; fi
+  # RULING (主线程, plan phase6.5-tasks.md §T0 完成判定「正例（0.2.0 通过）」):
+  # equal core triple + A is a STABLE release → 0, not 1. TESTED_MAX bounds
+  # the tested triple INCLUSIVELY, so the stable release of B's own triple
+  # sits ON the bound and the gate's `-gt 0` test lets it install. A higher
+  # prerelease of that triple (0.2.0-rc.3 vs 0.2.0-rc.2) is NOT this arm —
+  # both sides carry prereleases there and _pre_cmp still answers 1 → refuse.
+  # The rule is guard-directional (A=detected, B=TESTED_MAX): a prerelease
+  # facing a release of the same triple still answers -1 on the next line.
+  [ -z "$_ca" ] && { echo 0; return; }   # same triple: release sits ON the bound
+  [ -z "$_cb" ] && { echo -1; return; }  # prerelease still sits below a release
+  _pre_cmp "$_ca" "$_cb"
+}
+# <<< TESTED-MAX-CMP-FUNCS-END <<<
+if [ "${OMO_ALLOW_UNTESTED_DSH:-}" = "1" ]; then
+  echo "WARNING: OMO_ALLOW_UNTESTED_DSH=1 — untested dsh, dev override of the tested-upper-bound guard (TESTED_MAX=${TESTED_MAX}, detected ${DSH_VER}); this install is NOT covered by a compat 'tested' row."
+else
+  _UB_CMP="$(dsh_ver_cmp "$DSH_VER" "$TESTED_MAX")" || {
+    echo "error: cannot compare dsh version '${DSH_VER}' against TESTED_MAX=${TESTED_MAX} — refusing, nothing has been written." >&2
+    exit 1
+  }
+  if [ "$_UB_CMP" -gt 0 ]; then
+    # MESSAGE HYGIENE (p65t0-b3 A): never hardcode a FUTURE version or a plan
+    # milestone into this refusal — a frozen "0.2.2-rc.2 turns tested only at
+    # T12a" goes stale the moment the pin moves on its own schedule. The
+    # clause below carries the same pointer (compat tested row ↔ TESTED_MAX
+    # flip together — see the TESTED_MAX declaration note at the top) phrased
+    # in terms that evolve WITH ${TESTED_MAX}, so this text stays true at
+    # every pin the guard can carry.
+    echo "error: untested dsh version '${DSH_VER}' is above TESTED_MAX=${TESTED_MAX} — this installer is tested up to ${TESTED_MAX} only (the tested row of .omo/compat.yaml; that row moves exactly when the TESTED_MAX pin above moves). Install dsh <= ${TESTED_MAX}, or set OMO_ALLOW_UNTESTED_DSH=1 to override this tested-upper-bound guard for DEVELOPMENT ONLY. Nothing has been written." >&2
+    exit 1
+  fi
 fi
 echo "==> detected dsh ${DSH_VER} — install face: ${DSH_FACE}"
 

@@ -28,7 +28,7 @@
 
 | # | 任务 | WP | 依赖 | 估算 | 状态 |
 |---|---|---|---|---|---|
-| T0 | 基线与守卫（compat 行 / 安装器上界 / worktree） | WP-0 | — | 0.5–1 d | [ ] |
+| T0 | 基线与守卫（compat 行 / 安装器上界 / worktree） | WP-0 | — | 0.5–1 d | [x] |
 | T1 | 钉测 Q-1…Q-17（逐 Q 独立交付，全部闭环才放行） | WP-0 | T0 | 1–1.5 d | [ ] |
 | T2a | `{{cwd}}` 新形删除 + workingDirectory 代码 + 纯夹具负例 | WP-1 | T0, Q-9 | 0.5–1 d | [ ] |
 | T2b | 运行时首轮 prompt 证据（concerto + 1+1） | WP-1 | T2a, T4, T7, T11 | 0.5–1 d | [ ] |
@@ -69,7 +69,15 @@
 - 安装器守卫有负例（0.2.2-rc.2 被拒/警告）与正例（0.2.0 通过）；
 - rc.2 base 的原生 Team 行与 control 工具行已记录，且禁用/隔离方案进入 T1 Q-17/T10/T11 的判定。
 
-**证据栏**：待填。
+**证据栏**：
+- ① 全局/CI：`dsh --version` → `0.2.0-rc.2`，全程无 `npm i -g`，`git diff .github/` → 空（CI pin 未动）→ `.omo/evidence/p65t0/01-global-runtime.txt`、`.omo/evidence/p65t0/08-tester.md`。
+- ② worktree：`git -C ~/GithubRepo/dsh-0.2.2 rev-parse HEAD` → `ddac96760b6edf8fa0fe17cbdcf0b512f4c12b2c`，`describe --tags --exact-match` → `dsh-v0.2.2-rc.2`，08 复测一致 → `.omo/evidence/p65t0/02-worktree.txt`、`.omo/evidence/p65t0/08-tester.md`。
+- ③ 隔离树：`npm install --prefix /tmp/dsh-0.2.2-rc.2 --before=2026-11-12T12:34:52.647Z … @deepseek-ai/dsh@0.2.2-rc.2` → rc=0；`cutoff_for` → successor=`none`，`verify_cutoff` → `ok`；安装后 `dsh --version` → `0.2.2-rc.2`，family lock=327、全为 rc.2，08 独立复算版本/解析一致 → `.omo/evidence/p65t0/03-install-tree.txt`、`.omo/evidence/p65t0/08-tester.md`。
+- ④ 运行环境：`DSH_HOME=/tmp/omo-p65-rc2-home`、profile=`p65-rc2`（`…/profiles/p65-rc2/`），session store 限定在该 DSH_HOME 惰性生成；`~/.dsh` 无 p65/rc.2 痕迹，08 复测环境成立 → `.omo/evidence/p65t0/04-runtime-home.txt`、`.omo/evidence/p65t0/08-tester.md`。
+- ⑤ 基线探针：`find … -name '*lsp*' | wc -l` → `0`；dump 含 `agent-team`/`tool-agent-team`/`tool-subagent-control`，`fs-observation-policy disabled:true`，`tool-fs.applyPatch=false` ×4；评审2 对 05b 字节级复现 `diff=0`，08 抽验一致 → `.omo/evidence/p65t0/05-baseline-probes.txt`、`.omo/evidence/p65t0/05b-dump-config-full.txt`、`.omo/evidence/p65t0/08-tester.md`。
+- ⑥ compat/守卫：`.omo/compat.yaml` 主行=`0.2.2-rc.2 untested / omo=4.19.4 / since=2026-11-12` + 3 辅助行；`node scripts/render-compat-matrix.mjs --check` → `are current`。`scripts/install-concerto.sh` 的 `TESTED_MAX=0.2.0-rc.2` 守卫经 `tests/omo-agents/installer-declaration-face.test.ts` T33 8 例及真实调用验证：0.2.2-rc.2 具名拒绝零写入、0.2.0 通过、`OMO_ALLOW_UNTESTED_DSH=1` 放行并 WARNING → `.omo/evidence/p65t0/06-builder-b2.md`、`.omo/evidence/p65t0/08-tester.md`、`.omo/evidence/p65t0/09-final-stat.txt`。
+- ⑦ 文档/F-11：README 与 install 指南双语记录 rc.2 未验证、T0 纪律及 v0.2 别名不动；F-11 原生 Team 禁用/隔离预留已登记，dump 锚点=05b L284–289 → `README.md`、`README_zh-CN.md`、`docs/install-concerto.md`、`docs/install-concerto_zh-CN.md`、`docs/plans/phase6.5-dev/p65-t0-installer-overlay-notes.md`、`.omo/evidence/p65t0/07-docs.md`。
+- 收尾：双评审双 APPROVE（R1：2 MINOR+3 INFO；R2：5 MINOR+5 INFO）→ 仲裁 A/B/C/D/E/F 修复、G 延后、H/I/J 驳回 → delta 复审双 APPROVE（余 4 条 INFO 已订正）；`vitest` 75/75、矩阵 `--check` 绿、`check-docs-consistency` 10/10。
 
 ---
 

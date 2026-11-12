@@ -62,6 +62,22 @@ The base experience needs only the preset: the conductor persona and the explore
 > installer this page describes. (PR #12 review; the alias content is hard-gated at release.sh
 > step 7b and watched weekly by the compat-probe sentinel.)
 
+> 🧪 **Phase 6.5 T0 runtime boundary (2026-11-12).** The compat `tested` dsh upper bound remains
+> **0.2.0-rc.2**. The **0.2.2 line through 0.2.2-rc.2 inclusive is unverified**; this covers both
+> npm **`next` = `0.2.2-rc.2`** and **`latest` = `0.2.2-rc.1`** (`latest` is not rc.2). The `v0.2`
+> alias stays frozen. Until T12a flips the pin, do not run `npm i -g @deepseek-ai/dsh` for Phase 6.5.
+> Install rc.2 only in an isolated prefix/temporary install tree, explicitly naming
+> `@deepseek-ai/dsh@0.2.2-rc.2` and a fixed `--before`; every rc.2 boot, probe, and e2e run must use
+> isolated `DSH_HOME`, profile, and session store paths, never the global 0.2.0 daily environment.
+>
+> **Tested-upper-bound guard.** The checkout installer currently sets `TESTED_MAX=0.2.0-rc.2`; T12a
+> moves it to `0.2.2-rc.2` together with the compat `tested` transition. By default, a version above
+> the bound is refused by name before any download or write. The bound is inclusive for the tested
+> triple: `≤0.2.0-rc.2` (including `0.2.0-rc.1` and `0.2.0-rc.2`) and the same-triple stable release
+> `0.2.0` are allowed, while `0.2.0-rc.3+` and cross-triple versions such as `0.2.1-*` and `0.2.1+`
+> are refused. `OMO_ALLOW_UNTESTED_DSH=1` is a development-only override: it permits the install and
+> prints a loud `WARNING`, but does **not** move compat to `tested` or make the runtime tested.
+
 All three options run the same `scripts/install-concerto.sh`, and the script branches on your dsh
 version (`dsh --version`) before it installs anything: **dsh ≥ 0.2** gets the preset rendered as a
 single **declaration row** in `${DSH_HOME:-$HOME/.dsh}/profiles/web/cordis.patch.yml`;

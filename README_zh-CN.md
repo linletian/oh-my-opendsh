@@ -68,6 +68,13 @@ preset 携带 **11-agent 名册**：指挥 **sisyphus** + **10 个委派目标**
   > ⚠️ **临时警示（v0.2.2 发版前移别名后删除）**：一行命令今天拿到的是切换前的旧安装器——
   > 它写进 `.agent-presets/`，而 dsh ≥ 0.2 不读该目录（静默装不上）。发版前请改用仓库
   > checkout 安装（指南里的方式 C）。PR #12 评审；周哨兵盯梢中。
+  >
+  > 🧪 **Phase 6.5 T0 运行时注记（2026-11-12）**：compat `tested` 的 dsh 已测试上界仍为
+  > **0.2.0-rc.2**。**0.2.2 线在 0.2.2-rc.2 以内（含）均未验证**；这同时覆盖 npm
+  > **`next` = `0.2.2-rc.2`** 与 **`latest` = `0.2.2-rc.1`**（`latest` 不是 rc.2）。`v0.2` 别名保持冻结。
+  > T12a 翻 pin 之前，不得为 Phase 6.5 执行 `npm i -g @deepseek-ai/dsh`。rc.2 只能装进独立
+  > prefix/临时安装树，并显式指定 `@deepseek-ai/dsh@0.2.2-rc.2` 与固定 `--before`；所有 rc.2 的
+  > boot/探针/e2e 必须使用独立的 `DSH_HOME`、profile、session store 路径，不得复用全局 0.2.0 日常环境。
 
 - **让 DSH 自己装**——把 [docs/install-concerto_zh-CN.md](./docs/install-concerto_zh-CN.md) 里的
   复制即用 prompt 发给任意 DSH 会话即可。
