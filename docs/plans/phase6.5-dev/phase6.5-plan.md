@@ -27,6 +27,8 @@
 >
 > - **2026-11-12 T1-B2b 实测钉测（Q-3/Q-15 闭环，DoD-d 留痕）**——① Q-3：最小 child preset（persona+tool-fs+bash）可独立挂载，不依赖父 preset/自定义服务；隐性前提=web-app 层 + `sampleOverCapGlobResults` 必写；**运行时注册不进 `--dump-config`**（组合树断言必须用运行时读回，静态门不能读 dump）。② Q-15：`omoRuntimeShape` 跨插件服务契约可行（provider `set` post-settle 终值、两版判别互斥）；**`inject` 无门槛激活**——provider 缺席时消费者照常触发、strict get=undefined、访问器抛 ⇒ 消费者必须 fail-loud；post-boot resolve 首个成功观测点 3.139–3.271s（timer 首触，机制未定性）；**HTTP face 401（含 remote.mux），Host 外脚本调 resolve 不可行，仅插件内 post-settle 可行**；安装器判别式钉死 `semver.valid(v)!==null && 原始串全等 '0.2.2-rc.2'`（粗粒度对 0.2.2 族误收 4/8，弃用）。③ resolve 三态语义钉死（见 §4.3 内嵌注）。证据：`.omo/evidence/p65t1/{q3-child-preset-probe.md, q15-shape-resolve-probe.md, b2b-tester.md, r1/r2-review-b2b(-delta).md, arbiter-b2b.md}`。
 >
+> - **2026-11-12 T1-B3a 实测钉测（Q-5/Q-9 闭环，DoD-d 留痕）**——① Q-5：扁平 `startActivation` 直调三前提（content-block 数组 prompt + `label` + `signal`；字符串 prompt 静默字符化，见 §4.6 直调警告）；delivery 双态（caller 零通知/parent 恰 1 条 name 化通知）；name 缺省 `agent-N`、重用 THREW `DUPLICATE_AGENT_NAME`（catalog 永久占位）；service 句柄无 kind（§5(e) 已区分工具面/句柄面）。② Q-9：`workingDirectory`+`tool-working-directory` base 默认挂载；`ensure` 返回 header.cwd；**首触 ensure 不发 change 事件**（T2a 三消费点必须读 ensure 返回值）；set→change `{cwd}`。③ mock LLM 路由唯一来源=llm-pi-ai `providers` 配置（env 不自动建路由）；LLM 流量零外网（OTLP 遥测另行 DISABLED 钉死）。证据：`.omo/evidence/p65t1/{q5-activation-probe.md, q9-workingdir-probe.md, b3a-tester.md, r1/r2-review-b3a(-delta).md, arbiter-b3a.md}`。
+>
 > - **2026-11-12 T1-B2a 实测更正（DoD-d 留痕）**——Q-1 真实 boot 钉测结论：① 注册顺序非 API 前提（乱序同样 resolved）；② `activate` 失败只落 roster `broken`，register 正常路径不抛（空 id/重复 id 会抛，registry 源码级）；③ disposer 幂等、逆序注销回基线；④ **shape 探测点后移**：`ctx.get('subagents')`/`agentPresets` 在 `apply()` 同步段两版均不可达，改 post-settle/inject 或安装模块判别（§4.1/§4.3 已同步修订）；⑤ F1 旁路新面：委派行缺 `agentPreset`（direct 形亦然）与单键 `backgroundMode:true` 在 rc.2 静默放行，两版拒绝键集不相交 ⇒ 静态门三键同禁（persona/toolFilter/backgroundMode，toolFilter 单键拒绝有 rc.2 源码依据）；⑥ `dsh-tool-fs-search` 的 `sampleOverCapGlobResults` 两版必填（T3/T11 输入）。证据：`.omo/evidence/p65t1/{q1-registration-probe.md, b2a-tester.md, r1/r2-review-b2a.md}`。
 >
 
@@ -248,6 +250,8 @@ ROADMAP §4 Phase 6.5 的退出标准逐条落到 §5 的证据映射。
 
 **必须裁定的语义（T1）**：
 
+> **T1-B3a 直调警告（DoD-d 留痕 2026-11-12）**：service 直调 `startActivation` 时 `prompt` 必须为 **content-block 数组**，且必传 `label` 与 `signal`；字符串 prompt **不抛错但被 `withResultDeliveryGuidance` 的 `[...prompt]` 静默展开为单字符 content block**（持久化 store 取证：len=45、nStrings=44）——T10 `team-create` 直调必须用数组 prompt 并加 prompt 形状断言。delivery 实测：`caller` 零完成通知（caller 自 await `activation.result`）；`parent` 恰 1 条 name 化完成通知+真实唤醒；name 缺省 `agent-N`，同 name 完成后重用 THREW `DUPLICATE_AGENT_NAME`（catalog 永久占位，单 parent 生命周期内实测；跨重启冷恢复留 Q-17/T10）。
+
 - `delivery: 'parent' | 'caller'`：`parent` 会给 lead 原生完成通知，可能与团队自己的 relay/公告**重复**；`caller` 则团队自己 await `activation.result` 并负责唤醒/公告。两种都能工作，但验收不变量是"消息只被处理一次、lead 不丢唤醒"。
 - 预留 `childId` 契约：rc.2 `startActivation` 的 `childId` 仍要求本地 provider；返回的 `childId` 必须等于预留值（沿用 team-create 现有断言），但 activation 还带必需 `name`，Team state 必须持久化/展示 name 而不是只存 id。
 - `messageId`：新 activation 只在本地子会话返回；团队若依赖它做去重，必须保留该断言。
@@ -294,7 +298,7 @@ ROADMAP §4 Phase 6.5 的退出标准逐条落到 §5 的证据映射。
 | (b) | 委派配置 P0 关闭：11 个 preset 注册后 `broken` 全部缺席；每个 `agentPreset` 引用经 **Host 外 post-boot probe** 的 `resolve` 有效；10 个委派行只含 `provider/toolName/agentPreset/agentOptions/maxDepth`，不再含 `persona/toolFilter/backgroundMode` | boot marker + post-boot `list`/`resolve` + 真实委派 + doctor-lite 静态引用检查 |
 | (c) | 插件线子 agent 工具面按类成立：read-only/worker 无委派工具（`apply_patch` 也不出现且 `tool-fs.applyPatch=false`）；atlas 有；looker 仅 read/read_image（含 Host global `working_directory` 也不出现）；bundle-enabled 下仍成立（Q-13 硬阻断）；1+1 线按具名边界验收（write/edit 与 `apply_patch` 缺席；`working_directory` 可见；bundle 委派工具为具名不支持/警告，bundle 关闭时缺席） | 组合树 + Host global 层 + restriction 断言 + 1+1 边界证据（静态门 + e2e） |
 | (d) | 身份面迁移：prometheus→md-only、atlas→ulw、seat→keyword 各自正/反例；legacy `header=concerto + descriptor.persona` 仍识别；selected 覆盖与顶层内部 preset 两个反例不误判 | 单测 + e2e 三面 + 两个反例 |
-| (e) | 委派语义：rc.2 activation 结果 `{kind:'activation',name}` + parent notice；无 subagent Job；模型面 `send_message`/`interrupt_agent`/`list_agents` 用 name 契约；`/stop-continuation` 仍取消 bash job，**team 级联 interrupt+精确 dispose/drainDescendants 且无降级 NOTE/无 orphan**；background-notification 处置有正/负证据 | e2e + proof |
+| (e) | 委派语义：rc.2 委派**工具面**结果 `{kind:'activation',name}`（**service 句柄 own 面 = {childId,dispose,messageId,name,result}，无 kind 字段**——T1-B3a 实测，e2e 断言打在工具面而非 service 面） + parent notice；无 subagent Job；模型面 `send_message`/`interrupt_agent`/`list_agents` 用 name 契约；`/stop-continuation` 仍取消 bash job，**team 级联 interrupt+精确 dispose/drainDescendants 且无降级 NOTE/无 orphan**；background-notification 处置有正/负证据 | e2e + proof |
 | (f) | Team Mode：3 成员并行任务在 0.2.2-rc.2 完成，消息可见、无孤儿、嵌套拒绝、通知不重复；D18 自建 Team 仍然有效，base 原生 `agent-team`/`tool-agent-team` 的模型工具面被禁用/隔离且 `team_task_*` 不冲突 | team e2e + L2 证据文件 |
 | (g) | Phase 6 腿非回归：LSP/ast-grep/web/edit 的既有 e2e 与门在 0.2.2-rc.2 上原样通过；D20 的"安装树无 dsh-lsp"**在 0.2.2-rc.2 安装树上重新实测**成立 | 门 2/3/6/8 + 0.2.2-rc.2 安装树探针 |
 | (h) | 安装器与 pin：真实 fresh-install 驱动脚本调用 `install-concerto.sh`，在 0.2.2-rc.2 注册 concerto（含 1+1 explore child preset）并完成首轮 prompt + 真实委派；越界版本被具名拒绝/警告；全链绿；compat 行 `tested`；D7 pin 翻转与证据同 commit；上界在 T12a 更新 | fresh-install 驱动 + `bump-dsh.sh` + CI run |
