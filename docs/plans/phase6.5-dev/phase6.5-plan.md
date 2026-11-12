@@ -21,6 +21,8 @@
 > - **2026-11-02 业主重定 pin 目标（0.2.1-rc.5 → 0.2.2-rc.1）**——① npm `latest` 已切到 `0.2.2-rc.1`，上游 tag `dsh-v0.2.2-rc.1`（commit `66491b05`）已 `ls-remote` 验证；0.2.2 线只有一份增量指南 `docs/upgrade-guide/v0.2.2-alpha.2/`（13 个子项），**无新的 subagent/agent-preset 断点指南**；② 主目标改为 `0.2.2-rc.1`，工作树/安装树按该 tag 建立；③ 0.2.1-rc.5 已做的静态+运行时复核结论作为**面权威历史证据**保留（替代为改档），其 §6.2 破坏集仍在新 target 上成立；④ 0.2.2 的六个新增 delta（fs-observation 默认关、`apply_patch` 默认上线、loader entry tree、LLM purpose 声明、pi-ai 图片上限、projection frame 形状）落成 F-9/F-10 与 Q-16；⑤ 插件线与 1+1 线 child preset 的 `tool-fs` config 统一加 `applyPatch:false`，先切断 `fs-observation-policy` 默认关的爆炸半径；⑥ `v0.2` 别名与 OMO 项目自身 `v0.2.2` 发布**仍冻在 Phase 6.5 结项前后**（本阶段目标版本是上游 runner，不等同于本项目发版节奏）。
 >
 > - **2026-11-12 业主重定 pin 目标（0.2.2-rc.1 → 0.2.2-rc.2）**——① npm `latest` 仍为 `0.2.2-rc.1`，但 `next` 已到 `0.2.2-rc.2`（2026-11-12T02:16Z registry 实测）；上游 tag `dsh-v0.2.2-rc.2` = `ddac96760b6edf8fa0fe17cbdcf0b512f4c12b2c`（`git ls-remote` / 本地 tag 实测）。② rc.2 不是文档补丁：tag diff 覆盖约 4,645 个文件；`v0.2.2-*` 指南从 rc.1 tag 的 13 项扩到 46 项（alpha.2 22 + alpha.3 5 + rc.1 19）。③ 本轮新增 F-11 与 Q-17，覆盖 rc.2 的 P0/P1 API delta：`startActivation` 扁平化、activation/委派结果改 name、`send_message`/`interrupt_agent` 改 `agent`、`drainChildren`/`listChildren`/`list` 删除、`dispose()` 改为只释放单 activation、原生 Agent Teams 进入 base、`subagent/catalog` v3。④ 主目标改为 rc.2；0.2.1-rc.5 与 0.2.2-rc.1 作为历史复核/上一 target 证据保留；`v0.2` 别名与 OMO 自身 v0.2.2 发版节奏不变。
+>
+> - **2026-11-12 T0 环境纪律澄清**——明确：T12a 之前**全局 `dsh` 保持 `0.2.0-rc.2`，不得为 Phase 6.5 执行 `npm i -g @deepseek-ai/dsh`**（隐式 latest 当前是 `0.2.2-rc.1`，不是目标）；`0.2.2-rc.2` 只安装到独立 prefix/临时安装树，必须显式指定 `@deepseek-ai/dsh@0.2.2-rc.2` 并按 release-process 固定 `--before`；所有 rc.2 boot/T1/T2/e2e/proofs 使用独立 `DSH_HOME`/profile/session store，禁止与全局 0.2.0 或日常 profile 混用；只有 T12a 全链绿后才允许翻 CI/全局 pin。
 
 ---
 
@@ -64,6 +66,7 @@ ROADMAP §4 Phase 6.5 的退出标准逐条落到 §5 的证据映射。
 | **只适配，不扩能力** | ROADMAP Phase 6.5「明确不在范围」 | Phase 2–6 的语义、名册、命令、团队模型、编辑/LSP/web 结论全部保留；凡是"顺便把某个 OMO 能力补上"的冲动一律 deferred 到 Phase 7 之后；**不重开 D18/D19/D20/D21** |
 | **pin 目标（业主 2026-11-12 重定）** | D7 / 本阶段范围 | pin 目标固定为 **`0.2.2-rc.2`**；`0.2.1-rc.5` 的面权威历史证据与 `0.2.2-rc.1` 的上一 target 复核证据保留，不再作为 pin；`0.2.1-rc.5`、`0.2.2-rc.1`、`0.2.2-alpha.3` 在 T0 登记 `untested` 辅助行，不消费。即使执行期再出 `0.2.2-rc.3`/`0.2.3-*`，也不自动跟随——按本复核方法先重验 tag 级引用 |
 | **pin 纪律（D7）** | D7 / PRD §12 | 开工到 T12a 之前，`ci.yml` 的 `DSH_VERSION` 与 `--before` **不得移动**；pin 翻转与 L1+L2 绿色证据同 commit（退出标准 h） |
+| **T0 隔离探针环境** | D7 / T0 / release-process | **T12a 之前，全局 `dsh` 固定为 `0.2.0-rc.2`，不得执行 `npm i -g @deepseek-ai/dsh` 作为 Phase 6.5 的升级方式**；隐式 latest 当前是 `0.2.2-rc.1`，不是目标。目标 `0.2.2-rc.2` 只允许安装到独立 prefix/临时安装树，安装命令必须显式写 `@deepseek-ai/dsh@0.2.2-rc.2`，并按 `scripts/bump-dsh.sh` / `release-process` 的同一方法计算并固定 `--before` 截止点。所有 rc.2 的 boot、T1 行为探针、T2 运行时证据、e2e、proofs 与 fresh-install 必须使用独立的 `DSH_HOME`、profile 和 session store；禁止复用全局 0.2.0 的 profile 或日常 Session。只有 T12a 的 L1+L2 全绿后，才允许按 D7 翻转 CI/全局 pin。 |
 | **过渡期双形态，结项即删** | D17(c) 先例 / 8 门常绿 | 0.2.0（当前 pin）与 0.2.2-rc.2 不能共用同一套委派模型：0.2.0 保留 `persona`/`toolFilter`/`backgroundMode` 旧形，0.2.2-rc.2 用 child preset + `agentPreset` 新形。组成渲染器与 team 通道按**结构探测**选择（例如 `ctx.subagents.startContinuable` 是否存在），CI 在 0.2.0 上保持绿；T12a 翻 pin，T12b 删除旧形，删除**不搭在 flip commit 上**（D17(c)） |
 | **Host global 工具层显式建模** | 评审 H-3 / 0.2.1 base + bundle 事实 + 0.2.2-rc.2 增量 | `dsh-base` 在 root 挂了 `tool-bash`/`tool-fs`/`tool-fs-search`/`tool-jobs`/`tool-working-directory`；Codex/Claude Code bundle 还注册对所有 preset 可见的 global 委派工具（`subagent_codex`/`subagent_claude_code`）；**0.2.2-rc.2 再叠三组面**：`fs-observation-policy` 默认关闭、`tool-fs` 可能载入 `apply_patch`、`tool-subagent-control` 全局注册 `send_message`/`list_agents`/`wait_agent`（base 默认隐藏 `interrupt_agent`）并在原生 Team 模式打开时出现条件性 `team_task_*`。**子 preset 省略一行只移除该 scope 的注册，不会移除 Host global 同名工具**。read-only/worker/atlas 必须显式挂 `tool-fs` 以 shadow，且插件线所有 child preset 显式 `applyPatch:false`；looker 的 allowlist **必须**由 per-child `ctx.tools.restrict` 实现——插件线不接受具名边界替代；具名边界**仅限 1+1 线**。组合树/e2e 断言必须覆盖 global 层与真实 child 请求 schema。 |
 | **静默失效类必配金丝雀** | F-5/F-6 的教训 | 每个适配点必须能区分「真修好了」与「静默降级」：身份面要有正例 + 反例；委派要有"通知真的到了"与"job 面真的没被子 agent 使用"；preset 要有 `broken` 缺席断言 |
@@ -79,7 +82,7 @@ ROADMAP §4 Phase 6.5 的退出标准逐条落到 §5 的证据映射。
 
 | 构件 | 现状 | 本阶段的影响面 |
 |---|---|---|
-| **运行时** | 系统 `0.2.0-rc.2`；CI pin `0.2.0-rc.2`（D7）；npm `latest` = 0.2.2-rc.1、`next` = 0.2.2-rc.2（F-9）；历史安装树 = 0.2.1-rc.5 | 开发期以 `/tmp` 或 worktree 安装/检出 `0.2.2-rc.2`；CI pin 直到 T12a 不动 |
+| **运行时** | 系统全局 `dsh` = `0.2.0-rc.2`；CI pin `0.2.0-rc.2`（D7）；npm `latest` = 0.2.2-rc.1、`next` = 0.2.2-rc.2（F-9）；历史安装树 = 0.2.1-rc.5 | 全局/CI pin 直到 T12a 不动；开发期只在独立 prefix/临时安装树安装 `0.2.2-rc.2`，并使用独立 `DSH_HOME`/profile/session store，不替换全局 `dsh` |
 | **协奏 preset** | `agentPresets.register()` 注册路径成立；`PresetDefinition`/disposer 契约未变 | **内容失效**：`{{cwd}}` + 10 个委派行 → preset `broken`（F-2/F-3） |
 | **名册（Phase 2）** | 11 席 + 10 委派行；persona/toolFilter/maxDepth/route 四件套；29 哨兵；c10/doctor-lite/probe 三面断言 | 委派行四件套 → `agentPreset` + `agentOptions` + `maxDepth`；persona/toolFilter 迁入 10 个 child preset；三面断言改读子 preset 组合 |
 | **hooks（Phase 3）** | 14 模块移植 + 47 条 skip/defer 判决；身份面用 descriptor persona；background-notification 观察 `ctx.jobs` | 3 个身份消费者静默失效；background-notification 的 subagent 分支失效；`header.cwd` 消费点需迁 workingDirectory |
@@ -98,7 +101,7 @@ ROADMAP §4 Phase 6.5 的退出标准逐条落到 §5 的证据映射。
 
 **顺序不是偏好，是依赖**：
 
-1. **先守卫**（WP-0）：补 compat 行、安装器上界、worktree/临时安装，避免"迁移期间又有用户装坏"。
+1. **先守卫**（WP-0）：补 compat 行、安装器上界、worktree/临时安装，并建立 rc.2 专用 `DSH_HOME`/profile/session store；全局与 CI pin 在 T12a 前保持 `0.2.0-rc.2`，避免"迁移期间又有用户装坏"及跨版本 Session 污染。
 2. **再解 P0 阻断**（WP-1→WP-2）：`{{cwd}}` 与委派配置面。WP-1 独立且小；WP-2 是核心，没有它协奏在 0.2.2-rc.2 上无法挂载。
 3. **再修静默面**（WP-3→WP-4）：身份面、委派语义、hooks/e2e。它们不会让 boot 变红，但会让 Phase 3/4 的交付物静默失效。
 4. **再修 Team**（WP-5）：它建在 WP-2 的子 preset 与 WP-4 的 activation 语义上，不能提前。
@@ -291,7 +294,7 @@ ROADMAP §4 Phase 6.5 的退出标准逐条落到 §5 的证据映射。
 | (h) | 安装器与 pin：真实 fresh-install 驱动脚本调用 `install-concerto.sh`，在 0.2.2-rc.2 注册 concerto（含 1+1 explore child preset）并完成首轮 prompt + 真实委派；越界版本被具名拒绝/警告；全链绿；compat 行 `tested`；D7 pin 翻转与证据同 commit；上界在 T12a 更新 | fresh-install 驱动 + `bump-dsh.sh` + CI run |
 | (i) | 过渡期不回归：flip 前同一 HEAD 上 0.2.0 与 0.2.2-rc.2 各 8/8 L1 绿（L2 仅目标 0.2.2-rc.2，session store 隔离）；T12b 后旧形删除、0.2.2-rc.2 单形，无残留死分支，**最终 HEAD 有对应 L1+L2 证据** | 同一 HEAD 双运行时 L1 CI run + 0.2.2-rc.2 L2 + T12b 最终 HEAD L1+L2 + grep/门 |
 | (j) | 0.2.2-rc.2 新增 delta 收口：Q-16 的六项（fs-observation 默认关 / `apply_patch` / loader entry tree / LLM purpose / pi-ai image / projection frame）与 Q-17 的 rc.2 委派/Team 面在真实 boot 有 probe 证据，preset/plugin 面未被打破；若被打破，具名登记为 0.2.2-rc.2 差异 | T1 Q-16/Q-17 probe log + T0/T12a 安装树 dump + 逐项证据栏 |
-| (k) | 持久化与双运行时隔离：`subagent/catalog` v3 在 rc.2 上报文/冷恢复成立，0.2.0 与 rc.2 的 L1 证据使用隔离 session store，旧版本不读取 rc.2 写出的 named-child Session | L1 双运行时日志 + catalog v3 fixture + 隔离目录证据 |
+| (k) | 持久化与双运行时隔离：`subagent/catalog` v3 在 rc.2 上报文/冷恢复成立，0.2.0 与 rc.2 的 L1 证据使用独立 `DSH_HOME`/profile/session store，旧版本不读取 rc.2 写出的 named-child Session | L1 双运行时日志 + catalog v3 fixture + 隔离目录证据 |
 
 ---
 
@@ -388,7 +391,7 @@ ROADMAP §4 Phase 6.5 的退出标准逐条落到 §5 的证据映射。
 | 安装器 | `scripts/install-concerto.sh`（1+1 的 explore child preset + concerto；上界守卫）；`patches/omo-dsh/omo-agents-current/preset/agent.cordis.yml` 同步 |
 | 门 | `doctor-lite.mjs`/`doctor-lite-core.ts`、`verify-concerto-static.mjs`、`tests/e2e/drive.mjs`、`prove-route-logging.mjs`、`prove-explore-maxdepth.mjs`、`prove-guardrail-deny-path.mjs`、`run-proofs.sh`、`stop-continuation-guard.ts`、post-boot probe、roster 单测 |
 | 台账 | `.omo/compat.yaml`（0.2.2-rc.2 行为 `tested`；0.2.1-rc.5、0.2.2-rc.1 与 0.2.2-alpha.3 保留为 `untested` 辅助行）；`docs/compat-matrix*.md` 渲染；`README*` 状态；`CHANGELOG.md`；`docs/decisions.md`（D22–D29 若裁） |
-| 证据 | 同一 HEAD 的 0.2.0+0.2.2-rc.2 双 8 门 CI run（session store 隔离）；L2 真机文件（0.2.2-rc.2）；0.2.2-rc.2 金丝雀日志；Q-16/Q-17 delta 探针证据；catalog v3 隔离证据；真实 `install-concerto.sh` fresh-install 日志；最终 HEAD L1+L2 |
+| 证据 | 同一 HEAD 的 0.2.0+0.2.2-rc.2 双 8 门 CI run（独立 `DSH_HOME`/profile/session store 隔离）；L2 真机文件（0.2.2-rc.2）；0.2.2-rc.2 金丝雀日志；Q-16/Q-17 delta 探针证据；catalog v3 隔离证据；真实 `install-concerto.sh` fresh-install 日志；最终 HEAD L1+L2 |
 
 ## 9. 与前后阶段的关系
 

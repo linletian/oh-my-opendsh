@@ -19,6 +19,8 @@
 > - **2026-11-02 业主重定 pin 目标（0.2.1-rc.5 → 0.2.2-rc.1）**——T0 的 worktree/`/tmp` 安装树/README 临时态文案统一改到 `0.2.2-rc.1`；compat 主行改为 `0.2.2-rc.1`（`0.2.1-rc.5`/`0.2.2-alpha.3` 登记为 `untested` 辅助行）；T1 新增 **Q-16 硬阻断**（覆盖 F-10 六条 0.2.2-rc.1 增量，见 plan §4.3 增量工具面）；T3/T4/T5/T11 的 child preset `tool-fs` config 显式 `applyPatch:false`；T11 具名边界追加 `apply_patch`；安装器上界目标同步；T12a 改为同一 HEAD 的 0.2.0/0.2.2-rc.1 双 L1 + 0.2.2-rc.1 L2。
 >
 > - **2026-11-12 业主重定 pin 目标（0.2.2-rc.1 → 0.2.2-rc.2）**——T0 的 worktree/`/tmp` 安装树/README 临时态文案统一改到 `0.2.2-rc.2`（tag `dsh-v0.2.2-rc.2`，commit `ddac9676`）；compat 主行改为 `0.2.2-rc.2`（`0.2.1-rc.5`/`0.2.2-rc.1`/`0.2.2-alpha.3` 登记为 `untested` 辅助行）；T1 新增 **Q-17 硬阻断**，覆盖 F-11 的 rc.2 委派/Team/原生 Agent Teams/catalog v3 增量；T2b/T3/T4/T5/T7/T8/T9/T10/T11/T12a 的目标版本与 activation/name/control-tool/dispose 断言同步到 rc.2；T12a 增加双运行时 session store 隔离。
+>
+> - **2026-11-12 T0 环境纪律澄清**——T0 明确五条硬约束：① T12a 前全局 `dsh` 保持 `0.2.0-rc.2`，不得 `npm i -g`；② rc.2 只装独立 prefix，显式 `@deepseek-ai/dsh@0.2.2-rc.2`；③ 临时安装树必须固定 `--before`；④ 所有 rc.2 证据使用独立 `DSH_HOME`/profile/session store；⑤ 只有 T12a 全绿后才翻 CI/全局 pin。
 
 ---
 
@@ -50,15 +52,19 @@
 
 **做什么**
 
-1. 确认运行时：`dsh --version` = `0.2.0-rc.2`；在 `~/GithubRepo/deepseek-harness` 建 `dsh-v0.2.2-rc.2` worktree（`git worktree add ../dsh-0.2.2 dsh-v0.2.2-rc.2`，commit `ddac96760b6edf8fa0fe17cbdcf0b512f4c12b2c`），不要污染只读 clone；记录 rc.2 安装树的无 `dsh-lsp*` 探针（D20 复探）与 `dsh --dump-config` 中 `agent-team`/`tool-agent-team`/`tool-subagent-control` 行。
-2. 在 `/tmp` 安装一份 `@deepseek-ai/dsh@0.2.2-rc.2`（或等价临时 prefix），供 T1 行为探针使用；记录安装来源/tag；0.2.1-rc.5 的旧 `/tmp/dsh021` 与 rc.1 历史安装树仅供复核回放，不再做适配探针。
-3. `.omo/compat.yaml` 增加 `untested` 行（主行）：`dsh: 0.2.2-rc.2`、`omo: 4.19.4`、`since: 2026-11-12`、`note` 指向复核报告（含 rc.1 R-redirect 历史 + rc.2 R2-redirect）；辅助行：`0.2.1-rc.5`、`0.2.2-rc.1`、`0.2.2-alpha.3`；`node scripts/render-compat-matrix.mjs`。
-4. `scripts/install-concerto.sh` 增加"已测试上界"守卫（初始 `TESTED_MAX=0.2.0-rc.2`；T12a 改 0.2.2-rc.2）；并在安装器 overlay 设计稿中预留原生 `agent-team`/`tool-agent-team` 的禁用/隔离处置（F-11）；**默认警告**，或提供与 `compat=tested` 分离的 dev-only 覆盖（如 `OMO_ALLOW_UNTESTED_DSH=1`），避免 T11 被自己的守卫阻断（M-1）；并补一条断言到 `check-docs-consistency` 或安装器自测。
-5. 在 README/install 指南记录"0.2.2-rc.2 以内未验证、v0.2 别名不动"，措辞与 F-8 一致；登记 `next=0.2.2-rc.2` 与 `latest=0.2.2-rc.1` 的区别，避免把 `next` 误写成 `latest`。
+1. **锁定全局运行时不升级**：确认并记录 `dsh --version` = `0.2.0-rc.2`、`command -v dsh`、npm dist-tags（`latest=0.2.2-rc.1`、`next=0.2.2-rc.2`）。T12a 之前**不得**为 Phase 6.5 执行 `npm i -g @deepseek-ai/dsh`；隐式 latest 会装成 rc.1，不是目标。把“全局 `dsh` 保持 0.2.0-rc.2”写入 T0 证据。
+2. **固定上游 tag 与 worktree**：核对 `dsh-v0.2.2-rc.2` = `ddac96760b6edf8fa0fe17cbdcf0b512f4c12b2c`；在 `~/GithubRepo/deepseek-harness` 建 `git worktree add ../dsh-0.2.2 dsh-v0.2.2-rc.2`，不要污染只读 clone。
+3. **建立 rc.2 隔离安装树**：在独立 prefix（如 `/tmp/dsh-0.2.2-rc.2`）显式安装 `@deepseek-ai/dsh@0.2.2-rc.2`；不要依赖 `latest`/`next` 隐式选择。安装必须带按 `scripts/bump-dsh.sh` / `release-process` 同一算法计算并固定的 `--before=<截止点>`，并记录：安装命令、`--before`、安装后 `dsh --version`、解析到的 `@deepseek-ai/dsh*` 版本与数量。0.2.1-rc.5 的 `/tmp/dsh021` 与 rc.1 历史安装树仅供复核回放，不做适配探针。
+4. **建立 rc.2 专用运行环境**：为 T1/T2/e2e/proofs/fresh-install 设置独立 `DSH_HOME`（如 `/tmp/omo-p65-rc2-home`）与独立 profile；所有 rc.2 boot 必须通过隔离安装树的 `dsh` 二进制并指向该 `DSH_HOME`。禁止复用全局 0.2.0 的 profile、session store 或日常 Session；记录实际 `DSH_HOME`/profile 路径作为证据。catalog v3 的 Session 不得进入 0.2.0 环境。
+5. **记录基线探针**：在该隔离环境记录 rc.2 安装树的无 `dsh-lsp*` 探针（D20 复探）、`dsh --dump-config` 中的 `agent-team`/`tool-agent-team`/`tool-subagent-control` 行，以及 `fs-observation-policy`、`tool-fs.applyPatch` 当前值。
+6. **登记 compat 与安装器守卫**：`.omo/compat.yaml` 增加 `untested` 主行 `dsh: 0.2.2-rc.2`、`omo: 4.19.4`、`since: 2026-11-12`，note 指向复核报告；辅助行 `0.2.1-rc.5`、`0.2.2-rc.1`、`0.2.2-alpha.3`；`node scripts/render-compat-matrix.mjs`。`scripts/install-concerto.sh` 增加"已测试上界"守卫（初始 `TESTED_MAX=0.2.0-rc.2`；T12a 改 0.2.2-rc.2），并在安装器 overlay 设计稿中预留原生 `agent-team`/`tool-agent-team` 的禁用/隔离处置（F-11）；提供与 `compat=tested` 分离的 dev-only 覆盖（如 `OMO_ALLOW_UNTESTED_DSH=1`），避免 T11 被自己的守卫阻断（M-1）。
+7. **同步文档**：README/install 指南记录"0.2.2-rc.2 以内未验证、v0.2 别名不动"，明确区分 `next=0.2.2-rc.2` 与 `latest=0.2.2-rc.1`，并声明 T0 的全局/隔离环境纪律。
 
 **完成判定**
 
-- `dsh --version`、worktree、临时安装树三处证据在案；
+- 全局 `dsh --version` 仍为 `0.2.0-rc.2`，并有证据证明没有把 rc.2 装进全局；CI pin 未移动；
+- `dsh-v0.2.2-rc.2` worktree、隔离安装 tree、`--before` 截止点、安装后版本解析结果在案；
+- rc.2 的 `DSH_HOME`、profile、session store 均为独立路径并在证据栏记录，未复用日常 0.2.0 环境；
 - `node scripts/render-compat-matrix.mjs --check` 绿；
 - 安装器守卫有负例（0.2.2-rc.2 被拒/警告）与正例（0.2.0 通过）；
 - rc.2 base 的原生 Team 行与 control 工具行已记录，且禁用/隔离方案进入 T1 Q-17/T10/T11 的判定。
@@ -305,7 +311,7 @@
 
 **做什么**
 
-- **同一 HEAD** 上分别以 0.2.0-rc.2 与 0.2.2-rc.2 跑完整 8 门链（`scripts/ci-local.sh`），逐门归档；两版本使用**隔离 session store/证据目录**（catalog v3 不可被 0.2.0 读取）；重跑 D20 安装树探针（无 `dsh-lsp*`）；flip 前两套 L1 必须都绿（R2-M-4）；**同一 HEAD 另归档 Q-16/Q-17 的 rc.2 增量收口证据**（F-10 六条 + F-11 委派/Team/原生 Agent Teams/catalog v3 + `apply_patch` 缺席负例）。
+- **同一 HEAD** 上分别以 0.2.0-rc.2 与 0.2.2-rc.2 跑完整 8 门链（`scripts/ci-local.sh`），逐门归档；两版本使用**独立 `DSH_HOME`/profile/session store/证据目录**（catalog v3 不可被 0.2.0 读取）；重跑 D20 安装树探针（无 `dsh-lsp*`）；flip 前两套 L1 必须都绿（R2-M-4）；**同一 HEAD 另归档 Q-16/Q-17 的 rc.2 增量收口证据**（F-10 六条 + F-11 委派/Team/原生 Agent Teams/catalog v3 + `apply_patch` 缺席负例）。
 - 产 L2 真机证据文件（复用 Phase 5/6 的 L2 形态；**仅目标 0.2.2-rc.2**，不要求双 L2，R3-M-3）；归档 T11 的真实 fresh-install 日志（R2-M-4）。
 - `.omo/compat.yaml`：0.2.2-rc.2 行 `untested`→`tested`；补 `our/date/evidence`；渲染矩阵（0.2.1-rc.5/0.2.2-rc.1/0.2.2-alpha.3 保留 `untested` 辅助行）。
 - `scripts/bump-dsh.sh 0.2.2-rc.2`（含 `--before` 截止计算与真实 lockfile-only 复验）；doctor-lite 的 `PINNED_MINOR`/夹具/文案同步；安装器上界更新到 0.2.2-rc.2（M-1）。
