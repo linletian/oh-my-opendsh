@@ -1,10 +1,22 @@
-# dsh 0.2.1-rc.5 影响评估 — 对已完成 Phase 1–6 的差异分析
+# dsh 0.2.2-rc.2 影响评估 — 对已完成 Phase 1–6 的差异分析（0.2.1-rc.5 基线复核 + 2026-11-02 R-redirect / 2026-11-12 R2-redirect）
 
-> **性质**：静态复核 + 安装树行为探针，不是行动承诺，也不是运行时门禁证据。本文不修改 D7 pin、不修改 preset/插件、不修改 `.omo/compat.yaml`、不改 roadmap；只记录“已安装版 vs 最新发布版”的差异及其对已完成 Phase 1–6 的影响。
+> **性质**：静态复核 + 安装树行为探针，不是行动承诺，也不是运行时门禁证据。本文不修改 D7 pin、不修改 preset/插件、不修改 `.omo/compat.yaml`、不改 roadmap；只记录"已安装版 vs 最新发布版"的差异及其对已完成 Phase 1–6 的影响。
+>
+> **R2-redirect（2026-11-12，权威更新）**：业主已把 Phase 6.5 的 pin 目标从 `0.2.2-rc.1` 重定为 **`0.2.2-rc.2`**；本文档亦由 `docs/dsh-0.2.1-rc.5-review_zh-CN.md` 重命名为 `docs/dsh-0.2.2-rc.2-review_zh-CN.md`。
+> - npm `latest` 仍为 `0.2.2-rc.1`，但 `next` 已为 `0.2.2-rc.2`（2026-11-12T02:16Z registry 实测）；上游 tag `dsh-v0.2.2-rc.2` = commit `ddac96760b6edf8fa0fe17cbdcf0b512f4c12b2c`（本地 tag 实测）。
+> - rc.2 **不是文档补丁**：tag diff 约 4,645 个文件；rc.1 tag 只有 `v0.2.2-alpha.2/` 的 13 个指南，rc.2 tag 已有 46 个 `v0.2.2-*` 指南（alpha.2 22 + alpha.3 5 + rc.1 19）。因此下方 2026-11-02 R-redirect 中“0.2.2 无新增 subagent 指南”的结论**仅对 rc.1 成立，已被 rc.2 推翻**。
+> - rc.2 对 Phase 6.5 的 P0/P1 增量已落 plan **F-11** 与 **Q-17**：`startActivation` 扁平化（删除嵌套 `request`）、`SubagentActivation.name` 与委派结果 `{kind:'activation',name}`、`send_message`/`interrupt_agent` 参数改 `agent`、`list_agents` 行改为 `{name,status,description}` 并新增 `wait_agent`、`drainChildren`/`listChildren`/`list` 删除、`dispose()` 只释放精确 activation、base 原生 `agent-team`/`tool-agent-team` 与 D18 自建面共存、`subagent/catalog` v3、自动投递指引与 runtime-context reminder。
+> - Phase 6.5 计划书与任务清单已同步改为 rc.2；下方 2026-11-02 的 R-redirect 及 0.2.1-rc.5 各节保留为**历史原貌**，其中版本事实和目标版本以本 R2-redirect 为准。
+>
+> **R-redirect（2026-11-02，历史更新）**：业主当时把 Phase 6.5 的 pin 目标从 `0.2.1-rc.5` 重定为 **`0.2.2-rc.1`**。
+> - 上游 tag `dsh-v0.2.2-rc.1` = commit `66491b05`（`git ls-remote` 实测）；npm `latest` = `0.2.2-rc.1`（registry packument 实测），`alpha` tag = `0.2.2-alpha.3`。
+> - 0.2.2 线**没有**新的 subagent/agent-preset 断点：`docs/upgrade-guide/` 仅新增 `v0.2.2-alpha.2/`（13 个子项，覆盖到 rc.1）。0.2.1-rc.5 → 0.2.2-rc.1 的差异由这 13 项收口，其中与本阶段直接相关的六条是：`fs-observation-policy` 默认关、`tool-fs` 新增默认 `applyPatch:true` 的 `apply_patch`、Loader entry tree `commit(change)` + Include journal、LLM `LlmRequestPurposeMap` 声明合并、pi-ai `maxRequestImages`（默认 50）图片 offload、projection frame 多键 `changes`。
+> - **本文件的 0.2.1-rc.5 分析与 `/tmp/dsh021` 行为探针结论保持为面权威历史证据**；subagent/agent-preset/workingDirectory/activation 相关结论在新 target 上仍成立（无新增该类指南）。六条 0.2.2 delta 已落 plan F-9/F-10 + Q-16、T0/T1/T3/T11/T12a 任务与 roadmap 退出 (j)。
+> - 安装器上界冻结语句由"等 v0.2.2 发版"改写为"pin 搭上游 0.2.2-rc.1；OMO 自身 v0.2.2 正式发版仍按 D13 排期"。以下 0.2.1-rc.5 各节文字不动，作为 2026-11-01 复核原貌保留。
 >
 > - 复核日期：2026-11-01
 > - 已安装运行时：`@deepseek-ai/dsh@0.2.0-rc.2`（`dsh --version`；npm 发布 2026-09-29T09:56Z）
-> - 最新发布：`0.2.1-rc.5`（npm `latest`，发布 2026-10-29T14:15Z）；下一线 alpha：`0.2.2-alpha.2`（2026-10-27）
+> - 最新发布：`0.2.1-rc.5`（npm `latest` 的当时值，发布 2026-10-29T14:15Z；2026-11-02 后为 `0.2.2-rc.1`）；下一线 alpha 当时 `0.2.2-alpha.2`（2026-10-27，现为 `0.2.2-alpha.3`）
 > - 本地 clone：`~/GithubRepo/deepseek-harness/`，HEAD `639ed01539` = `dsh-v0.2.0-rc.2`（2026-09-29）。已执行 `git fetch origin --tags` 补齐 tag（工作树未动）
 > - 对照基线：Phase 4.5 的适配目标 `dsh-v0.2.0-rc.2`（本项目 CI pin 与所有 `tested` 行所在运行时）
 > - 方法：tag 间全量 diff（1,944 commits / 8,516 files / +315,071 −74,362）+ 官方 0.2.1 升级指南 + 对包 `src/` 的 API 面逐项核对 + 在 `/tmp/dsh021` 临时安装 `0.2.1-rc.5` 做行为探针（不影响系统全局 `dsh`）
@@ -164,20 +176,20 @@
 1. `.omo/compat.yaml` 增加 `0.2.1-rc.5` 的 `untested` 行（并渲染矩阵）。
 2. `install-concerto.sh` 增加“已测试上界”断言（当前 pin 0.2.0-rc.2；可做成 `TESTED_MAX` 变量 + 明确警告/拒绝），并同步 `check-docs-consistency`。
 3. README/install 文档把“dsh 版本兼容窗口”写清楚；**暂缓移动 `v0.2` 别名**。
-4. 新建 `docs/dsh-0.2.1-rc.5-review_zh-CN.md`（沿用 0.2.0 review 的结构），把本文的 P0/P1 与证据固化。
+4. 新建本文档（沿用 0.2.0 review 的结构），把本文的 P0/P1 与证据固化。
 
-### 迁移阶段（建议新开 **Phase 6.5 — DSH 0.2.1 运行时适配**；按实际发生顺序插在已完成 Phase 6 与 Phase 7 之间，roadmap 已按此编号）
+### 迁移阶段（建议新开 **Phase 6.5 — DSH 0.2.2 运行时适配**；按实际发生顺序插在已完成 Phase 6 与 Phase 7 之间，roadmap 已按此编号。R-redirect 后原"Phase 6.5 — DSH 0.2.1"改名，目标 tag 为 `dsh-v0.2.2-rc.1`）
 
 | WP | 内容 | 估算 |
 |---|---|---|
 | WP-A | **仅新形**去掉 `{{cwd}}` suffix（legacy 保留到 T12b）；`header.cwd` 消费点迁到 `ctx.workingDirectory.ensure`；清理 `mode: both`（本项目未用，顺带体检） | 0.5–1 d |
-| WP-B | **子 preset 拆分**：10 个 child preset（persona + 工具开关/缺省组成），atlas 保留委派行；`roster.ts` 增 `presetId`；注册顺序叶子→atlas→concerto；持有全部 disposer；断言 11 个 preset 均 `broken=absent`；Host 外 post-boot `resolve` 逐引用；插件线 per-child restriction（1+1 具名边界） | 5–7 d |
+| WP-B | **子 preset 拆分**：10 个 child preset（persona + 工具开关/缺省组成），atlas 保留委派行；`roster.ts` 增 `presetId`；注册顺序叶子→atlas→concerto；持有全部 disposer；断言 11 个 preset 均 `broken=absent`；Host 外 post-boot `resolve` 逐引用；插件线 per-child restriction（1+1 具名边界）；**0.2.2-rc.1 增量：child preset `tool-fs` 显式 `applyPatch:false` 并把 `apply_patch` 加入 deny/boundary** | 5–7 d |
 | WP-C | 身份面迁移：`prometheus-md-only` / `ulw-execute/identity` / `keyword filters` 改用 child 判定→effective preset→已知 child id→legacy；替换对应单测与 e2e 断言 | 1–2 d |
 | WP-D | 委派模型适配：e2e 55 处 `run_in_background`、AC-6a/6b、explore/parade；`background-notification` 退役或仅保留 bash；`task-resume`/`empty-task` 复核；atlas/sisyphus persona 文案；remove-ai-slops 模板 | 2–4 d |
 | WP-E | Team Mode：`startActivation` + `delivery` 决策、`drainChildren`、席位→preset、完成通知去重；重跑 team e2e / prove-team-runtime | 2–3 d |
-| WP-F | 门与 pin：doctor-lite 增加“removed-key apply 拒绝”检查 + 静态 absent-id；c10/roster 契约改写；post-boot probe；`bump-dsh.sh 0.2.1-rc.5`；同一 HEAD 双运行时 L1，L2 仅目标 0.2.1；tested 行 | 3.5–5 d |
+| WP-F | 门与 pin：doctor-lite 增加"removed-key apply 拒绝"检查 + 静态 absent-id；c10/roster 契约改写；post-boot probe；`bump-dsh.sh 0.2.2-rc.1`；同一 HEAD 双运行时 L1（0.2.0/0.2.2-rc.1），L2 仅目标 0.2.2-rc.1；tested 行；Q-16 覆盖 0.2.2 六条 delta | 3.5–5 d |
 
-> 本表只列评审建议的分组，不是实施计划的完整 WP 表；实施估算以 `docs/plans/phase6.5-dev/phase6.5-plan.md` §7 为准（**19.5–28.5 人日**）。
+> 本表只列评审建议的分组，不是实施计划的完整 WP 表；历史 rc.1 估算为 19.5–28.5 人日，rc.2 当前计划以 `docs/plans/phase6.5-dev/phase6.5-plan.md` §7 为准（**21.5–31 人日**）。
 
 ### 需要拍板的决策
 
