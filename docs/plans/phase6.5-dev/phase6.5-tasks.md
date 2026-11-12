@@ -21,6 +21,8 @@
 > - **2026-11-12 业主重定 pin 目标（0.2.2-rc.1 → 0.2.2-rc.2）**——T0 的 worktree/`/tmp` 安装树/README 临时态文案统一改到 `0.2.2-rc.2`（tag `dsh-v0.2.2-rc.2`，commit `ddac9676`）；compat 主行改为 `0.2.2-rc.2`（`0.2.1-rc.5`/`0.2.2-rc.1`/`0.2.2-alpha.3` 登记为 `untested` 辅助行）；T1 新增 **Q-17 硬阻断**，覆盖 F-11 的 rc.2 委派/Team/原生 Agent Teams/catalog v3 增量；T2b/T3/T4/T5/T7/T8/T9/T10/T11/T12a 的目标版本与 activation/name/control-tool/dispose 断言同步到 rc.2；T12a 增加双运行时 session store 隔离。
 >
 > - **2026-11-12 T0 环境纪律澄清**——T0 明确五条硬约束：① T12a 前全局 `dsh` 保持 `0.2.0-rc.2`，不得 `npm i -g`；② rc.2 只装独立 prefix，显式 `@deepseek-ai/dsh@0.2.2-rc.2`；③ 临时安装树必须固定 `--before`；④ 所有 rc.2 证据使用独立 `DSH_HOME`/profile/session store；⑤ 只有 T12a 全绿后才翻 CI/全局 pin。
+>
+> - **2026-11-12 T1-B1 实测更正（DoD-d 留痕）**——T7 前提修正：`drive.mjs` 内实测无 `subagentId` 字面字段，真实旧 id 字段为 `sessionId`/`agentId`/`childId`/`childSessionId`，"改为 name"按语义逐字段执行；Q-14 结论修正：omo-hooks 已有以 `exec.name==='read'` 为闸的 post-execute 实体行（directory-readme-injector），T8 消费侧改写 (b) 路径需处理与既有 read 闸的叠加/顺序语义，不是纯净新增。证据：`.omo/evidence/p65t1/`（R1-04/R2-01，仲裁 VALID）。
 
 ---
 
@@ -90,7 +92,14 @@
 - Q-1（shape 探测点/注册顺序/broken/disposer）、Q-2（reference 校验/route）、Q-3（child preset 独立挂载）、Q-4（身份三源真实数据）、Q-5（rc.2 扁平 startActivation/delivery/name）、Q-6（精确 dispose/drainDescendants）、Q-7（activation name 与续聊提示）、Q-8（安装器顺序/上界/原生 Team 行）、Q-9（workingDirectory）、Q-10（mock 兼容）、Q-11（preset picker）、Q-12（残留 API）、Q-13（Host global/restriction + new control tools，硬阻断）、Q-14（skills 清单）、Q-15（shape/Post-boot resolve）、Q-16（0.2.2 基础 delta）、Q-17（rc.2 委派/Team/native-Team/catalog 增量，硬阻断）全部有结论；
 - 任一阻断 Q 结论为"不可行"时，停止 WP-2/WP-5 并回报业主，不自行改设计。
 
-**证据栏**：待填（建议落 `.omo/evidence/p65t1/`）。
+**证据栏**：建议落 `.omo/evidence/p65t1/`（git-ignored；每 Q 独立文件 + 独立复测/双评审/仲裁记录）。逐 Q 状态：
+
+| Q | 状态 | 结论（一句话） | 证据 |
+|---|---|---|---|
+| Q-12 | 静态半边闭环（运行半边留待 T9） | 旧 API 残留全在 WP-4/T9 迁移范围内且量级与计划对齐（drive 55 / smoke 3 / maxdepth 3 ✅）；`startActivation`/`SubagentActivation` 代码面=0（新形未开工），委派 API 确为迁移前；live 调用集中 team-create:292,329 / team-delete:242 / stop-continuation-guard:734 / omo-hooks/index:745 / 安装器实发件 concerto-plugin.host.js:435,753（后者未在 WP-4 清单点名，须并入 WP-4/WP-6 交界）；vendor 文本（run_in_background 46 处）归 Q-14 消费侧，不计 T9 迁移 | `.omo/evidence/p65t1/q12-legacy-api-inventory.md` + b1-tester.md（独立复测 PASS，8 处事实缺陷修复闭环）+ r1/r2-review(+delta).md + arbiter-b1.md |
+| Q-14 | 闭环 | 需消费侧改写的模型可见面 = 13 个 vendor 文件 + 非 vendor 的 atlas-persona/delegation-roster/remove-ai-slops.ts:109/task-resume-info.ts:250；三路径落点：(a) `omo-commands/src/skills.ts:462` 注册侧、(b) omo-hooks **已有**以 `exec.name==='read'` 为闸的 read post-execute 实体行（directory-readme-injector，T8 须先裁决叠加/顺序/content 保留语义，非纯净新增）、(c) `keyword-detector/messages.ts:186-188+241`；verify-licenses 基线 `checked=66 · violations=0 · skipped=43`（vendor 正文不入遍历集，前提成立） | `.omo/evidence/p65t1/q14-skills-inventory.md`（同上评审链） |
+
+**收口记录**：B1 双评审首轮 R1=APPROVE / R2=REQUEST_CHANGES（R2-01 MAJOR 假绿：既有 read 闸被漏计）→ 仲裁 12 VALID/1 INVALID → builder 修复 + tester 复测 8/8 CLOSED → delta 复审双 APPROVE → 剩余 MINOR/INFO 收口（R2-D01/D02/D03/D06 等）。
 
 ---
 
@@ -218,7 +227,7 @@
 
 **做什么**
 
-- `tests/e2e/drive.mjs`：55 处 `run_in_background`、54 处 persona/descriptor 断言在新形改为 activation + preset；所有 rc.2 委派结果从 `subagentId` 改为 `name`，控制调用从 `agent_id` 改为 `agent`；旧形保留 `foreground` 对照到 T12b；更新 AC-6a/6b、explore/demo、roster parade。**T12a 前**夹具按显式 shape 分派；T12b 后删旧分支。**task-resume/empty-task 不在 T7 范围内**：由 T8 先裁定保留/退役，T8 承接这两类夹具并重跑受影响门 3（R3-M-1）。
+- `tests/e2e/drive.mjs`：55 处 `run_in_background`、54 处 persona/descriptor 断言在新形改为 activation + preset；所有 rc.2 委派结果从旧 id 字段改为 `name`（T1-B1 实测留痕 2026-11-12：`drive.mjs` 无 `subagentId` 字面字段，真实旧 id 字段为 `sessionId`/`agentId`/`childId`/`childSessionId`，按语义逐字段迁移，不机械全替换），控制调用从 `agent_id` 改为 `agent`；旧形保留 `foreground` 对照到 T12b；更新 AC-6a/6b、explore/demo、roster parade。**T12a 前**夹具按显式 shape 分派；T12b 后删旧分支。**task-resume/empty-task 不在 T7 范围内**：由 T8 先裁定保留/退役，T8 承接这两类夹具并重跑受影响门 3（R3-M-1）。
 - 新增 Host global/bundle 断言：looker 在 base global 工具存在时仍只有 `read`/`read_image`（不含 `send_message`/`list_agents`/`wait_agent`/`interrupt_agent`/`team_task_*`）；bundle 选中时 global 委派工具被 shadow/restrict（插件线不得具名放行；1+1 线另记具名边界）；新增 name 唯一性/默认 `agent-N` 命名负例。
 - `smoke-real.mjs` 3 处、`prove-explore-maxdepth.mjs` 3 处同步。
 - 至少每条 P0/P1 保留一条真实 boot 场景；负例：新形下伪造 `foreground` 结果必须红。
@@ -240,7 +249,7 @@
 - `background-notification`：**新形退役 subagent 分支**，只保留 bash job；旧形保留 legacy subagent 分支到 T12b；phase3 覆盖基线登记两种形态；单测保留 bash 分支。
 - `task-resume-info`/`empty-task-response-detector`：**T8 先裁定**保留/退役，**T8 承接**这两类夹具（T7 不覆盖）并重跑受影响门 3，使 T7 的 DoD 不再在完成后被重开；若保留，`task-resume-info` 新形识别 `activation` + `name` 并生成 `send_message(agent="<name>", message="...")`；旧形保留旧识别；退役则从 manifest/覆盖基线删除并记录理由（R2-M-3）。同时把 `ulw-execute.ts` 的 `RETURN_GUIDANCE_PREFIX`/旧 `send_message({agent_id})` 断点迁移到 rc.2 的自动投递指引与 name 契约。
 - `atlas-persona.md` 的前台/后台指令改写；`remove-ai-slops.ts` 删除 `run_in_background`；检查 sisyphus/delegation-roster。
-- **active skills/references 全量盘点（H-7/R2-M-5：保持 OMO 零变动）**：`ultrawork`、`ulw-research`、`review-work`、`visual-qa`、`remove-ai-slops`、`init-deep`、`refactor`、`hyperplan`、`debugging/references/*` 等仍含 `run_in_background`/`background_output`/前台等待语义。**不改 vendor 文件**：在 `omo-commands` 的 skill content 注册侧按 shape 改写 SKILL.md，在 `read` 工具 post-execute 侧对 vendor skills/references 路径按 shape 改写读取结果（仅匹配已知旧 API 短语）；**keyword loader 直接 `readFileSync` 加载 ultrawork/hyperplan/team 的路径也要在消息构造处按 shape 改写**（R3-H-2）；旧形保留 legacy 文案。验收覆盖 catalog/body/references/keyword 全部模型可见路径，至少一条 skill 文本驱动 activation 场景；`verify-licenses` 计数不变。
+- **active skills/references 全量盘点（H-7/R2-M-5：保持 OMO 零变动）**：`ultrawork`、`ulw-research`、`review-work`、`visual-qa`、`remove-ai-slops`、`init-deep`、`refactor`、`hyperplan`、`debugging/references/*` 等仍含 `run_in_background`/`background_output`/前台等待语义。**不改 vendor 文件**：在 `omo-commands` 的 skill content 注册侧按 shape 改写 SKILL.md，在 `read` 工具 post-execute 侧对 vendor skills/references 路径按 shape 改写读取结果（仅匹配已知旧 API 短语；注意 omo-hooks **已有**以 `exec.name==='read'` 为闸的 read post-execute 实体行 directory-readme-injector——T8 须先裁决与该既有闸的叠加/顺序及 content 保留语义，不是纯净新增，T1-B1 R2-01）；**keyword loader 直接 `readFileSync` 加载 ultrawork/hyperplan/team 的路径也要在消息构造处按 shape 改写**（R3-H-2）；旧形保留 legacy 文案。验收覆盖 catalog/body/references/keyword 全部模型可见路径，至少一条 skill 文本驱动 activation 场景；`verify-licenses` 计数不变。
 - 更新 phase3/4 覆盖基线。
 
 **完成判定**

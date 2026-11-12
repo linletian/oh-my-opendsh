@@ -23,6 +23,8 @@
 > - **2026-11-12 业主重定 pin 目标（0.2.2-rc.1 → 0.2.2-rc.2）**——① npm `latest` 仍为 `0.2.2-rc.1`，但 `next` 已到 `0.2.2-rc.2`（2026-11-12T02:16Z registry 实测）；上游 tag `dsh-v0.2.2-rc.2` = `ddac96760b6edf8fa0fe17cbdcf0b512f4c12b2c`（`git ls-remote` / 本地 tag 实测）。② rc.2 不是文档补丁：tag diff 覆盖约 4,645 个文件；`v0.2.2-*` 指南从 rc.1 tag 的 13 项扩到 46 项（alpha.2 22 + alpha.3 5 + rc.1 19）。③ 本轮新增 F-11 与 Q-17，覆盖 rc.2 的 P0/P1 API delta：`startActivation` 扁平化、activation/委派结果改 name、`send_message`/`interrupt_agent` 改 `agent`、`drainChildren`/`listChildren`/`list` 删除、`dispose()` 改为只释放单 activation、原生 Agent Teams 进入 base、`subagent/catalog` v3。④ 主目标改为 rc.2；0.2.1-rc.5 与 0.2.2-rc.1 作为历史复核/上一 target 证据保留；`v0.2` 别名与 OMO 自身 v0.2.2 发版节奏不变。
 >
 > - **2026-11-12 T0 环境纪律澄清**——明确：T12a 之前**全局 `dsh` 保持 `0.2.0-rc.2`，不得为 Phase 6.5 执行 `npm i -g @deepseek-ai/dsh`**（隐式 latest 当前是 `0.2.2-rc.1`，不是目标）；`0.2.2-rc.2` 只安装到独立 prefix/临时安装树，必须显式指定 `@deepseek-ai/dsh@0.2.2-rc.2` 并按 release-process 固定 `--before`；所有 rc.2 boot/T1/T2/e2e/proofs 使用独立 `DSH_HOME`/profile/session store，禁止与全局 0.2.0 或日常 profile 混用；只有 T12a 全链绿后才允许翻 CI/全局 pin。
+> - **2026-11-12 T1-B1 实测更正（DoD-d 留痕）**——§4.5 e2e 前提修正：`tests/e2e/drive.mjs` 内实测无 `subagentId` 字面字段（全变体 0 hits），真实旧 id 字段为 `sessionId`/`agentId`/`childId`/`childSessionId`（分别来自 team state、形参、catalog 事件、observation 等不同来源，权威分面见证据 b1-tester §10.2）；"改为 name"按语义逐字段执行，不机械全替换。证据：`.omo/evidence/p65t1/{q12-legacy-api-inventory.md, b1-tester.md, r2-review.md, arbiter-b1.md}`（R1-04，仲裁 VALID）。
+>
 
 ---
 
@@ -214,7 +216,7 @@ ROADMAP §4 Phase 6.5 的退出标准逐条落到 §5 的证据映射。
 
 **e2e/测试基础设施**：
 
-- `run_in_background` 55 处（`drive.mjs`）+ 3 处（`smoke-real.mjs`）+ 3 处（`prove-explore-maxdepth.mjs`）在新形改为 activation 语义；所有结果读取从 `subagentId` 改为 `name`，`send_message`/`interrupt_agent` 参数从 `agent_id` 改为 `agent`；`list_agents` 行结构改为 `{name,status,description}`；旧形保留 foreground/background 对照直到 T12b。
+- `run_in_background` 55 处（`drive.mjs`）+ 3 处（`smoke-real.mjs`）+ 3 处（`prove-explore-maxdepth.mjs`）在新形改为 activation 语义；所有结果读取从旧 id 字段改为 `name`（T1-B1 实测留痕 2026-11-12：`drive.mjs` 内并无 `subagentId` 字面字段，真实旧 id 字段为 `sessionId`/`agentId`/`childId`/`childSessionId`，按语义逐字段迁移，不机械全替换），`send_message`/`interrupt_agent` 参数从 `agent_id` 改为 `agent`；`list_agents` 行结构改为 `{name,status,description}`；旧形保留 foreground/background 对照直到 T12b。
 - 至少保留**每类 P0/P1 一条真实 boot**（不是纯伪造日志）：`{{cwd}}` 首轮组装、preset broken 缺席、委派完成通知、identity 正/负例。
 - 更新 AC-6a/AC-6b、explore/demo、roster parade、task-resume、empty-task 的夹具与断言；**新形**删除 `foreground` 结果分支，旧形保留并在 T12 删除；新增 name 唯一性、默认 `agent-N` 命名和 `send_message(agent=...)` 正向夹具。
 
