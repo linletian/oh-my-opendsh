@@ -98,9 +98,11 @@
 |---|---|---|---|
 | Q-12 | 静态半边闭环（运行半边留待 T9） | 旧 API 残留全在 WP-4/T9 迁移范围内且量级与计划对齐（drive 55 / smoke 3 / maxdepth 3 ✅）；`startActivation`/`SubagentActivation` 代码面=0（新形未开工），委派 API 确为迁移前；live 调用集中 team-create:292,329 / team-delete:242 / stop-continuation-guard:734 / omo-hooks/index:745 / 安装器实发件 concerto-plugin.host.js:435,753（后者未在 WP-4 清单点名，须并入 WP-4/WP-6 交界）；vendor 文本（run_in_background 46 处）归 Q-14 消费侧，不计 T9 迁移 | `.omo/evidence/p65t1/q12-legacy-api-inventory.md` + b1-tester.md（独立复测 PASS，8 处事实缺陷修复闭环）+ r1/r2-review(+delta).md + arbiter-b1.md |
 | Q-14 | 闭环 | 需消费侧改写的模型可见面 = 13 个 vendor 文件 + 非 vendor 的 atlas-persona/delegation-roster/remove-ai-slops.ts:109/task-resume-info.ts:250；三路径落点：(a) `omo-commands/src/skills.ts:462` 注册侧、(b) omo-hooks **已有**以 `exec.name==='read'` 为闸的 read post-execute 实体行（directory-readme-injector，T8 须先裁决叠加/顺序/content 保留语义，非纯净新增）、(c) `keyword-detector/messages.ts:186-188+241`；verify-licenses 基线 `checked=66 · violations=0 · skipped=43`（vendor 正文不入遍历集，前提成立） | `.omo/evidence/p65t1/q14-skills-inventory.md`（同上评审链） |
+| Q-3 | 闭环 | 最小 child preset（persona + tool-fs read/readImage + bash）可独立挂载（register/list/resolve/dispose 全净、broken 缺席），不依赖父 preset/自定义服务；隐性前提=web-app 层 + `sampleOverCapGlobResults` 必写；**运行时注册不进 `--dump-config`**（组合树断言必须运行时读回）；悬空引用在独立挂载场景同样三面不可见（与 Q-1 一致） | `.omo/evidence/p65t1/q3-child-preset-probe.md` + probe-b2b/ + b2b-tester.md（run6 独立复跑）+ r1/r2-review-b2b(-delta).md + arbiter-b2b.md |
+| Q-15 | 闭环 | `omoRuntimeShape` 跨插件服务契约可行（A provide/B inject 两版各验，判别互斥）；**inject 无门槛激活**（provider 缺席→消费者照常触发、strict undefined、访问器抛）⇒ 消费者必须 fail-loud；post-boot resolve 首个成功观测点 3.139–3.271s、**仅插件内 post-settle 可行**（HTTP face 401 含 remote.mux）；安装器判别式 `semver.valid(v)!==null && 原始串全等 '0.2.2-rc.2'`（粗粒度误收 4/8 弃用）；resolve 三态语义钉死（容器不检内部目标 / absent THREW / broken 字段可辨，H-4 机制保留） | `.omo/evidence/p65t1/q15-shape-resolve-probe.md` + discriminator.mjs v1.1.0 + b2b-tester.md（run6）+ r1/r2-review-b2b(-delta).md + arbiter-b2b.md |
 | Q-1 | 闭环 | ①注册顺序非 API 前提（乱序同样 resolved、无 broken）；②`register()` 正常路径不抛、失败只落 roster `broken`（不可解析插件=`never started`；旧形 `persona` 触发 F-2 逐字报错；缺 `agentPreset`/非法 id/**单键 `backgroundMode:true` 静默通过**，空 id/重复 id 会直抛）；③disposer 幂等、逆序注销回基线；④shape 探测：`ctx.get('subagents')`/`agentPresets` 在 `apply()` 同步段**两版均不可达**（探测点后移 post-settle/inject，plan §4.1/§4.3 已 DoD-d 修订），`startActivation`↔`startContinuable` 互斥判别稳定；⑤`sampleOverCapGlobResults` 两版必填 | `.omo/evidence/p65t1/q1-registration-probe.md` + probe-b2/（探针）+ b2a-tester.md（独立探针 probe-t 双金丝雀复测 PASS，D1–D5 闭环）+ r1/r2-review-b2a.md（双 APPROVE） |
 
-**收口记录**：B1 双评审首轮 R1=APPROVE / R2=REQUEST_CHANGES（R2-01 MAJOR 假绿：既有 read 闸被漏计）→ 仲裁 12 VALID/1 INVALID → builder 修复 + tester 复测 8/8 CLOSED → delta 复审双 APPROVE → 剩余 MINOR/INFO 收口（R2-D01/D02/D03/D06 等）。B2a：tester 独立复测（自建 probe-t，双金丝雀）PASS，D1–D5 闭环 → 双评审双 APPROVE（r1 6 项 / r2 10 项，均非阻塞）→ MINOR/INFO 收口（R1-F-1…5、R2-F-01…07/10）；plan §4.1/§4.3 shape 探测点 DoD-d 修订随本批提交。
+**收口记录**：B1 双评审首轮 R1=APPROVE / R2=REQUEST_CHANGES（R2-01 MAJOR 假绿：既有 read 闸被漏计）→ 仲裁 12 VALID/1 INVALID → builder 修复 + tester 复测 8/8 CLOSED → delta 复审双 APPROVE → 剩余 MINOR/INFO 收口（R2-D01/D02/D03/D06 等）。B2a：tester 独立复测（自建 probe-t，双金丝雀）PASS，D1–D5 闭环 → 双评审双 APPROVE（r1 6 项 / r2 10 项，均非阻塞）→ MINOR/INFO 收口（R1-F-1…5、R2-F-01…07/10）；plan §4.1/§4.3 shape 探测点 DoD-d 修订随本批提交。B2b：双评审首轮双 REQUEST_CHANGES（H-4 宽结论：探针测的是容器而非悬空目标）→ 仲裁全部 VALID（机制保留）→ builder 撤回宽结论 + 三腿补测（resolve(悬空目标) THREW / broken 字段可辨 / 判别式脚本化）+ tester 独立差量复跑 PASS（run6）→ 差量复审（r1 REQUEST_CHANGES 收窄至 tester 文本落地 / r2 APPROVE）→ 二轮修复（discriminator v1.1.0 semver 闸 + mutation selfcheck；tester 原位作废标记）→ 复审轮二（r1 APPROVE / r2 APPROVE）→ 主线程 T11/T4/WP-6 三处澄清随批提交；遗留 🟢 cosmetic 项见 r2-review-b2b-delta2.md F-01…F-09 与 r1 RD3-02/03（不阻塞，登记不修）。
 
 ---
 
@@ -168,13 +170,13 @@
 
 - `concerto/agent.cordis.yml` 的 10 个 `dsh-tool-subagent` 行：**新形**删除 `backgroundMode/persona/toolFilter`，加 `agentPreset: <id>`；保留 `provider/toolName/agentOptions/maxDepth`；不启用 `allowedAgentPresets`。**旧形**行保持现状（`persona`/`toolFilter`/`backgroundMode`），供 0.2.0 CI 使用。
 - **双形态渲染与 shape 服务（H-1/R2-H-4）**：`omo-agents` 在 `apply()` 一次性解析 shape，提供 `omoRuntimeShape` 服务（`{shape, source}`），并作为**显式参数**传给 `renderConcertoComposition`/`syncConcertoPreset`/注册编排；`omo-hooks`/`omo-commands`/`omo-team` 注入消费，不可注入时用显式 `runtimeShape` 配置并 fail loud；安装器按**精确版本**（0.2.0-rc.2/0.2.2-rc.2）判别；skills 注册/读取按 shape 选文本变体。禁止在无 ctx 纯函数或 inject 回调里各自探测。保留 `runtimeShape: 'auto'|'legacy'|'child-preset'` 兜底；探测不可得时必须显式配置。输出 0.2.0 旧形（`persona`/`toolFilter`/`backgroundMode` + `{{cwd}}` suffix）与 0.2.2-rc.2 新形（`agentPreset`，无 suffix）；两形共用 `roster.ts` 单一来源；打 boot marker；`doctor-lite`/`verify-concerto-static`/`run-proofs`/prove 从各自安装树独立算 shape 并显式传入。
-- `concerto-preset.ts`：新形按叶子 → atlas → concerto 注册；持有 11 个 disposer；注册阶段只打印 roster readback marker，**不调用 `resolve`**（diagnostic 可能等待 loader，且不得在 Host row activation 内调用，R2-H-2）；引用健康由 Host 外 post-boot probe 承担。旧形不注册 child preset，但保留现有 1+1/名册行为。
+- `concerto-preset.ts`：新形按叶子 → atlas → concerto 注册；持有 11 个 disposer；注册阶段只打印 roster readback marker，**不调用 `resolve`**（diagnostic 可能等待 loader，且不得在 Host row activation 内调用，R2-H-2）；引用健康由 Host 外 post-boot probe 承担（逐目标 `resolve(targetId)` 三态语义见 plan §4.3 内嵌注；**group 形 readDocument 引用枚举可见性为 T4 必验残界**，T1-B2b F6）。旧形不注册 child preset，但保留现有 1+1/名册行为。
 - **安装器模板改动不在 T4**：全部归 T11（T4 只提供可复用的 builder/render API）；T4 不依赖 installer/Q-8。
 - 断言：省略 `agentPreset` 的委派行必须在静态门红（F1 旁路守卫）。
 
 **完成判定**
 
-- 0.2.2-rc.2 上 11 个 preset `broken` 全部缺席；post-boot probe 对每个 `agentPreset` 引用 `resolve` 无 `broken`；absent-id/broken-target 负例红；
+- 0.2.2-rc.2 上 11 个 preset `broken` 全部缺席；post-boot probe 对每个委派行的**目标 id** 逐个 `resolve`（absent→THREW 记红、registered-but-broken→`broken` 字段在场即红；`resolve(容器)` 不检内部目标——T1-B2b 语义）；absent-id/broken-target 负例红；
 - rc.2 base 原生 `agent-team`/`tool-agent-team` 行是否禁用/隔离有结论，且 boot 后工具目录不出现原生 `team_task_*` 遮蔽自建工具；
 - 0.2.0 上旧形仍通过现有门（CI 绿）；0.2.2-rc.2 下旧形负例红、0.2.0 下新形负例红（错误形态必须红）；
 - 双形 boot marker 可见，且两形的 roster/seat 数据逐项一致（parity 单测）；
@@ -317,7 +319,7 @@
 
 **完成判定**
 
-- 0.2.2-rc.2 fresh install 后 `concerto` 与 1+1 的 explore child preset 均注册且 `broken` 缺席；**创建 concerto session、完成首轮 prompt（1+1 也要）、实际委派 explore 成功**；post-boot probe 逐引用 `resolve` 无 broken；1+1 真实 explore 工具 schema 覆盖 bundle 关闭（委派工具缺席）与 bundle 打开（具名不支持/警告）两态，断言 `apply_patch` 缺席（F-10），并断言原生 `team_task_*` 不冲突（F-11）；
+- 0.2.2-rc.2 fresh install 后 `concerto` 与 1+1 的 explore child preset 均注册且 `broken` 缺席；**创建 concerto session、完成首轮 prompt（1+1 也要）、实际委派 explore 成功**；post-boot probe 对每个委派行**目标 id** 逐个 `resolve(targetId)`（absent→THREW 记红、broken 字段在场即红、容器不检内部目标，T1-B2b 语义）；1+1 真实 explore 工具 schema 覆盖 bundle 关闭（委派工具缺席）与 bundle 打开（具名不支持/警告）两态，断言 `apply_patch` 缺席（F-10），并断言原生 `team_task_*` 不冲突（F-11）；
 - 0.2.0 fresh install 仍产出旧形且工作；
 - 越界版本被具名拒绝/警告。
 
