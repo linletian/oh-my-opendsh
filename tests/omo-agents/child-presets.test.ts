@@ -1,0 +1,517 @@
+// T3-B1 (phase6.5-plan.md §4.3 WP-2 / phase6.5-tasks.md T3) — the PURE
+// child-preset builder's unit suite. NOTHING here registers anything, boots a
+// Host, or touches the restriction RUNTIME layer: it pins the DATA the later
+// WP-2 slices consume (`buildChildPresetDefinitions()` / `restrictionFor()`).
+//
+// WHAT EACH BLOCK PROVES
+//   A  snapshot — `__snapshots__/child-presets.md` byte-equals a fresh render
+//      (read + toBe, never toMatchFileSnapshot: no code path rewrites it), with
+//      R-5 non-vacuity asserted IN the test.
+//   B  class matrix — every seat → class → `tool-fs` config, derived from
+//      `CLASS_TOOL_FS_CONFIG` and the roster's own class, plus the count
+//      split derived from `DELEGATION_ENTRIES` (no hand-written 6/2/1/1).
+//   C  restriction metadata — three shapes, and the deny set is element-wise
+//      equal to `[...DELEGATION_TOOL_NAMES, ...RC2_DENY_TOOL_NAMES]` (both
+//      halves derived; a name added to either list is visible here).
+//   D  persona bytes — every persona row `=== buildAgentPersona(id)` and
+//      carries each seat's content anchor (personas-batch discipline).
+//   E  no `{{` — the FULLY serialized text of all ten definitions holds zero
+//      double-brace sequences (renderPrompt would throw on them).
+//   F  PARITY / anti-drift against `concerto/agent.cordis.yml` — parse the
+//      template in the loader's own dialect and compare every shared row the
+//      builder mounts against its template row; a difference IS drift.
+//      `!!js` note: the object face of the 0.2.x registration form is
+//      `disabled: { __jsExpr: "<source>" }` (verified, see child-presets.ts
+//      header for the three citations), which is exactly what
+//      `parseCompositionInLoaderDialect()` yields for the template's
+//      `disabled: !!js …` lines — so the comparison is shape-honest on both
+//      sides, and `compositionStringDisabledProblem()` re-guards the built
+//      rows with the production guard.
+//   G  delegation rows — only atlas has them; count from `DELEGATION_ENTRIES`;
+//      `agentPreset` = `childPresetId(seat)`; the three banned keys absent;
+//      `allowedAgentPresets` never set.
+//   H  A1 anti-drift — the AUTHORED `entry.presetId` literal is the production
+//      id source (child-presets.ts reads it): per seat `entry.presetId ===
+//      childPresetId(entry.id)`, every definition `id` and every atlas
+//      `agentPreset` equals its row's literal. A typo in one cell is red here.
+//   I  A2 fail-closed — `restrictionFor` and the `tool-fs` row throw on a
+//      missing/unknown class or a missing `allowTools`; the ONLY legal
+//      `undefined` is the orchestrator plus the class-less conductor row.
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { describe, expect, it } from 'vitest'
+import {
+  CHILD_PRESET_ORDER_BASE,
+  CLASS_TOOL_FS_CONFIG,
+  buildChildPresetDefinition,
+  buildChildPresetDefinitions,
+  childPresetName,
+  childPresetOrder,
+  renderChildPresetSnapshot,
+  type ChildPresetDefinition,
+  type ChildPresetRow,
+} from '../../patches/omo-dsh/omo-agents/src/child-presets.ts'
+import { parseCompositionInLoaderDialect } from '../../patches/omo-dsh/omo-agents/src/concerto-preset.ts'
+import { compositionStringDisabledProblem } from '../../patches/omo-dsh/omo-agents/src/concerto-preset.ts'
+import { buildAgentPersona } from '../../patches/omo-dsh/omo-agents/src/persona-prompts.ts'
+import { resolveModelRoutes } from '../../patches/omo-dsh/omo-agents/src/model-routes.ts'
+import {
+  CHILD_PRESET_ID_PREFIX,
+  CONDUCTOR_ID,
+  ROSTER,
+  DELEGATION_ENTRIES,
+  DELEGATION_TOOL_NAMES,
+  RC2_DENY_TOOL_NAMES,
+  childPresetId,
+  restrictionFor,
+  type AgentClass,
+  type AgentId,
+  type DelegationRosterEntry,
+  type RosterEntry,
+} from '../../patches/omo-dsh/omo-agents/src/roster.ts'
+
+// Empty env everywhere: the pins below hold against the DOCUMENTED defaults, so
+// a developer's OMO_<SEAT>_{PROVIDER,MODEL} override can never fork a snapshot
+// or an agentOptions comparison (same discipline as roster-snapshot.ts).
+const ENV = {}
+
+const DEFINITIONS: readonly ChildPresetDefinition[] = buildChildPresetDefinitions(ENV)
+
+/** The template's shared rows, parsed once per process in the loader dialect. */
+const TEMPLATE_PATH = fileURLToPath(new URL('../../patches/omo-dsh/omo-agents/concerto/agent.cordis.yml', import.meta.url))
+
+function rowById(rows: readonly ChildPresetRow[], id: string): ChildPresetRow | undefined {
+  return rows.find((row) => row.id === id)
+}
+
+function defOf(seatId: string): ChildPresetDefinition {
+  const def = DEFINITIONS.find((candidate) => candidate.id === childPresetId(seatId))
+  if (def === undefined) throw new Error(`no child preset definition for seat ${seatId}`)
+  return def
+}
+
+/** Flattened (id → row) map of a parsed composition at every nesting depth. */
+async function templateRows(): Promise<Map<string, ChildPresetRow>> {
+  const loaded = await parseCompositionInLoaderDialect(readFileSync(TEMPLATE_PATH, 'utf8'))
+  const map = new Map<string, ChildPresetRow>()
+  const walk = (list: unknown): void => {
+    if (!Array.isArray(list)) return
+    for (const row of list) {
+      if (typeof row !== 'object' || row === null) continue
+      const record = row as ChildPresetRow
+      if (typeof record.id === 'string' && !map.has(record.id)) map.set(record.id, record)
+      if (record.group === true) walk(record.config)
+    }
+  }
+  walk(loaded)
+  return map
+}
+
+describe('T3-B1 A — child preset snapshot', () => {
+  const snapshotFile = fileURLToPath(new URL('./__snapshots__/child-presets.md', import.meta.url))
+
+  it(`builds exactly DELEGATION_ENTRIES.length definitions, ids = childPresetId(seat), roster order`, () => {
+    expect(DEFINITIONS).toHaveLength(DELEGATION_ENTRIES.length)
+    expect(DEFINITIONS.map((def) => def.id)).toEqual(DELEGATION_ENTRIES.map((entry) => childPresetId(entry.id)))
+    // One definition per seat, none for the conductor (it rides `concerto`).
+    expect(DEFINITIONS.some((def) => def.id === `${CHILD_PRESET_ID_PREFIX}${CONDUCTOR_ID}`)).toBe(false)
+    expect(() => childPresetId(CONDUCTOR_ID)).toThrow(/conductor/)
+  })
+
+  it('checked-in child-presets.md byte-equals a fresh render (non-empty)', () => {
+    const snapshot = readFileSync(snapshotFile, 'utf8')
+    const rendering = renderChildPresetSnapshot(ENV)
+    expect(snapshot.trim().length).toBeGreaterThan(0)
+    expect(rendering.trim().length).toBeGreaterThan(0)
+    expect(snapshot).toBe(rendering)
+  })
+
+  it('Q-11 mitigation: order = CHILD_PRESET_ORDER_BASE + roster index, strictly after concerto order 5', () => {
+    const concertoOrder = 5 // concerto/preset.yml:21
+    DEFINITIONS.forEach((def, index) => {
+      expect(def.order).toBe(childPresetOrder(index))
+      expect(def.order! - CHILD_PRESET_ORDER_BASE).toBe(index)
+      expect(def.order!).toBeGreaterThan(concertoOrder)
+    })
+    // A base of 20 keeps the internal seats well below the conductor in the
+    // selector; the gap is the documented constant, not a coincidence.
+    expect(CHILD_PRESET_ORDER_BASE).toBeGreaterThan(concertoOrder)
+    expect(DEFINITIONS.map((def) => def.name)).toEqual(
+      DELEGATION_ENTRIES.map((entry) => childPresetName(entry.id)),
+    )
+    for (const def of DEFINITIONS) {
+      expect(def.name).toMatch(/^OMO /)
+      expect(def.description && def.description.length).toBeGreaterThan(20)
+    }
+  })
+})
+
+describe('T3-B1 B — class matrix (seat → class → tool-fs knobs)', () => {
+  it('every definition mounts the tool-fs row with its class config, verbatim', () => {
+    for (const entry of DELEGATION_ENTRIES) {
+      const fsRow = rowById(defOf(entry.id).plugins, 'tool-fs')
+      expect(fsRow, entry.id).toBeDefined()
+      expect(fsRow!.name).toBe('@deepseek-ai/dsh-tool-fs')
+      expect(fsRow!.config, entry.id).toEqual(CLASS_TOOL_FS_CONFIG[entry.class as AgentClass])
+      // F-10: applyPatch:false is EXPLICIT on every class, never inherited.
+      expect((fsRow!.config as Record<string, unknown>).applyPatch).toBe(false)
+    }
+  })
+
+  it('read-only seats deny mutation at the row level; worker/orchestrator open it', () => {
+    for (const entry of DELEGATION_ENTRIES) {
+      const cfg = CLASS_TOOL_FS_CONFIG[entry.class as AgentClass]
+      if (entry.class === 'read-only' || entry.class === 'allowlist') {
+        expect(cfg.write, entry.id).toBe(false)
+        expect(cfg.edit, entry.id).toBe(false)
+        expect(cfg.read, entry.id).toBe(true)
+        expect(cfg.readImage, entry.id).toBe(true)
+      } else {
+        expect(cfg.write, entry.id).toBe(true)
+        expect(cfg.edit, entry.id).toBe(true)
+      }
+      // writeCapable in the roster and the mounted knobs cannot disagree.
+      expect(cfg.write, entry.id).toBe(entry.writeCapable)
+    }
+  })
+
+  it('looker mounts ONLY persona + tool-fs; every other class carries the full shared set', () => {
+    const sharedFromBuilder = DEFINITIONS
+      .find((def) => def.id === childPresetId('explore'))!
+      .plugins.filter((row) => row.id !== 'persona' && row.id !== 'tool-fs')
+      .map((row) => row.id)
+    expect(sharedFromBuilder.length).toBeGreaterThan(10)
+    for (const entry of DELEGATION_ENTRIES) {
+      const ids = defOf(entry.id).plugins.map((row) => row.id)
+      if (entry.class === 'allowlist') {
+        expect(ids, entry.id).toEqual(['persona', 'tool-fs'])
+      } else {
+        // atlas additionally owns the delegation group; every other non-looker
+      // class carries exactly the shared set.
+      expect(ids.filter((id) => id !== 'persona' && id !== 'tool-fs' && id !== 'delegation'), entry.id)
+        .toEqual(sharedFromBuilder)
+        // Control-plane parity (plan §4.3 控制/列席工具): inherited in the old
+        // form, therefore mounted here — for every non-looker class.
+        expect(ids).toContain('tool-subagent-control')
+        expect(ids).toContain('tool-subagent-list-agents')
+      }
+    }
+    expect(DELEGATION_ENTRIES.filter((e) => e.class === 'allowlist')).toHaveLength(1)
+    expect(new Set(DELEGATION_ENTRIES.map((e) => e.class))).toEqual(
+      new Set<AgentClass>(['read-only', 'worker', 'orchestrator', 'allowlist']),
+    )
+  })
+})
+
+describe('T3-B1 C — restriction metadata (roster data, never a plugin row)', () => {
+  it('read-only / worker → deny == delegation names + rc.2 names, element-wise', () => {
+    const expected = [...DELEGATION_TOOL_NAMES, ...RC2_DENY_TOOL_NAMES]
+    for (const entry of DELEGATION_ENTRIES) {
+      const restriction = restrictionFor(entry)
+      if (entry.class === 'read-only' || entry.class === 'worker') {
+        expect(restriction, entry.id).toBeDefined()
+        expect(restriction!.deny, entry.id).toEqual(expected)
+        expect('allow' in (restriction ?? {}), entry.id).toBe(false)
+        // The deny set is EXACTLY the derived union — no extra, no missing.
+        expect(new Set(restriction!.deny).size).toBe(expected.length)
+      }
+    }
+    // Non-vacuity of both halves: the union is neither list alone.
+    expect(RC2_DENY_TOOL_NAMES).toEqual(['apply_patch', 'subagent', 'subagent_fork'])
+    expect(expected.length).toBe(DELEGATION_TOOL_NAMES.length + RC2_DENY_TOOL_NAMES.length)
+  })
+
+  it('looker → allow == its own roster allowTools; atlas/conductor → no layer', () => {
+    const looker = DELEGATION_ENTRIES.find((entry) => entry.id === 'multimodal-looker')!
+    expect(restrictionFor(looker)).toEqual({ allow: ['read', 'read_image'] })
+    expect(restrictionFor(looker)!.allow).toEqual([...looker.allowTools!])
+    const atlas = DELEGATION_ENTRIES.find((entry) => entry.id === 'atlas')!
+    expect(restrictionFor(atlas)).toBeUndefined()
+    const conductor = ROSTER.find((entry) => entry.id === CONDUCTOR_ID)!
+    expect(conductor.presetId).toBe('concerto')
+    expect(restrictionFor(conductor)).toBeUndefined()
+    // F-11: the looker allow set excludes the control-plane/agent names and
+    // every rc.2 name, so no `team_task_*`/`send_message` can ride in.
+    for (const banned of ['send_message', 'list_agents', 'wait_agent', 'interrupt_agent', ...RC2_DENY_TOOL_NAMES]) {
+      expect(restrictionFor(looker)!.allow).not.toContain(banned)
+    }
+  })
+
+  it('restriction metadata never leaks into a PresetDefinition', () => {
+    const text = JSON.stringify(DEFINITIONS)
+    expect(text).not.toContain('"restrict"')
+    // `__jsExpr` appears ONLY as the two platform gates of each non-looker
+    // definition's shell pair — never as a stray value elsewhere.
+    const jsExprCount = (text.match(/__jsExpr/g) ?? []).length
+    const gatedRows = DEFINITIONS.flatMap((def) => def.plugins).filter((row) => 'disabled' in row)
+    expect(gatedRows.length).toBeGreaterThan(0)
+    expect(jsExprCount).toBe(gatedRows.length)
+    for (const row of gatedRows) {
+      expect(['tool-bash', 'tool-pwsh']).toContain(row.id)
+      expect(row.disabled).toEqual({ __jsExpr: expect.any(String) })
+    }
+    for (const def of DEFINITIONS) {
+      for (const row of def.plugins) {
+        expect('restrict' in row).toBe(false)
+      }
+    }
+  })
+})
+
+describe('T3-B1 D — persona rows', () => {
+  const ANCHORS: Record<string, string> = {
+    // Real role headings of `system-sections/<id>-persona.md` (the anchors the
+    // personas-batch suites pin; a persona swap or deletion is red here).
+    explore: '# Explore: Read-Only Retrieval Agent',
+    hephaestus: '# Hephaestus: Autonomous Deep Worker',
+    oracle: '# Oracle: Read-Only Technical Advisor',
+    librarian: '# The Librarian: Documentation and OSS Source Search',
+    'plan-consultant': '# Plan Consultant: Pre-Planning Gap Analysis',
+    'plan-reviewer': '# Plan Reviewer: Plan Critic and Review Gate',
+    atlas: '# Atlas: Master Orchestrator (TODO Execution)',
+    'multimodal-looker': '# Multimodal Looker: Media and Document Analysis',
+    'sisyphus-junior': '# Sisyphus-Junior: Focused Task Executor',
+    prometheus: '# Prometheus: Interview-Style Strategic Planner',
+  }
+
+  it('every persona row prefix === buildAgentPersona(seat), byte for byte', () => {
+    for (const entry of DELEGATION_ENTRIES) {
+      const row = rowById(defOf(entry.id).plugins, 'persona')
+      expect(row, entry.id).toBeDefined()
+      expect(row!.name, entry.id).toBe('@deepseek-ai/dsh-persona')
+      const prefix = (row!.config as Record<string, unknown>).prefix
+      expect(typeof prefix, entry.id).toBe('string')
+      expect(prefix, entry.id).toBe(buildAgentPersona(entry.id))
+      expect((prefix as string).length, entry.id).toBeGreaterThan(200)
+    }
+  })
+
+  it('each persona carries its content anchor (personas-batch discipline)', () => {
+    for (const entry of DELEGATION_ENTRIES) {
+      const prefix = (rowById(defOf(entry.id).plugins, 'persona')!.config as Record<string, unknown>).prefix as string
+      expect(prefix, entry.id).toContain(ANCHORS[entry.id]!)
+      // The conductor's assembled headings stay its own (T16 boundary).
+      expect(prefix).not.toContain('__OMO_')
+    }
+  })
+})
+
+describe('T3-B1 E — no `{{` survives anywhere', () => {
+  it('the serialized text of all ten definitions holds zero double-brace sequences', () => {
+    // The ban is `{{` specifically (persona-prompts guardPersonaText / the T8
+    // assembled markdown gate): `}}` appears legitimately inside persona
+    // markdown code examples, `{{` never does.
+    const text = JSON.stringify(DEFINITIONS)
+    expect(text).not.toContain('{{')
+    expect(renderChildPresetSnapshot(ENV)).not.toContain('{{')
+    for (const def of DEFINITIONS) {
+      for (const row of def.plugins) {
+        expect(JSON.stringify(row)).not.toContain('{{')
+      }
+    }
+  })
+})
+
+describe('T3-B1 F — parity against concerto/agent.cordis.yml (anti-drift)', () => {
+  it('every shared row the builder mounts equals its template row, byte-for-byte', async () => {
+    const template = await templateRows()
+    // The template really carries the rows we claim to mirror (anti-vacuous).
+    for (const id of ['tool-bash', 'tool-pwsh', 'tool-fs-search', 'tool-jobs', 'skill-filesystem', 'tool-skill',
+      'tool-ask-user', 'tool-todo', 'tool-web', 'present', 'command-goal', 'tool-goal', 'agent-instructions',
+      'compaction', 'compaction-basic', 'command-compact', 'tool-result-pruner',
+      'tool-subagent-control', 'tool-subagent-list-agents']) {
+      expect(template.has(id), id).toBe(true)
+    }
+    const readRow = defOf('explore').plugins
+    for (const row of readRow) {
+      const id = row.id as string
+      if (id === 'persona' || id === 'tool-fs') continue // class/persona-mapped, not shared
+      const tpl = template.get(id)
+      expect(tpl, id).toBeDefined()
+      expect(row, id).toEqual(tpl)
+    }
+    // The two platform gates are the loader's `{__jsExpr}` objects on BOTH sides.
+    const bash = rowById(readRow, 'tool-bash')!
+    expect(bash.disabled).toEqual({ __jsExpr: "process.platform === 'win32'" })
+    expect(bash.disabled).toEqual((template.get('tool-bash') as ChildPresetRow).disabled)
+    const pwsh = rowById(readRow, 'tool-pwsh')!
+    expect(pwsh.disabled).toEqual({ __jsExpr: "process.platform !== 'win32'" })
+    expect(pwsh.disabled).toEqual((template.get('tool-pwsh') as ChildPresetRow).disabled)
+    // The production guard runs over the BUILT rows too: no bare-string disabled.
+    expect(compositionStringDisabledProblem(DEFINITIONS.map((def) => def.plugins))).toBeUndefined()
+  })
+
+  it('the template is NOT reused verbatim wholesale: conductor rows are absent from children', () => {
+    for (const def of DEFINITIONS) {
+      const ids = def.plugins.map((row) => row.id)
+      // conductor-only rows: the generic spawn/fork rows never reappear, and no
+      // child carries a second delegation group beyond atlas's.
+      expect(ids).not.toContain('tool-subagent')
+      expect(ids).not.toContain('tool-subagent-fork')
+      expect(ids.filter((id) => id === 'delegation')).toHaveLength(def.id === 'omo-atlas' ? 1 : 0)
+    }
+  })
+})
+
+describe('T3-B1 G — atlas delegation rows (agentPreset, nothing else)', () => {
+  const atlas = DELEGATION_ENTRIES.find((entry) => entry.id === 'atlas')!
+
+  it('only atlas carries delegation rows, and it carries every roster seat', () => {
+    for (const entry of DELEGATION_ENTRIES) {
+      const group = rowById(defOf(entry.id).plugins, 'delegation')
+      if (entry.id === 'atlas') {
+        expect(group).toBeDefined()
+        const rows = group!.config as ChildPresetRow[]
+        expect(rows).toHaveLength(DELEGATION_ENTRIES.length)
+        expect(rows.map((row) => row.id)).toEqual(DELEGATION_ENTRIES.map((e) => `tool-subagent-${e.id}`))
+        rows.forEach((row, index) => {
+          const seat = DELEGATION_ENTRIES[index]!
+          const cfg = row.config as Record<string, unknown>
+          expect(row.name).toBe('@deepseek-ai/dsh-tool-subagent')
+          expect(cfg.provider).toBe('spawn')
+          expect(cfg.toolName).toBe(seat.id)
+          expect(cfg.agentPreset).toBe(childPresetId(seat.id))
+          expect(cfg.maxDepth).toBe(seat.maxDepth)
+          // agentOptions = resolveModelRoutes()[seat] (same single source, empty env).
+          expect(cfg.agentOptions).toEqual({
+            provider: resolveModelRoutes(ENV)[seat.id as AgentId].provider,
+            model: resolveModelRoutes(ENV)[seat.id as AgentId].model,
+          })
+          // BANNED / NOT-ENABLED keys (plan §4.3 委派行改造 + F1 加固).
+          expect('persona' in cfg, seat.id).toBe(false)
+          expect('toolFilter' in cfg, seat.id).toBe(false)
+          expect('backgroundMode' in cfg, seat.id).toBe(false)
+          expect('allowedAgentPresets' in cfg, seat.id).toBe(false)
+          // Every agentPreset target is one of the ten definitions.
+          expect(DEFINITIONS.some((def) => def.id === cfg.agentPreset)).toBe(true)
+        })
+      } else {
+        expect(group, entry.id).toBeUndefined()
+      }
+    }
+    // atlas's own row targets omo-atlas (self-recursion capped by maxDepth).
+    const self = (rowById(defOf(atlas.id).plugins, 'delegation')!.config as ChildPresetRow[])
+      .find((row) => row.id === 'tool-subagent-atlas')!
+    expect(self.config).toMatchObject({ agentPreset: 'omo-atlas', maxDepth: atlas.maxDepth })
+  })
+
+  it('an env route override reaches the delegation rows (no frozen route literal)', () => {
+    const overridden = buildChildPresetDefinitions({
+      OMO_ORACLE_PROVIDER: 'custom-provider',
+      OMO_ORACLE_MODEL: 'custom-model',
+    })
+    const rows = (rowById(overridden.find((def) => def.id === childPresetId('atlas'))!.plugins, 'delegation')!.config as ChildPresetRow[])
+    const oracleRow = rows.find((row) => row.id === 'tool-subagent-oracle')!
+    expect(oracleRow.config).toMatchObject({
+      agentPreset: childPresetId('oracle'),
+      agentOptions: { provider: 'custom-provider', model: 'custom-model' },
+    })
+  })
+})
+
+// ── T3-B1 fix round (arbiter A1-①) ──────────────────────────────────────────
+// The arbitration settled the id-source question: the AUTHORED `presetId`
+// literal in roster.ts is what production registers (`child-presets.ts` reads
+// `entry.presetId` for the definition id, every delegation `agentPreset` and the
+// description), and `childPresetId()` survives as the TEST INVARIANT. These
+// three blocks are the per-seat guards that claim to make "单一来源" true: a
+// typo in one of the 10 cells, or a builder that quietly re-derives the id, is
+// red here instead of registering a preset the delegation rows cannot resolve.
+
+describe('T3-B1 H — the authored presetId literal is the production id source (A1-①)', () => {
+  it('every delegation row: entry.presetId === childPresetId(entry.id), seat by seat', () => {
+    expect(DELEGATION_ENTRIES.length).toBeGreaterThan(0)
+    for (const entry of DELEGATION_ENTRIES) {
+      expect(entry.presetId, entry.id).toBe(childPresetId(entry.id))
+      expect(entry.presetId, entry.id).toBe(`${CHILD_PRESET_ID_PREFIX}${entry.id}`)
+    }
+    // Non-vacuity: the invariant covers all seats and they stay distinct.
+    expect(new Set(DELEGATION_ENTRIES.map((entry) => entry.presetId)).size).toBe(DELEGATION_ENTRIES.length)
+    // The conductor authors its own exception — `concerto`, not `omo-sisyphus`.
+    const conductor = ROSTER.find((entry) => entry.id === CONDUCTOR_ID)!
+    expect(conductor.presetId).toBe('concerto')
+    expect(conductor.delegation).toBe(false)
+    expect(() => childPresetId(CONDUCTOR_ID)).toThrow(/conductor/)
+  })
+
+  it('each generated definition id === its OWN row literal, in roster order', () => {
+    expect(DEFINITIONS).toHaveLength(DELEGATION_ENTRIES.length)
+    DEFINITIONS.forEach((def, index) => {
+      const entry = DELEGATION_ENTRIES[index]!
+      expect(def.id, entry.id).toBe(entry.presetId)
+    })
+  })
+
+  it('every atlas delegation agentPreset === that seat row literal', () => {
+    const atlasEntry = DELEGATION_ENTRIES.find((entry) => entry.id === 'atlas')!
+    const rows = rowById(defOf(atlasEntry.id).plugins, 'delegation')!.config as ChildPresetRow[]
+    expect(rows).toHaveLength(DELEGATION_ENTRIES.length)
+    rows.forEach((row, index) => {
+      const seat = DELEGATION_ENTRIES[index]!
+      const cfg = row.config as Record<string, unknown>
+      expect(cfg.toolName, seat.id).toBe(seat.id)
+      expect(cfg.agentPreset, seat.id).toBe(seat.presetId)
+      // Every delegation row targets a preset the builder really registered.
+      expect(DEFINITIONS.some((def) => def.id === seat.presetId), seat.id).toBe(true)
+    })
+  })
+})
+
+// ── T3-B1 fix round (arbiter A2) ────────────────────────────────────────────
+// Fail-closed class handling: `restrictionFor` and the class→`tool-fs` lookup
+// throw instead of returning an unrestricted shape, so a mis-authored row can
+// never mount a child with no deny list (or an empty `tool-fs` config that
+// rc.2 resolves to the host/base defaults — the exact F-10 hole).
+
+describe('T3-B1 I — fail-closed class handling (A2)', () => {
+  const atlasEntry = DELEGATION_ENTRIES.find((entry) => entry.id === 'atlas')!
+  const lookerEntry = DELEGATION_ENTRIES.find((entry) => entry.id === 'multimodal-looker')!
+
+  /** A roster row with one field re-authored, exactly as a future edit would do. */
+  function rowLike<T extends RosterEntry>(entry: T, over: Partial<RosterEntry>): T {
+    return { ...entry, ...over } as T
+  }
+
+  it('delegation row with NO class → restrictionFor throws, builder throws too', () => {
+    expect(() => restrictionFor(rowLike(atlasEntry, { class: undefined }))).toThrow(/declares no class/)
+    // The row that used to return `undefined` (= no layer at all = unrestricted).
+    expect(() => restrictionFor(rowLike(lookerEntry, { class: undefined }))).toThrow(/declares no class/)
+    // Same hole on the row side: no class means no `tool-fs` config, and a
+    // silent `{}` there is the rc.2 F-10 default-inheritance shape.
+    expect(() => buildChildPresetDefinition(rowLike(atlasEntry, { class: undefined }), 0, ENV))
+      .toThrow(/no tool-fs config/)
+  })
+
+  it('UNKNOWN class → both throw; no empty tool-fs config is ever produced', () => {
+    const bogus = 'not-a-class' as unknown as AgentClass
+    expect(() => restrictionFor(rowLike(atlasEntry, { class: bogus }))).toThrow(/unknown class/)
+    expect(() => buildChildPresetDefinition(rowLike(atlasEntry, { class: bogus }), 0, ENV))
+      .toThrow(/no tool-fs config/)
+    // Positive control over the real output: every mounted tool-fs row carries
+    // its full non-empty knob set (10 seats × 4–5 knobs, none empty).
+    for (const def of DEFINITIONS) {
+      const cfg = rowById(def.plugins, 'tool-fs')!.config as Record<string, unknown>
+      expect(Object.keys(cfg).length, def.id).toBeGreaterThanOrEqual(4)
+      expect(cfg.applyPatch, def.id).toBe(false)
+    }
+  })
+
+  it('allowlist row without allowTools → throws (never a silently open child)', () => {
+    expect(() => restrictionFor(rowLike(lookerEntry, { allowTools: undefined }))).toThrow(/no allowTools/)
+  })
+
+  it('the ONLY legal undefined: the orchestrator and the class-less conductor row', () => {
+    expect(atlasEntry.class).toBe('orchestrator')
+    expect(restrictionFor(atlasEntry)).toBeUndefined()
+    const conductor = ROSTER.find((entry) => entry.id === CONDUCTOR_ID)!
+    expect(conductor.class).toBeUndefined()
+    expect(conductor.delegation).toBe(false)
+    expect(restrictionFor(conductor)).toBeUndefined()
+    // Every OTHER delegation seat gets a real layer — no silent pass-through.
+    expect(DELEGATION_ENTRIES.filter((entry) => entry.class === 'orchestrator')).toHaveLength(1)
+    for (const entry of DELEGATION_ENTRIES) {
+      if (entry.class === 'orchestrator') continue
+      expect(restrictionFor(entry), entry.id).toBeDefined()
+    }
+  })
+})
