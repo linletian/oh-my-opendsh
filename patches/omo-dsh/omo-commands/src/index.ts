@@ -130,6 +130,18 @@ export interface CommandsRegistrationContext extends SkillRegistrationContext {
   /** cordis's fiber-scoped effect collector — used only to adopt a returned disposer. */
   readonly effect?: (execute: () => CommandDisposer | void) => unknown
   /**
+   * T4-B1b (q15): OPTIONAL deferred read of the `omoRuntimeShape` service
+   * published by omo-agents. OPTIONAL and never part of the static `inject`
+   * list on purpose — q15 measured that `inject` is no activation gate for
+   * custom services anyway, and a HARD dependency would be a deadlock risk if
+   * omo-agents ever unmounts. Absent service = degraded marker, never a
+   * silent undefined.
+   */
+  readonly inject?: (
+    deps: readonly ['omoRuntimeShape'],
+    cb: (injected: { omoRuntimeShape?: unknown }) => unknown,
+  ) => unknown
+  /**
    * Cordis's OPTIONAL service lookup (`Context#get`), used by `/stop-continuation`
    * to reach the `omoStopContinuation` guard published by the omo-hooks plugin
    * (P4-T8). Declared optional, never `inject`ed as a hard dependency — the two
@@ -398,9 +410,47 @@ export function runCommandRegistrations(
  * the bodies are then served from memory by `ctx.skills.get`, which is why the
  * command path never reads the vendor tree itself.
  */
+/** T4-B1b: the STASHED shape consumed from `omoRuntimeShape` (no branching —
+ * T8/T10 own dispatch; tests read this face). */
+export let consumedRuntimeShape: { shape: string; source: string } | undefined
+
 export function apply(ctx: CommandsRegistrationContext): void {
   const log = (line: string): void => {
     console.log(line)
+  }
+  // T4-B1b (plan §4.3 R2-H-4, q15): consume `omoRuntimeShape` — STASH + ONE
+  // marker line only, NO shape-branching behaviour. q15: `inject` has no
+  // activation gate for custom services ⇒ absence is a LOUD degraded marker.
+  // Three named layers (tester D-2/D-3): terminal value → success marker +
+  // stash; a NON-terminal token ('pending'/'failed' — the producer's holder
+  // starts there) or an absent service → degraded, NOTHING stashed; the
+  // inject FACE itself absent → a named NOTE (console.warn, the P2-T16
+  // provide-face precedent in omo-hooks), never a silent shape-inert pass.
+  try {
+    if (typeof ctx.inject === 'function') {
+      void ctx.inject(['omoRuntimeShape'], (injected) => {
+        const value = injected.omoRuntimeShape as { shape?: unknown; source?: unknown } | undefined
+        const shape = value !== null && typeof value === 'object' ? value.shape : undefined
+        const source = value !== null && typeof value === 'object' ? value.source : undefined
+        if ((shape === 'legacy' || shape === 'child-preset')
+          && (source === 'explicit' || source === 'probe')) {
+          consumedRuntimeShape = { shape, source }
+          log(`[omo-commands] runtime shape=${shape} (source=${source})`)
+        } else {
+          log('[omo-commands] runtime shape degraded: omoRuntimeShape unresolved '
+            + `(shape=${String(shape)} source=${String(source)}) — nothing consumed; `
+            + 'set OMO_RUNTIME_SHAPE=legacy|child-preset or await the settled probe')
+        }
+      })
+    } else {
+      // NOT console.log: the face-absent NOTE is a warning (the omo-hooks
+      // P2-T16 provide-face precedent) and stays off the boot-log anchors.
+      console.warn('[omo-commands] omoRuntimeShape NOTE: this host exposes no ctx.inject; '
+        + 'the runtime shape is NOT consumed by omo-commands and no probe runs here — '
+        + 'state it explicitly with OMO_RUNTIME_SHAPE=legacy|child-preset (plan §4.3)')
+    }
+  } catch (err) {
+    log(`[omo-commands] runtime shape degraded: ${err instanceof Error ? err.message : String(err)}`)
   }
   runCommandRegistrations(ctx, COMMAND_MANIFEST, COMMAND_REGISTRARS, log)
   // The logger goes INTO the scan, not only after it: a vendor tree that cannot

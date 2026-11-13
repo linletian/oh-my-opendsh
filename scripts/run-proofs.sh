@@ -89,10 +89,45 @@ echo "run-proofs: dsh $(dsh --version) · node_modules $NM"
 # shares the single source of truth the plugin uses at apply() time.
 RENDERED="$(mktemp -d /tmp/omo-run-proofs.XXXXXX)"
 trap 'rm -rf "$RENDERED"' EXIT
+# T4-B1b: EXPLICIT shape for the render (default 'legacy' = the 0.2.0 bytes,
+# zero behaviour change). OMO_RUNTIME_SHAPE=child-preset selects the new form.
+# Unrecognized values are rejected LOUD (exit 2) — never a silent fallback.
+SHAPE="${OMO_RUNTIME_SHAPE:-legacy}"
+case "$SHAPE" in
+  legacy|child-preset) ;;
+  *) echo "run-proofs: FAIL — invalid OMO_RUNTIME_SHAPE='$SHAPE' (want legacy|child-preset)" >&2; exit 2 ;;
+esac
 node --experimental-strip-types -e "
   import('./patches/omo-dsh/omo-agents/src/concerto-preset.ts')
-    .then((m) => { m.syncConcertoPreset(process.argv[1]) })
-" "$RENDERED" || { echo "run-proofs: FAIL — could not render the concerto template" >&2; exit 2; }
+    .then((m) => { m.syncConcertoPreset(process.argv[1], undefined, undefined, {}, { shape: process.argv[2] }) })
+" "$RENDERED" "$SHAPE" || { echo "run-proofs: FAIL — could not render the concerto template" >&2; exit 2; }
+
+# T4-B1b (tester D-1): the render above must ACT on the shape, never swallow
+# it. syncConcertoPreset is FIVE-parameter — (targetDir, templateDir,
+# personaPrompt, inputs: ConcertoRenderInputs, opts: ConcertoRenderOptions),
+# concerto-preset.ts:689-695 — and `shape` lives ONLY on the 5th (opts). A
+# `{shape}` in the 4th slot lands in `inputs`, which has no shape key, so the
+# request was dropped silently and every row proof read legacy bytes behind a
+# green banner. This gate reads the RENDERED bytes, so the shape is verified
+# where it is claimed: opt-in child-preset must show 10 `agentPreset` rows and
+# ZERO banned trio rows; legacy must keep the trio and no agentPreset. Any
+# mismatch is rc=2, not a silent fallback.
+if [[ "$SHAPE" == "child-preset" ]]; then
+  AGENT_PRESET_ROWS="$(grep -Ec '^[[:space:]]*agentPreset:' "$RENDERED/agent.cordis.yml" || true)"
+  BANNED_ROWS="$(grep -Ec '^[[:space:]]*(persona|toolFilter|backgroundMode):' "$RENDERED/agent.cordis.yml" || true)"
+  if [[ "$AGENT_PRESET_ROWS" != "10" || "$BANNED_ROWS" != "0" ]]; then
+    echo "run-proofs: FAIL — OMO_RUNTIME_SHAPE=child-preset did not render the new form (agentPreset rows=$AGENT_PRESET_ROWS want 10; banned trio rows=$BANNED_ROWS want 0)" >&2
+    exit 2
+  fi
+  echo "run-proofs: child-preset render verified — agentPreset rows=$AGENT_PRESET_ROWS banned trio rows=$BANNED_ROWS"
+else
+  AGENT_PRESET_ROWS="$(grep -Ec '^[[:space:]]*agentPreset:' "$RENDERED/agent.cordis.yml" || true)"
+  BANNED_ROWS="$(grep -Ec '^[[:space:]]*(persona|toolFilter|backgroundMode):' "$RENDERED/agent.cordis.yml" || true)"
+  if [[ "$AGENT_PRESET_ROWS" != "0" || "$BANNED_ROWS" == "0" ]]; then
+    echo "run-proofs: FAIL — legacy render lost its 0.2.0 trio (agentPreset rows=$AGENT_PRESET_ROWS want 0; banned trio rows=$BANNED_ROWS want >0)" >&2
+    exit 2
+  fi
+fi
 
 # One argv per entry, in PROOF_NAMES order. Unquoted on purpose when expanded
 # below: the entries are AUTHORED here (never user input) and must word-split

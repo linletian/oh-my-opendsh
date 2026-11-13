@@ -236,6 +236,16 @@ export interface TeamRegistrationContext {
    * this when the first registrar lands (T5).
    */
   readonly get?: (name: string) => unknown
+  /**
+   * T4-B1b (q15): OPTIONAL deferred read of the `omoRuntimeShape` service.
+   * Never part of the static `inject` list — q15 measured `inject` is no
+   * activation gate for custom services, and a hard dependency here would
+   * park the fiber if omo-agents ever unmounts. Absent = degraded marker.
+   */
+  readonly inject?: (
+    deps: readonly ['omoRuntimeShape'],
+    cb: (injected: { omoRuntimeShape?: unknown }) => unknown,
+  ) => unknown
   /** cordis's fiber-scoped effect collector — used only to adopt a returned disposer. */
   readonly effect?: (execute: () => TeamDisposer | void) => unknown
   /**
@@ -538,7 +548,62 @@ export function runTeamRegistrations(
  * the defaults — maxMembers = MAX_TEAM_MEMBERS, the vendored hard cap, i.e.
  * today's behavior byte-for-byte.
  */
+/** T4-B1b: the STASHED shape consumed from `omoRuntimeShape` (no branching —
+ * T8/T10 own dispatch; tests read this face). */
+export let consumedRuntimeShape: { shape: string; source: string } | undefined
+
+/** T4-B1b: read `omoRuntimeShape` once via inject (deferred, no gate per
+ * q15), falling back to the strict `get`; absence = loud degraded marker.
+ * Three named layers (tester D-2/D-3): a TERMINAL value (shape ∈
+ * {legacy,child-preset} AND source ∈ {explicit,probe}) → success marker +
+ * stash; a NON-terminal token ('pending'/'failed' — the producer's MUTABLE
+ * holder starts exactly there) or an absent service → degraded, NOTHING
+ * stashed; NEITHER `inject` nor `get` on this host → a named NOTE
+ * (console.warn, the omo-hooks P2-T16 provide-face precedent), never a
+ * silent shape-inert pass. */
+function reportConsumedRuntimeShape(
+  ctx: TeamRegistrationContext,
+  log: (line: string) => void,
+): void {
+  const report = (value: unknown): void => {
+    const v = value as { shape?: unknown; source?: unknown } | undefined
+    const shape = v !== null && typeof v === 'object' ? v.shape : undefined
+    const source = v !== null && typeof v === 'object' ? v.source : undefined
+    if ((shape === 'legacy' || shape === 'child-preset')
+      && (source === 'explicit' || source === 'probe')) {
+      consumedRuntimeShape = { shape, source }
+      log(`[omo-team] runtime shape=${shape} (source=${source})`)
+    } else {
+      log('[omo-team] runtime shape degraded: omoRuntimeShape unresolved '
+        + `(shape=${String(shape)} source=${String(source)}) — nothing consumed; `
+        + 'set OMO_RUNTIME_SHAPE=legacy|child-preset or await the settled probe')
+    }
+  }
+  try {
+    if (typeof ctx.inject === 'function') {
+      void ctx.inject(['omoRuntimeShape'], (injected) => report(injected.omoRuntimeShape))
+    } else if (typeof ctx.get === 'function') {
+      report(ctx.get('omoRuntimeShape'))
+    } else {
+      console.warn('[omo-team] omoRuntimeShape NOTE: this host exposes neither ctx.inject '
+        + 'nor ctx.get; the runtime shape is NOT consumed by omo-team and no probe runs here — '
+        + 'state it explicitly with OMO_RUNTIME_SHAPE=legacy|child-preset (plan §4.3)')
+    }
+  } catch (err) {
+    log(`[omo-team] runtime shape degraded: ${err instanceof Error ? err.message : String(err)}`)
+  }
+}
+
 export function apply(ctx: TeamRegistrationContext, config?: unknown): void {
+  // T4-B1b (plan §4.3 R2-H-4, q15): consume `omoRuntimeShape` — STASH + ONE
+  // marker line only, NO shape-branching behaviour (dispatch belongs to
+  // T8/T10). q15 measured: `inject` has no activation gate for custom
+  // services, so absence is LOUD (degraded marker), never a silent undefined.
+  // Prefer the deferred inject; fall back to the strict `get` the team ctx
+  // already declares (T5 discipline: per-invocation read, never cached).
+  reportConsumedRuntimeShape(ctx, (line) => {
+    console.log(line)
+  })
   // Row config first: the registration loop must not register a surface that
   // would read a stale config (there is exactly one write, right here).
   setTeamRowConfig(config)

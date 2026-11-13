@@ -149,6 +149,13 @@ import { REPO_ROOT, loadYamlDialect, resolveDshNodeModules } from './doctor-lite
 import { EXPECTED_INSERT_ROW_IDS, DSH_BUNDLED_INSERT_ROW_NAMES, collectInsertRowIds } from './doctor-lite-core.ts'
 import { collectModuleSpecifiers } from './ast-grep-module-specifiers.mjs'
 
+/** T4-B1b: EXPLICIT runtime shape for the static gates — default 'legacy'
+ * (the 0.2.0 behaviour, zero change). OMO_RUNTIME_SHAPE=child-preset makes
+ * the NEW-shape census the live one; until T12b both forms are accepted
+ * (plan §4.3): c10 keeps auditing the legacy live template, c30 the new
+ * shape. Never probed here — the environment statement is the input. */
+const RUNTIME_SHAPE = process.env.OMO_RUNTIME_SHAPE === 'child-preset' ? 'child-preset' : 'legacy'
+
 const PATCH_DIR = join(REPO_ROOT, 'patches', 'omo-dsh', 'omo-agents-current')
 const AGENT_YML = join(PATCH_DIR, 'preset', 'agent.cordis.yml')
 const PRESET_YML = join(PATCH_DIR, 'preset', 'preset.yml')
@@ -884,6 +891,9 @@ async function run() {
     )
     const c10 = (id, pass, detail) => results.push(check(id, C10_NAMES.get(id), pass, detail))
 
+    // T4-B1b: this gate audits the LEGACY form of the live template — the
+    // shape is EXPLICIT (RUNTIME_SHAPE defaults 'legacy'; a child-preset env
+    // statement does not silently re-point this gate, c30 owns the new form).
     const legacyPath = join(REPO_ROOT, 'patches', 'omo-dsh', 'omo-agents', 'concerto', 'agent.cordis.yml')
     const legacyRows = await loadYamlDialect(legacyPath)
     const legacyFlat = flatten(legacyRows)
@@ -3893,7 +3903,7 @@ async function run() {
       join(REPO_ROOT, 'patches', 'omo-dsh', 'omo-agents', 'concerto'),
       undefined,
       {},
-      { shape: 'child-preset' },
+      { shape: 'child-preset' }, // c30 is the NEW-shape census — explicit, never probed (T4-B1b)
     )
     const tmp = mkdtempSync(join(tmpdir(), 'omo-c30-'))
     let renderedRows

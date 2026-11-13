@@ -92,6 +92,12 @@ import {
 
 const execFileAsync = promisify(execFile)
 
+/** T4-B1b: the doctor's EXPLICIT runtime shape — 'legacy' (default, the
+ * 0.2.0 behaviour, zero change) unless OMO_RUNTIME_SHAPE=child-preset. No
+ * probing: the environment is the operator's explicit statement (plan §4.3
+ * R2-H-4); unrecognized values fall back to the loud-default 'legacy'. */
+export const RUNTIME_SHAPE = process.env.OMO_RUNTIME_SHAPE === 'child-preset' ? 'child-preset' : 'legacy'
+
 /** Repo root: this script's directory's parent (scripts/doctor-lite.mjs). */
 export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -815,7 +821,16 @@ async function checkSubagentConfig(check1) {
     // Renders the T11 sentinels (persona + agentOptions) with the plugin's
     // own renderers — validating the RAW template would be a false negative:
     // the sentinel scalars are not the config production mounts.
-    concerto.syncConcertoPreset(temp)
+    // T4-B1b: EXPLICIT shape (default 'legacy' = the 0.2.0 bytes, zero
+    // behaviour change; OMO_RUNTIME_SHAPE=child-preset selects the new form
+    // for the T12b gate). Never probed here — the caller states it.
+    // SLOT DISCIPLINE (tester D-1): syncConcertoPreset is FIVE-parameter
+    // (targetDir, templateDir, personaPrompt, inputs: ConcertoRenderInputs,
+    // opts: ConcertoRenderOptions — concerto-preset.ts:689-695). `shape`
+    // lives ONLY on the 5th, `opts`; a `{shape}` in the 4th lands in
+    // `inputs`, which has no shape key, and is silently dropped (the same
+    // correct form verify-concerto-static.mjs:3903 uses).
+    concerto.syncConcertoPreset(temp, undefined, undefined, {}, { shape: RUNTIME_SHAPE })
     const rows = yaml.load(readFileSync(join(temp, 'agent.cordis.yml'), 'utf8'), {
       schema: yaml.JSON_SCHEMA.extend(makeJsExprType(yaml)),
     })
@@ -901,8 +916,36 @@ async function checkSubagentConfig(check1) {
         },
         routes[entry.id],
       )
-      for (const problem of delegationRowContractProblems(validated, contract)) {
-        contractProblems.push(`${rowId} (${entry.class}): ${problem}`)
+      if (RUNTIME_SHAPE === 'child-preset') {
+        // SHAPE-AWARE CONTRACT (this round's delta, surfaced by the D-1 slot
+        // fix): `expectedDelegationRowContract`/the explore specialization
+        // below assert the LEGACY trio (persona/toolFilter/backgroundMode),
+        // which the new form BANS by design (concerto-preset.ts:215-231; the
+        // census lives in verify-concerto-static c30). Asserting it under
+        // child-preset was a shape-blind FALSE RED — the render is right and
+        // the expectation is legacy-shaped. What THIS gate still owns on the
+        // new form: the row exists, the installed Config accepts it, its
+        // agentPreset names the roster child preset, and no banned key rode
+        // along.
+        const wantPreset = `omo-${entry.id}`
+        if (validated.agentPreset !== wantPreset) {
+          contractProblems.push(
+            `${rowId}: child-preset row agentPreset=${JSON.stringify(validated.agentPreset)} (want ${wantPreset} — roster-derived)`,
+          )
+        }
+        // BANNED keys are read off the RAW row config, never the validated
+        // one: the installed Config hands out `backgroundMode: 'one-shot'` as
+        // a DEFAULT, so a validated-side read would call every default a
+        // violation (measured: 10 false violations on the correct render).
+        for (const banned of ['persona', 'toolFilter', 'backgroundMode']) {
+          if (row.config?.[banned] !== undefined) {
+            contractProblems.push(`${rowId}: child-preset row carries banned ${banned}`)
+          }
+        }
+      } else {
+        for (const problem of delegationRowContractProblems(validated, contract)) {
+          contractProblems.push(`${rowId} (${entry.class}): ${problem}`)
+        }
       }
       validatedDelegationRows.set(entry.id, validated)
     }
@@ -942,7 +985,9 @@ async function checkSubagentConfig(check1) {
         ['roster.ts is the single source for this check (P2-T15)'],
       )
     }
-    if (typeof validated.persona !== 'string' || !validated.persona.includes('# Explore: Read-Only Retrieval Agent')) {
+    if (RUNTIME_SHAPE === 'legacy'
+      && (typeof validated.persona !== 'string'
+        || !validated.persona.includes('# Explore: Read-Only Retrieval Agent'))) {
       return check(
         'subagent-config',
         'fail',
@@ -969,7 +1014,10 @@ async function checkSubagentConfig(check1) {
       `${String(sweep.checked.length)} row(s) validate against their installed Config schemas, plus the roster contract on all `
         + `${DELEGATION_ENTRIES.length} delegation rows — ${rowSummary}; explore specialization: `
         + `maxDepth=${JSON.stringify(exploreEntry.maxDepth)} deny=[${expectedDeny.join(',')}] `
-        + `route=${expectedRoute.provider}/${expectedRoute.model} persona=${validated.persona.length} chars`
+        + `route=${expectedRoute.provider}/${expectedRoute.model} `
+        + (RUNTIME_SHAPE === 'child-preset'
+          ? `agentPreset=omo-${exploreEntry.id}`
+          : `persona=${validated.persona.length} chars`)
         + (sweep.unchecked.length === 0
           ? ''
           : `; unchecked (package exports no Config schema): ${sweep.unchecked.join(', ')}`)
