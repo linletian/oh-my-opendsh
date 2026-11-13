@@ -30,6 +30,8 @@
 
 > - **2026-11-13 T3-B2 实现裁定（DoD-d 留痕）**——① restriction 层身份判定三源钉死：`agentPresets.composedPreset(ctx)`（rc.2 `:733`=`generationFor(ctx)?.mount.presetId`，0.2.0 `:723`=`standingMountFor`）→ rc.2 独有 `presetForSession(session)`（`:479`，0.2.0 grep 无）→ `header.agentPreset`（childSessionMeta rc.2 记子选择/0.2.0 记父 preset）⇒ 0.2.0 上 concerto 子三源全答 `concerto`→判不出→不施加+loud `NOT-APPLIED`，T6 身份面落地前不猜。② 仲裁 D1 语义钉死：主 deny rung=`tools.definitions()` 无参（root 全局视图，plan"sanitize 取 root 全局视图交集"字面）；sanitized-retry 与 deny fallback=`definitions(agent)`（child 视图）；fake 双面保真（无参=root/传 agent=并集，rc.2 dsh-tools :579-581 实证）；⑦b 断言 `allow:['read']` 真实可达。③ `working_directory` 不进 deny 元数据（plan 类表仅已知委派名；T5 DoD 仅要求 looker 不出现——looker 经 allow 收口；Q-13 真实泄漏面对 read-only/worker 是其正常 cwd 事实面）。④ 空 deny 名单不打 APPLIED 牌（SKIP/governed-watching，⑥b 仓内钉）。⑤ `team_task_*` when(enabled) 默认不入 schema 的假设不进 deny/allow 集合设计（looker allow 天然排除一切；F-11 原生行处置归 T4 boot 面/T11 overlay）。证据：`.omo/evidence/p65t3/b2/`。
 
+> - **2026-11-14 T4 实现裁定（DoD-d 留痕）**——① **双模板文件方案**：legacy `agent.cordis.yml` 字节零变化 + 新形 `agent.cordis.child-preset.yml`（parity 臂防漂移）；shape 由 `ConcertoRenderOptions.shape` 显式贯穿（默认 legacy、无探测），`omoRuntimeShape` 服务按 q15 契约提供（互斥判别+有界轮询 250ms/8s+explicit 免探测+失败 fail-loud 零注册），注册编排**后移到 shape 解析之后**（post-settle 序列解掉"注册在 inject 早于 shape 终值"竞态）。② `tool-subagent-list-agents` 子路径行**legacy-only**（rc.2 exports 无该子路径、父行 `dsh-tool-subagent-control` 自带四工具=零功能损失；0.2.0 可挂载故 legacy 模板字节不动到 T12b）。③ 原生 `agent-team`/`tool-agent-team` 处置：**T4 在 rc.2 测试 profile overlay 实做 disabled=true + 运行时工具目录断言**（dump-config 只证配置输入）；安装器 overlay 归 T11。④ 双形负例红实证：rc.2 旧形红在**注册期**（persona `no longer supported`，非 F-3 的 `unknown prompt variable`——红点前移如实钉测）；0.2.0 新形=agentPreset 静默忽略（NG01/NG02 量到），NG03（子会话继承面直证）0.2.0 pre-prompt 工具面无值不可判定（OK_WITH_UNDECIDABLE 诚实登记）。⑤ **0.2.0 兼容裁定：`tools.definitions` 面缺席=该运行时无 restriction 能力=不施加+具名 NOTE（fail-safe 不抛）**——0.2.0 真实委派曾因 T3-B2 层 TypeError，修复后 0.2.0 真机 boot 实测 0 hits；0.2.0 隔离仍由 legacy toolFilter 承担（plan"工具面表达随形"一致）。⑥ 脚本 shape 传参必须落 `ConcertoRenderOptions` 第 5 槽（4 槽 inputs 无 shape 键=静默吞掉假绿，tester 实测钉死）；doctor-lite 分形契约读 RAW row.config（validated 侧 backgroundMode 默认 one-shot 会假红）。证据：`.omo/evidence/p65t4/`。
+
 ---
 
 ## 1. 进度总表
@@ -41,7 +43,7 @@
 | T2a | `{{cwd}}` 新形删除 + workingDirectory 代码 + 纯夹具负例 | WP-1 | T0, Q-9 | 0.5–1 d | [x] |
 | T2b | 运行时首轮 prompt 证据（concerto + 1+1） | WP-1 | T2a, T4, T7, T11 | 0.5–1 d | [ ] |
 | T3 | roster builder + 10 个 child preset + restriction 元数据 | WP-2 | T1 Q-1/Q-3/Q-13 | 1.5–2 d | [x] |
-| T4 | 委派行改造 + 显式 shape + 注册编排 + post-boot 引用验证 | WP-2 | T3, Q-1/Q-2/Q-4/Q-15 | 2–2.5 d | [ ] |
+| T4 | 委派行改造 + 显式 shape + 注册编排 + post-boot 引用验证 | WP-2 | T3, Q-1/Q-2/Q-4/Q-15 | 2–2.5 d | [x] |
 | T5 | 静态门 / doctor-lite / probe 改读子 preset + global + restriction | WP-2 | T4 | 1.5–2.5 d | [ ] |
 | T6 | 身份面迁移（3 个消费者 + 拆分金丝雀 + legacy/反例） | WP-3 | T4, Q-4 | 1–2 d | [ ] |
 | T7 | e2e 通用委派夹具与 AC-6a/6b/explore/parade + name/control-tool/global/bundle 断言 | WP-4 | T2a, T4, T5, T6 | 2.5–3.5 d | [ ] |
@@ -208,7 +210,13 @@
 - 双形 boot marker 可见，且两形的 roster/seat 数据逐项一致（parity 单测）；
 - 注销后 roster 回到基线（无残留）。
 
-**证据栏**：待填。
+**证据栏**：
+- ① B1a 渲染面（8062591）：双模板文件（legacy `agent.cordis.yml` 字节零变化 sha `d1326efc…` 恒等；新建 `agent.cordis.child-preset.yml` census=21 全推导、10 委派行 `agentPreset` 哨兵、零 persona/toolFilter/backgroundMode/suffix）；`ConcertoRenderOptions.shape` 贯穿 render/sync/register（默认 legacy 零变化、无 opts 输出与基线 121740B 逐字节恒等、无探测）；双形 parity 臂（共享行 parse 恒等+10 席委派行语义映射+atlas 自引用 `omo-atlas`+maxDepth 2 钉）；F1 静态守卫 c30（新形每委派行必带 agentPreset、legacy 零检查、两臂有牙、诊断报文可定位错行）→ `.omo/evidence/p65t4/b1a/`；533 绿、tsc 0、gate 39/39、doctor-lite pass。
+- ② B1b shape 服务+编排（ccced1b）：`omoRuntimeShape` q15 契约（互斥判别 `startActivation`↔`startContinuable`、有界轮询 250ms/上限 8s——实测 rc.2 首判 4012ms 早固定 settle 5.6s、explicit `runtimeShape`/`OMO_RUNTIME_SHAPE` 免探测、判别失败 fail-loud 零注册）；注册编排 leaf→atlas→concerto、11 disposer 逆序、readback marker 带 id、注册零 resolve（fake 计数器钉）；三消费者 inject+具名 NOTE fail-loud（面缺席不再沉默——tester 独立裁定采纳）；脚本 shape 第 5 槽显式传参（tester 曾报 4 槽假绿 HIGH，修复+四格红路实证 buggy/child=2）；doctor-lite 分形契约（legacy 输出串逐字零 diff；validated 侧 `backgroundMode` 默认 `one-shot` 假红规避，读 RAW row.config）→ `.omo/evidence/p65t4/b1b/`；576+1520 绿。
+- ③ B2a rc.2 真实 boot 注册面（94ec942）：**11 preset broken 全缺席**（两次独立 boot：builder fix-run2 + tester，时序一致 ±10ms；firstAvail≈3.17s/判别≈4.0s/roster≈4.03s/首 resolve≈4.05s）；readDocument group 形嵌套枚举 10/10 目标 + resolve 三态（absent THREW `agent-preset/not-found`、broken 字段在场即红、容器不检内部目标）+ absent/broken 负例 2/2 红；**`tool-subagent-list-agents` 子路径行 legacy-only 剔除**（rc.2 exports 实证无该子路径+父行自带 list_agents/wait_agent/send_message/interrupt_agent=零功能损失；legacy 模板字节不动；SANCTIONED diff 双向钉+row-class 牙齿=新形全行 package-ROOT specifier）；探针自证缺陷（P01 永假/D06/D07 grep 过宽）修复原样留档 → `.omo/evidence/p65t4/b2a/`；582 绿、全仓 2330 绿。
+- ④ B2b 原生 Team 处置+双形负例（3 tracked 收口提交）：**rc.2 测试 profile overlay** `agent-team`/`tool-agent-team` disabled=true（applyPatches 按 id 写回机制，dsh-app-boot :506-552）+ **运行时**断言（TB02 11/11 实现行+`team_list` recorded-difference 具名、TB05×4 self=true native=false 无遮蔽、TB06B 改名注明与 TB01 同源、native `team_task_*` 零出现、native 门文本=0、`agentTeams` 服务缺席）——**dump-config 只证配置输入不作运行时证据**；**rc.2 旧形负例红**（force legacy → 注册期 broken：persona `no longer supported`+list-agents never started；红形态前移至注册期而非 `unknown prompt variable`，如实钉测；`{{cwd}}` 在 readDocument 面在场）；**0.2.0 新形负例**（force child-preset → NG01 静默忽略 hits=0/NG02 子 preset 全注册无隔离=agentPreset 被忽略的可观测事实；**NG03 直证不可判定**——0.2.0 pre-prompt 工具面无值，verdict=OK_WITH_UNDECIDABLE 诚实登记非粉饰）；probe 三态判据（expectedRed 仅实测累加、UNDECIDABLE 独立计数、两世界 mock-replay 互异有牙）；**0.2.0 兼容缺陷修复**：`child-restriction.ts` definitions 面守卫（0.2.0 dsh-tools 无该面曾致 TypeError——neg020 实测 2 hits→修复后 0 hits+NOTE 恰一行+SKIP reason=definitions-face-absent；面恢复→recompute；撤守卫变异红复现原缺陷原文）→ `.omo/evidence/p65t4/b2b/`（三代 neg020 raw 演化+12 份 POST-HOC REPLAY 归档标注诚实）；588 绿。
+- ⑤ 0.2.0 CI 面：vitest 全仓 2330 绿、verify-concerto-static 39/39、doctor-lite pass、run-proofs 8/8（dsh 0.2.0-rc.2 实跑留证 ci020/）；FACE A@0.2.0 旧形实跑 FA01-FA12 red=0。
+- 收尾：五批均 tester 独立复测/复跑（含真实 boot 复跑）+双评审→仲裁→修复→差量复审双 APPROVE（B1a 直接收口；B1b/B2a/B2b 各经仲裁）。遗留登记（归 T5/T7/T12）：新形 FACE B 全链+toolFilter 词汇切换（T5）；NG03 直证需 0.2.0 pre-prompt 有值面；shape 缺席默认旧形 fail-loud（T5）；NG01 非空守卫；JSDoc 行号锚过期；020legacy 专属 driver 腿。
 
 ---
 

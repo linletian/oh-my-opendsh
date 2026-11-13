@@ -2015,6 +2015,51 @@ boot_once() {
   # FACE B asserts PARSED VALUES element by element, because `content` is a
   # yaml.dump() of the parsed entry list and flow sequences/quotes do not
   # survive it. See ASSERT_READ_FACE_MJS above for the measured shape.
+  # P6.5-T4-B2b: the face is chosen by SHAPE as well as by capability. The plugin
+  # states its own shape on the boot line `[omo-agents] runtime shape=<x> (source=<y>)`
+  # (the omoRuntimeShape outlet, T4-B1b/B2a) — read here, never guessed from a version:
+  #   legacy (旧形)     → ONE concerto document owns the whole composition; the
+  #     FACE A/B selection below is complete as it stands.
+  #   child-preset (新形) → the composition is SPLIT: the concerto doc holds the seat
+  #     rows with their `agentPreset:` bindings, and every seat's persona/tools live in
+  #     a CHILD preset registered at RUNTIME. Runtime registration does NOT reach the
+  #     disk (`.agent-presets/` holds only what the write path materialized), so a
+  #     file-grepping FACE cannot see the child layer at all. On this shape the child
+  #     layer is asserted on the RUNTIME FACE instead — the plugin's own
+  #     `child preset registered:` lines plus the roster it read back — and the limit
+  #     is NAMED rather than papered over:
+  #       BOUNDARY-T4-B2b: child-preset compositions are asserted on the runtime
+  #       roster/boot face ONLY; no materialized-file FACE is entitled to claim
+  #       coverage of them, and no FACE may fall back to another.
+  # Roster vocabulary on 新形: delegation rows state `agentPreset`, NOT `toolFilter`
+  # (the deny/allow lists belong to the child preset's own composition). HONEST
+  # STATEMENT (R2-01 仲裁 option b — 本脚本没有实现任何 skip，这里也不再声称 skip):
+  # NO toolFilter assertion below is conditioned on FACE_SHAPE_NEW (`grep -n
+  # FACE_SHAPE_NEW` → only this dispatch guard), so on 新形 FACE B the toolFilter
+  # vocabulary checks stay IN FORCE AND MUST GO RED: assert-concerto-read-face.mjs
+  # compares toolFilter.deny / toolFilter.allow element-wise (absent → mismatch),
+  # VALIDATE_EXPLORE_MJS demands the roster-derived 12-name deny, and
+  # prove-explore-toolfilter.mjs re-runs the enforcement proof — while the 新形
+  # rows carry no toolFilter key at all. 新形 FACE B has NEVER been run in this
+  # round; running it, together with the vocabulary switch (agentPreset rows
+  # asserted on each child preset's own face), is T5 的组合树/词汇切换范围，不是本轮。
+  # The row vocabulary keeps `isDefault`/`broken`, which the 新形 rows still carry.
+  # 旧形 keeps every toolFilter assertion byte-for-byte.
+  local runtime_shape
+  runtime_shape="$(grep -m1 -o 'runtime shape=[a-z-]*' "$boot_log" 2>/dev/null | sed 's/^runtime shape=//' || true)"
+  local FACE_SHAPE_NEW=0
+  [[ "$runtime_shape" == "child-preset" ]] && FACE_SHAPE_NEW=1
+  echo "concerto-probe: [$label] FACE dispatch runtime_shape=${runtime_shape:-unstated} shapeNew=$FACE_SHAPE_NEW — $([[ $FACE_SHAPE_NEW == 1 ]] && echo '新形: concerto doc + runtime child-preset face (BOUNDARY-T4-B2b); toolFilter 词汇校验仍生效且必红 — 新形 FACE B 未跑, 属 T5 组合树/词汇切换范围' || echo '旧形: single concerto document, toolFilter vocabulary in force')"
+  if [[ $FACE_SHAPE_NEW == 1 ]]; then
+    local registered_children
+    registered_children="$(grep -c '^\[omo-agents\] child preset registered: id=omo-' "$boot_log" || true)"
+    [[ "$registered_children" != "0" ]] \
+      || fail "[$label] 新形 runtime face: ZERO \`child preset registered\` lines in this boot — the child layer never registered, so no face can show it (BOUNDARY-T4-B2b)"
+    grep -qE '^\[omo-agents\] concerto roster: .*(omo-[a-z-]+:broken=)' "$boot_log" \
+      || fail "[$label] 新形 runtime face: the roster the plugin read back does not list the child presets by name — the runtime roster is the ONLY face the child layer has on this shape"
+    echo "concerto-probe: [$label] 新形 runtime child-preset lines=$registered_children (runtime face only; the materialized file is NOT this layer's face)"
+  fi
+
   local composition_source=""
   local read_content=""
   local composition_for_proofs=""

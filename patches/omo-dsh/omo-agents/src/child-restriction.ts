@@ -101,14 +101,61 @@ export const CHILD_RESTRICTION_EVENTS = {
   disposed: 'agent/disposed',
 } as const
 
-/** Root tools view: `definitions()` with no scope = the ROOT GLOBAL view. */
+/**
+ * The named NOTE for the 0.2.0 shape (T4-B2b). `tools.definitions` is ABSENT
+ * in the installed production pin 0.2.0-rc.2 — that install's
+ * `dsh-tools/lib/index.js` carries `register` / `restrict` / `view` /
+ * `admits` and NO `definitions` (the face arrived with rc.2's
+ * `definitions(scope, toolSet)` at `dsh-tools/lib/index.js:579-581`), which
+ * is exactly why 0.2.0's deny path ran on the legacy `toolFilter` instead. An
+ * absent face means THIS runtime has no restriction-observation capability, so
+ * the layer does NOT apply there — the same fail-safe family as an
+ * undeterminable seat identity ("不得猜", header IDENTITY DECISION): skip
+ * loudly, never guess, never throw out of the serial listener. ONE grep-stable
+ * constant, emitted ONCE per layer (never per event, never per recompute),
+ * matching the `WORKING_DIRECTORY_MISSING_NOTE` family's wording and one-shot
+ * discipline (omo-hooks/src/hooks/prometheus-md-only.ts:874).
+ */
+export const RESTRICTION_FACE_MISSING_NOTE = `[omo-agents] NOTE: tools.definitions face absent (0.2.0 dsh-tools shape); restriction layer not applied on this runtime (this note is not re-emitted)`
+
+/**
+ * Face-existence guard (T4-B2b). Structural, side-effect free: `true` only
+ * when the object really carries a callable `definitions`. Every take-face
+ * point in the layer passes its view through this FIRST, so an absent face
+ * becomes a stated NOT-APPLIED verdict instead of the `TypeError` a bare call
+ * produced on 0.2.0 (`rootTools.definitions is not a function`, raw
+ * neg020-v2). A face that merely THROWS is NOT this shape — it still runs
+ * into the loud failure ladder below.
+ */
+export function hasDefinitionsFace(tools: unknown): boolean {
+  return typeof (tools as { definitions?: unknown } | undefined)?.definitions === 'function'
+}
+
+/**
+ * Root tools view. `definitions()` with no scope = the ROOT GLOBAL view —
+ * the face Q-13 §c/§e requires for the deny sanitize.
+ *
+ * T4-B2b FIX (OPTIONAL BY DESIGN): the installed production pin is
+ * 0.2.0-rc.2, whose dsh-tools carries NO `definitions` face at all
+ * (measured: `TypeError: rootTools.definitions is not a function` at this
+ * layer's :305 during a real 0.2.0 boot — raw
+ * `.omo/evidence/p65t4/b2b/raw/neg020-v2/b2b-boot.log`; R1-delta already
+ * registered "本 checkout 内 dsh-tools 为 0.2.0-rc.2（无 definitions 面）").
+ * The type therefore models the face as OPTIONAL: an absent face is a RUNTIME
+ * FACT, not a caller bug, and every take-face point below answers it with the
+ * NOT-APPLIED fail-safe instead of throwing out of the `agent/created`
+ * @mode serial listener.
+ */
 export interface RootToolsViewLike {
-  definitions(): readonly { name: string }[]
+  definitions?(): readonly { name: string }[]
 }
 
 /**
  * The child-scoped tools face (`agent.ctx.get('tools')`, Q-13 §a).
- * `definitions` carries the REAL rc.2 arity: `dsh-tools/lib/index.js:579-581`
+ * `definitions` carries the REAL rc.2 arity (`dsh-tools/lib/index.js:579-581`).
+ * The face is OPTIONAL (T4-B2b): the installed production pin 0.2.0-rc.2
+ * carries NO `definitions` face at all, and {@link hasDefinitionsFace} is the
+ * single guard every take-face point passes through.
  * `definitions(scope, toolSet)` → `view(scope)`, and `lib/types/index.d.ts`
  * documents "omitted selects the global view" — so NO scope is the ROOT GLOBAL
  * view and `definitions(agent)` is that CHILD's visible union. The Q-13 probe
@@ -302,7 +349,43 @@ export function registerChildRestrictionLayer(
     }
   }
 
-  const rootNames = (): string[] => rootTools.definitions().map((tool) => tool.name)
+  /**
+   * Take the ROOT GLOBAL face (Q-13 §c/§e). T4-B2b: `undefined` = the face is
+   * ABSENT on this runtime (the 0.2.0-rc.2 shape) — a stated verdict, never a
+   * bare call, because the bare call threw `rootTools.definitions is not a
+   * function` out of the serial `agent/created` listener on the real 0.2.0
+   * boot (raw neg020-v2).
+   */
+  const rootNames = (): string[] | undefined =>
+    hasDefinitionsFace(rootTools) ? rootTools.definitions!().map((tool) => tool.name) : undefined
+
+  /**
+   * ONE-SHOT note flag (the `wdMissingNoted` discipline of the
+   * WORKING_DIRECTORY_MISSING_NOTE family): the runtime shape does not change
+   * per event, so the layer states it once, never per created/tools-change.
+   */
+  let faceMissingNoted = false
+  /** agentIds whose absent-face verdict was already stated (quiet rechecks). */
+  const faceMissingStated = new Set<string>()
+  const noteRestrictionFaceMissing = (): void => {
+    if (faceMissingNoted) return
+    faceMissingNoted = true
+    log(RESTRICTION_FACE_MISSING_NOTE)
+  }
+
+  /**
+   * Registration-time face check (T4-B2b): the NOTE prints at the moment the
+   * layer learns the runtime cannot observe the root view, so a probe sees the
+   * verdict without waiting for a child. The listeners stay mounted — a face
+   * that appears later (`tools/change`) re-runs the normal path, so face
+   * recovery applies without re-registration.
+   */
+  if (!hasDefinitionsFace(rootTools)) noteRestrictionFaceMissing()
+
+  /** Clear the per-agent quiet flag when the faces come back. */
+  const unstateFaceMissing = (agentId: string): void => {
+    faceMissingStated.delete(agentId)
+  }
 
   /** The live scoped tools face of one child, or undefined when gone. */
   function childTools(agent: RestrictionAgentLike): ChildToolsLike | undefined {
@@ -351,6 +434,44 @@ export function registerChildRestrictionLayer(
       return false
     }
 
+    // ── T4-B2b FACE GUARD (fail-safe: 面缺席 = 不施加) ──────────────────────
+    // The layer reads exactly TWO `definitions` faces: the root GLOBAL one
+    // (Q-13 §c/§e) and the child's own union (D1). On the installed production
+    // pin 0.2.0-rc.2 NEITHER exists — that dsh-tools has no `definitions` face
+    // at all — and the bare root call threw `TypeError: rootTools.definitions
+    // is not a function` out of the serial `agent/created` listener while a
+    // real delegation child was being created (raw
+    // `.omo/evidence/p65t4/b2b/raw/neg020-v2/b2b-boot.log`). SEMANTIC RULING:
+    // an absent face = this runtime has no restriction-observation capability =
+    // the layer does NOT apply, the same fail-safe family as an undeterminable
+    // seat identity (header IDENTITY DECISION, 不猜). The deny semantics that
+    // need the face never applied on 0.2.0 anyway — that runtime restricts
+    // through the legacy `toolFilter`. Stated ONCE per agent (quiet rechecks)
+    // with the NOTE once per layer, and NOT recorded degraded: nothing was
+    // expected to close on this runtime, so no retry could ever succeed. A
+    // face that comes back later is picked up by the `tools/change` recompute
+    // (face recovery applies without re-registration); a face that EXISTS and
+    // THROWS is a different shape and still runs the loud failure ladder below.
+    const rootDefs = rootNames()
+    const childDefs = hasDefinitionsFace(tools)
+      ? tools.definitions!(agent).map((tool) => tool.name)
+      : undefined
+    if (rootDefs === undefined || childDefs === undefined) {
+      if (!faceMissingStated.has(agent.id)) {
+        faceMissingStated.add(agent.id)
+        log(
+          `[omo-agents] child restriction SKIP id=${agent.id} preset=${presetId} seat=${entry.id} `
+          + `reason=definitions-face-absent NOT-APPLIED`,
+        )
+        noteRestrictionFaceMissing()
+      }
+      // A previously applied layer stays in force — dropping it here would
+      // OPEN a seat that is currently closed; this branch can only ever not
+      // add a filter, never remove one.
+      return true
+    }
+    unstateFaceMissing(agent.id)
+
     // Replace discipline (Q-13 §e): lift the previous layer BEFORE adding a
     // new one — layers intersect, so a stale filter would keep biting.
     applied.get(agent.id)?.dispose()
@@ -361,9 +482,12 @@ export function registerChildRestrictionLayer(
     // dsh-tools/lib/index.js:579-581 + types/index.d.ts "omitted selects the
     // global view", and would narrow an allow seat to `allow:[]` instead of the
     // intended still-visible names). This is NOT the primary deny sanitize:
-    // deny rung1 below stays `rootTools.definitions()` — root GLOBAL, no scope
-    // (plan §4.3 / Q-13 §c/§e), untouched by this fix.
-    const childVisible = (tools.definitions?.(agent) ?? []).map((tool) => tool.name)
+    // deny rung1 below stays the root GLOBAL `rootDefs` — no scope (plan §4.3 /
+    // Q-13 §c/§e), untouched by this fix. T4-B2b: BOTH faces are read through
+    // the guard above (`childDefs` / `rootNames()`), so the optional-call form
+    // `definitions?.()` — which silently produced `[]` and then narrowed an
+    // allow seat to `allow:[]` on an observation-less runtime — is gone.
+    const childVisible = childDefs
     // The attempt ladder — `sanitize 重试一次 + 不可恢复时保守收口` (plan
     // §4.3). ALLOW seats: (1) the authored allow verbatim (allow is the
     // closure and covers late registrations, Q-13 §f); (2) ONE sanitized retry
@@ -385,7 +509,7 @@ export function registerChildRestrictionLayer(
             { filter: failClosedFilter(entry, childVisible), label: 'fail-closed-allow-empty' },
           ]
         : [
-            { filter: sanitizeFilterAgainstRootGlobals(seatFilter, rootNames()), label: 'sanitized' },
+            { filter: sanitizeFilterAgainstRootGlobals(seatFilter, rootDefs), label: 'sanitized' },
             { filter: failClosedFilter(entry, childVisible), label: 'fail-closed-deny-core' },
           ]
 
@@ -547,6 +671,9 @@ export function registerChildRestrictionLayer(
     applied.delete(agentId)
     governed.delete(agentId)
     degraded.delete(agentId)
+    // T4-B2b: the absent-face verdict is per live agent; a fresh child with
+    // the same id slot gets its own loud verdict, not this one's silence.
+    unstateFaceMissing(agentId)
   }
 
   const listenerHandles: readonly unknown[] = [
@@ -574,6 +701,7 @@ export function registerChildRestrictionLayer(
       applied.clear()
       governed.clear()
       degraded.clear()
+      faceMissingStated.clear()
     },
     live: () => [...applied.values()],
     degraded: () => [...degraded.entries()].map(([agentId, reason]) => ({ agentId, reason })),

@@ -32,7 +32,9 @@ import {
 import { apply } from '../../patches/omo-dsh/omo-agents/src/index'
 import {
   CHILD_RESTRICTION_EVENTS,
+  RESTRICTION_FACE_MISSING_NOTE,
   failClosedFilter,
+  hasDefinitionsFace,
   registerChildRestrictionLayer,
   resolveChildPresetIdentity,
   sanitizeFilterAgainstRootGlobals,
@@ -98,6 +100,14 @@ function makeChildTools(options: {
   readonly settled?: boolean
   /** Unknown names pass the guard (only used to test the atomic throw). */
   readonly knownExtras?: readonly string[]
+  /**
+   * T4-B2b: the INSTALLED production shape. 0.2.0-rc.2's dsh-tools carries NO
+   * `definitions` face at all (`register`/`restrict`/`view`/`admits` only —
+   * verified against the install), so a faithful 0.2.0 fake must be able to
+   * lose the face. `restoreDefinitionsFace()` puts it back to prove the
+   * recovery arm.
+   */
+  readonly withoutDefinitionsFace?: boolean
 }) {
   const scoped = new Set(options.scoped ?? [])
   const rootGlobals: Set<string> =
@@ -122,20 +132,24 @@ function makeChildTools(options: {
   const view = (): string[] =>
     [...rootGlobals, ...scoped, ...knownExtras].filter((name) => admitted(name)).sort()
 
-  const tools = {
-    definitions: (...args: unknown[]) => {
-      // FAKE FIDELITY (arbitration D1, the real rc.2 shape at
-      // dsh-tools/lib/index.js:579-581 → view(scope); types/index.d.ts:97-102
-      // "omitted selects the global view"; Q-13 probe-b4/index.js:36-38 vs
-      // :88-92 read the two faces separately):
-      //   * NO scope argument  → the ROOT GLOBAL view (root globals only),
-      //   * a scope (the agent) → that CHILD's visible union (root ∪ scoped).
-      // A fake returning the union for BOTH faces is what made ⑦b a false
-      // green: with the real arity the layer's failure rungs must pass the
-      // agent, and this fake turns ⑦b red when they do not.
-      const names = args.length === 0 ? [...rootGlobals] : [...rootGlobals, ...scoped]
-      return (settled ? [] : names).map((name) => ({ name }))
-    },
+  /** The take-face implementation, kept addressable so the fake can lose and
+   * regain the face (T4-B2b). */
+  const definitions = (...args: unknown[]): Array<{ name: string }> => {
+    // FAKE FIDELITY (arbitration D1, the real rc.2 shape at
+    // dsh-tools/lib/index.js:579-581 → view(scope); types/index.d.ts:97-102
+    // "omitted selects the global view"; Q-13 probe-b4/index.js:36-38 vs
+    // :88-92 read the two faces separately):
+    //   * NO scope argument  → the ROOT GLOBAL view (root globals only),
+    //   * a scope (the agent) → that CHILD's visible union (root ∪ scoped).
+    // A fake returning the union for BOTH faces is what made ⑦b a false
+    // green: with the real arity the layer's failure rungs must pass the
+    // agent, and this fake turns ⑦b red when they do not.
+    const names = args.length === 0 ? [...rootGlobals] : [...rootGlobals, ...scoped]
+    return (settled ? [] : names).map((name) => ({ name }))
+  }
+
+  const tools: any = {
+    definitions,
     /** Late registration of a Host-global tool (Q-13 §d: emits tools/change). */
     registerGlobal(name: string): void {
       rootGlobals.add(name)
@@ -179,6 +193,16 @@ function makeChildTools(options: {
       }
     },
   }
+  // T4-B2b: the 0.2.0 shape is the face being ABSENT, not returning []. The
+  // fake deletes the property so the layer's guard is the only thing standing
+  // between it and the `TypeError: tools.definitions is not a function` the
+  // real 0.2.0 boot produced (raw neg020-v2).
+  if (options.withoutDefinitionsFace) {
+    delete tools.definitions
+    tools.restoreDefinitionsFace = (): void => {
+      tools.definitions = definitions
+    }
+  }
   return tools
 }
 
@@ -197,6 +221,8 @@ function makeAgent(
     readonly knownExtras?: readonly string[]
     /** Present but without the preset faces = the identity-absent shape. */
     readonly withoutPresetFace?: boolean
+    /** T4-B2b: the 0.2.0 tools face — `restrict` present, `definitions` NOT. */
+    readonly withoutDefinitionsFace?: boolean
   },
 ) {
   const tools = makeChildTools({
@@ -205,6 +231,7 @@ function makeAgent(
     rootGlobals: options.rootGlobals,
     settled: options.settled,
     knownExtras: options.knownExtras,
+    withoutDefinitionsFace: options.withoutDefinitionsFace,
   })
   const agentPresets = options.withoutPresetFace
     ? undefined
@@ -232,21 +259,28 @@ function makeAgent(
   return agent
 }
 
-/** Register the layer against a host plus the root tools view it reads. */
+/** Register the layer against a host plus the root tools view it reads.
+ * `withoutDefinitionsFace` builds the INSTALLED 0.2.0-rc.2 root view — the
+ * shape whose bare `rootTools.definitions()` call threw at :305 on the real
+ * boot (raw neg020-v2); `restoreRootDefinitionsFace()` regains the face. */
 function makeLayer(
   host: ReturnType<typeof makeHost>,
   rootDefs: ReadonlySet<string> | readonly string[],
-): { layer: ChildRestrictionLayer; lines: string[] } {
+  options?: { readonly withoutDefinitionsFace?: boolean },
+): { layer: ChildRestrictionLayer; lines: string[]; restoreRootDefinitionsFace(): void } {
   const lines: string[] = []
-  const layer = registerChildRestrictionLayer(
-    host,
-    {
-      definitions: () =>
-        (rootDefs instanceof Set ? [...rootDefs] : [...rootDefs]).map((name) => ({ name })),
+  const definitions = (): Array<{ name: string }> =>
+    (rootDefs instanceof Set ? [...rootDefs] : [...rootDefs]).map((name) => ({ name }))
+  const rootView: any = { definitions }
+  if (options?.withoutDefinitionsFace) delete rootView.definitions
+  const layer = registerChildRestrictionLayer(host, rootView, (line) => lines.push(line))
+  return {
+    layer,
+    lines,
+    restoreRootDefinitionsFace: () => {
+      rootView.definitions = definitions
     },
-    (line) => lines.push(line),
-  )
-  return { layer, lines }
+  }
 }
 
 const lookerEntry = ROSTER.find((row) => row.id === 'multimodal-looker')!
@@ -616,8 +650,8 @@ describe('T3-B2 the restriction layer (agent/created · tools/change · agent/di
     // differently — no scope = ROOT GLOBALS only, the agent as scope = that
     // child's visible union. These two lines are why removing the `agent`
     // argument from `definitions?.(agent)` turns this test RED.
-    expect(agent.tools.definitions().map((tool) => tool.name)).toEqual(['working_directory'])
-    expect(agent.tools.definitions(agent).map((tool) => tool.name)).toEqual(['working_directory', 'read'])
+    expect(agent.tools.definitions().map((tool: { name: string }) => tool.name)).toEqual(['working_directory'])
+    expect(agent.tools.definitions(agent).map((tool: { name: string }) => tool.name)).toEqual(['working_directory', 'read'])
 
     host.emit(CHILD_RESTRICTION_EVENTS.created, { agent, source: 'startup' })
 
@@ -878,5 +912,182 @@ describe('T3-B2 apply() wiring registers the restriction layer', () => {
     expect(agent.tools.view()).toEqual(['read', 'read_image'])
     // The same host keeps its own listeners — apply() never removed anything.
     expect(harness.listenerCount(CHILD_RESTRICTION_EVENTS.created)).toBe(1)
+  })
+})
+
+// ── T4-B2b: the 0.2.0 shape — `tools.definitions` is ABSENT ────────────────
+// FAKE FIDELITY IS THE POINT (the defect that made this round exist): every
+// fake above carries a `definitions` face, so the whole suite stayed green
+// while a REAL 0.2.0 boot threw `TypeError: rootTools.definitions is not a
+// function` out of the serial `agent/created` listener (raw
+// `.omo/evidence/p65t4/b2b/raw/neg020-v2/b2b-boot.log`; the installed pin's
+// dsh-tools has no such face — R1-delta already registered it). The fakes
+// below delete the property, so ONLY the layer's face guard can keep the
+// listener upright. SEMANTIC RULING (same fail-safe family as an
+// undeterminable identity, header IDENTITY DECISION 不猜): face absent =
+// this runtime cannot observe a tools view = the restriction layer does NOT
+// apply, stated loudly once, with `RESTRICTION_FACE_MISSING_NOTE`.
+describe('T4-B2b the 0.2.0 shape — definitions face absent → NOT-APPLIED, never a TypeError', () => {
+  /** A child tools face with `restrict` and NO `definitions` at all. */
+  function makeNoFaceChildTools(host: ReturnType<typeof makeHost>) {
+    const restrictCalls: Array<{ allow?: readonly string[]; deny?: readonly string[] }> = []
+    const tools: any = {
+      restrict(filter: { allow?: readonly string[]; deny?: readonly string[] }): () => void {
+        restrictCalls.push({ ...filter })
+        return () => {}
+      },
+      restrictCalls,
+    }
+    void host
+    return tools
+  }
+
+  /** A 0.2.0-shaped agent: identity faces present, tools face face-blind. */
+  function makeNoFaceAgent(
+    host: ReturnType<typeof makeHost>,
+    options: { readonly id: string; readonly presetId: string; readonly origin?: 'subagent' },
+  ) {
+    const tools = makeNoFaceChildTools(host)
+    return {
+      id: options.id,
+      session: {
+        header: {
+          agentPreset: options.presetId,
+          ...(options.origin ? { origin: options.origin } : {}),
+        },
+      },
+      ctx: {
+        get(name: string): any {
+          if (name === 'tools') return tools
+          if (name === 'agentPresets') {
+            return {
+              composedPreset: () => options.presetId,
+              presetForSession: () => options.presetId,
+            }
+          }
+          return undefined
+        },
+      },
+      tools,
+    }
+  }
+
+  it('the guard itself: a face only counts when it is callable', () => {
+    expect(hasDefinitionsFace(undefined)).toBe(false)
+    expect(hasDefinitionsFace(null)).toBe(false)
+    expect(hasDefinitionsFace({})).toBe(false)
+    expect(hasDefinitionsFace({ definitions: undefined })).toBe(false)
+    expect(hasDefinitionsFace({ definitions: 'nope' })).toBe(false)
+    expect(hasDefinitionsFace({ definitions: () => [] })).toBe(true)
+  })
+
+  it('root view without the face: created → exactly one NOT-APPLIED + one NOTE, zero restrict', () => {
+    const host = makeHost()
+    const { layer, lines } = makeLayer(host, ['working_directory'], { withoutDefinitionsFace: true })
+    const agent = makeNoFaceAgent(host, {
+      id: '020-child-explore',
+      presetId: 'omo-explore',
+      origin: 'subagent',
+    })
+
+    // A deny seat is the leg that crashed on the real 0.2.0 boot (:305).
+    expect(() => host.emit(CHILD_RESTRICTION_EVENTS.created, { agent, source: 'startup' })).not.toThrow()
+
+    const notApplied = lines.filter((line) => line.includes('reason=definitions-face-absent'))
+    const notes = lines.filter((line) => line.includes(RESTRICTION_FACE_MISSING_NOTE))
+    expect(notApplied).toHaveLength(1)
+    expect(notApplied[0]).toContain('NOT-APPLIED')
+    expect(notApplied[0]).toContain('id=020-child-explore')
+    expect(notes).toHaveLength(1)
+    expect(agent.tools.restrictCalls).toEqual([])
+    expect(layer.live()).toHaveLength(0)
+    // NOT degraded: nothing was expected to close on a runtime that cannot
+    // observe the face, so a retry could never succeed (0.2.0 = legacy
+    // `toolFilter` carries the deny semantics instead).
+    expect(layer.degraded()).toEqual([])
+    expect(lines.some((line) => line.includes('APPLIED') && !line.includes('NOT-APPLIED'))).toBe(false)
+    layer.dispose()
+  })
+
+  it('tools/change on a face-blind runtime re-checks quietly: no throw, no repeat, no restrict', () => {
+    const host = makeHost()
+    const { layer, lines } = makeLayer(host, ['working_directory'], { withoutDefinitionsFace: true })
+    const agent = makeNoFaceAgent(host, { id: '020-child-quiet', presetId: 'omo-explore', origin: 'subagent' })
+
+    host.emit(CHILD_RESTRICTION_EVENTS.created, { agent, source: 'startup' })
+    const beforeNotes = lines.filter((l) => l.includes(RESTRICTION_FACE_MISSING_NOTE)).length
+    const beforeSkip = lines.filter((l) => l.includes('reason=definitions-face-absent')).length
+
+    // Late globals + a plain sweep: the recompute path must stay upright.
+    expect(() => {
+      host.emit(CHILD_RESTRICTION_EVENTS.toolsChange)
+      host.emit(CHILD_RESTRICTION_EVENTS.toolsChange)
+    }).not.toThrow()
+
+    expect(lines.filter((l) => l.includes(RESTRICTION_FACE_MISSING_NOTE))).toHaveLength(beforeNotes)
+    expect(lines.filter((l) => l.includes('reason=definitions-face-absent'))).toHaveLength(beforeSkip)
+    expect(agent.tools.restrictCalls).toEqual([])
+    expect(layer.counters().recompute).toBe(2)
+    expect(layer.live()).toHaveLength(0)
+    layer.dispose()
+  })
+
+  it('face recovery: once BOTH faces exist again the same layer applies normally', () => {
+    const host = makeHost()
+    const root = new Set<string>(['working_directory', ...BUNDLE_GLOBALS])
+    const { layer, lines, restoreRootDefinitionsFace } = makeLayer(host, root, {
+      withoutDefinitionsFace: true,
+    })
+    const agent = makeNoFaceAgent(host, { id: '020-child-restore', presetId: 'omo-explore', origin: 'subagent' })
+
+    host.emit(CHILD_RESTRICTION_EVENTS.created, { agent, source: 'startup' })
+    expect(agent.tools.restrictCalls).toEqual([])
+
+    // Restore the CHILD face and let the next `tools/change` recompute find it.
+    const restoredTools = makeChildTools({ host, scoped: WORKER_SCOPED, rootGlobals: root })
+    ;(agent as any).ctx.get = (name: string): any =>
+      name === 'tools' ? restoredTools : (name === 'agentPresets'
+        ? { composedPreset: () => 'omo-explore', presetForSession: () => 'omo-explore' }
+        : undefined)
+    restoreRootDefinitionsFace()
+
+    host.emit(CHILD_RESTRICTION_EVENTS.toolsChange)
+
+    expect(restoredTools.restrictCalls.length).toBeGreaterThan(0)
+    expect(restoredTools.restrictCalls[0].deny).toEqual([...DELEGATION_TOOL_NAMES])
+    expect(layer.live().map((item) => item.agentId)).toEqual(['020-child-restore'])
+    expect(lines.some((l) => l.includes('APPLIED') && !l.includes('NOT-APPLIED'))).toBe(true)
+    layer.dispose()
+  })
+
+  it('allowlist seat on a face-blind runtime is NOT-APPLIED too (no silent allow:[] collapse)', () => {
+    const host = makeHost()
+    const { layer, lines } = makeLayer(host, ['working_directory'], { withoutDefinitionsFace: true })
+    const agent = makeNoFaceAgent(host, {
+      id: '020-child-looker',
+      presetId: 'omo-multimodal-looker',
+      origin: 'subagent',
+    })
+
+    host.emit(CHILD_RESTRICTION_EVENTS.created, { agent, source: 'startup' })
+
+    // The pre-fix shape read `definitions?.() ?? []` and would have narrowed a
+    // failed rung to `allow:[]` — closing EVERYTHING from an empty observation.
+    expect(agent.tools.restrictCalls).toEqual([])
+    expect(lines.filter((l) => l.includes('reason=definitions-face-absent'))).toHaveLength(1)
+    expect(layer.live()).toHaveLength(0)
+    layer.dispose()
+  })
+
+  it('conductor + identity-absent children keep their own verdicts on a face-blind host', () => {
+    const host = makeHost()
+    const { layer, lines } = makeLayer(host, ['working_directory'], { withoutDefinitionsFace: true })
+    const conductor = makeNoFaceAgent(host, { id: '020-conductor', presetId: 'concerto' })
+    host.emit(CHILD_RESTRICTION_EVENTS.created, { agent: conductor, source: 'startup' })
+
+    expect(lines.some((l) => l.includes('reason=conductor'))).toBe(true)
+    expect(lines.filter((l) => l.includes('reason=definitions-face-absent'))).toHaveLength(0)
+    expect(layer.live()).toHaveLength(0)
+    layer.dispose()
   })
 })
