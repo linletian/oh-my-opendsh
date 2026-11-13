@@ -51,7 +51,12 @@ import {
   type ChildPresetDefinition,
   type ChildPresetRow,
 } from '../../patches/omo-dsh/omo-agents/src/child-presets.ts'
-import { parseCompositionInLoaderDialect } from '../../patches/omo-dsh/omo-agents/src/concerto-preset.ts'
+import {
+  CONCERTO_CHILD_PRESET_TEMPLATE_FILE,
+  CONCERTO_LEGACY_CWD_SUFFIX_LINE,
+  agentSentinelName,
+  parseCompositionInLoaderDialect,
+} from '../../patches/omo-dsh/omo-agents/src/concerto-preset.ts'
 import { compositionStringDisabledProblem } from '../../patches/omo-dsh/omo-agents/src/concerto-preset.ts'
 import { buildAgentPersona } from '../../patches/omo-dsh/omo-agents/src/persona-prompts.ts'
 import { resolveModelRoutes } from '../../patches/omo-dsh/omo-agents/src/model-routes.ts'
@@ -351,7 +356,128 @@ describe('T3-B1 F — parity against concerto/agent.cordis.yml (anti-drift)', ()
       expect(ids.filter((id) => id === 'delegation')).toHaveLength(def.id === 'omo-atlas' ? 1 : 0)
     }
   })
+
+  // T4-B1a — the DELEGATION-ROW skip is GONE: the child-preset template
+  // (agent.cordis.child-preset.yml) is the third face. Shared rows are
+  // compared byte-for-byte against the legacy template; delegation rows get
+  // a semantic mapping instead of a skip (same toolName/provider/maxDepth,
+  // the same AGENT_OPTIONS sentinel, and legacy persona/toolFilter/
+  // backgroundMode ↔ new agentPreset = roster presetId, one-to-one). Any
+  // drift between the two shipped templates is RED here.
+  async function templateRowsFrom(path: string): Promise<Map<string, ChildPresetRow>> {
+    const loaded = await parseCompositionInLoaderDialect(readFileSync(path, 'utf8'))
+    const map = new Map<string, ChildPresetRow>()
+    const walk = (list: unknown): void => {
+      if (!Array.isArray(list)) return
+      for (const row of list) {
+        if (typeof row !== 'object' || row === null) continue
+        const record = row as ChildPresetRow
+        if (typeof record.id === 'string' && !map.has(record.id)) map.set(record.id, record)
+        if (record.group === true) walk(record.config)
+      }
+    }
+    walk(loaded)
+    return map
+  }
+  const NEW_TEMPLATE_PATH = fileURLToPath(new URL(`../../patches/omo-dsh/omo-agents/concerto/${CONCERTO_CHILD_PRESET_TEMPLATE_FILE}`, import.meta.url))
+
+  it('T4-B1a — the two shipped templates share every non-delegation, non-suffix row byte-for-byte', async () => {
+    const legacy = await templateRows()
+    const fresh = await templateRowsFrom(NEW_TEMPLATE_PATH)
+    const seatIds = new Set(DELEGATION_ENTRIES.map((entry) => `tool-subagent-${entry.id}`))
+    let shared = 0
+    for (const [id, row] of fresh) {
+      if (seatIds.has(id)) continue
+      if (id === 'persona') continue // suffix is the sanctioned legacy-only diff
+      if (id === 'delegation') {
+        // the delegation GROUP itself is shared EXCEPT its nested seat rows:
+        // compare the group's own keys and its control/list-agents children,
+        // the ten seats get their own mapping arm below.
+        const lg = legacy.get(id) as ChildPresetRow
+        const { config: lgConfig, ...lgRest } = lg
+        const { config: frConfig, ...frRest } = row
+        expect(lgRest, 'delegation group meta').toEqual(frRest)
+        const lgRows = Array.isArray(lgConfig) ? lgConfig as unknown as ChildPresetRow[] : []
+        const frRows = Array.isArray(frConfig) ? frConfig as unknown as ChildPresetRow[] : []
+        expect(lgRows.map((r) => r.id)).toEqual(frRows.map((r) => r.id))
+        for (const cid of ['tool-subagent-control', 'tool-subagent-list-agents']) {
+          expect(lgRows.find((r) => r.id === cid), cid).toEqual(frRows.find((r) => r.id === cid))
+        }
+        continue
+      }
+      expect(legacy.get(id), `shared row ${id}`).toEqual(row)
+      shared += 1
+    }
+    for (const [id] of legacy) {
+      if (seatIds.has(id) || id === 'persona') continue
+      expect(fresh.has(id), `legacy row ${id} vanished from the child-preset template`).toBe(true)
+    }
+    expect(shared).toBeGreaterThan(15) // anti-vacuous: the shared set is the whole non-seat tree
+    // persona row: SAME prefix sentinel; the cwd suffix is legacy-only
+    const legacyPersona = legacy.get('persona') as ChildPresetRow
+    const freshPersona = fresh.get('persona') as ChildPresetRow
+    const lpc = legacyPersona.config as Record<string, unknown>
+    const fpc = freshPersona.config as Record<string, unknown>
+    expect(fpc.prefix).toBe(lpc.prefix)
+    expect(fpc.suffix).toBeUndefined()
+    const legacyText = readFileSync(TEMPLATE_PATH, 'utf8')
+    const freshText = readFileSync(NEW_TEMPLATE_PATH, 'utf8')
+    expect(legacyText.split(CONCERTO_LEGACY_CWD_SUFFIX_LINE).length - 1).toBe(1)
+    expect(freshText).not.toContain(CONCERTO_LEGACY_CWD_SUFFIX_LINE)
+    expect(freshText).not.toContain('{{')
+  })
+
+  it('T4-B1a — delegation rows map across the two forms seat by seat, and against the atlas builder rows', async () => {
+    const legacy = await templateRows()
+    const fresh = await templateRowsFrom(NEW_TEMPLATE_PATH)
+    const atlasDelegation = rowById(defOf('atlas').plugins, 'delegation') as ChildPresetRow
+    const builderRows = atlasDelegation.config as unknown as ChildPresetRow[]
+    for (const entry of DELEGATION_ENTRIES) {
+      const id = `tool-subagent-${entry.id}`
+      const l = (legacy.get(id) as ChildPresetRow).config as Record<string, unknown>
+      const n = (fresh.get(id) as ChildPresetRow).config as Record<string, unknown>
+      expect(l, `legacy seat ${id}`).toBeDefined()
+      expect(n, `child-preset seat ${id}`).toBeDefined()
+      // shared keys equal across the forms
+      expect(n.provider, id).toBe(l.provider)
+      expect(n.provider, id).toBe('spawn')
+      expect(n.toolName, id).toBe(entry.id)
+      expect(n.maxDepth, id).toBe(l.maxDepth)
+      expect(n.maxDepth, id).toBe(entry.maxDepth)
+      expect(n.agentOptions, id).toBe(l.agentOptions)
+      expect(n.agentOptions, id).toBe(agentSentinelName(entry.id, 'AGENT_OPTIONS'))
+      // the banned trio ↔ the one new key, one-to-one
+      expect(l.backgroundMode, id).toBe('continuable')
+      expect(n.backgroundMode, id).toBeUndefined()
+      expect(l.persona, id).toBe(agentSentinelName(entry.id, 'PERSONA'))
+      expect(n.persona, id).toBeUndefined()
+      if (entry.class === 'allowlist') {
+        expect(l.toolFilter, id).toEqual({ allow: [...(entry.allowTools ?? [])] })
+      } else if (entry.class !== 'orchestrator') {
+        expect(l.toolFilter, id).toEqual({ deny: agentSentinelName(entry.id, 'DENY') })
+      } else {
+        expect(l.toolFilter, id).toBeUndefined()
+      }
+      expect(n.toolFilter, id).toBeUndefined()
+      expect(n.agentPreset, id).toBe(agentSentinelName(entry.id, 'PRESET_ID'))
+      // builder face: atlas's delegation rows for the same seats match the
+      // template's shared keys and carry the RENDERED id, not a sentinel
+      const built = builderRows.find((row) => (row.config as Record<string, unknown>)?.toolName === entry.id)
+      expect(built, `atlas builder row ${entry.id}`).toBeDefined()
+      const bc = built!.config as Record<string, unknown>
+      expect(bc.provider, id).toBe('spawn')
+      expect(bc.maxDepth, id).toBe(entry.maxDepth)
+      expect(bc.agentPreset, id).toBe(entry.presetId)
+      expect(n.agentPreset, id).toBe(agentSentinelName(entry.id, 'PRESET_ID'))
+    }
+    // the seat SET cannot drift between the two templates
+    expect(freshKeysOf(fresh)).toEqual(freshKeysOf(legacy))
+  })
 })
+
+function freshKeysOf(map: Map<string, ChildPresetRow>): string[] {
+  return [...map.keys()].filter((id) => id.startsWith('tool-subagent-')).sort()
+}
 
 describe('T3-B1 G — atlas delegation rows (agentPreset, nothing else)', () => {
   const atlas = DELEGATION_ENTRIES.find((entry) => entry.id === 'atlas')!

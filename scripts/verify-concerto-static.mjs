@@ -138,10 +138,11 @@
 // Exit: 1 iff any check FAILs (a check that could not run is also a FAIL,
 // with the reason — same honesty rule as doctor-lite).
 
-import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { execFileSync } from 'node:child_process'
 import { join, relative, basename } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { REPO_ROOT, loadYamlDialect, resolveDshNodeModules } from './doctor-lite.mjs'
 // c11 复用 doctor-lite-core 自己的挂载序期望，而不是在本文件重抄插件清单
 // （理由见 c11 块：引用同一事实源，另加 doctor-lite 2b 未覆盖的顶层 insert 行数断言）。
@@ -367,6 +368,26 @@ function check(id, name, pass, detail = '') {
 
 function hasAll(haystack, needles) {
   return needles.map((n) => haystack.includes(n)).every(Boolean)
+}
+
+export function newShapeAgentPresetProblems(rows, shape = 'child-preset') {
+  if (shape !== 'child-preset') return []
+  const problems = []
+  for (const row of flatten(rows)) {
+    if (!row || typeof row !== 'object' || Array.isArray(row)) continue
+    if (row.name !== '@deepseek-ai/dsh-tool-subagent') continue
+    const cfg = (row.config && typeof row.config === 'object' && !Array.isArray(row.config)) ? row.config : {}
+    const label = `row ${String(row.id ?? '(no id)')} (toolName=${String(cfg.toolName ?? '?')})`
+    if (typeof cfg.agentPreset !== 'string' || cfg.agentPreset.length === 0) {
+      problems.push(`${label}: agentPreset is ${cfg.agentPreset === undefined ? 'ABSENT' : JSON.stringify(cfg.agentPreset)} — a new-shape delegation row without agentPreset spawns unrestricted (F1 bypass)`)
+    }
+    for (const banned of ['persona', 'toolFilter', 'backgroundMode']) {
+      if (cfg[banned] !== undefined) {
+        problems.push(`${label}: carries the banned new-shape key ${banned}`)
+      }
+    }
+  }
+  return problems
 }
 
 /** Flattens a row list including nested rows inside cordis:group configs. */
@@ -3821,6 +3842,102 @@ async function run() {
       `the NOTICES mirror could not run: ${String(e.message ?? e)}`))
   }
 
+  // c30 — T4-B1a F1 double-form guard (plan §4.3 / phase6.5-tasks.md T4 断言):
+  // the NEW-shape template (agent.cordis.child-preset.yml) must bind EVERY
+  // dsh-tool-subagent delegation row to an agentPreset — at TEMPLATE level
+  // (the PRESET_ID sentinel, name derived from roster + the renderer's own
+  // agentSentinelName, never restated) and at RENDERED level (render through
+  // the live outlet with the explicit shape parameter, parse in the loader
+  // dialect, run the exported guard). LEGACY input must not trigger the
+  // guard at all (0.2.0 status quo, no regression) — and to keep that arm
+  // non-vacuous, the SAME legacy rows run under 'child-preset' MUST be red
+  // (they carry no agentPreset; that is exactly what the guard is for).
+  // R2-F1 (LOW): the problem list is declared OUTSIDE the try so the catch
+  // branch can still name WHAT the guard had already collected when a later
+  // step (roster import / render / parse) threw — a throw used to swallow the
+  // whole table and leave "could not run" as the only clue. Fail-closed
+  // verdict and exit code are unchanged: this sharpens diagnosis only.
+  const c30Problems = []
+  try {
+    const { DELEGATION_ENTRIES } = await import(
+      pathToFileURL(join(REPO_ROOT, 'patches', 'omo-dsh', 'omo-agents', 'src', 'roster.ts')).href
+    )
+    const cp = await import(
+      pathToFileURL(join(REPO_ROOT, 'patches', 'omo-dsh', 'omo-agents', 'src', 'concerto-preset.ts')).href
+    )
+    const newPath = join(REPO_ROOT, 'patches', 'omo-dsh', 'omo-agents', 'concerto', cp.CONCERTO_CHILD_PRESET_TEMPLATE_FILE)
+    const newRows = await loadYamlDialect(newPath)
+    // ① template level: every delegation row carries its roster-derived sentinel.
+    const newGroup = newRows.find((r) => r && r.id === 'delegation')
+    const newGroupRows = newGroup && Array.isArray(newGroup.config) ? newGroup.config : []
+    const seatRows = newGroupRows.filter((r) => r && r.name === '@deepseek-ai/dsh-tool-subagent')
+    if (seatRows.length !== DELEGATION_ENTRIES.length) {
+      c30Problems.push(`new-shape delegation group has ${seatRows.length} tool-subagent rows, roster has ${DELEGATION_ENTRIES.length}`)
+    }
+    for (const entry of DELEGATION_ENTRIES) {
+      const row = seatRows.find((r) => r && r.config && r.config.toolName === entry.id)
+      if (!row) {
+        c30Problems.push(`no new-shape row for roster seat ${entry.id}`)
+        continue
+      }
+      const want = cp.agentSentinelName(entry.id, 'PRESET_ID')
+      if (row.config.agentPreset !== want) {
+        c30Problems.push(`row ${entry.id}: template agentPreset=${JSON.stringify(row.config.agentPreset)} (want sentinel ${want})`)
+      }
+      for (const banned of ['persona', 'toolFilter', 'backgroundMode']) {
+        if (row.config[banned] !== undefined) c30Problems.push(`row ${entry.id}: template carries banned new-shape key ${banned}`)
+      }
+    }
+    // ② rendered level: the live outlet, explicit shape, loader-dialect parse.
+    const renderedText = cp.renderConcertoComposition(
+      join(REPO_ROOT, 'patches', 'omo-dsh', 'omo-agents', 'concerto'),
+      undefined,
+      {},
+      { shape: 'child-preset' },
+    )
+    const tmp = mkdtempSync(join(tmpdir(), 'omo-c30-'))
+    let renderedRows
+    try {
+      writeFileSync(join(tmp, 'agent.cordis.yml'), renderedText, 'utf8')
+      renderedRows = await loadYamlDialect(join(tmp, 'agent.cordis.yml'))
+    } finally {
+      rmSync(tmp, { recursive: true, force: true })
+    }
+    c30Problems.push(...newShapeAgentPresetProblems(renderedRows, 'child-preset'))
+    for (const row of flatten(renderedRows)) {
+      if (!row || row.name !== '@deepseek-ai/dsh-tool-subagent') continue
+      const entry = DELEGATION_ENTRIES.find((e) => e.id === (row.config && row.config.toolName))
+      if (entry && row.config.agentPreset !== entry.presetId) {
+        c30Problems.push(`rendered row ${entry.id}: agentPreset=${JSON.stringify(row.config.agentPreset)} (want roster presetId ${entry.presetId})`)
+      }
+    }
+    // ③ legacy input must NOT trigger the guard — and the same rows under
+    // 'child-preset' MUST (anti-vacuous shape gate).
+    const legacyPath2 = join(REPO_ROOT, 'patches', 'omo-dsh', 'omo-agents', 'concerto', 'agent.cordis.yml')
+    const legacyRowsForGuard = await loadYamlDialect(legacyPath2)
+    if (newShapeAgentPresetProblems(legacyRowsForGuard, 'legacy').length !== 0) {
+      c30Problems.push('the guard fired on LEGACY-shaped input — 0.2.0 status quo must stay untouched until T12b')
+    }
+    const legacyRedUnderNewShape = newShapeAgentPresetProblems(legacyRowsForGuard, 'child-preset').length
+    if (legacyRedUnderNewShape === 0) {
+      c30Problems.push('legacy rows ran green under child-preset shape — the shape gate is vacuous (legacy rows carry NO agentPreset; this must be RED)')
+    }
+    results.push(check('c30', 'every NEW-shape dsh-tool-subagent row carries agentPreset; legacy input never triggers the F1 guard',
+      c30Problems.length === 0,
+      c30Problems.length > 0
+        ? c30Problems.join('; ')
+        : `${seatRows.length} template rows bind roster-derived PRESET_ID sentinels; rendered face re-checked through the live outlet (shape 'child-preset'); legacy input green-by-shape, red-if-relabeled (${legacyRedUnderNewShape} problems named)`))
+  } catch (e) {
+    // R2-F1: keep the original "could not run" prefix + the thrown error, then
+    // append whatever the guard had already collected, so a throw mid-block
+    // still names the offending row instead of hiding it.
+    const collected = c30Problems.length > 0
+      ? ` — problems collected before the throw (${c30Problems.length}): ${c30Problems.join('; ')}`
+      : ''
+    results.push(check('c30', 'every NEW-shape dsh-tool-subagent row carries agentPreset; legacy input never triggers the F1 guard', false,
+      `the child-preset F1 guard could not run: ${String(e.message ?? e)}${collected}`))
+  }
+
   // Report.
   const json = process.argv.includes('--json')
   if (json) {
@@ -3835,4 +3952,19 @@ async function run() {
   process.exit(results.some((r) => !r.pass) ? 1 : 0)
 }
 
-await run()
+// T4-B1a: import-safe self-run guard. The gate RUNS when invoked as a
+// script (`node scripts/verify-concerto-static.mjs` — the CI gate-6 face,
+// byte-unchanged behaviour); importing the module for its exported F1 guard
+// (tests/omo-agents/concerto-preset.test.ts) must NOT run it and must not
+// call process.exit from an importer's turn. Identity is argv[1] realpath vs
+// this module's own URL — the exact comparison, not a basename guess.
+const invokedDirectly = (() => {
+  const entry = process.argv[1]
+  if (typeof entry !== 'string' || entry.length === 0) return false
+  try {
+    return realpathSync(entry) === fileURLToPath(import.meta.url)
+  } catch {
+    return false
+  }
+})()
+if (invokedDirectly) await run()

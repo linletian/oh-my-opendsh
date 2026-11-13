@@ -27,6 +27,7 @@ import {
   CONCERTO_LEGACY_CWD_SUFFIX_LINE,
   CONCERTO_PRESET_FILES,
   CONCERTO_PRESET_ID,
+  CONCERTO_CHILD_PRESET_TEMPLATE_FILE,
   CONCERTO_REGISTER_FACE_ABSENT_LINE,
   CONCERTO_ROSTER_EMPTY,
   CONCERTO_TEMPLATE_DIR,
@@ -46,6 +47,7 @@ import {
   registerConcertoPreset,
   renderAgentDenyIntoComposition,
   renderAgentOptionsIntoComposition,
+  renderAgentPresetIntoComposition,
   renderAgentPersonaIntoComposition,
   renderConcertoComposition,
   renderExploreAgentOptionsIntoComposition,
@@ -63,9 +65,15 @@ import {
 } from '../../patches/omo-dsh/omo-agents/src/roster'
 import type { AgentId } from '../../patches/omo-dsh/omo-agents/src/roster'
 import { buildAgentPersona } from '../../patches/omo-dsh/omo-agents/src/persona-prompts'
-import { PERSONA_TEXT_SENTINEL } from '../../patches/omo-dsh/omo-agents/src/system-prompt'
+import { PERSONA_TEXT_SENTINEL, buildSisyphusSystemPrompt } from '../../patches/omo-dsh/omo-agents/src/system-prompt'
 import { resolveModelRoutes } from '../../patches/omo-dsh/omo-agents/src/model-routes'
 import { loadYamlDialect } from '../../scripts/doctor-lite.mjs'
+// T4-B1a F1 guard: run the gate's OWN exported implementation — no second
+// guard in the suite. The gate's self-run guard makes this import inert.
+// tsconfig has allowJs:false — same handling the repo gives untyped script
+// faces; the .d.mts sidecar belongs to the scripts/ owner, not this batch.
+// @ts-ignore -- untyped .mjs gate face (runtime-checked by its own exports)
+import { newShapeAgentPresetProblems } from '../../scripts/verify-concerto-static.mjs'
 
 // Independently computed expectation (not taken from the module) so the test
 // proves the module's import.meta.url resolution, not its own input.
@@ -1081,5 +1089,170 @@ describe('T2a — cwd-suffix double form: strip switch + legacy whitelist gate',
     // gone rather than stripping the foreign brace.
     expect(() => renderConcertoComposition(planted, undefined, {}, STRIP))
       .toThrow(/legacy cwd suffix line exactly once; found 0/)
+  })
+})
+
+// ── T4-B1a · the delegation-row DOUBLE FORM: shape 'child-preset' ─────────
+// (main-thread ruling 2026-01-31: dual template FILES, explicit `shape`
+// parameter, census recomputed per shape, F1 static guard with a red negative)
+describe('T4-B1a — shape parameter: legacy default is byte-identical zero-change', () => {
+  it('renderConcertoComposition() === the explicit legacy shape render === the stripCwdSuffix:false render', () => {
+    const a = renderConcertoComposition()
+    expect(renderConcertoComposition(CONCERTO_TEMPLATE_DIR, buildSisyphusSystemPrompt(), {}, {})).toBe(a)
+    expect(renderConcertoComposition(CONCERTO_TEMPLATE_DIR, buildSisyphusSystemPrompt(), {}, { shape: 'legacy' })).toBe(a)
+    expect(renderConcertoComposition(CONCERTO_TEMPLATE_DIR, buildSisyphusSystemPrompt(), {}, { shape: 'legacy', stripCwdSuffix: false })).toBe(a)
+  })
+
+  it('CONCERTO_PRESET_FILES still materializes EXACTLY the legacy pair (new template never lands on disk)', () => {
+    expect([...CONCERTO_PRESET_FILES]).toEqual(['preset.yml', 'agent.cordis.yml'])
+    const target = join(makeSandbox(), '.agent-presets', 'concerto')
+    expect(syncConcertoPreset(target)).toBe('materialized')
+    expect(readdirSync(target).sort()).toEqual(['agent.cordis.yml', 'preset.yml'])
+    // the SAME holds for an explicit child-preset sync: only the rendered
+    // composition lands, under the SAME file name; the template file does not.
+    const target2 = join(makeSandbox(), '.agent-presets', 'concerto')
+    expect(syncConcertoPreset(target2, CONCERTO_TEMPLATE_DIR, buildSisyphusSystemPrompt(), {}, { shape: 'child-preset' })).toBe('materialized')
+    expect(readdirSync(target2).sort()).toEqual(['agent.cordis.yml', 'preset.yml'])
+    expect(readFileSync(join(target2, 'agent.cordis.yml'), 'utf8'))
+      .toBe(renderConcertoComposition(CONCERTO_TEMPLATE_DIR, buildSisyphusSystemPrompt(), {}, { shape: 'child-preset' }))
+  })
+})
+
+describe('T4-B1a — the child-preset template: census 21, derived', () => {
+  const newTemplate = readFileSync(join(EXPECTED_TEMPLATE_DIR, CONCERTO_CHILD_PRESET_TEMPLATE_FILE), 'utf8')
+
+  it('carries exactly 1 conductor prefix + N agentOptions + N PRESET_ID sentinels, each once', () => {
+    const want = [
+      PERSONA_TEXT_SENTINEL,
+      ...DELEGATION_ENTRIES.map((entry) => agentSentinelName(entry.id, 'AGENT_OPTIONS')),
+      ...DELEGATION_ENTRIES.map((entry) => agentSentinelName(entry.id, 'PRESET_ID')),
+    ]
+    const found = newTemplate.match(/__OMO_[A-Z0-9_]+__/g) ?? []
+    expect(found).toHaveLength(want.length) // 1 + 10 + 10 = 21, DERIVED not hand-written
+    for (const sentinel of want) {
+      expect(newTemplate.split(sentinel).length - 1, sentinel).toBe(1)
+    }
+    // the persona and deny families are ABSENT on this shape
+    expect(newTemplate).not.toMatch(/__OMO_[A-Z0-9_]+_(PERSONA|DENY)__/)
+    // banned row keys never appear in a value position
+    expect(newTemplate).not.toMatch(/^\s*(persona|toolFilter|backgroundMode):/m)
+    // the legacy cwd suffix is absent → no double-brace anywhere
+    expect(newTemplate).not.toContain('{{')
+    // sentinel delimiters stay out of prose comments (same discipline as legacy)
+    const proseLines = newTemplate.split('\n').filter((line) => line.trimStart().startsWith('#'))
+    expect(proseLines.filter((line) => line.includes('__OMO_'))).toEqual([])
+  })
+
+  it('the legacy template keeps its 29-sentinel census untouched (zero change)', () => {
+    const legacy = readFileSync(join(EXPECTED_TEMPLATE_DIR, 'agent.cordis.yml'), 'utf8')
+    expect(legacy.match(/__OMO_[A-Z0-9_]+__/g)).toHaveLength(
+      1 + DELEGATION_ENTRIES.length + DELEGATION_ENTRIES.length + 8,
+    )
+    expect(legacy).toContain(CONCERTO_LEGACY_CWD_SUFFIX_LINE)
+  })
+})
+
+describe('T4-B1a — the child-preset render: contract per row', () => {
+  function renderNew(inputs: Parameters<typeof renderConcertoComposition>[2] = {}): string {
+    return renderConcertoComposition(CONCERTO_TEMPLATE_DIR, buildSisyphusSystemPrompt(), inputs, { shape: 'child-preset' })
+  }
+
+  it('binds every delegation row to provider spawn + roster route + roster presetId, banned keys absent', async () => {
+    const composition = renderNew()
+    expect(composition).not.toContain('__OMO_')
+    expect(composition).not.toContain('{{')
+    const rows = await parseCompositionInLoaderDialect(composition)
+    const group = delegationGroup(rows)
+    expect(group.map((row) => row.id)).toEqual([
+      'tool-subagent-control',
+      'tool-subagent-list-agents',
+      ...DELEGATION_ORDER.map((id) => `tool-subagent-${id}`),
+    ])
+    const routes = resolveModelRoutes()
+    for (const entry of DELEGATION_ENTRIES) {
+      const row = toolRow(group, entry.id)
+      expect(row.name).toBe('@deepseek-ai/dsh-tool-subagent')
+      expect(row.config.provider, entry.id).toBe('spawn')
+      expect(row.config.agentOptions, entry.id).toEqual({
+        provider: routes[entry.id as AgentId].provider,
+        model: routes[entry.id as AgentId].model,
+      })
+      expect(row.config.agentPreset, entry.id).toBe(entry.presetId)
+      expect(row.config.maxDepth, entry.id).toBe(entry.maxDepth)
+      expect(row.config.persona, entry.id).toBeUndefined()
+      expect(row.config.toolFilter, entry.id).toBeUndefined()
+      expect(row.config.backgroundMode, entry.id).toBeUndefined()
+    }
+  })
+
+  it('the exactly-once guard covers the PRESET_ID family (zero or doubled is loud)', () => {
+    const sentinelLine = `agentPreset: ${agentSentinelName('explore', 'PRESET_ID')}`
+    expect(renderAgentPresetIntoComposition(`x\n${sentinelLine}\n`, 'explore', 'omo-explore'))
+      .toContain('agentPreset: "omo-explore"')
+    expect(() => renderAgentPresetIntoComposition('no sentinel here', 'explore', 'omo-explore')).toThrow(/exactly once; found 0/)
+    const doubled = `x\n${sentinelLine}\ny\n${sentinelLine}\n`
+    expect(() => renderAgentPresetIntoComposition(doubled, 'explore', 'omo-explore')).toThrow(/exactly once; found 2/)
+  })
+
+  it('registerConcertoPreset with shape child-preset registers the RENDERED new-shape composition', async () => {
+    const registered: any[] = []
+    const svc = {
+      register: async (definition: any) => { registered.push(definition); return async () => {} },
+      list: async () => registered.map((d) => ({ id: d.id })),
+    }
+    const lines: string[] = []
+    const disposer = await registerConcertoPreset(svc, (l) => lines.push(l), CONCERTO_TEMPLATE_DIR, buildSisyphusSystemPrompt(), {}, { shape: 'child-preset' })
+    expect(disposer).toBeTypeOf('function')
+    expect(lines).toContain(formatConcertoRegisteredLine())
+    expect(registered).toHaveLength(1)
+    const group = delegationGroup(registered[0].plugins)
+    const atlas = toolRow(group, 'atlas')
+    expect(atlas.config.agentPreset).toBe('omo-atlas')
+    expect(atlas.config.persona).toBeUndefined()
+  })
+})
+
+describe('T4-B1a — F1 static guard: child-preset rows MUST carry agentPreset', () => {
+  function rowsWith(overrides: Record<string, unknown> = {}): any[] {
+    return [{
+      id: 'delegation',
+      name: 'cordis:group',
+      group: true,
+      config: [{
+        id: 'tool-subagent-explore',
+        name: '@deepseek-ai/dsh-tool-subagent',
+        config: { provider: 'spawn', toolName: 'explore', agentOptions: { provider: 'p', model: 'm' }, agentPreset: 'omo-explore', maxDepth: 2, ...overrides },
+      }],
+    }]
+  }
+
+  it('a complete new-shape row is green; the SAME row minus agentPreset is RED and names the row', () => {
+    expect(newShapeAgentPresetProblems(rowsWith(), 'child-preset')).toEqual([])
+    const stripped = rowsWith()
+    delete stripped[0].config[0].config.agentPreset
+    const problems = newShapeAgentPresetProblems(stripped, 'child-preset')
+    expect(problems).toHaveLength(1)
+    expect(problems[0]).toContain('tool-subagent-explore')
+  })
+
+  it('a banned key back on a new-shape row is RED (F1 banned-family guard)', () => {
+    const problems = newShapeAgentPresetProblems(rowsWith({ backgroundMode: 'continuable' }), 'child-preset')
+    expect(problems.some((p: string) => p.includes('backgroundMode'))).toBe(true)
+  })
+
+  it('legacy-shaped input does NOT trigger the guard (0.2.0 status quo, no regression)', () => {
+    const legacyRow = rowsWith()
+    legacyRow[0].config[0].config = {
+      provider: 'spawn', toolName: 'explore', backgroundMode: 'continuable',
+      persona: '__OMO_EXPLORE_PERSONA__', agentOptions: '__OMO_EXPLORE_AGENT_OPTIONS__',
+      toolFilter: { deny: '__OMO_EXPLORE_DENY__' }, maxDepth: 2,
+    }
+    expect(newShapeAgentPresetProblems(legacyRow, 'legacy')).toEqual([])
+  })
+
+  it('the shipped child-preset composition passes the guard (positive arm, rendered face)', async () => {
+    const composition = renderConcertoComposition(CONCERTO_TEMPLATE_DIR, buildSisyphusSystemPrompt(), {}, { shape: 'child-preset' })
+    const rows = await parseCompositionInLoaderDialect(composition)
+    expect(newShapeAgentPresetProblems(rows, 'child-preset')).toEqual([])
   })
 })
