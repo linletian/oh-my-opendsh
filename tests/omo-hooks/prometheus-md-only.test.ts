@@ -40,6 +40,7 @@ import {
   PROMETHEUS_PERSONA_FILE,
   PROMETHEUS_WORKFLOW_REMINDER,
   UPSTREAM_BLOCKED_TOOLS,
+  WORKING_DIRECTORY_MISSING_NOTE,
   buildPrometheusDenyReason,
   decidePrometheusMdOnlyDeny,
   decidePrometheusWorkflowReminder,
@@ -51,7 +52,10 @@ import {
   isPrometheusSession,
   isWriteClassExecution,
   readChildPersona,
+  readExecutionSession,
   readSessionCwd,
+  resolveEffectiveCwd,
+  type WorkingDirectorySurface,
   readWriteTargetPath,
   registerPrometheusMdOnly,
   type CachedPersona,
@@ -178,6 +182,17 @@ function nextDouble(): { next: () => Promise<unknown>; calls: () => number } {
 }
 
 /** A fresh identity cache, the way the registrar owns one per registration. */
+/** T2a: every fixture here runs WITHOUT the rc.2 `workingDirectory` service, so
+ * the cwd the listeners hand the decide functions is the legacy `header.cwd` —
+ * `cwdOf` reproduces exactly that read so the pre-T2a assertions stay honest. */
+function cwdOf(exec: unknown): string | undefined {
+  return readSessionCwd(readExecutionSession(exec))
+}
+
+function cwdResolver(exec: unknown): () => Promise<string | undefined> {
+  return async () => cwdOf(exec)
+}
+
 function cache(): WeakMap<object, CachedPersona> {
   return new WeakMap<object, CachedPersona>()
 }
@@ -303,6 +318,7 @@ describe('P3-T16 prometheus-md-only — the identity surface', () => {
     expect(decidePrometheusMdOnlyDeny(
       writeExec('write', { file_path: 'src/index.ts' }, oneShot),
       cache(),
+      cwdOf(writeExec('write', { file_path: 'src/index.ts' }, oneShot))
     )).toBeUndefined()
   })
 
@@ -350,7 +366,11 @@ describe('P3-T16 prometheus-md-only — the B deny decision', () => {
   it('④ denies a non-.md write from the prometheus child with upstream’s message', () => {
     const session = prometheusSession()
     const exec = writeExec('write', { file_path: 'src/index.ts' }, session)
-    const decision = decidePrometheusMdOnlyDeny(exec, cache()) as PreDecision | undefined
+    const decision = decidePrometheusMdOnlyDeny(
+      exec,
+      cache(),
+      cwdOf(exec)
+    ) as PreDecision | undefined
     expect(decision?.kind).toBe('deny')
     expect(decision?.reason).toBe(
       `[${HOOK_NAME}] Prometheus is a planning agent. File operations restricted to `
@@ -370,10 +390,12 @@ describe('P3-T16 prometheus-md-only — the B deny decision', () => {
     expect(decidePrometheusMdOnlyDeny(
       writeExec('edit', { file_path: 'README.md' }, prometheusSession()),
       cache(),
+      cwdOf(writeExec('edit', { file_path: 'README.md' }, prometheusSession()))
     )?.kind).toBe('deny')
     expect(decidePrometheusMdOnlyDeny(
       writeExec('write', { path: 'notes.md' }, prometheusSession()),
       cache(),
+      cwdOf(writeExec('write', { path: 'notes.md' }, prometheusSession()))
     )?.kind).toBe('deny')
   })
 
@@ -381,10 +403,12 @@ describe('P3-T16 prometheus-md-only — the B deny decision', () => {
     expect(decidePrometheusMdOnlyDeny(
       writeExec('write', { file_path: '.omo/plans/plan.md' }, prometheusSession()),
       cache(),
+      cwdOf(writeExec('write', { file_path: '.omo/plans/plan.md' }, prometheusSession()))
     )).toBeUndefined()
     expect(decidePrometheusMdOnlyDeny(
       writeExec('edit', { file_path: '.omo/plans/plan.md' }, prometheusSession('/workspace')),
       cache(),
+      cwdOf(writeExec('edit', { file_path: '.omo/plans/plan.md' }, prometheusSession('/workspace')))
     )).toBeUndefined()
   })
 
@@ -392,14 +416,17 @@ describe('P3-T16 prometheus-md-only — the B deny decision', () => {
     expect(decidePrometheusMdOnlyDeny(
       writeExec('write', { file_path: 'src/index.ts' }, siblingSession()),
       cache(),
+      cwdOf(writeExec('write', { file_path: 'src/index.ts' }, siblingSession()))
     )).toBeUndefined()
     expect(decidePrometheusMdOnlyDeny(
       writeExec('write', { file_path: 'src/index.ts' }, fakeSession()),
       cache(),
+      cwdOf(writeExec('write', { file_path: 'src/index.ts' }, fakeSession()))
     )).toBeUndefined()
     expect(decidePrometheusMdOnlyDeny(
       { name: 'write', arguments: { file_path: 'src/index.ts' } },
       cache(),
+      cwdOf({ name: 'write', arguments: { file_path: 'src/index.ts' } })
     )).toBeUndefined()
   })
 
@@ -407,15 +434,18 @@ describe('P3-T16 prometheus-md-only — the B deny decision', () => {
     expect(decidePrometheusMdOnlyDeny(
       writeExec('read', { file_path: 'src/index.ts' }, prometheusSession()),
       cache(),
+      cwdOf(writeExec('read', { file_path: 'src/index.ts' }, prometheusSession()))
     )).toBeUndefined()
     expect(decidePrometheusMdOnlyDeny(
       writeExec('write', {}, prometheusSession()),
       cache(),
+      cwdOf(writeExec('write', {}, prometheusSession()))
     )).toBeUndefined()
     // No cwd → the policy cannot be applied → delegate rather than guess.
     expect(decidePrometheusMdOnlyDeny(
       writeExec('write', { file_path: 'src/index.ts' }, fakeSession({ persona: PROMETHEUS_PERSONA_ANCHOR, cwd: '' })),
       cache(),
+      cwdOf(writeExec('write', { file_path: 'src/index.ts' }, fakeSession({ persona: PROMETHEUS_PERSONA_ANCHOR, cwd: '' })))
     )).toBeUndefined()
   })
 
@@ -436,6 +466,7 @@ describe('P3-T16 prometheus-md-only — the D workflow reminder', () => {
       exec,
       result('wrote 12 bytes'),
       cache(),
+      cwdOf(exec)
     ) as PostDecision | undefined
     expect(decision?.kind).toBe('accept')
     expect(decision?.content?.[0]?.text).toBe(`wrote 12 bytes${PROMETHEUS_WORKFLOW_REMINDER}`)
@@ -447,7 +478,12 @@ describe('P3-T16 prometheus-md-only — the D workflow reminder', () => {
 
   it('⑤ appends it also to a FAILED allowed write (upstream attached pre-outcome)', () => {
     const exec = writeExec('write', { file_path: '.omo/plans/plan.md' }, prometheusSession())
-    const decision = decidePrometheusWorkflowReminder(exec, result('Error: disk full', true), cache())
+    const decision = decidePrometheusWorkflowReminder(
+      exec,
+      result('Error: disk full', true),
+      cache(),
+      cwdOf(exec)
+    )
     expect(decision?.content?.[0]?.text).toContain('Error: disk full')
   })
 
@@ -456,6 +492,7 @@ describe('P3-T16 prometheus-md-only — the D workflow reminder', () => {
       writeExec('write', { file_path: '.omo/drafts/note.md' }, prometheusSession()),
       result('ok'),
       cache(),
+      cwdOf(writeExec('write', { file_path: '.omo/drafts/note.md' }, prometheusSession()))
     )).toBeUndefined()
     // A path the B half DENIES (`.omo/plans/` but not `.md`) must not carry the
     // reminder either: upstream's policy check THREW before its reminder line, so
@@ -466,21 +503,25 @@ describe('P3-T16 prometheus-md-only — the D workflow reminder', () => {
       writeExec('write', { file_path: '.omo/plans/x.txt' }, prometheusSession()),
       result(`Error: ${buildPrometheusDenyReason('.omo/plans/x.txt')}`, true),
       cache(),
+      cwdOf(writeExec('write', { file_path: '.omo/plans/x.txt' }, prometheusSession()))
     )).toBeUndefined()
     expect(decidePrometheusWorkflowReminder(
       writeExec('write', { file_path: '.omo/plans/plan.md' }, siblingSession()),
       result('ok'),
       cache(),
+      cwdOf(writeExec('write', { file_path: '.omo/plans/plan.md' }, siblingSession()))
     )).toBeUndefined()
     expect(decidePrometheusWorkflowReminder(
       writeExec('read', { file_path: '.omo/plans/plan.md' }, prometheusSession()),
       result('ok'),
       cache(),
+      cwdOf(writeExec('read', { file_path: '.omo/plans/plan.md' }, prometheusSession()))
     )).toBeUndefined()
     expect(decidePrometheusWorkflowReminder(
       writeExec('write', { file_path: '.omo/plans/plan.md' }, prometheusSession()),
       { isError: false, content: [] },
       cache(),
+      cwdOf(writeExec('write', { file_path: '.omo/plans/plan.md' }, prometheusSession()))
     )).toBeUndefined()
   })
 
@@ -490,6 +531,7 @@ describe('P3-T16 prometheus-md-only — the D workflow reminder', () => {
       exec,
       result(`ok${PROMETHEUS_WORKFLOW_REMINDER}`),
       cache(),
+      cwdOf(exec)
     )).toBeUndefined()
   })
 
@@ -508,6 +550,7 @@ describe('P3-T16 prometheus-md-only — listener bodies + registration', () => {
       writeExec('write', { file_path: 'src/index.ts' }, prometheusSession()),
       denied.next,
       identityCache,
+      cwdResolver(writeExec('write', { file_path: 'src/index.ts' }, prometheusSession()))
     )
     expect((deny as PreDecision).kind).toBe('deny')
     expect(denied.calls()).toBe(0)
@@ -517,6 +560,7 @@ describe('P3-T16 prometheus-md-only — listener bodies + registration', () => {
       writeExec('write', { file_path: '.omo/plans/plan.md' }, prometheusSession()),
       allowed.next,
       identityCache,
+      cwdResolver(writeExec('write', { file_path: '.omo/plans/plan.md' }, prometheusSession()))
     )
     expect(pass).toBe(NEXT_RESULT)
     expect(allowed.calls()).toBe(1)
@@ -530,10 +574,21 @@ describe('P3-T16 prometheus-md-only — listener bodies + registration', () => {
       arguments: {},
     }
     const pre = nextDouble()
-    expect(await handlePrometheusMdOnlyPreExecute(hostile, pre.next, cache())).toBe(NEXT_RESULT)
+    expect(await handlePrometheusMdOnlyPreExecute(
+      hostile,
+      pre.next,
+      cache(),
+      cwdResolver(hostile)
+    )).toBe(NEXT_RESULT)
     expect(pre.calls()).toBe(1)
     const post = nextDouble()
-    expect(await handlePrometheusMdOnlyPostExecute(hostile, { isError: false, content: [] }, post.next, cache()))
+    expect(await handlePrometheusMdOnlyPostExecute(
+      hostile,
+      { isError: false, content: [] },
+      post.next,
+      cache(),
+      cwdResolver(hostile)
+    ))
       .toBe(NEXT_RESULT)
     expect(post.calls()).toBe(1)
   })
@@ -558,5 +613,215 @@ describe('P3-T16 prometheus-md-only — listener bodies + registration', () => {
     expect(() => dispose(null)).not.toThrow()
     expect(() => dispose('not-a-session')).not.toThrow()
     expect(() => dispose(prometheusSession())).not.toThrow()
+  })
+})
+
+// ═══════════════════════════════════════════════════════════════════════════
+// T2a-B2 — B/D 两半的策略根 = effective cwd（rc.2 `workingDirectory.ensure`）
+// 语义锚：q9-workingdir-probe.md §(a)/(d)：读 ensure 返回值，不等 change 事件；
+// 服务缺席（当前 pin 的 0.2.0-rc.2 就没有）→ 回退 header.cwd。纯夹具，零 boot。
+// ═══════════════════════════════════════════════════════════════════════════
+
+describe('T2a-B2 prometheus-md-only — 策略根跟随 effective cwd', () => {
+  const ROOT_A = '/root-a'
+  const ROOT_B = '/root-b'
+  const PLAN_IN_A = '/root-a/.omo/plans/p.md'
+
+  function wdSurface(state: { cwd: string; failure?: string }): WorkingDirectorySurface {
+    return {
+      ensure: async (_agent: unknown, signal: AbortSignal) => {
+        expect(signal).toBeInstanceOf(AbortSignal) // 永不裸传 undefined
+        if (state.failure !== undefined) throw new Error(state.failure)
+        return state.cwd
+      },
+    }
+  }
+
+  /** Register through the REAL registrar with a `workingDirectory` service (or none). */
+  function registerWith(surface?: WorkingDirectorySurface): {
+    pre: (exec: unknown, next: () => Promise<unknown>) => Promise<unknown>
+    post: (exec: unknown, result: unknown, next: () => Promise<unknown>) => Promise<unknown>
+  } {
+    const onCalls: OnCall[] = []
+    const ctx: HooksRegistrationContext = {
+      on(event, listener) {
+        onCalls.push({ event, listener })
+        return () => {}
+      },
+      get: (name: string) => (name === 'workingDirectory' ? surface : undefined),
+      effect: () => () => {},
+    }
+    registerPrometheusMdOnly(ctx, prometheusRow())
+    const pre = onCalls.find((c) => c.event === PROMETHEUS_MD_ONLY_ID)
+      ?? onCalls.find((c) => c.event === 'tools/pre-execute')
+    const post = onCalls.find((c) => c.event === PROMETHEUS_MD_ONLY_SECONDARY_EVENT)
+    if (pre === undefined || post === undefined) throw new Error('registrar wiring incomplete')
+    return {
+      pre: (exec, next) => pre.listener(exec, next) as Promise<unknown>,
+      post: (exec, result, next) => post.listener(exec, result, next) as Promise<unknown>,
+    }
+  }
+
+  function execIntoA(signal?: AbortSignal): Record<string, unknown> {
+    const exec = writeExec('write', { file_path: PLAN_IN_A }, prometheusSession(ROOT_A))
+    return signal === undefined ? exec : { ...exec, signal }
+  }
+
+  it('① ensure 返回初值（=header.cwd）→ 允许的 plans 写入照旧通行', async () => {
+    const { pre, post } = registerWith(wdSurface({ cwd: ROOT_A }))
+    const next = nextDouble()
+    expect(await pre(execIntoA(), next.next)).toBe(NEXT_RESULT)
+    expect(next.calls()).toBe(1)
+    const appended = await post(execIntoA(), { isError: false, content: [{ type: 'text', text: 'wrote' }] }, next.next)
+    expect((appended as PostDecision).content?.[0]?.text).toContain('wrote')
+  })
+
+  it('② cd 后 ensure 返回新 cwd → 同一绝对路径对新根重估＝deny', async () => {
+    const state = { cwd: ROOT_A }
+    const { pre } = registerWith(wdSurface(state))
+    const next = nextDouble()
+    expect(await pre(execIntoA(), next.next)).toBe(NEXT_RESULT) // 旧根：允许
+    state.cwd = ROOT_B // `working_directory({cd})` 之后
+    const denied = await pre(execIntoA(), next.next) as PreDecision | undefined
+    expect(denied?.kind).toBe('deny')
+    expect(denied?.reason).toContain(PLAN_IN_A)
+  })
+
+  it('③ 服务缺席 → 回退 header.cwd（0.2.0-rc.2 现状，不 deny）', async () => {
+    const { pre } = registerWith(undefined)
+    const next = nextDouble()
+    expect(await pre(execIntoA(), next.next)).toBe(NEXT_RESULT)
+  })
+
+  it('④ ensure 抛错 → fail-open：按 header.cwd 通行 + 一行 NOTE（纪律②）', async () => {
+    const warnings: string[] = []
+    const originalWarn = console.warn
+    console.warn = (line: unknown) => { warnings.push(String(line)) }
+    try {
+      const { pre } = registerWith(wdSurface({ cwd: ROOT_B, failure: 'WORKING_DIRECTORY_UNAVAILABLE' }))
+      const next = nextDouble()
+      // 服务坏了：回退 header.cwd=/root-a ⇒ 这条 .omo/plans/*.md 仍然允许，绝不抛。
+      expect(await pre(execIntoA(), next.next)).toBe(NEXT_RESULT)
+      expect(warnings.filter((line) => line.includes('workingDirectory.ensure failed'))).toHaveLength(1)
+    } finally {
+      console.warn = originalWarn
+    }
+  })
+
+  // R1-M2（失败路径收口）：abort 类抛错＝fiber teardown 瞬间，绝不回退 header.cwd
+  // （陈旧根）——resolveEffectiveCwd 返回 undefined，`decidePrometheusMdOnlyDeny`
+  // 走现成的 cwd===undefined 短路放行；post 半区同理（append 决策 undefined）。
+  it('④b abort 类抛错 → cwd 不可得 → 决策按 cwd===undefined 短路（不回退陈旧根）', async () => {
+    const warnings: string[] = []
+    const originalWarn = console.warn
+    console.warn = (line: unknown) => { warnings.push(String(line)) }
+    try {
+      const abortErr = new Error('The operation was aborted')
+      abortErr.name = 'AbortError'
+      const { pre, post } = registerWith({ ensure: async () => { throw abortErr } })
+      const next = nextDouble()
+      expect(await pre(execIntoA(), next.next)).toBe(NEXT_RESULT)
+      expect(await post(execIntoA(), { isError: false, content: [{ type: 'text', text: 'ok' }] }, next.next)).toBe(NEXT_RESULT)
+      // NOTE 是 once-per-registration 旗标（registrar 的 note），abort 行恰好一条。
+      expect(warnings.filter((line) => line.includes('workingDirectory.ensure aborted'))).toHaveLength(1)
+      expect(warnings.filter((line) => line.includes('falling back to session.header.cwd'))).toHaveLength(0)
+    } finally {
+      console.warn = originalWarn
+    }
+  })
+
+  it('⑤ 载荷自带 signal 被用于 ensure（优先于注册期 controller）', async () => {
+    const ac = new AbortController()
+    let seen: AbortSignal | undefined
+    const surface: WorkingDirectorySurface = {
+      ensure: async (_agent, signal) => { seen = signal; return ROOT_A },
+    }
+    const { pre } = registerWith(surface)
+    await pre(execIntoA(ac.signal), nextDouble().next)
+    expect(seen).toBe(ac.signal)
+  })
+
+  it('⑥ resolveEffectiveCwd 的叶子语义：ensure 值优先、非字符串回退 header.cwd', async () => {
+    const session = prometheusSession('/workspace')
+    const exec = { agent: { session }, signal: new AbortController().signal }
+    const notes: string[] = []
+    expect(await resolveEffectiveCwd(exec, { ensure: async () => '/elsewhere' }, new AbortController().signal, (l) => notes.push(l))).toBe('/elsewhere')
+    expect(await resolveEffectiveCwd(exec, { ensure: async () => '' }, new AbortController().signal, (l) => notes.push(l))).toBe('/workspace')
+    expect(notes.filter((l) => l.includes('returned no cwd'))).toHaveLength(1)
+    expect(await resolveEffectiveCwd(exec, undefined, new AbortController().signal, () => {})).toBe('/workspace')
+  })
+
+  // R1-M2 叶子语义：abort 类失败（`AbortError` 名字 / 使用的 signal 已 abort 时的
+  // 任何抛出）→ `undefined`（cwd 不可得），**绝不**回退 header.cwd 的陈旧根。
+  it('⑥b abort 类 ensure 失败 → undefined（AbortError 与已 abort signal 两形态，无陈旧回退）', async () => {
+    const session = prometheusSession('/workspace')
+    const notes: string[] = []
+    const abortErr = new Error('The operation was aborted')
+    abortErr.name = 'AbortError'
+    expect(await resolveEffectiveCwd(
+      { agent: { session }, signal: new AbortController().signal },
+      { ensure: async () => { throw abortErr } },
+      new AbortController().signal,
+      (l) => notes.push(l),
+    )).toBeUndefined()
+    const aborted = AbortSignal.abort()
+    expect(await resolveEffectiveCwd(
+      { agent: { session }, signal: aborted },
+      { ensure: async () => { throw new Error('fiber gone') } },
+      aborted,
+      (l) => notes.push(l),
+    )).toBeUndefined()
+    expect(notes.filter((l) => l.includes('workingDirectory.ensure aborted'))).toHaveLength(2)
+    expect(notes.filter((l) => l.includes('falling back to session.header.cwd'))).toHaveLength(0)
+  })
+})
+
+// ═══════════════════ D-T2aB2-T1 — the absent-service registration NOTE ═══════
+// never-fires 形态（0.2.0-rc.2 实测，raw
+// .omo/evidence/p65t2a/b2/inject-absence-probe.out.txt）下注册末尾必须恰好一行
+// WORKING_DIRECTORY_MISSING_NOTE；后续回调与每次读取都不许刷屏。
+describe('D-T2aB2-T1 prometheus-md-only — workingDirectory absent NOTE (exactly once)', () => {
+  it('never-fires inject → registration emits exactly one WORKING_DIRECTORY_MISSING_NOTE; later callbacks and reads add none', async () => {
+    const warnings: string[] = []
+    const originalWarn = console.warn
+    console.warn = (line: unknown) => { warnings.push(String(line)) }
+    const injectCallbacks: Array<(injected: { readonly [name: string]: unknown }) => unknown> = []
+    const onCalls: OnCall[] = []
+    const ctx: HooksRegistrationContext = {
+      on(event, listener) {
+        onCalls.push({ event, listener })
+        return () => {}
+      },
+      get: () => undefined,
+      // NEVER-FIRES: the pinned cordis never runs this callback for an absent
+      // service (probe FACT(2b): fired=false after ≥1000ms).
+      inject: (_deps, callback) => {
+        injectCallbacks.push(callback)
+        return () => {}
+      },
+      effect: () => () => {},
+    }
+    try {
+      registerPrometheusMdOnly(ctx, prometheusRow())
+      const hits = () => warnings.filter((line) => line.includes(WORKING_DIRECTORY_MISSING_NOTE)).length
+      expect(hits()).toBe(1)
+      // A LATER fires-but-absent callback must not add a second line.
+      for (const callback of injectCallbacks) callback({})
+      expect(hits()).toBe(1)
+      // A tool call must not spam: the absent surface falls back to header.cwd
+      // silently (a bare non-descriptor session — this step only proves that the
+      // fallback path adds no NOTE).
+      const pre = onCalls.find((call) => call.event === 'tools/pre-execute')
+      if (pre === undefined) throw new Error('registrar did not wire tools/pre-execute')
+      const exec = {
+        name: 'write',
+        arguments: { file_path: 'notes.md' },
+        agent: { session: { header: { cwd: '/wd-absent-probe' } } },
+      }
+      expect(await pre.listener(exec, async () => NEXT_RESULT)).toBe(NEXT_RESULT)
+      expect(hits()).toBe(1)
+    } finally {
+      console.warn = originalWarn
+    }
   })
 })

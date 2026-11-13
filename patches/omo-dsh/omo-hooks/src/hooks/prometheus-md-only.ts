@@ -569,6 +569,108 @@ export function readSessionCwd(session: unknown): string | undefined {
   return typeof cwd === 'string' && cwd.length > 0 ? cwd : undefined
 }
 
+// ── T2a: the effective working directory (rc.2 `workingDirectory.ensure`) ────
+//
+// WHY THIS EXISTS (plan §4.2 WP-1 / Q-9 pinned semantics, `.omo/evidence/p65t1/
+// q9-workingdir-probe.md` §(a)/(d)). `session.header.cwd` is the session's
+// ORIGINAL project identity; the live current directory on 0.2.2-rc.2 lives in the
+// `workingDirectory` service projection, which `working_directory({cd})` moves. A
+// consumer that reads `header.cwd` therefore re-evaluates its policy against a
+// stale root after a `cd`. Q-9 also pins the reading rule: **first-touch `ensure`
+// emits NO `working-directory/change` event** (the projection is already non-null
+// for a `meta.cwd` session, service source :122), so the consumer MUST take the
+// value `ensure` RETURNS and must never wait for an event to learn the cwd.
+//
+// FEATURE DETECTION, not a hard dependency (the pinned 0.2.0-rc.2 has NO
+// `workingDirectory` service — `dsh-subagent` there injects only `agents` /
+// `sessionProjections`; verified by the T2a-B2 probe on that install tree:
+// `ctx.inject(['workingDirectory'], cb)` neither throws nor fires, and
+// `ctx.get('workingDirectory')` is `undefined`). So: service present → `ensure`;
+// service absent / agent handle unreachable / `ensure` THREW with a NON-abort error
+// → fall back to `header.cwd` (fail-open, discipline ②: a cwd lookup must never
+// fail a tool call). R1-M2 carve-out: an abort-shaped throw (`AbortError`, or any
+// throw on an already-aborted signal) returns `undefined` instead — at fiber
+// teardown a `header.cwd` fallback would police a stale root; `undefined` routes
+// through the decision functions' existing "no cwd" short-circuit.
+
+/** The one face of `workingDirectory` this hook consumes (structurally narrowed). */
+export interface WorkingDirectorySurface {
+  ensure(agent: unknown, signal: AbortSignal): unknown
+}
+
+/** Narrow a `ctx.get` / injected value to {@link WorkingDirectorySurface}. */
+export function readWorkingDirectorySurface(candidate: unknown): WorkingDirectorySurface | undefined {
+  if (typeof candidate !== 'object' || candidate === null) return undefined
+  const ensure = (candidate as { readonly ensure?: unknown }).ensure
+  return typeof ensure === 'function' ? (candidate as WorkingDirectorySurface) : undefined
+}
+
+/** An `AbortSignal`, structurally — a payload without one is not a reason to throw. */
+function readAbortSignal(candidate: unknown): AbortSignal | undefined {
+  if (typeof candidate !== 'object' || candidate === null) return undefined
+  return typeof (candidate as { readonly aborted?: unknown }).aborted === 'boolean'
+    ? (candidate as AbortSignal)
+    : undefined
+}
+
+/**
+ * The effective cwd for one execution: `workingDirectory.ensure(exec.agent, signal)`
+ * when the service and a live agent are both available, `session.header.cwd`
+ * otherwise. Async by contract (`ensure` returns a promise on rc.2), which is why
+ * the listeners resolve it and hand the decide functions a plain string — the
+ * decisions themselves stay pure and synchronous.
+ *
+ * `signal` is the payload's own cancellation when it carries one (rc.2 pins
+ * `ToolExecutionInput.signal` as required, contracts.d.ts:189); the registration
+ * fallback controller covers a payload without one (0.2.0 fakes and hosts), and is
+ * aborted with this plugin fiber through `ctx.effect` in the registrar. Every
+ * fallback path logs one line (discipline ②: loud-but-non-fatal, never a throw).
+ *
+ * R1-M2 carve-out: an abort-shaped failure (`AbortError`, or ANY throw while the
+ * signal in use is already aborted) means the fiber is tearing down — falling back
+ * to `header.cwd` there would evaluate the policy against a stale root, so the
+ * resolver returns `undefined` and the decision functions take their existing
+ * "no cwd" short-circuit (`cwd === undefined → undefined`). Non-abort throws keep
+ * the discipline-② fallback.
+ */
+/** R1-M2: abort-shaped failure recognition — `AbortError`, or any throw on an already-aborted signal. */
+function isAbortLikeError(error: unknown, signal: AbortSignal): boolean {
+  if (signal.aborted === true) return true
+  return typeof error === 'object' && error !== null
+    && (error as { readonly name?: unknown }).name === 'AbortError'
+}
+
+export async function resolveEffectiveCwd(
+  exec: unknown,
+  workingDirectory: WorkingDirectorySurface | undefined,
+  fallbackSignal: AbortSignal,
+  note: (line: string) => void,
+): Promise<string | undefined> {
+  const agent = (typeof exec === 'object' && exec !== null)
+    ? (exec as { readonly agent?: unknown }).agent
+    : undefined
+  const session = readExecutionSession(exec)
+  const surface = readWorkingDirectorySurface(workingDirectory)
+  if (surface !== undefined && typeof agent === 'object' && agent !== null) {
+    const liveAgent = agent as { readonly session?: unknown }
+    if (typeof liveAgent.session === 'object' && liveAgent.session !== null) {
+      const signal = readAbortSignal((exec as { readonly signal?: unknown }).signal) ?? fallbackSignal
+      try {
+        const cwd = await surface.ensure(agent, signal)
+        if (typeof cwd === 'string' && cwd.length > 0) return cwd
+        note(`[${HOOK_NAME}] NOTE: workingDirectory.ensure returned no cwd; falling back to session.header.cwd`)
+      } catch (err) {
+        if (isAbortLikeError(err, signal)) {
+          note(`[${HOOK_NAME}] NOTE: workingDirectory.ensure aborted (${String(err)}); effective cwd unavailable, no header.cwd fallback`)
+          return undefined
+        }
+        note(`[${HOOK_NAME}] NOTE: workingDirectory.ensure failed (${String(err)}); falling back to session.header.cwd`)
+      }
+    }
+  }
+  return readSessionCwd(session)
+}
+
 /** `exec.agent.session`, read defensively (the listener receives `unknown`). */
 export function readExecutionSession(exec: unknown): unknown {
   if (typeof exec !== 'object' || exec === null) return undefined
@@ -607,17 +709,22 @@ export function buildPrometheusDenyReason(filePath: string): string {
  * Upstream's order is kept: tool gate → path presence → policy. A missing
  * `file_path` is upstream's `if (!filePath) return` (hook.ts:44-47) — the tool
  * itself will reject the call for its own missing argument.
+ *
+ * T2a: `cwd` is a PARAMETER, not a read. The listener resolves the effective
+ * working directory asynchronously (Q-9: read what `ensure` returns) and hands it
+ * in, so this decision stays pure and synchronous; `undefined` keeps upstream's
+ * "no workspace root ⇒ no policy" short-circuit.
  */
 export function decidePrometheusMdOnlyDeny(
   exec: unknown,
   cache: WeakMap<object, CachedPersona>,
+  cwd: string | undefined,
 ): PrometheusDenyDecision | undefined {
   if (!isWriteClassExecution(exec)) return undefined
   const session = readExecutionSession(exec)
   if (!isPrometheusSession(session, cache)) return undefined
   const filePath = readWriteTargetPath((exec as { readonly arguments?: unknown }).arguments)
   if (filePath === undefined) return undefined
-  const cwd = readSessionCwd(session)
   if (cwd === undefined) return undefined
   if (isAllowedFile(filePath, cwd)) return undefined
   return { kind: 'deny', reason: buildPrometheusDenyReason(filePath) }
@@ -669,13 +776,13 @@ export function decidePrometheusWorkflowReminder(
   exec: unknown,
   result: unknown,
   cache: WeakMap<object, CachedPersona>,
+  cwd: string | undefined,
 ): PrometheusAppendDecision | undefined {
   if (!isWriteClassExecution(exec)) return undefined
   const session = readExecutionSession(exec)
   if (!isPrometheusSession(session, cache)) return undefined
   const filePath = readWriteTargetPath((exec as { readonly arguments?: unknown }).arguments)
   if (filePath === undefined) return undefined
-  const cwd = readSessionCwd(session)
   if (cwd === undefined) return undefined
   // Upstream's path policy ran before its reminder line and THREW on a
   // disallowed path — only an ALLOWED write may carry the reminder here.
@@ -690,18 +797,21 @@ export function decidePrometheusWorkflowReminder(
 }
 
 /**
- * The B-half listener body: decide inside a fail-open try/catch, then either
- * delegate or return the deny. `next()` is OUTSIDE the try (discipline ②).
+ * The B-half listener body: resolve the effective cwd (async, fail-open), decide
+ * inside a fail-open try/catch, then either delegate or return the deny. `next()`
+ * is OUTSIDE the try (discipline ②). The cwd read lives HERE — not in the decide
+ * function — because `workingDirectory.ensure` is a promise (Q-9).
  */
 export async function handlePrometheusMdOnlyPreExecute(
   exec: unknown,
   next: unknown,
   cache: WeakMap<object, CachedPersona>,
+  resolveCwd: () => Promise<string | undefined>,
 ): Promise<unknown> {
   const delegate = next as PreExecuteNextLike
   let decision: PrometheusDenyDecision | undefined
   try {
-    decision = decidePrometheusMdOnlyDeny(exec, cache)
+    decision = decidePrometheusMdOnlyDeny(exec, cache, await resolveCwd())
   } catch {
     // Fail open: a throw on pre-execute is fail-CLOSED and skips post-execute
     // (dsh-tools prepareExecution's catch) — never the refusal channel here.
@@ -717,11 +827,12 @@ export async function handlePrometheusMdOnlyPostExecute(
   result: unknown,
   next: unknown,
   cache: WeakMap<object, CachedPersona>,
+  resolveCwd: () => Promise<string | undefined>,
 ): Promise<unknown> {
   const delegate = next as PostExecuteNextLike
   let decision: PrometheusAppendDecision | undefined
   try {
-    decision = decidePrometheusWorkflowReminder(exec, result, cache)
+    decision = decidePrometheusWorkflowReminder(exec, result, cache, await resolveCwd())
   } catch {
     return delegate()
   }
@@ -735,18 +846,108 @@ export async function handlePrometheusMdOnlyPostExecute(
  * session object, so a disposed session's entry is dropped eagerly rather than
  * waiting for GC). The primary event comes from the manifest row, never a
  * second literal.
+ *
+ * T2a: the `workingDirectory` service is acquired lazily exactly like
+ * ulw-execute's `jobs` (the same loader-batch race), and is OPTIONAL by design —
+ * the pinned 0.2.0-rc.2 does not provide it at all, where a required dependency
+ * would take this hook's registration down with it (verified on that install tree:
+ * injecting the absent name neither throws nor fires). A registration-scoped
+ * AbortController covers payloads that carry no `signal`; it is aborted through
+ * `ctx.effect` so the controller dies with this plugin fiber instead of leaking.
  */
+/**
+ * D-T2aB2-T1 (observability): the registration-time NOTE when the
+ * `workingDirectory` service handle is still `undefined` at the END of
+ * registration — including the NEVER-FIRES shape measured on the pinned
+ * 0.2.0-rc.2 install (`ctx.inject(['workingDirectory'], cb)` neither throws
+ * nor fires; raw: `.omo/evidence/p65t2a/b2/inject-absence-probe.out.txt`).
+ * Without this line that shape is silent. R2-I-3 wording: the NOTE says the
+ * service was **not observable at registration** — that is NOT a final absence
+ * verdict; if a later inject callback does observe the service, consumers switch
+ * to `ensure()` reads and this note is neither re-emitted nor retracted. One
+ * grep-stable constant, sent via `console.warn` (never `console.log` — the
+ * apply-time console.log stream is pinned verbatim by registration.test.ts),
+ * ONCE per registration, never per read (the read-time fallback in
+ * {@link resolveEffectiveCwd} stays silent when the surface is absent, so this
+ * note is its only emission point).
+ */
+export const WORKING_DIRECTORY_MISSING_NOTE = `[${HOOK_NAME}] NOTE: workingDirectory service not observable at registration; cwd reads fall back to session.header.cwd unless a later inject callback observes it (this note is not re-emitted)`
+
 export const registerPrometheusMdOnly: HookRegistrar = (
   ctx,
   entry: HookManifestEntry,
 ) => {
   const cache = new WeakMap<object, CachedPersona>()
-  ctx.on(entry.event, (exec, next) => handlePrometheusMdOnlyPreExecute(exec, next, cache))
+
+  let workingDirectory = readWorkingDirectorySurface(
+    typeof ctx.get === 'function' ? ctx.get('workingDirectory') : undefined,
+  )
+  // D-T2aB2-T1: ONE registration-scoped one-shot for the absent-service shapes
+  // (get-miss + inject-fires-but-absent + never-fires). Declared before the
+  // inject arm so both emission points share the flag; the late (async) and
+  // synchronous inject callback forms can each fire it, whichever comes first.
+  let wdMissingNoted = false
+  const noteWorkingDirectoryMissing = (): void => {
+    if (wdMissingNoted || workingDirectory !== undefined) return
+    wdMissingNoted = true
+    try {
+      console.warn(WORKING_DIRECTORY_MISSING_NOTE)
+    } catch {
+      // Diagnostics never fail a registration (discipline ②).
+    }
+  }
+  if (workingDirectory === undefined && typeof ctx.inject === 'function') {
+    try {
+      ctx.inject(['workingDirectory'], (injected) => {
+        const discovered = readWorkingDirectorySurface(injected.workingDirectory)
+          ?? readWorkingDirectorySurface(typeof injected.get === 'function' ? injected.get('workingDirectory') : undefined)
+        if (discovered !== undefined) {
+          workingDirectory = discovered
+          console.log(`[${HOOK_NAME}] NOTE: workingDirectory service observed; cwd read from ensure()`)
+          return
+        }
+        noteWorkingDirectoryMissing()
+      })
+    } catch (err) {
+      console.warn(`[${HOOK_NAME}] NOTE: ctx.inject("workingDirectory") failed (${String(err)}); cwd reads fall back to session.header.cwd`)
+    }
+  }
+
+  const disposal = new AbortController()
+  if (typeof ctx.effect === 'function') ctx.effect(() => () => disposal.abort())
+  // One note per registration: the absent-service fallback is a deployment fact,
+  // not a per-tool-call event — logging it on every write would only add noise.
+  let noted = false
+  const note = (line: string): void => {
+    if (noted) return
+    noted = true
+    try {
+      console.warn(line)
+    } catch {
+      // Diagnostics never fail a tool call (discipline ②).
+    }
+  }
+  ctx.on(entry.event, (exec, next) => handlePrometheusMdOnlyPreExecute(
+    exec,
+    next,
+    cache,
+    () => resolveEffectiveCwd(exec, workingDirectory, disposal.signal, note),
+  ))
   ctx.on(
     PROMETHEUS_MD_ONLY_SECONDARY_EVENT,
-    (exec, result, next) => handlePrometheusMdOnlyPostExecute(exec, result, next, cache),
+    (exec, result, next) => handlePrometheusMdOnlyPostExecute(
+      exec,
+      result,
+      next,
+      cache,
+      () => resolveEffectiveCwd(exec, workingDirectory, disposal.signal, note),
+    ),
   )
   ctx.on('session/disposed', (session) => {
     if (typeof session === 'object' && session !== null) cache.delete(session)
   })
+  // D-T2aB2-T1: end of registration. `get`-miss / never-fires → this fires the
+  // single NOTE (a service that showed up via `ctx.get` or an already-run inject
+  // callback makes it a no-op); the flag keeps every shape at exactly one line.
+  noteWorkingDirectoryMissing()
 }

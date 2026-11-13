@@ -23,7 +23,8 @@
 //
 // The `.ts` extension in the import paths is load-bearing (Node 24
 // type-stripping does no specifier resolution; see the plugin's index.ts).
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
 import { access as fsAccess, readFile as fsReadFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -40,6 +41,7 @@ import {
   README_READ_PATH_ARGUMENT,
   README_READ_TOOL_NAME,
   README_TARGET_MAX_TOKENS,
+  WORKING_DIRECTORY_MISSING_NOTE,
   createDirectoryReadmeInjector,
   findReadmeMdUp,
   isReadExecution,
@@ -589,5 +591,203 @@ describe('P3-T15 directory-readme-injector — registration + fail-open listener
     expect(() => onEvent(undefined, undefined)).not.toThrow()
     expect(() => onEvent({}, { type: COMPACTION_END_EVENT_TYPE })).not.toThrow()
     expect(() => onDisposed(undefined)).not.toThrow()
+  })
+})
+
+// ═══════════════════════════════════════════════════════════════════════════
+// T2a-B2 — WALK 边界跟随 effective cwd（rc.2 `workingDirectory.ensure`）
+// 语义锚：q9-workingdir-probe.md §(a)/(d)：读 ensure 返回值，不等 change 事件。
+// 纯 tmpdir 夹具，零 boot。
+// ═══════════════════════════════════════════════════════════════════════════
+
+describe('T2a-B2 directory-readme-injector — effective cwd 决定 walk 边界', () => {
+  /** Every tmpdir this group creates, removed on teardown (zero residue). */
+  const createdDirs: string[] = []
+  afterEach(() => {
+    for (const dir of createdDirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+  })
+
+  function accessFs(): ReadmeInjectorDeps['fs'] {
+    return {
+      access: async (path: string) => {
+        if (!existsSync(path)) throw new Error(`ENOENT: ${path}`)
+      },
+      readFile: async (path: string) => readFileSync(path, 'utf-8'),
+    }
+  }
+
+  function readExec(cwdHeader: string, readPath: string) {
+    const session = { id: 'sess-1', header: { id: 'sess-1', cwd: cwdHeader } }
+    return {
+      name: README_READ_TOOL_NAME,
+      arguments: { [README_READ_PATH_ARGUMENT]: readPath },
+      agent: { id: 'agent-1', session },
+      signal: new AbortController().signal,
+    }
+  }
+
+  function dirReadme(dir: string, text: string): string {
+    mkdirSync(dir, { recursive: true })
+    mkdirSync(join(dir, 'sub'), { recursive: true })
+    if (!createdDirs.includes(dir)) createdDirs.push(dir)
+    writeFileSync(join(dir, README_FILENAME), text)
+    return dir
+  }
+
+  it('① 服务在场且 ensure 给的是 header.cwd → 行为与现状一致（正例回归）', async () => {
+    const dir = dirReadme(join(tmpdir(), `t2a-readme-a-${randomUUID()}`), '# Root readme\n')
+    const readPath = join(dir, 'sub', 'a.txt')
+    const { injector } = makeInjector({
+      fs: accessFs(),
+      readWorkingDirectory: () => ({ ensure: async () => dir }),
+      fallbackSignal: new AbortController().signal,
+    })
+    const decision = await injector.decide(readExec(dir, readPath), {
+      isError: false,
+      content: [{ type: 'text', text: 'file body' }],
+    })
+    expect(decision?.content?.[0]?.text).toContain(expectedBlock(join(dir, 'README.md'), '# Root readme\n'))
+  })
+
+  it('② set 后 ensure 返回新 cwd → 边界跟随新目录（旧目录的 README 不再命中）', async () => {
+    const root = join(tmpdir(), `t2a-readme-b-${randomUUID()}`)
+    createdDirs.push(root)
+    dirReadme(root, '# Root readme\n')
+    const sub = join(root, 'sub')
+    mkdirSync(sub, { recursive: true })
+    const state = { cwd: root }
+    const { injector } = makeInjector({
+      fs: accessFs(),
+      readWorkingDirectory: () => ({ ensure: async () => state.cwd }),
+      fallbackSignal: new AbortController().signal,
+    })
+    const exec = () => readExec(root, join(sub, 'a.txt'))
+    const before = await injector.decide(exec(), { isError: false, content: [{ type: 'text', text: 'body' }] })
+    expect(countReadmeMarkers(before?.content?.[0]?.text ?? '')).toBe(1)
+
+    state.cwd = sub // `working_directory({cd:'sub'})`
+    const after = await injector.decide(exec(), { isError: false, content: [{ type: 'text', text: 'body' }] })
+    // 边界缩到 sub：root 的 README 在边界之外，读不到 → 不再注入。
+    expect(after).toBeUndefined()
+  })
+
+  it('③ 服务缺席 → 回退 header.cwd（现有叶子语义不变）', async () => {
+    const dir = dirReadme(join(tmpdir(), `t2a-readme-c-${randomUUID()}`), '# Root readme\n')
+    const { injector } = makeInjector({ fs: accessFs() })
+    const decision = await injector.decide(readExec(dir, join(dir, 'sub', 'a.txt')), {
+      isError: false,
+      content: [{ type: 'text', text: 'body' }],
+    })
+    expect(decision?.content?.[0]?.text).toContain('# Root readme\n')
+  })
+
+  it('④ ensure 抛错 → fail-open：回退 header.cwd、打一行 NOTE、绝不抛', async () => {
+    const dir = dirReadme(join(tmpdir(), `t2a-readme-d-${randomUUID()}`), '# Root readme\n')
+    const notes: string[] = []
+    const { injector } = makeInjector({
+      fs: accessFs(),
+      readWorkingDirectory: () => ({ ensure: async () => { throw new Error('WORKING_DIRECTORY_UNAVAILABLE') } }),
+      fallbackSignal: new AbortController().signal,
+      logNote: (line) => notes.push(line),
+    })
+    const decision = await injector.decide(readExec(dir, join(dir, 'sub', 'a.txt')), {
+      isError: false,
+      content: [{ type: 'text', text: 'body' }],
+    })
+    expect(decision?.content?.[0]?.text).toContain('# Root readme\n')
+    expect(notes.filter((line) => line.includes('workingDirectory.ensure failed'))).toHaveLength(1)
+  })
+
+  // R1-M2（失败路径收口）：abort 类抛错＝teardown 瞬间，边界不可得——返回
+  // undefined 走消费点现成的 rootDir===undefined「跳过注入」短路，绝不拿
+  // header.cwd 的陈旧根继续走目录。
+  it('④b abort 类 ensure 抛错 → 边界不可得 → 跳过注入（不回退陈旧 header.cwd）', async () => {
+    const dir = dirReadme(join(tmpdir(), `t2a-readme-abort-${randomUUID()}`), '# Root readme\n')
+    const notes: string[] = []
+    let boundaryWalked = 0
+    const fs = accessFs()
+    const countedFs = { ...fs, access: async (path: string) => { boundaryWalked += 1; return fs.access(path) } }
+    const abortErr = new Error('The operation was aborted')
+    abortErr.name = 'AbortError'
+    const { injector } = makeInjector({
+      fs: countedFs,
+      readWorkingDirectory: () => ({ ensure: async () => { throw abortErr } }),
+      fallbackSignal: new AbortController().signal,
+      logNote: (line) => notes.push(line),
+    })
+    const decision = await injector.decide(readExec(dir, join(dir, 'sub', 'a.txt')), {
+      isError: false,
+      content: [{ type: 'text', text: 'body' }],
+    })
+    expect(decision).toBeUndefined()
+    expect(boundaryWalked).toBe(0) // 短路在目录上探**之前**
+    expect(notes.filter((line) => line.includes('workingDirectory.ensure aborted'))).toHaveLength(1)
+    expect(notes.filter((line) => line.includes('falling back to session.header.cwd'))).toHaveLength(0)
+  })
+
+  it('⑤ 无任何 signal 时仍不裸传 undefined（铸一个随 promise 回收的 signal）', async () => {
+    let seen: AbortSignal | undefined
+    const { injector } = makeInjector({
+      fs: accessFs(),
+      readWorkingDirectory: () => ({
+        ensure: async (_agent: unknown, signal: AbortSignal) => { seen = signal; return '/nope-does-not-exist' },
+      }),
+    })
+    const exec = {
+      name: README_READ_TOOL_NAME,
+      arguments: { [README_READ_PATH_ARGUMENT]: '/x' },
+      agent: { session: { header: { cwd: '/nope-does-not-exist' } } },
+    }
+    await injector.decide(exec, { isError: false, content: [{ type: 'text', text: 'body' }] })
+    expect(seen).toBeInstanceOf(AbortSignal)
+  })
+})
+
+// ═══════════════ D-T2aB2-T1 — the absent-service registration NOTE ═══════════
+// never-fires 形态（0.2.0-rc.2 实测，raw
+// .omo/evidence/p65t2a/b2/inject-absence-probe.out.txt）下注册末尾必须恰好一行
+// WORKING_DIRECTORY_MISSING_NOTE；后续回调与每次读取都不许刷屏。
+describe('D-T2aB2-T1 directory-readme-injector — workingDirectory absent NOTE (exactly once)', () => {
+  it('never-fires inject → registration emits exactly one WORKING_DIRECTORY_MISSING_NOTE; later callbacks and reads add none', async () => {
+    const warnings: string[] = []
+    const originalWarn = console.warn
+    console.warn = (line: unknown) => { warnings.push(String(line)) }
+    const injectCallbacks: Array<(injected: { readonly [name: string]: unknown }) => unknown> = []
+    const listeners = new Map<string, (...args: readonly unknown[]) => unknown>()
+    const ctx: HooksRegistrationContext = {
+      on(event, listener) {
+        listeners.set(event, listener)
+        return () => {}
+      },
+      get: () => undefined,
+      // NEVER-FIRES: the pinned cordis never runs this callback for an absent
+      // service (probe FACT(2b): fired=false after ≥1000ms).
+      inject: (_deps, callback) => {
+        injectCallbacks.push(callback)
+        return () => {}
+      },
+      effect: () => () => {},
+    }
+    try {
+      registerDirectoryReadmeInjector(ctx, MANIFEST_ROW)
+      const hits = () => warnings.filter((line) => line.includes(WORKING_DIRECTORY_MISSING_NOTE)).length
+      expect(hits()).toBe(1)
+      // A LATER fires-but-absent callback must not add a second line.
+      for (const callback of injectCallbacks) callback({})
+      expect(hits()).toBe(1)
+      // A read must not spam: the absent surface falls back to header.cwd and
+      // the walk finds nothing under this probe root — delegate, still one line.
+      const post = listeners.get(DIRECTORY_README_INJECTOR_EVENT)
+      if (post === undefined) throw new Error('registrar did not wire tools/post-execute')
+      const exec = {
+        name: README_READ_TOOL_NAME,
+        arguments: { [README_READ_PATH_ARGUMENT]: '/wd-absent-probe/x.txt' },
+        agent: { session: { header: { cwd: '/wd-absent-probe' } } },
+      }
+      expect(await post(exec, textResult('ok'), async () => 'NEXT')).toBe('NEXT')
+      expect(hits()).toBe(1)
+    } finally {
+      console.warn = originalWarn
+    }
   })
 })

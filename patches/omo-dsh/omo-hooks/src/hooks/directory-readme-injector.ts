@@ -283,6 +283,20 @@ export interface ReadmeInjectorDeps {
   readonly readRemainingTokens?: RemainingTokenReader
   /** Upstream's `log(...)` sink for a skipped README. */
   readonly logFailure: (message: string, detail: ReadmeFailureDetail) => void
+  /**
+   * T2a: the rc.2 `workingDirectory` service (its `ensure` is the walk-boundary
+   * source). OPTIONAL by design — the pinned 0.2.0-rc.2 does not provide it, and
+   * every unit fake stays legal; absence means "read `header.cwd`".
+   */
+  readonly readWorkingDirectory?: () => WorkingDirectorySurface | undefined
+  /** Cancellation for `ensure` when the payload carries no `signal` of its own. */
+  readonly fallbackSignal?: AbortSignal
+  /**
+   * NOTE sink for the cwd-resolution fallback (T2a). The registrar passes
+   * `console.warn`; a fake may collect. Absent ⇒ silent, matching the pre-T2a
+   * behaviour of every existing fake.
+   */
+  readonly logNote?: (line: string) => void
 }
 
 /** The injector's fiber-scoped face (one instance per registration). */
@@ -389,6 +403,80 @@ export function readSessionCwd(session: unknown): string | undefined {
   return readStringField((session as { readonly header?: unknown }).header, 'cwd')
 }
 
+/** The one face of rc.2's `workingDirectory` service this hook consumes. */
+export interface WorkingDirectorySurface {
+  ensure(agent: unknown, signal: AbortSignal): unknown
+}
+
+/** Narrow a `ctx.get` / injected value to {@link WorkingDirectorySurface}. */
+export function readWorkingDirectorySurface(candidate: unknown): WorkingDirectorySurface | undefined {
+  if (!isObject(candidate)) return undefined
+  return typeof (candidate as { readonly ensure?: unknown }).ensure === 'function'
+    ? (candidate as WorkingDirectorySurface)
+    : undefined
+}
+
+/** An `AbortSignal`, structurally; anything else means "no payload signal". */
+function readAbortSignal(candidate: unknown): AbortSignal | undefined {
+  if (!isObject(candidate)) return undefined
+  return typeof (candidate as { readonly aborted?: unknown }).aborted === 'boolean'
+    ? (candidate as AbortSignal)
+    : undefined
+}
+
+/** R1-M2: abort-shaped failure recognition — `AbortError`, or any throw on an already-aborted signal. */
+function isAbortLikeError(error: unknown, signal: AbortSignal): boolean {
+  if (signal.aborted === true) return true
+  return typeof error === 'object' && error !== null
+    && (error as { readonly name?: unknown }).name === 'AbortError'
+}
+
+/**
+ * T2a (plan §4.2 / Q-9 §(a)(d)): the WALK BOUNDARY is the session's EFFECTIVE
+ * working directory, not its original project root. On rc.2 that lives in the
+ * `workingDirectory` projection, which `working_directory({cd})` moves; the
+ * consumer must read the value `ensure` RETURNS (a first-touch `ensure` emits no
+ * `working-directory/change` event, so waiting for one would hang the boundary).
+ * Service absent, agent handle unreachable, or `ensure` throwing with a NON-abort
+ * error ⇒ `header.cwd` (legacy path, fail-open discipline ② — an unreadable
+ * boundary means "skip this injection", never a failed read). R1-M2 carve-out: an
+ * abort-shaped throw (`AbortError`, or any throw on an already-aborted signal)
+ * means fiber teardown — `header.cwd` there would be a STALE boundary, so the
+ * resolver returns `undefined` and the caller takes its existing "no boundary ⇒
+ * skip" short-circuit. The absent/failed fallback logs once per injector
+ * instance: it is a deployment fact, not a per-read event.
+ */
+export async function resolveEffectiveCwd(
+  exec: unknown,
+  session: unknown,
+  deps: Pick<ReadmeInjectorDeps, 'readWorkingDirectory' | 'fallbackSignal'>,
+  note: (line: string) => void,
+): Promise<string | undefined> {
+  const agent = isObject(exec) ? (exec as { readonly agent?: unknown }).agent : undefined
+  const surface = readWorkingDirectorySurface(deps.readWorkingDirectory?.())
+  if (surface !== undefined && isObject(agent) && isObject((agent as { readonly session?: unknown }).session)) {
+    // 载荷 signal 优先，其次注册期 fallbackSignal；两者都没有（纯夹具 / 极简 host）
+    // 才当场铸一个——契约要求**永不裸传 undefined**。
+    const signal = readAbortSignal((exec as { readonly signal?: unknown }).signal)
+      ?? deps.fallbackSignal
+      ?? new AbortController().signal
+    try {
+      const cwd = await surface.ensure(agent, signal)
+      if (typeof cwd === 'string' && cwd.length > 0) return cwd
+      note('[directory-readme-injector] NOTE: workingDirectory.ensure returned no cwd; falling back to session.header.cwd')
+    } catch (error) {
+      // R1-M2：abort 类失败不回退陈旧 header.cwd（teardown 瞬间的边界＝陈旧根）——
+      // 返回 undefined，走调用方现成的 rootDir===undefined「跳过注入」短路。
+      if (isAbortLikeError(error, signal)) {
+        note(`[directory-readme-injector] NOTE: workingDirectory.ensure aborted (${describeError(error)}); walk boundary unavailable, no header.cwd fallback`)
+        return undefined
+      }
+      note(`[directory-readme-injector] NOTE: workingDirectory.ensure failed (${describeError(error)}); falling back to session.header.cwd`)
+    }
+  }
+  return readSessionCwd(session)
+}
+
 /** The session id, used ONLY for the failure detail (upstream logged it). */
 function readSessionId(session: unknown): string | undefined {
   if (!isObject(session)) return undefined
@@ -438,6 +526,17 @@ function describeError(error: unknown): string {
 export function createDirectoryReadmeInjector(deps: ReadmeInjectorDeps): DirectoryReadmeInjector {
   const sessionDirectoryCaches = new WeakMap<object, Set<string>>()
 
+  let noted = false
+  const noteOnce = (line: string): void => {
+    if (noted) return
+    noted = true
+    try {
+      deps.logNote?.(line)
+    } catch {
+      // Diagnostics never fail a read (discipline ②).
+    }
+  }
+
   function cacheFor(session: object): Set<string> {
     const existing = sessionDirectoryCaches.get(session)
     if (existing !== undefined) return existing
@@ -455,7 +554,10 @@ export function createDirectoryReadmeInjector(deps: ReadmeInjectorDeps): Directo
 
     const session = readExecutionSession(exec)
     if (!isObject(session)) return undefined
-    const rootDir = readSessionCwd(session)
+    // T2a: the boundary is the EFFECTIVE cwd (`workingDirectory.ensure` on rc.2,
+    // `header.cwd` on the pinned 0.2.0-rc.2), resolved once per read; the note is
+    // logged at most once per injector because the fallback is a deployment fact.
+    const rootDir = await resolveEffectiveCwd(exec, session, deps, noteOnce)
     // 前置① point 2: a session without a cwd has no walk boundary — skip.
     if (rootDir === undefined) return undefined
 
@@ -556,16 +658,78 @@ async function handleDirectoryReadmeInjection(
  * life-cycle events are this module's own constants (a row has ONE primary event
  * — index.ts discipline ④).
  */
+/**
+ * D-T2aB2-T1 (observability): the registration-time NOTE when the
+ * `workingDirectory` service handle is still `undefined` at the END of
+ * registration — including the NEVER-FIRES shape measured on the pinned
+ * 0.2.0-rc.2 install (`ctx.inject(['workingDirectory'], cb)` neither throws
+ * nor fires; raw: `.omo/evidence/p65t2a/b2/inject-absence-probe.out.txt`).
+ * Without this line the walk boundary silently stays `header.cwd`. R2-I-3
+ * wording: the NOTE records "not observable at registration" — NOT a final
+ * absence verdict; if a later inject callback observes the service, the
+ * boundary switches to `ensure()` reads and this note is not re-emitted. One
+ * grep-stable constant, `console.warn` (never `console.log` — the apply-time
+ * stream is pinned verbatim by registration.test.ts), ONCE per registration,
+ * never per read.
+ */
+export const WORKING_DIRECTORY_MISSING_NOTE = '[directory-readme-injector] NOTE: workingDirectory service not observable at registration; walk boundary falls back to session.header.cwd unless a later inject callback observes it (this note is not re-emitted)'
+
 export const registerDirectoryReadmeInjector: HookRegistrar = (
   ctx: HooksRegistrationContext,
   entry: HookManifestEntry,
 ) => {
+  // T2a: `workingDirectory` is acquired lazily (the same loader-batch race as
+  // ulw-execute's `jobs`) and stays OPTIONAL: the pinned 0.2.0-rc.2 publishes no
+  // such service, where a required dependency would take this row's registration
+  // down with it (verified on that install tree — injecting the absent name
+  // neither throws nor fires, and `ctx.get` returns `undefined`). The
+  // registration-scoped AbortController covers a payload that carries no `signal`
+  // of its own; `ctx.effect` ties its abort to this plugin fiber so the
+  // controller cannot outlive the hook.
+  let workingDirectory = readWorkingDirectorySurface(
+    typeof ctx.get === 'function' ? ctx.get('workingDirectory') : undefined,
+  )
+  // D-T2aB2-T1: ONE registration-scoped one-shot for the absent-service shapes
+  // (get-miss + inject-fires-but-absent + never-fires). Declared before the
+  // inject arm so both emission points share the flag.
+  let wdMissingNoted = false
+  const noteWorkingDirectoryMissing = (): void => {
+    if (wdMissingNoted || workingDirectory !== undefined) return
+    wdMissingNoted = true
+    try {
+      console.warn(WORKING_DIRECTORY_MISSING_NOTE)
+    } catch {
+      // Diagnostics never fail a registration (discipline ②).
+    }
+  }
+  if (workingDirectory === undefined && typeof ctx.inject === 'function') {
+    try {
+      ctx.inject(['workingDirectory'], (injected) => {
+        const discovered = readWorkingDirectorySurface(injected.workingDirectory)
+          ?? readWorkingDirectorySurface(typeof injected.get === 'function' ? injected.get('workingDirectory') : undefined)
+        if (discovered !== undefined) {
+          workingDirectory = discovered
+          console.log('[directory-readme-injector] NOTE: workingDirectory service observed; walk boundary read from ensure()')
+          return
+        }
+        noteWorkingDirectoryMissing()
+      })
+    } catch (err) {
+      console.warn(`[directory-readme-injector] NOTE: ctx.inject("workingDirectory") failed (${describeError(err)}); walk boundary falls back to session.header.cwd`)
+    }
+  }
+  const disposal = new AbortController()
+  if (typeof ctx.effect === 'function') ctx.effect(() => () => disposal.abort())
+
   const injector = createDirectoryReadmeInjector({
     fs: {
       access: (path) => fsAccess(path),
       readFile: (path) => fsReadFile(path, 'utf-8'),
     },
     readRemainingTokens: buildRemainingTokenReader(ctx),
+    readWorkingDirectory: () => workingDirectory,
+    fallbackSignal: disposal.signal,
+    logNote: (line) => console.warn(line),
     logFailure: (message, detail) => {
       console.warn(message, detail)
     },
@@ -577,4 +741,8 @@ export const registerDirectoryReadmeInjector: HookRegistrar = (
   ctx.on(DIRECTORY_README_INJECTOR_DISPOSED_EVENT, (session) => {
     injector.onSessionDisposed(session)
   })
+  // D-T2aB2-T1: end of registration. `get`-miss / never-fires → this fires the
+  // single NOTE (a service already reachable via `ctx.get` or an inject callback
+  // that ran makes it a no-op); the flag keeps every shape at exactly one line.
+  noteWorkingDirectoryMissing()
 }

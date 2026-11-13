@@ -23,6 +23,8 @@
 > - **2026-11-12 T0 环境纪律澄清**——T0 明确五条硬约束：① T12a 前全局 `dsh` 保持 `0.2.0-rc.2`，不得 `npm i -g`；② rc.2 只装独立 prefix，显式 `@deepseek-ai/dsh@0.2.2-rc.2`；③ 临时安装树必须固定 `--before`；④ 所有 rc.2 证据使用独立 `DSH_HOME`/profile/session store；⑤ 只有 T12a 全绿后才翻 CI/全局 pin。
 >
 > - **2026-11-12 T1-B1 实测更正（DoD-d 留痕）**——T7 前提修正：`drive.mjs` 内实测无 `subagentId` 字面字段，真实旧 id 字段为 `sessionId`/`agentId`/`childId`/`childSessionId`，"改为 name"按语义逐字段执行；Q-14 结论修正：omo-hooks 已有以 `exec.name==='read'` 为闸的 post-execute 实体行（directory-readme-injector），T8 消费侧改写 (b) 路径需处理与既有 read 闸的叠加/顺序语义，不是纯净新增。证据：`.omo/evidence/p65t1/`（R1-04/R2-01，仲裁 VALID）。
+>
+> - **2026-11-13 T2a 实现裁定（DoD-d 留痕）**——① "仅新形删除 suffix"落为**渲染层显式剥离开关**（`stripCwdSuffix`，默认=旧形零字节变化）：concerto 模板行保留、无条件删行会破坏 0.2.0 CI 旧形（R2-M-6）；T4 接 `omoRuntimeShape` 时映射到该开关，1+1 静态模板文件不动（T11 按双形渲染处置，R2 修订⑧）。② R3-M-4 门=变量计数恰 1 + suffix 行级逐字恰 1 双臂（仲裁 D1：纯计数式可被"删 suffix 行+正文单处 {{cwd}}"绕过）；门扫描含注释字节=fail-closed 有意（模板注释须零 `{{` 字面量，T11 接入同门时同法处理，登记 D2）。③ ulw 缓存键**迁 effective cwd**（键=inventoryFor 实参；失效=per-session 用过集合 dispose 逐键清）；同会话 cd 不重注入由既有幂等守卫承接并钉测试，若 T2b/T8 需要同会话重注入另裁。④ 0.2.0-rc.2 实测 `ctx.inject(['workingDirectory'])` 对不存在服务不抛不回调、`ctx.get`=undefined（探针留证）⇒ feature-detect 安全，0.2.0 恒走 header.cwd 回退；`working-directory/change` 订阅本轮不加（键按会话用过集合在 dispose 清，无陈旧读）。⑤ ensure 的 `agent` 实参=带 `.session` 的 live/unpublished Agent（`exec.agent`/pre-step payload 即此形态），硬前提 `agent.ctx.fiber.assertActive()`。证据：`.omo/evidence/p65t2a/`。
 
 ---
 
@@ -32,7 +34,7 @@
 |---|---|---|---|---|---|
 | T0 | 基线与守卫（compat 行 / 安装器上界 / worktree） | WP-0 | — | 0.5–1 d | [x] |
 | T1 | 钉测 Q-1…Q-17（逐 Q 独立交付，全部闭环才放行） | WP-0 | T0 | 1–1.5 d | [x] |
-| T2a | `{{cwd}}` 新形删除 + workingDirectory 代码 + 纯夹具负例 | WP-1 | T0, Q-9 | 0.5–1 d | [ ] |
+| T2a | `{{cwd}}` 新形删除 + workingDirectory 代码 + 纯夹具负例 | WP-1 | T0, Q-9 | 0.5–1 d | [x] |
 | T2b | 运行时首轮 prompt 证据（concerto + 1+1） | WP-1 | T2a, T4, T7, T11 | 0.5–1 d | [ ] |
 | T3 | roster builder + 10 个 child preset + restriction 元数据 | WP-2 | T1 Q-1/Q-3/Q-13 | 1.5–2 d | [ ] |
 | T4 | 委派行改造 + 显式 shape + 注册编排 + post-boot 引用验证 | WP-2 | T3, Q-1/Q-2/Q-4/Q-15 | 2–2.5 d | [ ] |
@@ -133,6 +135,11 @@
 - 三个目录消费点的单测/纯夹具覆盖 `working_directory({cd})` 前后读值。
 
 > 真实 boot 的首轮 prompt 证据移到 T2b（需 T4/T7/T11 完成）。
+
+**证据栏**：
+- ① B1 双形渲染（c2eecad）：concerto 模板 suffix 行**保留**，`renderConcertoComposition` 新增显式 `stripCwdSuffix` 剥离开关（默认=旧形零字节变化，6 处既有调用点全部缺省）；`assertLegacyPersonaVariablesWhitelisted` 真门=变量计数恰好 1 + `CONCERTO_LEGACY_CWD_SUFFIX_LINE` 行级逐字恰好 1（仲裁 D1 修复，堵住"删 suffix 行+正文单处 {{cwd}}"静默 GREEN 缝隙，旧形实测红）；新形输出零 `{{` 且 loader 方言 parse 非空+无 string disabled；负例：`{{cwd}}` 注入组装路径 THROW 锚定 `unknown prompt variable`（守卫源码零改动）、`{{model}}` 两形皆红、剥离开关遇缺席/成双 suffix 行 loud 红。D2（注释字节计入普查=fail-closed 有意，模板注释须零 `{{`，T11 接入同门同法处理）与 D5（`{{{cwd}}}` 由 dsh renderPrompt 运行时兜底）登记不修 → `.omo/evidence/p65t2a/b1/`（builder/tester/r1/r1-delta/r2-review/r2-review-delta/arbiter）；vitest tests/omo-agents/ 476 passed、tsc 0。
+- ② B2 workingDirectory 迁移：三消费点（prometheus-md-only / ulw-execute / directory-readme-injector）cwd 源迁 `workingDirectory.ensure(agent, signal)`，回退链=服务在场读 **ensure 返回值**（Q-9：首触无事件）→ 服务缺席（0.2.0 实测 `ctx.inject(['workingDirectory'])` 对不存在服务不抛不回调、`ctx.get`=undefined，探针留证）→ `readSessionCwd`（header.cwd，legacy 保留）；ensure 抛错 fail-open（回退/短路不抛出）；abort 类错误短路 `undefined` 不用陈旧根（收口轮 R1-M2）；`context-builder.ts` 仅注释。缓存键**迁 effective cwd**（主线程裁定）：键=inventoryFor 实参、cd 后新目录=新键；失效=per-session `usedCwds` WeakMap 在 `session/disposed` 逐键 invalidate（"按工作区根丢弃记忆"更精确；跨会话共享键代价说明保留改写）；同会话 cd 不重注入由既有幂等守卫承接（注记②收窄+用例⑧钉住，同会话重注入若 T2b/T8 需要另裁）；未加 `working-directory/change` 订阅（论证四条入注释）。注册期 NOTE 恰一次（三 hook 逐 hook 常量可 grep，never-fires 形态覆盖）→ `.omo/evidence/p65t2a/b2/`（builder/tester/r1/r1-delta/r2-review/r2-review-delta/、inject-absence-probe.raw、mutation-final 12/12 有牙）；vitest tests/omo-hooks/ 776 passed、tsc 0、omo-commands 354 passed。
+- 收尾：B1 双评审双 APPROVE（仲裁 D1/D3/D4/D6/D7 VALID 修复、D2/D5 登记不修）→ B2 双评审双 APPROVE（tester T1/T2 修复闭环：NOTE 恰一次+探针留证；收口轮 R1-M1/M2+R2-I-3+证据面三项）→ 差量复审双 APPROVE。遗留登记：R1-D1-LOW/D2-LOW（prometheus ④b 行为级区分、ulw ④c 端到端 abort）、R2-D-I-1/I-2/I-3（NOTE 字面量断言、prometheus fallbackSignal 兜底、M-I 头行）；0.2.2-rc.2 真机 ensure 沿用 Q-9 钉测，T2b 承接首轮 prompt 证据。
 
 ---
 
