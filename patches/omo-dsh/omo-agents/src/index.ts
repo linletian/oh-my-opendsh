@@ -128,6 +128,12 @@ import {
   registerHardBlocksInjection,
   type PreStepRegistrationContext,
 } from './hard-blocks-injection.ts'
+import {
+  CHILD_RESTRICTION_EVENTS,
+  registerChildRestrictionLayer,
+  type ChildRestrictionLayer,
+  type RootToolsViewLike,
+} from './child-restriction.ts'
 
 export const name = 'omo-agents'
 
@@ -192,6 +198,16 @@ interface InjectingContext extends PreStepRegistrationContext {
     deps: readonly ['llm'],
     cb: (injected: LlmInjection) => unknown,
   ): void
+  /**
+   * T3-B2: the tools service for the per-child restriction layer. `tools` is
+   * declared as `RootToolsViewLike` because the layer reads exactly ONE face
+   * off it — `definitions()` with no scope, the ROOT GLOBAL view Q-13 §c/§e
+   * requires for sanitize (never the child's visible union).
+   */
+  inject(
+    deps: readonly ['tools'],
+    cb: (injected: { tools: RootToolsViewLike }) => unknown,
+  ): void
 }
 
 /**
@@ -217,6 +233,39 @@ export function apply(ctx: InjectingContext): void {
     )
   } catch (err) {
     console.log(`[omo-agents] hard-blocks injection FAILED: ${describeError(err)}`)
+  }
+
+  // T3-B2 (plan §4.3 H-3/R2-H-3): the per-child restriction layer. Host-global
+  // tools (`working_directory`, conditional `team_task_*`, bundle delegation
+  // tools) are NOT removed by a child preset omitting a row, so every child
+  // whose preset resolves to a roster seat gets `ctx.tools.restrict()` applied
+  // on its OWN scoped tools face at `agent/created` @mode serial — the exact
+  // window Q-13 pinned (see child-restriction.ts for the line-by-line citations
+  // of the mechanism, the allow-is-the-closure choice, the root-global sanitize,
+  // the per-agent disposer, the reentry guard and the fail-closed ladder).
+  // Registered EARLY, before the preset blocks, because a registration failure
+  // must never take the boot down with it and the listener has to exist before
+  // the first child is created. `inject(['tools'])` never fires without the
+  // tools service, in which case no listener exists and no line prints — the
+  // same shape-inertness the P2-T16(D) llm check documents.
+  try {
+    ctx.inject(['tools'], (injected) => {
+      const layer: ChildRestrictionLayer = registerChildRestrictionLayer(
+        ctx,
+        injected.tools,
+        console.log,
+      )
+      console.log(
+        `[omo-agents] child restriction layer registered on ${CHILD_RESTRICTION_EVENTS.created}`
+        + ` + ${CHILD_RESTRICTION_EVENTS.toolsChange} + ${CHILD_RESTRICTION_EVENTS.disposed}`,
+      )
+      // Return the disposer so cordis disposes it with the injected child
+      // fiber — same cost-registered convention arbitration #4 documents
+      // above; idempotent, so no once guard.
+      return () => layer.dispose()
+    })
+  } catch (err) {
+    console.log(`[omo-agents] child restriction register FAILED: ${describeError(err)}`)
   }
 
   // T14 → P2-T16(B/C): resolve + validate all 11 roster routes at apply() time

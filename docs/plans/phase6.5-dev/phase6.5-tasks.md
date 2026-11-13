@@ -28,6 +28,8 @@
 
 > - **2026-11-13 T3-B1 实现裁定（DoD-d 留痕）**——① child preset id 钉死 **`omo-<seatId>`**（`RosterEntry.presetId` 字面量=生产真源，`childPresetId()`=测试不变量，逐席断言双保险；T4 委派行 `agentPreset`/T5 静态门/T11 安装器消费同一 id）。② child 基础行集从 concerto 模板共享行裁剪（config 与模板 parse 逐字节 parity 守卫）；控制面（tool-subagent-control+list-agents）挂 read-only/worker/atlas 保持旧形继承可见性 parity，looker 只挂 tool-fs+persona（严格 allowlist 由 restriction 收口）；模板中控制面嵌于 delegation group 的 workflowEngine isolate 域与 builder 顶层裸行的 realm 差异登记 T5/T12a。③ restriction 元数据独立导出（`restrictionFor`：read-only/worker deny=10 委派名+`apply_patch`+`subagent`+`subagent_fork`；looker allow=`['read','read_image']`；atlas/conductor 合法 undefined；缺/未知 class loud 抛 R-7），不动 `denyToolNamesFor`/legacy 渲染字节。④ order=20+序 殿后（concerto=5）、name=`OMO <Seat>`——Q-11 Web 选择器缓解，内部 preset 可见性的最终裁定仍归 §6.3 Q-11。⑤ `applyPatch` 前提更正：rc.2 schema default=false + base 显式 false（F-10 ② DoD-d 更正入 plan），显式 false 仍写。⑥ 遗留登记：`renderChildPresetSnapshot()` 在 src 无运行时消费者（WP-2 收口移测试侧+快照字节重验）、JSDoc 行号锚点过期（r1-delta N3/r2-delta R2-D-01，不阻塞登记不修）。证据：`.omo/evidence/p65t3/b1/`。
 
+> - **2026-11-13 T3-B2 实现裁定（DoD-d 留痕）**——① restriction 层身份判定三源钉死：`agentPresets.composedPreset(ctx)`（rc.2 `:733`=`generationFor(ctx)?.mount.presetId`，0.2.0 `:723`=`standingMountFor`）→ rc.2 独有 `presetForSession(session)`（`:479`，0.2.0 grep 无）→ `header.agentPreset`（childSessionMeta rc.2 记子选择/0.2.0 记父 preset）⇒ 0.2.0 上 concerto 子三源全答 `concerto`→判不出→不施加+loud `NOT-APPLIED`，T6 身份面落地前不猜。② 仲裁 D1 语义钉死：主 deny rung=`tools.definitions()` 无参（root 全局视图，plan"sanitize 取 root 全局视图交集"字面）；sanitized-retry 与 deny fallback=`definitions(agent)`（child 视图）；fake 双面保真（无参=root/传 agent=并集，rc.2 dsh-tools :579-581 实证）；⑦b 断言 `allow:['read']` 真实可达。③ `working_directory` 不进 deny 元数据（plan 类表仅已知委派名；T5 DoD 仅要求 looker 不出现——looker 经 allow 收口；Q-13 真实泄漏面对 read-only/worker 是其正常 cwd 事实面）。④ 空 deny 名单不打 APPLIED 牌（SKIP/governed-watching，⑥b 仓内钉）。⑤ `team_task_*` when(enabled) 默认不入 schema 的假设不进 deny/allow 集合设计（looker allow 天然排除一切；F-11 原生行处置归 T4 boot 面/T11 overlay）。证据：`.omo/evidence/p65t3/b2/`。
+
 ---
 
 ## 1. 进度总表
@@ -38,7 +40,7 @@
 | T1 | 钉测 Q-1…Q-17（逐 Q 独立交付，全部闭环才放行） | WP-0 | T0 | 1–1.5 d | [x] |
 | T2a | `{{cwd}}` 新形删除 + workingDirectory 代码 + 纯夹具负例 | WP-1 | T0, Q-9 | 0.5–1 d | [x] |
 | T2b | 运行时首轮 prompt 证据（concerto + 1+1） | WP-1 | T2a, T4, T7, T11 | 0.5–1 d | [ ] |
-| T3 | roster builder + 10 个 child preset + restriction 元数据 | WP-2 | T1 Q-1/Q-3/Q-13 | 1.5–2 d | [ ] |
+| T3 | roster builder + 10 个 child preset + restriction 元数据 | WP-2 | T1 Q-1/Q-3/Q-13 | 1.5–2 d | [x] |
 | T4 | 委派行改造 + 显式 shape + 注册编排 + post-boot 引用验证 | WP-2 | T3, Q-1/Q-2/Q-4/Q-15 | 2–2.5 d | [ ] |
 | T5 | 静态门 / doctor-lite / probe 改读子 preset + global + restriction | WP-2 | T4 | 1.5–2.5 d | [ ] |
 | T6 | 身份面迁移（3 个消费者 + 拆分金丝雀 + legacy/反例） | WP-3 | T4, Q-4 | 1–2 d | [ ] |
@@ -181,7 +183,10 @@
 - 生成结果中每个 preset 的插件行符合类表；
 - 哨兵/计数由 builder 推导，不手写常数。
 
-**证据栏**：待填。
+**证据栏**：
+- ① B1 纯 builder（e96c75a）：`RosterEntry.presetId`（`omo-<seat>`，字面量=生产真源 + `childPresetId()` 测试不变量逐席双保险，仲裁 A1 ①+②+③）；`buildChildPresetDefinitions()` 10 定义（类矩阵 tool-fs 开关含 `applyPatch:false` 全类、共享行集与 concerto 模板 parse 逐字节 parity、looker 只挂 tool-fs+persona、atlas 委派行 `agentPreset`=presetId 无 persona/toolFilter/backgroundMode/allowedAgentPresets、Q-11 order=20+序/name=OMO <Seat>）；`restrictionFor` 元数据三态（read-only/worker deny=10 委派名+`apply_patch`+`subagent`+`subagent_fork`；looker allow=`['read','read_image']`；atlas/conductor 合法 undefined；缺/未知 class loud 抛 R-7）不动 `denyToolNamesFor`/legacy 渲染字节；快照字节恒等（env -i 复算 sha 一致）；计数全推导。遗留登记：`renderChildPresetSnapshot()` 在 src 无运行时消费者（WP-2 收口移测试侧）；JSDoc 行号锚过期（不修）。→ `.omo/evidence/p65t3/b1/`（builder/tester 145 项独立复算+变异、r1/r2-review、仲裁 A1-A6、r1/r2-review-delta）；vitest 499、tsc 0、verify-concerto-static 38/38。
+- ② B2 restriction 运行时层：`agent/created` @mode serial 施加 `ctx.tools.restrict`（Q-13 逐条：allow 主语义+晚注册覆盖、deny∩root 全局视图禁可见并集、tools/change 无载荷全量重算、同步重入 guard depth=1、per-agent disposer lift+幂等、agent/disposed 清理、inactive→loud+fail-closed、unknown-name 原子→交集预处理）；失败=sanitized 重试恰一次→保守收口（allowlist→`allow:[]`、deny 席→委派核心∩child 视图）；空 deny 名单不打 APPLIED（⑥b 仓内钉，变异 if(false) 红）；身份判定三源（`composedPreset(ctx)`/rc.2 `presetForSession(session)`/`header.agentPreset`——0.2.0 子答 concerto→不施加+loud NOT-APPLIED，T6 落地前不猜）；**仲裁 D1 语义钉死：主 deny rung 取 root 全局视图交集（plan 字面），sanitize-retry/fallback 取 `definitions(agent)` child 视图**（fake 双面保真，⑦b `allow:['read']` 真实可达，双向变异红）；`working_directory` 不进 deny 元数据（主线程裁定：plan 类表仅已知委派名，T5 DoD 仅要求 looker 不出现——looker 经 allow 收口）。→ `.omo/evidence/p65t3/b2/`（builder/tester 两轮+r1/r2-review、仲裁 D1-D4、r1/r2-review-delta、变异 11+红）；vitest 520、tsc 0。
+- 收尾：B1 双评审 REQUEST_CHANGES→仲裁 4 VALID/1 INVALID→修复→tester 复测→差量双 APPROVE；B2 双评审（R1 APPROVE/R2 REQUEST_CHANGES）→仲裁 D1/D2/D3 VALID+D4 部分→修复→tester 复测→差量双 APPROVE。遗留登记（不阻塞）：空 deny SKIP 前 dispose 旧层的短暂无层窗口（R1-F2）、knownExtras 死选项（R1-F4）、definitions() 投影抛错逃逸面与 NOT-APPLIED token 全覆盖口径（T6/T7 统一裁定）、D3 无仓内注入钉（roster 禁改面，scratch 双反证背书）、fake own-layer 口径边界、bundle-enabled/真实 boot restrict=T7/T12a 门。
 
 ---
 
