@@ -142,8 +142,21 @@ const SHARED_ROWS: readonly ChildPresetRow[] = [
   // these through the parent composition, so the child presets mount them
   // explicitly — the ONLY way a child keeps them once it stops inheriting.
   // multimodal-looker is excluded by its allowlist (restrictionFor → allow).
+  //
+  // F-B2a-1 (T4-B2a REAL BOOT, HIGH): the subpath row
+  // `tool-subagent-list-agents / @deepseek-ai/dsh-tool-subagent-control/list-agents`
+  // is REMOVED here. rc.2 measured — the package's exports map is
+  // `[ ".", "./src/*", "./package.json", "./locale/*.json" ]`, there is NO
+  // `./list-agents` (ISO-B) and the `./src/*` spelling never starts either
+  // (ISO-C); a child carrying the row registers `broken=… never started`,
+  // which took down 9/10 leaf presets plus concerto at real boot. The parent
+  // row above already registers `list_agents` / `wait_agent` /
+  // `interrupt_agent` / `send_message` (ISO-A healthy), so the child keeps
+  // the function with ZERO loss. LEGACY-ONLY DIFF: the row STAYS in
+  // `concerto/agent.cordis.yml` — byte-unchanged, mountable on 0.2.0, the
+  // retained legacy behaviour until T12b. Sanctioned in
+  // tests/omo-agents/child-presets.test.ts (F block) by name.
   { id: 'tool-subagent-control', name: '@deepseek-ai/dsh-tool-subagent-control' },
-  { id: 'tool-subagent-list-agents', name: '@deepseek-ai/dsh-tool-subagent-control/list-agents' },
   { id: 'tool-ask-user', name: '@deepseek-ai/dsh-tool-ask-user' },
   { id: 'tool-todo', name: '@deepseek-ai/dsh-tool-todo', config: { allowParallelInProgress: true } },
   { id: 'tool-web', name: '@deepseek-ai/dsh-tool-web', config: { fetch: true, searchTimeoutMs: 60000 } },

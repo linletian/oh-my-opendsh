@@ -1163,11 +1163,23 @@ describe('T4-B1a — the child-preset render: contract per row', () => {
     expect(composition).not.toContain('{{')
     const rows = await parseCompositionInLoaderDialect(composition)
     const group = delegationGroup(rows)
+    // F-B2a-1 (T4-B2a): the NEW-shape delegation group is 1 control row +
+    // N roster seats = 1+10 = 11, DERIVED. The legacy template keeps its 12
+    // rows (`tool-subagent-list-agents` included, byte-unchanged until T12b);
+    // that row is UNMOUNTABLE on rc.2 (`…/list-agents` is not in the
+    // package's exports map — ISO-B/ISO-C), which is exactly why it left the
+    // new form. Pinned by name in tests/omo-agents/child-presets.test.ts.
     expect(group.map((row) => row.id)).toEqual([
       'tool-subagent-control',
-      'tool-subagent-list-agents',
       ...DELEGATION_ORDER.map((id) => `tool-subagent-${id}`),
     ])
+    expect(group.map((row) => row.id)).not.toContain('tool-subagent-list-agents')
+    expect(group).toHaveLength(1 + DELEGATION_ORDER.length)
+    // …and the LEGACY render still carries it (zero change on that face).
+    const legacyGroup = delegationGroup(await parseCompositionInLoaderDialect(
+      renderConcertoComposition(CONCERTO_TEMPLATE_DIR, buildSisyphusSystemPrompt(), {}, { shape: 'legacy' })))
+    expect(legacyGroup.map((row) => row.id)).toContain('tool-subagent-list-agents')
+    expect(legacyGroup).toHaveLength(2 + DELEGATION_ORDER.length)
     const routes = resolveModelRoutes()
     for (const entry of DELEGATION_ENTRIES) {
       const row = toolRow(group, entry.id)

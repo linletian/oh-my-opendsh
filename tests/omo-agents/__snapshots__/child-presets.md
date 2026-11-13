@@ -24,7 +24,7 @@ Definitions: 10 · order base 20 (concerto is order 5)
 - tool-fs: {"read":true,"readImage":true,"write":false,"edit":false,"applyPatch":false}
 - restriction: {"deny":["explore","hephaestus","oracle","librarian","plan-consultant","plan-reviewer","atlas","multimodal-looker","sisyphus-junior","prometheus","apply_patch","subagent","subagent_fork"]}
 - persona bytes: 2105
-- rows (18): persona, tool-fs, agent-instructions, tool-bash, tool-pwsh, tool-fs-search, tool-jobs, skill-filesystem, tool-skill, command-goal, tool-goal, compaction, tool-subagent-control, tool-subagent-list-agents, tool-ask-user, tool-todo, tool-web, present
+- rows (17): persona, tool-fs, agent-instructions, tool-bash, tool-pwsh, tool-fs-search, tool-jobs, skill-filesystem, tool-skill, command-goal, tool-goal, compaction, tool-subagent-control, tool-ask-user, tool-todo, tool-web, present
 - delegation rows: 0
 
 ## omo-hephaestus
@@ -36,7 +36,7 @@ Definitions: 10 · order base 20 (concerto is order 5)
 - tool-fs: {"read":true,"write":true,"edit":true,"applyPatch":false}
 - restriction: {"deny":["explore","hephaestus","oracle","librarian","plan-consultant","plan-reviewer","atlas","multimodal-looker","sisyphus-junior","prometheus","apply_patch","subagent","subagent_fork"]}
 - persona bytes: 3736
-- rows (18): persona, tool-fs, agent-instructions, tool-bash, tool-pwsh, tool-fs-search, tool-jobs, skill-filesystem, tool-skill, command-goal, tool-goal, compaction, tool-subagent-control, tool-subagent-list-agents, tool-ask-user, tool-todo, tool-web, present
+- rows (17): persona, tool-fs, agent-instructions, tool-bash, tool-pwsh, tool-fs-search, tool-jobs, skill-filesystem, tool-skill, command-goal, tool-goal, compaction, tool-subagent-control, tool-ask-user, tool-todo, tool-web, present
 - delegation rows: 0
 
 ## omo-oracle
@@ -48,7 +48,7 @@ Definitions: 10 · order base 20 (concerto is order 5)
 - tool-fs: {"read":true,"readImage":true,"write":false,"edit":false,"applyPatch":false}
 - restriction: {"deny":["explore","hephaestus","oracle","librarian","plan-consultant","plan-reviewer","atlas","multimodal-looker","sisyphus-junior","prometheus","apply_patch","subagent","subagent_fork"]}
 - persona bytes: 6070
-- rows (18): persona, tool-fs, agent-instructions, tool-bash, tool-pwsh, tool-fs-search, tool-jobs, skill-filesystem, tool-skill, command-goal, tool-goal, compaction, tool-subagent-control, tool-subagent-list-agents, tool-ask-user, tool-todo, tool-web, present
+- rows (17): persona, tool-fs, agent-instructions, tool-bash, tool-pwsh, tool-fs-search, tool-jobs, skill-filesystem, tool-skill, command-goal, tool-goal, compaction, tool-subagent-control, tool-ask-user, tool-todo, tool-web, present
 - delegation rows: 0
 
 ## omo-librarian
@@ -60,7 +60,7 @@ Definitions: 10 · order base 20 (concerto is order 5)
 - tool-fs: {"read":true,"readImage":true,"write":false,"edit":false,"applyPatch":false}
 - restriction: {"deny":["explore","hephaestus","oracle","librarian","plan-consultant","plan-reviewer","atlas","multimodal-looker","sisyphus-junior","prometheus","apply_patch","subagent","subagent_fork"]}
 - persona bytes: 4847
-- rows (18): persona, tool-fs, agent-instructions, tool-bash, tool-pwsh, tool-fs-search, tool-jobs, skill-filesystem, tool-skill, command-goal, tool-goal, compaction, tool-subagent-control, tool-subagent-list-agents, tool-ask-user, tool-todo, tool-web, present
+- rows (17): persona, tool-fs, agent-instructions, tool-bash, tool-pwsh, tool-fs-search, tool-jobs, skill-filesystem, tool-skill, command-goal, tool-goal, compaction, tool-subagent-control, tool-ask-user, tool-todo, tool-web, present
 - delegation rows: 0
 
 ## omo-plan-consultant
@@ -72,7 +72,7 @@ Definitions: 10 · order base 20 (concerto is order 5)
 - tool-fs: {"read":true,"readImage":true,"write":false,"edit":false,"applyPatch":false}
 - restriction: {"deny":["explore","hephaestus","oracle","librarian","plan-consultant","plan-reviewer","atlas","multimodal-looker","sisyphus-junior","prometheus","apply_patch","subagent","subagent_fork"]}
 - persona bytes: 9636
-- rows (18): persona, tool-fs, agent-instructions, tool-bash, tool-pwsh, tool-fs-search, tool-jobs, skill-filesystem, tool-skill, command-goal, tool-goal, compaction, tool-subagent-control, tool-subagent-list-agents, tool-ask-user, tool-todo, tool-web, present
+- rows (17): persona, tool-fs, agent-instructions, tool-bash, tool-pwsh, tool-fs-search, tool-jobs, skill-filesystem, tool-skill, command-goal, tool-goal, compaction, tool-subagent-control, tool-ask-user, tool-todo, tool-web, present
 - delegation rows: 0
 
 ## omo-plan-reviewer
@@ -84,7 +84,7 @@ Definitions: 10 · order base 20 (concerto is order 5)
 - tool-fs: {"read":true,"readImage":true,"write":false,"edit":false,"applyPatch":false}
 - restriction: {"deny":["explore","hephaestus","oracle","librarian","plan-consultant","plan-reviewer","atlas","multimodal-looker","sisyphus-junior","prometheus","apply_patch","subagent","subagent_fork"]}
 - persona bytes: 8510
-- rows (18): persona, tool-fs, agent-instructions, tool-bash, tool-pwsh, tool-fs-search, tool-jobs, skill-filesystem, tool-skill, command-goal, tool-goal, compaction, tool-subagent-control, tool-subagent-list-agents, tool-ask-user, tool-todo, tool-web, present
+- rows (17): persona, tool-fs, agent-instructions, tool-bash, tool-pwsh, tool-fs-search, tool-jobs, skill-filesystem, tool-skill, command-goal, tool-goal, compaction, tool-subagent-control, tool-ask-user, tool-todo, tool-web, present
 - delegation rows: 0
 
 ## omo-atlas
@@ -96,7 +96,7 @@ Definitions: 10 · order base 20 (concerto is order 5)
 - tool-fs: {"read":true,"write":true,"edit":true,"applyPatch":false}
 - restriction: null
 - persona bytes: 11290
-- rows (19): persona, tool-fs, agent-instructions, tool-bash, tool-pwsh, tool-fs-search, tool-jobs, skill-filesystem, tool-skill, command-goal, tool-goal, compaction, tool-subagent-control, tool-subagent-list-agents, tool-ask-user, tool-todo, tool-web, present, delegation
+- rows (18): persona, tool-fs, agent-instructions, tool-bash, tool-pwsh, tool-fs-search, tool-jobs, skill-filesystem, tool-skill, command-goal, tool-goal, compaction, tool-subagent-control, tool-ask-user, tool-todo, tool-web, present, delegation
 - delegation rows: 10
   - tool-subagent-explore → agentPreset=omo-explore provider=spawn toolName=explore maxDepth=2 agentOptions={"provider":"deepseek","model":"deepseek-flash"}
   - tool-subagent-hephaestus → agentPreset=omo-hephaestus provider=spawn toolName=hephaestus maxDepth=2 agentOptions={"provider":"deepseek-official","model":"deepseek-v4-pro"}
@@ -130,7 +130,7 @@ Definitions: 10 · order base 20 (concerto is order 5)
 - tool-fs: {"read":true,"write":true,"edit":true,"applyPatch":false}
 - restriction: {"deny":["explore","hephaestus","oracle","librarian","plan-consultant","plan-reviewer","atlas","multimodal-looker","sisyphus-junior","prometheus","apply_patch","subagent","subagent_fork"]}
 - persona bytes: 5225
-- rows (18): persona, tool-fs, agent-instructions, tool-bash, tool-pwsh, tool-fs-search, tool-jobs, skill-filesystem, tool-skill, command-goal, tool-goal, compaction, tool-subagent-control, tool-subagent-list-agents, tool-ask-user, tool-todo, tool-web, present
+- rows (17): persona, tool-fs, agent-instructions, tool-bash, tool-pwsh, tool-fs-search, tool-jobs, skill-filesystem, tool-skill, command-goal, tool-goal, compaction, tool-subagent-control, tool-ask-user, tool-todo, tool-web, present
 - delegation rows: 0
 
 ## omo-prometheus
@@ -142,6 +142,6 @@ Definitions: 10 · order base 20 (concerto is order 5)
 - tool-fs: {"read":true,"readImage":true,"write":false,"edit":false,"applyPatch":false}
 - restriction: {"deny":["explore","hephaestus","oracle","librarian","plan-consultant","plan-reviewer","atlas","multimodal-looker","sisyphus-junior","prometheus","apply_patch","subagent","subagent_fork"]}
 - persona bytes: 11602
-- rows (18): persona, tool-fs, agent-instructions, tool-bash, tool-pwsh, tool-fs-search, tool-jobs, skill-filesystem, tool-skill, command-goal, tool-goal, compaction, tool-subagent-control, tool-subagent-list-agents, tool-ask-user, tool-todo, tool-web, present
+- rows (17): persona, tool-fs, agent-instructions, tool-bash, tool-pwsh, tool-fs-search, tool-jobs, skill-filesystem, tool-skill, command-goal, tool-goal, compaction, tool-subagent-control, tool-ask-user, tool-todo, tool-web, present
 - delegation rows: 0
 

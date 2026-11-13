@@ -5,10 +5,14 @@
 // WHY HERE (q1/q15 measured, not assumed):
 //   * `ctx.get('subagents')` / `agentPresets` are UNREACHABLE in apply()'s
 //     synchronous stretch on both pinned runtimes (T1-B2a ④) — so the
-//     discrimination read is a SETTLED post-timer read, bounded, following the
-//     ROUTE_PROVIDER_CHECK_SETTLE_MS = 8000ms precedent in boot-markers.ts
-//     (same measured boot timeline: services land ~3.1–3.3s; 8s is the
-//     documented generous ceiling).
+//     discrimination read is a BOUNDED POLLED read, not a synchronous one.
+//     T4-B2a fix round: the poll interval is RUNTIME_SHAPE_POLL_MS = 250ms
+//     and the ceiling is the ROUTE_PROVIDER_CHECK_SETTLE_MS = 8000ms
+//     precedent (same measured boot timeline: services land ~3.1–3.3s). The
+//     earlier design took ONE read at the 8s ceiling, which was correct but
+//     8s late; the poll decides at the first tick that answers (measured
+//     3.1–3.4s), and still fails loud at the ceiling when nothing ever
+//     discriminates.
 //   * The discriminator is the mutually exclusive face pair
 //     `startActivation` ↔ `startContinuable` (q15: rc.2 answers
 //     child-preset, 0.2.0 answers legacy, exclusivity reproduced on both).
@@ -65,6 +69,14 @@ export const RUNTIME_SHAPE_PENDING = 'pending'
 
 /** The transient token after a FAILED discrimination — never a wrong shape. */
 export const RUNTIME_SHAPE_FAILED = 'failed'
+
+/**
+ * The shape-probe poll interval (T4-B2a fix round). The discrimination read
+ * repeats every this many ms up to the `settleMs` ceiling; 250ms costs ~13
+ * extra `ctx.get` calls across the measured 3.1–3.3s ready window and buys
+ * ~4.9s off every boot that previously sat at the 8000ms ceiling.
+ */
+export const RUNTIME_SHAPE_POLL_MS = 250
 
 /** The service value `omo-agents` provides under `omoRuntimeShape` (q15):
  * a MUTABLE holder — the producer mutates shape/source at resolution, the
@@ -132,12 +144,22 @@ export function formatChildPresetFailedLine(id: string, reason: string): string 
 
 export interface ShapeOrchestratorDeps {
   log: (line: string) => void
-  /** Reads the `subagents` service face at post-settle (`ctx.get('subagents')`). */
+  /** Reads the `subagents` service face at each poll tick (`ctx.get('subagents')`). */
   readSubagents: () => unknown
   /** An explicit shape statement (config/env) — skips the probe when set. */
   explicitShape?: RuntimeShape
-  /** The bounded settle window — defaults to the 8000ms route-check precedent. */
+  /** The bounded ceiling of the poll window — defaults to the 8000ms
+   * route-check precedent. T4-B2a fix round: it is a CEILING, not the
+   * discrimination instant (see `pollMs`). */
   settleMs?: number
+  /** The poll interval inside the ceiling (T4-B2a fix round). The face is
+   * re-read every `pollMs` and the shape is decided at the FIRST tick that
+   * answers — the measured ready point is ≈3.1–3.3s, so one settled read at
+   * the 8s ceiling threw away ≈4.9s of every boot before registration could
+   * even start. Fail-loud semantics are unchanged: the ceiling is still
+   * `settleMs`, and a window that never discriminates still ends in the
+   * loud FAILED marker with zero registration. */
+  pollMs?: number
   /** Timer seam for fake-timer tests (default: setTimeout). */
   schedule?: (fn: () => void, ms: number) => unknown
   /** Definitions seam (default: the real pure builder; tests may substitute). */
@@ -174,6 +196,7 @@ export interface ShapeOrchestrator {
 export function createShapeRegistrationOrchestrator(deps: ShapeOrchestratorDeps): ShapeOrchestrator {
   const { log } = deps
   const settleMs = deps.settleMs ?? ROUTE_PROVIDER_CHECK_SETTLE_MS
+  const pollMs = deps.pollMs ?? RUNTIME_SHAPE_POLL_MS
   const schedule = deps.schedule ?? ((fn: () => void, ms: number) => setTimeout(fn, ms))
   const buildChildDefs = deps.buildChildDefs ?? (() => buildChildPresetDefinitions())
   const orchestratorSeatId = deps.orchestratorSeatId ?? 'atlas'
@@ -306,29 +329,44 @@ export function createShapeRegistrationOrchestrator(deps: ShapeOrchestratorDeps)
     arm() {
       if (armed || service.source === 'explicit') return
       armed = true
-      schedule(() => {
-        let face: unknown
+      let attempts = 0
+      // BOUNDED POLL (T4-B2a fix round): the face is re-read every `pollMs`;
+      // the FIRST tick whose discriminator answers settles the shape and fires
+      // registration. The ceiling is still `settleMs` — a window that never
+      // discriminates ends in the SAME loud FAILED + zero registration, now
+      // naming the last observed reason and the poll count.
+      const attempt = (): void => {
+        attempts += 1
+        const elapsedMs = attempts * pollMs
+        let reason: string
         try {
-          face = deps.readSubagents()
+          const face = deps.readSubagents()
+          if (face === null || face === undefined) {
+            reason = 'subagents service unreachable at this poll'
+          } else {
+            const shape = discriminateRuntimeShape(face)
+            if (shape !== undefined) {
+              service.shape = shape
+              service.source = 'probe'
+              log(formatRuntimeShapeLine(shape, 'probe'))
+              notifyWaiters()
+              void maybeOrchestrate()
+              return
+            }
+            reason = 'discriminator not mutually exclusive: startActivation/startContinuable both present or both absent'
+          }
         } catch (err) {
-          markFailed(`subagents settle read FAILED: ${describeError(err)}`)
+          reason = `subagents poll read FAILED: ${describeError(err)}`
+        }
+        if (elapsedMs >= settleMs) {
+          markFailed(`${reason} — ceiling ${String(settleMs)}ms reached after `
+            + `${String(attempts)} polls of ${String(pollMs)}ms; `
+            + 'configure runtimeShape explicitly (plan §4.3)')
           return
         }
-        if (face === null || face === undefined) {
-          markFailed('subagents service unreachable at post-settle — configure runtimeShape explicitly (plan §4.3)')
-          return
-        }
-        const shape = discriminateRuntimeShape(face)
-        if (shape === undefined) {
-          markFailed('discriminator not mutually exclusive: startActivation/startContinuable both present or both absent')
-          return
-        }
-        service.shape = shape
-        service.source = 'probe'
-        log(formatRuntimeShapeLine(shape, 'probe'))
-        notifyWaiters()
-        void maybeOrchestrate()
-      }, settleMs)
+        schedule(attempt, pollMs)
+      }
+      schedule(attempt, pollMs)
     },
     async attachAgentPresets(handle: unknown) {
       if (!hasAgentPresetsRegisterFace(handle)) {

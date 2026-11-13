@@ -152,8 +152,14 @@ describe('shape resolution FAILED → zero registration (⑤)', () => {
       schedule: (fn) => { scheduled.push(fn); return 0 },
     })
     orch.arm()
-    scheduled[0]!()
+    // T4-B2a: the probe POLLS (RUNTIME_SHAPE_POLL_MS=250) up to the 8000ms
+    // ceiling, so an ambiguous face is re-read until the window runs out —
+    // drive every tick, then the loud FAILED must be there.
+    let polls = 0
+    while (scheduled.length > 0 && polls < 4096) { scheduled.shift()!(); polls += 1 }
+    expect(polls).toBe(32)
     expect(lines.some((l) => l.startsWith('[omo-agents] runtime shape FAILED:'))).toBe(true)
+    expect(lines.some((l) => l.includes('mutually exclusive') && l.includes('ceiling 8000ms'))).toBe(true)
     await orch.attachAgentPresets(presets)
     expect(presets.registerOrder).toEqual([])
     expect(orch.heldRegistrations()).toHaveLength(0)
@@ -408,7 +414,8 @@ describe('waitShape() — the three legs, one of them through the REAL apply() (
     void parked.then(() => { resolved = true })
     await Promise.resolve()
     expect(resolved).toBe(false) // still PARKED — no early resolve
-    scheduled[0]!()
+    scheduled.shift()!() // the FIRST poll discriminates → done, no re-arm
+    expect(scheduled).toHaveLength(0)
     await expect(parked).resolves.toBe('child-preset')
     expect(lines).toContain('[omo-agents] runtime shape=child-preset (source=probe)')
     // a second waiter on a settled shape gets the value immediately
@@ -426,7 +433,9 @@ describe('waitShape() — the three legs, one of them through the REAL apply() (
     })
     orch.arm()
     const parked = orch.waitShape()
-    scheduled[0]!()
+    let polls = 0
+    while (scheduled.length > 0 && polls < 4096) { scheduled.shift()!(); polls += 1 }
+    expect(polls).toBe(32) // 8000ms ceiling / 250ms poll (T4-B2a)
     await expect(parked).resolves.toBeUndefined()
     expect(orch.service.shape).toBe('failed')
     // and the unresolved shape still registers NOTHING
@@ -465,7 +474,10 @@ describe('waitShape() — the three legs, one of them through the REAL apply() (
       // yet settled) ⇒ the callback is parked on waitShape() ⇒ ZERO registers
       // (R2-H-2/⑤). A waitShape that resolved early would fail right here.
       expect(presets.registerOrder).toEqual([])
-      await vi.advanceTimersByTimeAsync(8000)
+      // T4-B2a: the shape lands at the FIRST poll (250ms), not at the old
+      // single read at the 8000ms ceiling — registration therefore starts
+      // ~7.75s earlier on a host that is ready at inject time.
+      await vi.advanceTimersByTimeAsync(250)
       await vi.waitFor(() => expect(presets.registerOrder).toHaveLength(11))
       expect(presets.registerOrder).toEqual([...LEAVES_EXCEPT_ATLAS, 'omo-atlas', 'concerto'])
       expect(lines).toContain('[omo-agents] runtime shape=child-preset (source=probe)')

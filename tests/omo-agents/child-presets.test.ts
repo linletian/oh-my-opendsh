@@ -43,6 +43,7 @@ import { describe, expect, it } from 'vitest'
 import {
   CHILD_PRESET_ORDER_BASE,
   CLASS_TOOL_FS_CONFIG,
+  SHARED_ROW_IDS,
   buildChildPresetDefinition,
   buildChildPresetDefinitions,
   childPresetName,
@@ -81,6 +82,32 @@ import {
 const ENV = {}
 
 const DEFINITIONS: readonly ChildPresetDefinition[] = buildChildPresetDefinitions(ENV)
+
+/**
+ * F-B2a-1 (T4-B2a REAL BOOT, HIGH) — the SANCTIONED legacy-only row set.
+ * `tool-subagent-list-agents / @deepseek-ai/dsh-tool-subagent-control/list-agents`
+ * is UNMOUNTABLE on 0.2.2-rc.2: the package's exports map is
+ * `[ ".", "./src/*", "./package.json", "./locale/*.json" ]`, so there is no
+ * `./list-agents` (ISO-B) and the `./src/*` spelling never starts either
+ * (ISO-C). At real boot every child preset carrying it registered
+ * `broken=… never started` — 9 of 10 leaf presets plus concerto (the only
+ * clean seat was the tool-fs-only `omo-multimodal-looker`, which mounts no
+ * shared row at all). The parent row registers `list_agents` / `wait_agent`
+ * / `interrupt_agent` / `send_message` itself (ISO-A healthy), so dropping
+ * the child row loses NOTHING.
+ *
+ * The row therefore stays in the NEW form's sources (this builder +
+ * `agent.cordis.child-preset.yml`) NOT AT ALL, and STAYS in
+ * `concerto/agent.cordis.yml` BYTE-UNCHANGED — the legacy form answers that
+ * face on 0.2.0, and the legacy behaviour is retained until T12b. Every
+ * parity arm below skips these ids BY NAME, and the reverse-direction arms
+ * assert they really are gone from the new form (a sanctioned diff has to be
+ * visible, not silent).
+ */
+const SANCTIONED_LEGACY_ONLY_ROW_IDS: readonly string[] = ['tool-subagent-list-agents']
+
+/** Package-ROOT specifier guard — the F-B2a-1 defect CLASS, not the row. */
+const PACKAGE_ROOT_SPEC = /^@deepseek-ai\/[a-z0-9.-]+$/
 
 /** The template's shared rows, parsed once per process in the loader dialect. */
 const TEMPLATE_PATH = fileURLToPath(new URL('../../patches/omo-dsh/omo-agents/concerto/agent.cordis.yml', import.meta.url))
@@ -198,7 +225,11 @@ describe('T3-B1 B — class matrix (seat → class → tool-fs knobs)', () => {
         // Control-plane parity (plan §4.3 控制/列席工具): inherited in the old
         // form, therefore mounted here — for every non-looker class.
         expect(ids).toContain('tool-subagent-control')
-        expect(ids).toContain('tool-subagent-list-agents')
+        // F-B2a-1: the list-agents SUBPATH row is gone from the new form and
+        // lives on ONLY in the legacy template (see SANCTIONED_LEGACY_ONLY_ROW_IDS).
+        for (const legacyOnly of SANCTIONED_LEGACY_ONLY_ROW_IDS) {
+          expect(ids, `${legacyOnly} must not mount on rc.2`).not.toContain(legacyOnly)
+        }
       }
     }
     expect(DELEGATION_ENTRIES.filter((e) => e.class === 'allowlist')).toHaveLength(1)
@@ -325,6 +356,11 @@ describe('T3-B1 F — parity against concerto/agent.cordis.yml (anti-drift)', ()
       'tool-ask-user', 'tool-todo', 'tool-web', 'present', 'command-goal', 'tool-goal', 'agent-instructions',
       'compaction', 'compaction-basic', 'command-compact', 'tool-result-pruner',
       'tool-subagent-control', 'tool-subagent-list-agents']) {
+      // `tool-subagent-list-agents` is on this list because the LEGACY
+      // template really does carry it (byte-unchanged until T12b); the
+      // builder does NOT mount it — the loop below can only compare rows the
+      // builder emits, so the sanctioned legacy-only ids are asserted
+      // absent from the builder face explicitly, right after this loop.
       expect(template.has(id), id).toBe(true)
     }
     const readRow = defOf('explore').plugins
@@ -335,6 +371,37 @@ describe('T3-B1 F — parity against concerto/agent.cordis.yml (anti-drift)', ()
       expect(tpl, id).toBeDefined()
       expect(row, id).toEqual(tpl)
     }
+    // SANCTIONED legacy-only diff, named: the builder mounts NONE of these and
+    // the legacy template carries ALL of them (F-B2a-1).
+    for (const legacyOnly of SANCTIONED_LEGACY_ONLY_ROW_IDS) {
+      expect(readRow.map((row) => row.id), legacyOnly).not.toContain(legacyOnly)
+      expect(template.has(legacyOnly), `${legacyOnly} stays in agent.cordis.yml`).toBe(true)
+    }
+    // Anti-vacuity, DERIVED (no literal count): the builder's TOP-LEVEL
+    // shared set is exactly the template's TOP-LEVEL shared row set MINUS
+    // the sanctioned legacy-only ids. Nested group children (compaction-basic
+    // …, the delegation seats) are not builder shared rows — the builder
+    // mounts the compaction GROUP and, for atlas only, its own delegation
+    // group, which G-blocks pin separately.
+    const legacyTop = await parseCompositionInLoaderDialect(readFileSync(TEMPLATE_PATH, 'utf8')) as ChildPresetRow[]
+    const legacyTopShared = legacyTop
+      .map((row) => row.id as string)
+      .filter((id) => id !== 'persona' && id !== 'tool-fs' && id !== 'delegation' && !id.startsWith('tool-subagent-'))
+    const builderShared = readRow.map((row) => row.id as string).filter((id) => id !== 'persona' && id !== 'tool-fs')
+    expect(builderShared).toEqual(SHARED_ROW_IDS)
+    // The one structural difference predates this fix round: the builder
+    // HOISTS the control-plane row out of the delegation group (a child has
+    // no conductor delegation group of its own to inherit it from).
+    const hoisted = builderShared.filter((id) => !legacyTopShared.includes(id))
+    expect(hoisted, 'rows the builder mounts that the legacy TOP LEVEL does not').toEqual(['tool-subagent-control'])
+    expect(legacyTopShared).toEqual(builderShared.filter((id) => id !== 'tool-subagent-control'))
+    // None of the sanctioned legacy-only ids is a builder shared row.
+    for (const legacyOnly of SANCTIONED_LEGACY_ONLY_ROW_IDS) {
+      // It lives in the legacy template's DELEGATION GROUP (nested, so not
+      // in legacyTopShared) and it is gone from every new-form face.
+      expect(readFileSync(TEMPLATE_PATH, 'utf8'), `${legacyOnly} stays legacy`).toContain(`- id: ${legacyOnly}`)
+      expect(builderShared, `${legacyOnly} left the builder`).not.toContain(legacyOnly)
+    }
     // The two platform gates are the loader's `{__jsExpr}` objects on BOTH sides.
     const bash = rowById(readRow, 'tool-bash')!
     expect(bash.disabled).toEqual({ __jsExpr: "process.platform === 'win32'" })
@@ -344,6 +411,40 @@ describe('T3-B1 F — parity against concerto/agent.cordis.yml (anti-drift)', ()
     expect(pwsh.disabled).toEqual((template.get('tool-pwsh') as ChildPresetRow).disabled)
     // The production guard runs over the BUILT rows too: no bare-string disabled.
     expect(compositionStringDisabledProblem(DEFINITIONS.map((def) => def.plugins))).toBeUndefined()
+  })
+
+  it('F-B2a-1 — every builder row is a package-ROOT specifier (no unmountable subpath)', async () => {
+    // The CLASS of the F-B2a-1 defect is a row naming a SUBPATH of an
+    // installed package. rc.2 resolves such a row only when the package's
+    // own exports map publishes it; `…/list-agents` does not (ISO-B/C), and
+    // the failure is only visible at REAL boot. This arm makes it visible
+    // statically: every row the new form mounts is either the loader's
+    // `cordis:group` or a package ROOT of the form `@deepseek-ai/<name>`.
+    const names = new Set<string>()
+    const walk = (rows: readonly ChildPresetRow[]): void => {
+      for (const row of rows) {
+        if (typeof row.name === 'string') names.add(row.name)
+        if (row.group === true && Array.isArray(row.config)) walk(row.config as readonly ChildPresetRow[])
+      }
+    }
+    for (const def of DEFINITIONS) walk(def.plugins)
+    const subpaths = [...names].filter((n) => n !== 'cordis:group' && !PACKAGE_ROOT_SPEC.test(n))
+    expect(subpaths, 'unmountable subpath rows').toEqual([])
+    expect(names.has('@deepseek-ai/dsh-tool-subagent-control')).toBe(true)
+    expect(names.has('@deepseek-ai/dsh-tool-subagent-control/list-agents')).toBe(false)
+    // The NEW template face, same teeth: no subpath row survives there either.
+    const fresh = await templateRowsFrom(NEW_TEMPLATE_PATH)
+    const freshSubpaths = [...new Set([...fresh.values()]
+      .map((row) => row.name)
+      .filter((n): n is string => typeof n === 'string'))]
+      .filter((n) => n !== 'cordis:group' && !PACKAGE_ROOT_SPEC.test(n))
+    expect(freshSubpaths, 'subpath rows in agent.cordis.child-preset.yml').toEqual([])
+    for (const legacyOnly of SANCTIONED_LEGACY_ONLY_ROW_IDS) {
+      expect(fresh.has(legacyOnly), `${legacyOnly} must be gone from the new template`).toBe(false)
+    }
+    // …and it STAYS in the legacy template, byte-unchanged (T12b).
+    const legacyText = readFileSync(TEMPLATE_PATH, 'utf8')
+    expect(legacyText).toContain('@deepseek-ai/dsh-tool-subagent-control/list-agents')
   })
 
   it('the template is NOT reused verbatim wholesale: conductor rows are absent from children', () => {
@@ -386,6 +487,7 @@ describe('T3-B1 F — parity against concerto/agent.cordis.yml (anti-drift)', ()
     const fresh = await templateRowsFrom(NEW_TEMPLATE_PATH)
     const seatIds = new Set(DELEGATION_ENTRIES.map((entry) => `tool-subagent-${entry.id}`))
     let shared = 0
+    let legacyOnlySeen = 0
     for (const [id, row] of fresh) {
       if (seatIds.has(id)) continue
       if (id === 'persona') continue // suffix is the sanctioned legacy-only diff
@@ -399,9 +501,28 @@ describe('T3-B1 F — parity against concerto/agent.cordis.yml (anti-drift)', ()
         expect(lgRest, 'delegation group meta').toEqual(frRest)
         const lgRows = Array.isArray(lgConfig) ? lgConfig as unknown as ChildPresetRow[] : []
         const frRows = Array.isArray(frConfig) ? frConfig as unknown as ChildPresetRow[] : []
-        expect(lgRows.map((r) => r.id)).toEqual(frRows.map((r) => r.id))
-        for (const cid of ['tool-subagent-control', 'tool-subagent-list-agents']) {
+        // LEGACY ids skipped here are ONLY the sanctioned ones — a name that
+        // shows up here by accident (or disappears) is still RED (the count
+        // arithmetic below owns it).
+        const legacyGroupIds = lgRows.map((r) => r.id) as string[]
+        const freshGroupIds = frRows.map((r) => r.id) as string[]
+        expect(legacyGroupIds.filter((i) => !SANCTIONED_LEGACY_ONLY_ROW_IDS.includes(i)))
+          .toEqual(freshGroupIds)
+        expect(freshGroupIds).toEqual([
+          'tool-subagent-control',
+          // F-B2a-1: the new delegation group is 1 control row + N roster
+          // seats — DERIVED, no hand-written count.
+          ...DELEGATION_ENTRIES.map((entry) => `tool-subagent-${entry.id}`),
+        ])
+        // Only the group's OWN control row is byte-compared here; the ten
+        // seat rows differ BY DESIGN (banned trio ↔ agentPreset) and are the
+        // next arm's job.
+        for (const cid of freshGroupIds.filter((i) => !seatIds.has(i))) {
           expect(lgRows.find((r) => r.id === cid), cid).toEqual(frRows.find((r) => r.id === cid))
+        }
+        for (const legacyOnly of SANCTIONED_LEGACY_ONLY_ROW_IDS) {
+          expect(lgRows.some((r) => r.id === legacyOnly), `${legacyOnly} legacy group`).toBe(true)
+          expect(freshGroupIds).not.toContain(legacyOnly)
         }
         continue
       }
@@ -410,9 +531,20 @@ describe('T3-B1 F — parity against concerto/agent.cordis.yml (anti-drift)', ()
     }
     for (const [id] of legacy) {
       if (seatIds.has(id) || id === 'persona') continue
+      if (SANCTIONED_LEGACY_ONLY_ROW_IDS.includes(id)) {
+        // F-B2a-1 sanctioned legacy-only: present here, GONE from the new form.
+        expect(fresh.has(id), `${id} must NOT come back into the new template`).toBe(false)
+        legacyOnlySeen += 1
+        continue
+      }
       expect(fresh.has(id), `legacy row ${id} vanished from the child-preset template`).toBe(true)
     }
+    // Anti-vacuity, DERIVED: every non-seat legacy row is either shared byte
+    // -for-byte or is a sanctioned legacy-only id — no third category.
+    expect(shared + legacyOnlySeen).toBe([...legacy.keys()]
+      .filter((id) => !seatIds.has(id) && id !== 'persona' && id !== 'delegation').length)
     expect(shared).toBeGreaterThan(15) // anti-vacuous: the shared set is the whole non-seat tree
+    expect(legacyOnlySeen).toBe(SANCTIONED_LEGACY_ONLY_ROW_IDS.length)
     // persona row: SAME prefix sentinel; the cwd suffix is legacy-only
     const legacyPersona = legacy.get('persona') as ChildPresetRow
     const freshPersona = fresh.get('persona') as ChildPresetRow
@@ -470,8 +602,11 @@ describe('T3-B1 F — parity against concerto/agent.cordis.yml (anti-drift)', ()
       expect(bc.agentPreset, id).toBe(entry.presetId)
       expect(n.agentPreset, id).toBe(agentSentinelName(entry.id, 'PRESET_ID'))
     }
-    // the seat SET cannot drift between the two templates
-    expect(freshKeysOf(fresh)).toEqual(freshKeysOf(legacy))
+    // the seat SET cannot drift between the two templates — the sanctioned
+    // legacy-only row is compared in the arm above and is NOT a seat row
+    // (`tool-subagent-${seat}` for the 10 roster seats is the seat family).
+    expect(freshKeysOf(fresh)).toEqual(freshKeysOf(legacy).filter((id) => !SANCTIONED_LEGACY_ONLY_ROW_IDS.includes(id)))
+    expect(freshKeysOf(legacy).length - freshKeysOf(fresh).length).toBe(SANCTIONED_LEGACY_ONLY_ROW_IDS.length)
   })
 })
 

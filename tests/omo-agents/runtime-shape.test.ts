@@ -9,6 +9,7 @@ import {
   createShapeRegistrationOrchestrator,
   RUNTIME_SHAPE_FAILED,
   RUNTIME_SHAPE_PENDING,
+  RUNTIME_SHAPE_POLL_MS,
   discriminateRuntimeShape,
   formatChildPresetFailedLine,
   formatChildPresetRegisteredLine,
@@ -82,47 +83,141 @@ describe('marker contract', () => {
   })
 })
 
-describe('settled probe — arm() branches', () => {
-  function harness() {
+describe('settled probe — arm() branches (T4-B2a: BOUNDED POLL)', () => {
+  /**
+   * The fake-timer harness for the polled probe. `queue` holds every armed
+   * tick with the interval it was scheduled at, so a test can count polls,
+   * read the interval, and drive the window tick by tick. `drain()` runs the
+   * whole queue — including every re-arm — which is what the ceiling legs
+   * need; the success legs run ONE tick and assert the queue is then empty,
+   * which is exactly the "discriminates at the first ready poll, never waits
+   * out the 8s window" behaviour T4-B2a registered.
+   */
+  function harness(pollMs?: number) {
     const lines: string[] = []
-    const scheduled: Array<() => void> = []
+    const queue: Array<{ fn: () => void; ms: number }> = []
     const face: { current: unknown } = { current: undefined }
     const orch = createShapeRegistrationOrchestrator({
       log: (l) => lines.push(l),
       readSubagents: () => face.current,
-      schedule: (fn) => { scheduled.push(fn); return 0 },
+      schedule: (fn, ms) => { queue.push({ fn, ms }); return 0 },
+      ...(pollMs === undefined ? {} : { pollMs }),
     })
-    return { lines, scheduled, face, orch }
+    const drain = (cap = 4096): number => {
+      let n = 0
+      while (queue.length > 0 && n < cap) {
+        const tick = queue.shift()!
+        tick.fn()
+        n += 1
+      }
+      return n
+    }
+    return { lines, queue, face, orch, drain }
   }
 
-  it('pending before settle; probe child-preset at settle, marker printed', () => {
-    const { lines, scheduled, face, orch } = harness()
+  it('pending before the first poll; child-preset at the FIRST ready poll (no full window)', () => {
+    const { lines, queue, face, orch } = harness()
     expect(orch.service.shape).toBe(RUNTIME_SHAPE_PENDING)
     orch.arm()
-    expect(scheduled).toHaveLength(1)
+    expect(queue).toHaveLength(1)
+    expect(queue[0]!.ms).toBe(RUNTIME_SHAPE_POLL_MS)
     face.current = { startActivation: () => {} }
-    scheduled[0]!()
+    queue.shift()!.fn()
     expect(orch.service.shape).toBe('child-preset')
     expect(orch.service.source).toBe('probe')
     expect(lines).toContain('[omo-agents] runtime shape=child-preset (source=probe)')
+    // THE fix: nothing is left scheduled — the probe is DONE, it does not
+    // sit until the 8000ms ceiling any more.
+    expect(queue).toHaveLength(0)
   })
 
-  it('unreachable face at settle → FAILED marker, shape never registered-any', () => {
-    const { lines, scheduled, orch } = harness()
+  it('an UNREADY face re-arms at pollMs and the first ready tick settles (poll not wait)', () => {
+    const { lines, queue, face, orch } = harness()
     orch.arm()
-    scheduled[0]!()
-    expect(orch.service.shape).toBe(RUNTIME_SHAPE_FAILED)
-    expect(lines.some((l) => l.startsWith('[omo-agents] runtime shape FAILED:')))
-      .toBe(true)
+    let ticks = 0
+    // 12 polls with NO face: pending must hold, and every poll re-arm at 250ms.
+    for (let i = 0; i < 12; i += 1) {
+      const tick = queue.shift()!
+      expect(tick.ms, `poll ${String(i)}`).toBe(RUNTIME_SHAPE_POLL_MS)
+      tick.fn()
+      ticks += 1
+      expect(orch.service.shape, `after poll ${String(i)}`).toBe(RUNTIME_SHAPE_PENDING)
+    }
+    expect(orch.service.source).toBe('pending')
+    expect(lines.filter((l) => l.startsWith('[omo-agents] runtime shape='))).toHaveLength(0)
+    face.current = { startContinuable: () => {} }
+    queue.shift()!.fn()
+    ticks += 1
+    expect(orch.service.shape).toBe('legacy')
+    expect(queue).toHaveLength(0)
+    // 13 polls × 250ms = 3250ms — inside the measured 3.1–3.3s ready window,
+    // i.e. ~4.7s earlier than the old single read at the 8000ms ceiling.
+    expect(ticks * RUNTIME_SHAPE_POLL_MS).toBeLessThan(8000)
+    expect(lines).toContain('[omo-agents] runtime shape=legacy (source=probe)')
   })
 
-  it('non-exclusive face → FAILED', () => {
-    const { lines, scheduled, face, orch } = harness()
+  it('unreachable face for the WHOLE window → FAILED at the ceiling, shape never registered-any', () => {
+    const { lines, queue, orch, drain } = harness()
+    orch.arm()
+    const polls = drain()
+    expect(orch.service.shape).toBe(RUNTIME_SHAPE_FAILED)
+    expect(polls).toBe(Math.ceil(8000 / RUNTIME_SHAPE_POLL_MS))
+    expect(queue).toHaveLength(0)
+    const failed = lines.filter((l) => l.startsWith('[omo-agents] runtime shape FAILED:'))
+    expect(failed).toHaveLength(1)
+    // fail-loud semantics kept, sharpened: the reason names the last
+    // observation, the ceiling and the poll count.
+    expect(failed[0]).toContain('subagents service unreachable')
+    expect(failed[0]).toContain('ceiling 8000ms')
+    expect(failed[0]).toContain('configure runtimeShape explicitly')
+  })
+
+  it('a read that THROWS every poll is retried to the ceiling, then FAILED naming the error', () => {
+    const lines: string[] = []
+    const queue: Array<{ fn: () => void; ms: number }> = []
+    let reads = 0
+    const orch = createShapeRegistrationOrchestrator({
+      log: (l) => lines.push(l),
+      readSubagents: () => { reads += 1; throw new Error('ctx.get exploded') },
+      schedule: (fn, ms) => { queue.push({ fn, ms }); return 0 },
+    })
+    orch.arm()
+    let n = 0
+    while (queue.length > 0 && n < 4096) { const t = queue.shift()!; t.fn(); n += 1 }
+    expect(reads).toBe(32)
+    expect(orch.service.shape).toBe(RUNTIME_SHAPE_FAILED)
+    const failed = lines.filter((l) => l.startsWith('[omo-agents] runtime shape FAILED:'))
+    expect(failed).toHaveLength(1)
+    expect(failed[0]).toContain('subagents poll read FAILED')
+    expect(failed[0]).toContain('ctx.get exploded')
+    expect(failed[0]).toContain('ceiling 8000ms')
+  })
+
+  it('non-exclusive face → re-armed, FAILED at the ceiling naming the discriminator', () => {
+    const h2 = harness()
+    // A face that answers but never discriminates is NOT a guess candidate:
+    // the window runs out and the FAILED marker names the discriminator.
+    h2.face.current = { startActivation: () => {}, startContinuable: () => {} }
+    h2.orch.arm()
+    const polls = h2.drain()
+    expect(h2.orch.service.shape).toBe(RUNTIME_SHAPE_FAILED)
+    expect(polls).toBe(Math.ceil(8000 / RUNTIME_SHAPE_POLL_MS))
+    expect(h2.lines.some((l) => l.includes('mutually exclusive'))).toBe(true)
+  })
+
+  it('a face that turns exclusive mid-window settles at that tick (no stale FAILED)', () => {
+    const { lines, queue, face, orch } = harness()
+    orch.arm()
+    // 4 ambiguous ticks, then a clean rc.2 face.
     face.current = { startActivation: () => {}, startContinuable: () => {} }
-    orch.arm()
-    scheduled[0]!()
-    expect(orch.service.shape).toBe(RUNTIME_SHAPE_FAILED)
-    expect(lines.some((l) => l.includes('mutually exclusive'))).toBe(true)
+    for (let i = 0; i < 4; i += 1) queue.shift()!.fn()
+    expect(orch.service.shape).toBe(RUNTIME_SHAPE_PENDING)
+    face.current = { startActivation: () => {} }
+    const t = queue.shift()!; t.fn()
+    expect(orch.service.shape).toBe('child-preset')
+    expect(lines).toContain('[omo-agents] runtime shape=child-preset (source=probe)')
+    expect(lines.some((l) => l.includes('FAILED'))).toBe(false)
+    expect(queue).toHaveLength(0)
   })
 
   it('explicit shape skips the probe entirely (arm schedules nothing)', () => {
@@ -138,14 +233,18 @@ describe('settled probe — arm() branches', () => {
     expect(scheduled).toHaveLength(0)
   })
 
-  it('arm is idempotent', () => {
-    const { scheduled, orch } = harness()
+  it('arm is idempotent (one poll chain, not two)', () => {
+    const { queue, face, orch } = harness()
     orch.arm()
     orch.arm()
-    expect(scheduled).toHaveLength(1)
+    expect(queue).toHaveLength(1)
+    face.current = { startActivation: () => {} }
+    const t = queue.shift()!; t.fn()
+    orch.arm()
+    expect(queue).toHaveLength(0)
   })
 
-  it('vi fake timers accept the default settle window (8000ms precedent)', () => {
+  it('vi fake timers: the DEFAULT poll settles at 250ms, not at the 8000ms ceiling', () => {
     vi.useFakeTimers()
     try {
       const lines: string[] = []
@@ -154,12 +253,51 @@ describe('settled probe — arm() branches', () => {
         readSubagents: () => ({ startContinuable: () => {} }),
       })
       orch.arm()
-      vi.advanceTimersByTime(8000)
+      vi.advanceTimersByTime(RUNTIME_SHAPE_POLL_MS)
       expect(orch.service.shape).toBe('legacy')
       expect(lines).toContain('[omo-agents] runtime shape=legacy (source=probe)')
+      // Nothing scheduled after the verdict: the window never runs to 8000ms.
+      expect(vi.getTimerCount()).toBe(0)
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('vi fake timers: an unreachable host polls to the ceiling and fails loud there', () => {
+    vi.useFakeTimers()
+    try {
+      const lines: string[] = []
+      let reads = 0
+      const orch = createShapeRegistrationOrchestrator({
+        log: (l) => lines.push(l),
+        readSubagents: () => { reads += 1; return undefined },
+      })
+      orch.arm()
+      vi.advanceTimersByTime(7750)
+      expect(orch.service.shape).toBe(RUNTIME_SHAPE_PENDING)
+      expect(reads).toBe(31)
+      vi.advanceTimersByTime(250)
+      expect(orch.service.shape).toBe(RUNTIME_SHAPE_FAILED)
+      expect(reads).toBe(32)
+      expect(vi.getTimerCount()).toBe(0)
+      expect(lines.some((l) => l.startsWith('[omo-agents] runtime shape FAILED:'))).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('a custom pollMs is honoured by every tick (injected seam)', () => {
+    const { queue, face, orch } = harness(40)
+    orch.arm()
+    face.current = { startActivation: () => {} }
+    const t = queue.shift()!; t.fn()
+    expect(orch.service.shape).toBe('child-preset')
+    const h = harness(40)
+    h.orch.arm()
+    expect(h.queue[0]!.ms).toBe(40)
+    const polls = h.drain()
+    expect(polls).toBe(Math.ceil(8000 / 40))
+    expect(h.orch.service.shape).toBe(RUNTIME_SHAPE_FAILED)
   })
 })
 
@@ -241,7 +379,7 @@ describe('waitShape() — the three legs (tester D-4)', () => {
     await expect(orch.waitShape()).resolves.toBe('child-preset')
   })
 
-  it('PENDING → the promise parks, the settle resolves it with the probed shape', async () => {
+  it('PENDING → the promise parks, the FIRST discriminating poll resolves it', async () => {
     const scheduled: Array<() => void> = []
     const orch = createShapeRegistrationOrchestrator({
       log: () => {},
@@ -254,11 +392,12 @@ describe('waitShape() — the three legs (tester D-4)', () => {
     void parked.then(() => { settledEarly = true })
     await Promise.resolve()
     expect(settledEarly).toBe(false) // NEVER resolves while pending
-    scheduled[0]!()
+    scheduled.shift()!() // poll 1 discriminates → settled, chain over
     await expect(parked).resolves.toBe('child-preset')
+    expect(scheduled).toHaveLength(0)
   })
 
-  it('FAILED → resolves UNDEFINED (a wrong shape is never handed out)', async () => {
+  it('FAILED → resolves UNDEFINED AT THE CEILING (a wrong shape is never handed out)', async () => {
     const scheduled: Array<() => void> = []
     const orch = createShapeRegistrationOrchestrator({
       log: () => {},
@@ -267,7 +406,11 @@ describe('waitShape() — the three legs (tester D-4)', () => {
     })
     orch.arm()
     const parked = orch.waitShape()
-    scheduled[0]!()
+    let polls = 0
+    // An unreachable face re-arms: the promise parks until the ceiling, then
+    // resolves UNDEFINED — fail-loud semantics byte-kept, just bounded.
+    while (scheduled.length > 0 && polls < 4096) { scheduled.shift()!(); polls += 1 }
+    expect(polls).toBe(Math.ceil(8000 / RUNTIME_SHAPE_POLL_MS))
     await expect(parked).resolves.toBeUndefined()
     expect(orch.service.shape).toBe(RUNTIME_SHAPE_FAILED)
   })
