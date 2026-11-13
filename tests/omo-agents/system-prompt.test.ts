@@ -129,6 +129,21 @@ describe('omo-sisyphus system prompt builder (T8)', () => {
     }
   })
 
+  it('T2a negative: a {{cwd}} smuggled back into ANY section still throws the unknown-prompt-variable guard', () => {
+    const base: SystemSections = {
+      role: 'role',
+      delegationDiscipline: 'delegate',
+      delegationRoster: 'roster',
+      hardBlocks: 'blocks',
+      antiPatterns: 'patterns',
+    }
+    // T2a keeps the only whitelisted cwd variable in the yml persona
+    // `suffix:` CONFIG VALUE (legacy shape, R2-M-6) — out of the assembler's
+    // reach. Putting it back into any assembled section fires the last gate:
+    expect(() => buildSisyphusSystemPrompt({ ...base, role: 'conductor at {{cwd}}' }))
+      .toThrow(/unknown prompt variable/)
+  })
+
   it('AC-3: matches the checked-in snapshot and asserts all required markers (5 sections)', () => {
     const prompt = buildSisyphusSystemPrompt()
     expect(prompt).toContain(SECTION_MARKERS.role) // orchestrator role content

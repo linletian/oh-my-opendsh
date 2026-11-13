@@ -24,6 +24,7 @@ import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   CONCERTO_BROKEN_ABSENT,
+  CONCERTO_LEGACY_CWD_SUFFIX_LINE,
   CONCERTO_PRESET_FILES,
   CONCERTO_PRESET_ID,
   CONCERTO_REGISTER_FACE_ABSENT_LINE,
@@ -32,6 +33,7 @@ import {
   EXPLORE_AGENT_OPTIONS_SENTINEL,
   EXPLORE_PERSONA_SENTINEL,
   agentSentinelName,
+  assertLegacyPersonaVariablesWhitelisted,
   compositionStringDisabledProblem,
   concertoPresetDir,
   formatBrokenVerdict,
@@ -50,6 +52,7 @@ import {
   renderExplorePersonaIntoComposition,
   releaseConcertoRegistration,
   resolveDshHome,
+  stripConcertoCwdSuffix,
   syncConcertoPreset,
 } from '../../patches/omo-dsh/omo-agents/src/concerto-preset'
 import {
@@ -940,5 +943,143 @@ describe('P4.5-T6 — roster vocabulary: broken-verdict, not trust (WP-2)', () =
     // this face is flow-style and quoted, the read face is block-style and not.
     expect(composition).toMatch(/deny: \[/)
     expect(composition).toContain('provider: "deepseek"')
+  })
+})
+
+// ── T2a — cwd-suffix double form (plan §4.2; R2-M-6 / R3-M-4) ─────────────
+//
+// The template keeps the legacy `    suffix: Your working directory is
+// {{cwd}}.` line byte-for-byte until T12b (R2-M-6); what splits at T2a is
+// the RENDER: legacy (default) emits it, the new shape strips exactly that
+// one line through the EXPLICIT stripCwdSuffix switch and must then hold
+// zero `{{` anywhere. R3-M-4 makes the legacy whitelist a real render-time
+// gate inside renderConcertoComposition — other variables ({{model}},
+// {{date}}, …) are RED on both shapes, never silently passed. Pure fixtures,
+// no boot required: the negative legs attack fixture copies of the template.
+describe('T2a — cwd-suffix double form: strip switch + legacy whitelist gate', () => {
+  /** Copies the shipped template into a sandbox fixture with one mutation. */
+  function makeTemplateFixture(mutate: (template: string) => string): string {
+    const dir = makeSandbox()
+    const template = readFileSync(join(EXPECTED_TEMPLATE_DIR, 'agent.cordis.yml'), 'utf8')
+    writeFileSync(join(dir, 'agent.cordis.yml'), mutate(template), 'utf8')
+    return dir
+  }
+
+  const SUFFIX_LINE = CONCERTO_LEGACY_CWD_SUFFIX_LINE
+  const STRIP = { stripCwdSuffix: true } as const
+
+  it('new shape strips the suffix line and renders ZERO double-brace residue (a)', async () => {
+    const composition = renderConcertoComposition(EXPECTED_TEMPLATE_DIR, undefined, {}, STRIP)
+    expect(composition).not.toContain('{{cwd}}')
+    expect(composition).not.toContain('{{')
+    expect(composition).not.toContain('Your working directory is')
+    // Everything OUTSIDE the stripped line still renders (not a blank file):
+    expect(composition).toContain('prefix: |-')
+    expect(composition).toContain('# Orchestrator Role')
+    expect(composition).not.toContain('__OMO_')
+    // D6 — "brace-free" alone is a text property; the stripped text must also
+    // still be a MOUNTABLE composition: the loader-dialect parse returns a
+    // non-empty top-level row list, and no row's parsed `disabled` degraded
+    // into a bare string (the strip deletes one line out of a block-scalar
+    // neighbour's comment block, so the indent-sensitive dialect is exactly
+    // what could break). Same parse face the rest of this suite uses — it
+    // fails loudly with code NO_PARSER when the installed dsh is unreachable,
+    // never silently skips (suite header).
+    const rows = await parseCompositionInLoaderDialect(composition)
+    expect(Array.isArray(rows)).toBe(true)
+    expect((rows as unknown[]).length).toBeGreaterThan(0)
+    expect(compositionStringDisabledProblem(rows)).toBeUndefined()
+  })
+
+  it('legacy shape (default) keeps the suffix byte-exactly; render==sync holds on BOTH shapes (b)', () => {
+    const legacy = renderConcertoComposition(EXPECTED_TEMPLATE_DIR)
+    expect(legacy.split('\n')).toContain(SUFFIX_LINE)
+    // exactly one `{{` in the WHOLE legacy render — the whitelisted suffix:
+    expect(legacy.split('{{').length - 1).toBe(1)
+    // render==sync identity, default (existing pin re-proved, zero drift):
+    const legacyTarget = join(makeSandbox(), '.agent-presets', 'concerto')
+    expect(syncConcertoPreset(legacyTarget)).toBe('materialized')
+    expect(renderConcertoComposition(EXPECTED_TEMPLATE_DIR))
+      .toBe(readFileSync(join(legacyTarget, 'agent.cordis.yml'), 'utf8'))
+    // render==sync identity, stripped shape:
+    const strippedTarget = join(makeSandbox(), '.agent-presets', 'concerto')
+    expect(syncConcertoPreset(strippedTarget, EXPECTED_TEMPLATE_DIR, undefined, {}, STRIP))
+      .toBe('materialized')
+    const stripped = readFileSync(join(strippedTarget, 'agent.cordis.yml'), 'utf8')
+    expect(renderConcertoComposition(EXPECTED_TEMPLATE_DIR, undefined, {}, STRIP))
+      .toBe(stripped)
+    // The two shapes differ by EXACTLY the one suffix line — nothing else:
+    expect(stripped).toBe(legacy.replace(`${SUFFIX_LINE}\n`, ''))
+  })
+
+  it('stripConcertoCwdSuffix strips exactly one line; absent or doubled is loud (e)', () => {
+    expect(stripConcertoCwdSuffix(`a\n${SUFFIX_LINE}\nb\n`)).toBe('a\nb\n')
+    // exactly-once, same discipline as replaceSentinelOnce (R-7):
+    expect(() => stripConcertoCwdSuffix('a\nb\n')).toThrow(/exactly once; found 0/)
+    expect(() => stripConcertoCwdSuffix(`${SUFFIX_LINE}\n${SUFFIX_LINE}\n`))
+      .toThrow(/exactly once; found 2/)
+    // The render path INHERITS the guard (not just the helper):
+    const noSuffix = makeTemplateFixture((t) => t.replace(`${SUFFIX_LINE}\n`, ''))
+    expect(() => renderConcertoComposition(noSuffix, undefined, {}, STRIP))
+      .toThrow(/legacy cwd suffix line exactly once; found 0/)
+    // And the legacy shape is RED on the same fixture — dropping the suffix
+    // early is the very legacy prompt change R2-M-6 forbids:
+    expect(() => renderConcertoComposition(noSuffix)).toThrow(/exactly once/)
+  })
+
+  it('R3-M-4 legacy whitelist is a REAL gate — any other variable is RED on both shapes (d)', () => {
+    // Positive control: the REAL legacy render passes its own gate.
+    const legacy = renderConcertoComposition(EXPECTED_TEMPLATE_DIR)
+    expect(() => assertLegacyPersonaVariablesWhitelisted(legacy)).not.toThrow()
+    // Unit level: zero / doubled whitelisted, non-whitelisted, dangling:
+    expect(() => assertLegacyPersonaVariablesWhitelisted('plain text')).toThrow(/exactly once/)
+    expect(() => assertLegacyPersonaVariablesWhitelisted('x {{cwd}} y {{cwd}}')).toThrow(/exactly once/)
+    expect(() => assertLegacyPersonaVariablesWhitelisted('x {{model}}')).toThrow(/non-whitelisted \{\{model\}\}/)
+    expect(() => assertLegacyPersonaVariablesWhitelisted('x {{')).toThrow(/dangling/)
+    // Render path: a fixture config value carrying {{model}} cannot mount on
+    // either shape — legacy reds on the whitelist, new shape on the residue
+    // ban (the switch cannot launder a foreign variable into existence).
+    const modelFixture = makeTemplateFixture((t) => t.replace('    maxBytes: 65536', '    maxBytes: {{model}}'))
+    expect(() => renderConcertoComposition(modelFixture)).toThrow(/non-whitelisted \{\{model\}\}/)
+    expect(() => renderConcertoComposition(modelFixture, undefined, {}, STRIP))
+      .toThrow(/variable-free; 1 "{{"/)
+  })
+
+  it('D1 — suffix line deleted + one {{cwd}} planted elsewhere is RED on the legacy gate (f)', () => {
+    // The mutation a variable COUNT cannot see: the whitelisted suffix LINE is
+    // gone and a single `{{cwd}}` now lives in another row's value. The
+    // offender scan, the dangling scan and the exactly-one COUNT all pass, so
+    // without the line-level assertion inside the gate this legacy render — a
+    // mislocated variable in a prompt, plus the R2-M-6 forbidden early
+    // deletion of the suffix — passes GREEN. The gate must fail it.
+    const planted = makeTemplateFixture((t) => t
+      .replace(`${SUFFIX_LINE}\n`, '')
+      .replace('    maxBytes: 65536', '    maxBytes: x {{cwd}} y'))
+    // Fixture sanity, so the RED below cannot be vacuous: the mutation landed
+    // exactly as intended — zero suffix lines, exactly one `{{`, planted in the
+    // maxBytes row's value.
+    const fixtureText = readFileSync(join(planted, 'agent.cordis.yml'), 'utf8')
+    expect(fixtureText).not.toContain(SUFFIX_LINE)
+    expect(fixtureText).toContain('    maxBytes: x {{cwd}} y')
+    expect(fixtureText.split('{{').length - 1).toBe(1)
+    // The gate through the real legacy render path — RED, and the message
+    // anchors the missing suffix LINE (not the variable count):
+    expect(() => renderConcertoComposition(planted)).toThrow(/cwd suffix line exactly once/)
+    expect(() => renderConcertoComposition(planted)).toThrow(/found 0 occurrence\(s\)/)
+    expect(() => renderConcertoComposition(planted)).toThrow(/\(D1\)/)
+    // Unit level of the same gate, same mutation shape without a template: the
+    // count checks pass, the line check is the one that fires.
+    expect(() => assertLegacyPersonaVariablesWhitelisted('    maxBytes: x {{cwd}} y\n'))
+      .toThrow(/cwd suffix line exactly once/)
+    // Positive control (the gate is not simply always RED): the REAL legacy
+    // render carries the suffix line exactly once and still passes.
+    expect(() => assertLegacyPersonaVariablesWhitelisted(
+      `body\n${SUFFIX_LINE}\nrest\n`,
+    )).not.toThrow()
+    // The strip switch cannot launder the planted fixture either: the strip is
+    // line-addressed, so it refuses a template whose suffix line is already
+    // gone rather than stripping the foreign brace.
+    expect(() => renderConcertoComposition(planted, undefined, {}, STRIP))
+      .toThrow(/legacy cwd suffix line exactly once; found 0/)
   })
 })

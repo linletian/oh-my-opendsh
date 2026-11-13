@@ -116,10 +116,11 @@
 # is a SENTINEL — never mounted as-is: syncConcertoPreset substitutes the
 # assembled omo-sisyphus system prompt (a |- block scalar) when it authors
 # the preset into $DSH_HOME/.agent-presets/concerto/ (design (a), T8; see
-# src/system-prompt.ts). `{{model}}` / `{{cwd}}` are intentionally absent:
-# the assembled markdown is variable-free (the builder rejects `{{`
-# sequences, which dsh renderPrompt would fail on), and dsh-persona's
-# includeRuntimeContext default already appends the runtime snapshot.
+# src/system-prompt.ts). Double-brace variables (model, date, …) are
+# intentionally absent: the assembled markdown is variable-free (the builder
+# rejects double-brace sequences, which dsh renderPrompt would fail on), and
+# dsh-persona's includeRuntimeContext default already appends the runtime
+# snapshot.
 - id: persona
   name: '@deepseek-ai/dsh-persona'
   config:
@@ -127,9 +128,22 @@
     # Upstream parity (0.1.5-rc.1 standard). A preset persona row shadows the
     # deployment SUFFIX as well as the prefix
     # (dsh-persona/src/index.ts:53-58 registers both sections), so omitting
-    # this drops the cwd line the deployment would otherwise supply. Safe here:
-    # the `{{` ban in system-prompt.ts guards the ASSEMBLED markdown, not this
-    # separate config value.
+    # this drops the cwd line the deployment would otherwise supply.
+    # T2a DOUBLE FORM (plan §4.2; R2-M-6 / R3-M-4). The suffix line below is
+    # emitted ONLY by the LEGACY (0.2.0) render — the default of
+    # renderConcertoComposition / syncConcertoPreset — and is kept here,
+    # byte-for-byte, until T12b deletes it. On the NEW shape (explicit
+    # stripCwdSuffix: true, never inferred) the render strips exactly this
+    # one line: 0.2.1+ supplies the cwd fact through the required
+    # WORKING_DIRECTORY runtime context, so the new-shape output carries no
+    # double-brace variable at all. The guards are loud render-time failures:
+    # stripConcertoCwdSuffix refuses a template whose suffix line is absent
+    # or doubled (same exactly-once discipline as the sentinels);
+    # assertLegacyPersonaVariablesWhitelisted admits on the legacy render
+    # EXACTLY one double-brace sequence — the cwd suffix line below — and
+    # every other variable is RED; the stripped render must hold zero. The
+    # double-brace ban in system-prompt.ts still guards the ASSEMBLED
+    # markdown (the last gate against shipping an unrendered template).
     suffix: Your working directory is {{cwd}}.
 
 - id: agent-instructions
