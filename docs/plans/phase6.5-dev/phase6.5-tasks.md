@@ -34,6 +34,8 @@
 
 > - **2026-11-14 T5 实现裁定（DoD-d 留痕）**——① **c10 保持不动，新形判定=新增 c31 族**（组合树 buildChildPresetDefinitions+Host global 固定清单静态面+`restrictionFor` 收口推导可见工具名集；T12a 前两形都接受=c10 读行内、c31 读组合树）；**可见集推导纯函数化**（scope∪global−restriction，禁手写每类常数）。② Host global **工具名权威源=运行时面**（静态 base yml 只有行 id 无工具名；dump-config 只证配置输入）——T5 静态面用固定清单 6 名+c32 独立名单钉 ledger（非同源自指），**真机钉 OPEN 归 T7/T12a**（root dump 实测 32 名/4 在场/26→28 extra/`definitions()` 非 global 判别面）。③ census 门双形物化（32↔31 delta=list-agents 子路径行可见化）；五槽出口+三态交叉断言双层防 shape 错槽（T4-B1b D-1 同族缺陷二次出现即被抓）。④ doctor-lite shape 只认 explicit env（auto→default-legacy 诚实标注），无第三判别；FACE B 新形**禁回落物化文件**（T4-B2b BOUNDARY 延续）。⑤ probe 集成 proof 腿（T15 route-logging 等）属 T9 迁移范围——**BOUNDARY-T9 具名跳过**不静默不计绿；probe 的 rc.2 新形 PASS 不含这些腿（台账如实）。⑥ team-face loud 文案断言=`NAME+短语+可选 : detail 后缀` TAIL-ONLY 锚（rc.2 追加 detail 不破坏语义牙齿；防退化腿：detail 含他插件名仍按名红）。证据：`.omo/evidence/p65t5/`。
 
+> - **2026-11-14 T6 实现裁定（DoD-d 留痕）**——① **child 判据=origin 单源**（`header.origin==='subagent'`，两版 childSessionMeta 硬字面量同面；descriptor 仅辅助输出不作判据；selected 事件不单独读——投影 stateOf 已含 P=f(header,selected)，Q-4）。② **双读面分派各用本版非废弃面**：rc.2=registry `presetForSession`（:479）、0.2.0=`sessionProjections.stateOf(session,'agentPreset')`（0.2.0 未标废弃；rc.2 泛化面 @deprecated 不用）；both 时 registry 独占（call-counter 钉）。③ **omo-hooks↔omo-agents 不共享判定实现**（跨插件 import 禁令）：hooks 侧新模块 `src/child-identity.ts`（原 hooks/ 迁出=c13 listener 名册目录纪律），omo-agents `resolveChildPresetIdentity` 保持不动——两裁定方向不同（restriction=NOT-APPLIED vs hooks=legacy persona 回退，均为计划钦定），对偶漂移由联合钉（共享输入重叠域+DIV-1..4 具名分歧）承担。④ 已知 child preset id 集=hooks `OMO_ROSTER_AGENT_IDS` 派生 `omo-<id>`（派生非重复名单）+repo 测试钉===roster presetId 集。⑤ **门 6 名册纪律**：c12/c13/c21 全量无豁免臂——非 listener 共享库不得放 `src/hooks/`（listener 名册目录），共享库住 `src/` 根（先例 dsh-runtime-shape.ts/src/services/）；强占 manifest 行=在机读名册编造上游与假事件（否决留痕 gate-fix.md）。⑥ 门 6 红窗口责任事实：cbb023f 起 36/39 曾提交（主线程终局回归漏跑门 6+tester/评审未覆盖）——评审2号抓出、gate-fix.md 诚实登记，修复同 commit 回 39/39。证据：`.omo/evidence/p65t6/`。
+
 ---
 
 ## 1. 进度总表
@@ -47,7 +49,7 @@
 | T3 | roster builder + 10 个 child preset + restriction 元数据 | WP-2 | T1 Q-1/Q-3/Q-13 | 1.5–2 d | [x] |
 | T4 | 委派行改造 + 显式 shape + 注册编排 + post-boot 引用验证 | WP-2 | T3, Q-1/Q-2/Q-4/Q-15 | 2–2.5 d | [x] |
 | T5 | 静态门 / doctor-lite / probe 改读子 preset + global + restriction | WP-2 | T4 | 1.5–2.5 d | [x] |
-| T6 | 身份面迁移（3 个消费者 + 拆分金丝雀 + legacy/反例） | WP-3 | T4, Q-4 | 1–2 d | [ ] |
+| T6 | 身份面迁移（3 个消费者 + 拆分金丝雀 + legacy/反例） | WP-3 | T4, Q-4 | 1–2 d | [x] |
 | T7 | e2e 通用委派夹具与 AC-6a/6b/explore/parade + name/control-tool/global/bundle 断言 | WP-4 | T2a, T4, T5, T6 | 2.5–3.5 d | [ ] |
 | T8 | hook 处置 + activation-name/control-tool 文案 + active skills/references 盘点与适配 | WP-4 | T1 Q-7/Q-14, T4, T7 | 2–2.5 d | [ ] |
 | T9 | proofs（route logging / maxdepth / guardrail / run-proofs）迁移到 rc.2 扁平 activation | WP-4 | T2a, T4, T6, Q-12 | 1–2 d | [ ] |
@@ -262,7 +264,12 @@
 - 历史子会话夹具不回归；
 - 不再有代码把 `descriptor.persona` 当新 child 的唯一身份源。
 
-**证据栏**：待填。
+**证据栏**：
+- ① B1 数据层+prometheus（cbb023f）：omo-hooks 新共享模块 `src/child-identity.ts`——`readChildIdentity` 判定序=origin 单源 child 判据（`header.origin==='subagent'`，两版 childSessionMeta 硬字面量同面）→ 非 child 短路（顶层选择内部 preset 反例结构保证）→ 双读面分派（rc.2 registry `presetForSession` :479 优先、0.2.0 `sessionProjections.stateOf(session,'agentPreset')` 各用本版非废弃面、both 时 call-counter 钉仅 registry 被调、抛=不可读并入⑤不抛）→ known 集（`deriveChildPresetIds`=`omo-<id>` 派生非重复名单，repo 测试钉===roster presetId 集）→ presetId 正判 → legacy descriptor persona 回退 → undecidable；prometheus 缓存改 `CachedIdentity{presetId?,legacyPersona?}` 三态（resolved 补缓存/undecidable 永不缓存/child:false 缓存 `{}`）+warm/cold 双态；:42-43 漂移文本（"子 agentPreset 与父相同"）按 Q-4 更正；registrar 延迟注入加固（两条独立 inject 臂+getter+NOTE 恰一行——B2 收口）。5 类金丝雀+tester 51 断言独立探针+3 攻击全红。
+- ② B2 ulw+keyword：identity.ts 新增 `readAtlasIdentity` 双形判定（preset==='omo-atlas' 优先/legacy 锚回退，旧函数字节输出不变）+`!found` 静默 fail-open 登记（rc.2 activation descriptor 无 persona）；keyword `resolveRosterSeatByIdentity`（非 child 一律无席位=H-2；legacy 反查逐字保留）+`isSeatIdentityUndecidable` 两腿皆空才整跳（旧判据生产不可达≠零调用更正登记，删死代码归 T12b）；三 registrar 延迟注入范式统一（合成一条永不触发的教训规避）；**DoD"不再有代码把 descriptor.persona 当唯一身份源"达成**（grep+代码核对，descriptor.persona 仅 legacy 回退路径）。
+- ③ B3 基线+联合钉+真 boot 金丝雀（ff87746）：manifest.ts:754/:803/:856-859+index.ts:370/:493-496 五处 summary 按新身份源更新（说明性元数据判定零动）；phase3-hooks.md H-26/H-32+phase4-commands.md C-08/H-33 四行第 4 格语义摘要（第 5 格状态词逐字未动、FORWARD_PROMISE_SCENARIOS 空集保持、coverage 门 15/15）；**联合钉** child-identity×child-restriction 共享输入重叠域矩阵+DIV-1..4 具名分歧（concetto+persona：hooks=legacyPersona 回退 × agents=inherited-concerto NOT-APPLIED——两裁定方向差异如实钉死）；**rc.2 真 boot 金丝雀 warm 16 绿/cold 11 绿**（三面断言 header/presetForSession/descriptor-persona=null + agents.resume 三值一致 + 两侧 presetId 正判 + legacy 回放；v0.1.0 4 RED 归因留档=store flush 时序/store 桩无投影面设计内）→ `.omo/evidence/p65t6/b3/`。
+- ④ 事故与修复留痕：**门 6 在 cbb023f..B3 曾红 36/39**（c12/c13/c21 指向新增 src/hooks/child-identity.ts——评审2号发现，主线程终局回归漏跑门 6 责任事实如实登记 gate-fix.md）；修复=文件头署名块（先例 keyword-detector/constants.ts+services/stop-continuation-guard.ts）+迁 `src/child-identity.ts`（c13 不扫 src/ 顶层，11 specifier 同步）+NOTICES 28→27 计数同 commit 回 **39/39**；tester D1 证据链断裂（引用 B1 旧 raw 50/5 而称 51/0）经仲裁定责→新 raw 51/0+成因登记（仅 concerto 项可确证探针口径修订、其余四项不可唯一归因——不臆造）。
+- 收尾：B1/B2 双评审（R1 APPROVE/R2 REQUEST_CHANGES）→仲裁（D1 阻断证据门/D4 仅登记不删代码/manifest 归 B3/R1-F1 驳回）→修复→差量双 APPROVE；B3 双评审双 APPROVE（R2 携出门 6 红阻断项→修复回 39/39）。遗留登记：warm/cold=夹具重建≠Q-4 §d 真冷恢复（真二次 boot 归 T9/T12）；两套 undecidable 判据并存删死代码归 T12b；rc.2 registry 注入可见性真实 boot 观测归 T9/T12；注释自引行号漂移归 T12b。
 
 ---
 
