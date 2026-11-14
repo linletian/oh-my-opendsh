@@ -576,7 +576,18 @@ import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { startMockLlmServer } from './mock-llm-server.mjs'
+import {
+  E2E_SHAPE_ACTIVATION,
+  E2E_SHAPE_ENV,
+  E2E_SHAPE_LEGACY,
+  activationShapeProblems,
+  completionNoticeText,
+  delegationResultFrame,
+  forgeForegroundMode,
+  NOTICE_SUBJECT_PREFIX,
+  resolveE2eShape,
+  startMockLlmServer,
+} from './mock-llm-server.mjs'
 import {
   LSP_DOUBLE_DIAGNOSTIC_CODE,
   LSP_DOUBLE_DIAGNOSTIC_MESSAGE,
@@ -4403,6 +4414,13 @@ function toolOutputTruncatedScript(sandbox) {
   }
 }
 
+// ── T8-OWNED CLUSTER — DO NOT SHAPE-MIGRATE (T7-B1 marker, R3-M-1) ────────
+// `empty-task-response-corrected` is one of the two clusters named in
+// T7_T8_OWNED_CLUSTERS: T8 first decides keep-or-retire for the
+// `empty-task-response-detector` hook, THEN migrates this fixture and re-runs
+// the affected gate-3 rows. The T7 shape dispatch deliberately does not reach
+// this script — no new-face reshaping, no name migration, no foreground
+// forgery here. Editing this cluster from a T7 batch is out of spec.
 const EMPTY_TASK_PROMPT =
   'e2e empty-task-response-corrected: delegate twice — once to explore and once to oracle — then report what each returned'
 // The control child's answer (the oracle row). Asserted verbatim in the parent's
@@ -4593,6 +4611,14 @@ function agentUsageReminderScript(sandbox) {
   }
 }
 
+// ── T8-OWNED CLUSTER — DO NOT SHAPE-MIGRATE (T7-B1 marker, R3-M-1) ────────
+// `task-resume-info-appended` is the second member of
+// T7_T8_OWNED_CLUSTERS. Its `run_in_background: true` continuable leg and its
+// foreground 对照 are exactly the pair the plan retires at T12b, but the
+// keep-or-retire verdict on the `task-resume-info` hook belongs to T8, and the
+// shape seam deliberately stops here: no new-face form, no `name` migration, no
+// `send_message(agent=…)` rewrite inside this script. T7-B1 marks it, B2 does
+// not touch it, T8 re-runs the affected gate-3 rows.
 const TASK_RESUME_PROMPT =
   'e2e task-resume-info-appended: delegate to explore in the background and to oracle in the foreground, then summarize what each returned'
 const TASK_RESUME_EXPLORE_CHILD_NOTE = 'MOCK-EXPLORE-TASK-RESUME-NOTE-1f6d84'
@@ -4657,6 +4683,261 @@ function createSandbox() {
  *  being — which is the whole point: this path is what makes gate ① hit. */
 const FAKE_SG_PATH = join(REPO_ROOT, 'tests', 'e2e', 'fixtures', 'fake-sg.sh')
 
+// ─────────────────────────────────────────────────────────────────────────────
+// T7-B1 — DELEGATION-SHAPE / ID-MIGRATION INFRASTRUCTURE (channels only)
+//
+// This block lays the four channels the T7 migration runs on and changes NO
+// scenario's assertion semantics (that starts at B2). Its one behavioural
+// commitment: on the default `legacy` shape every pre-existing byte stays as it
+// is, so gate 3's current green is not a claim about new code but a measurement.
+//
+// SHAPE DISPATCH — `OMO_E2E_SHAPE=legacy|activation`, default `legacy`, invalid
+// value THROWS (T5-B2 fail-loud precedent; `resolveE2eShape` lives in
+// mock-llm-server.mjs so the mock and the driver resolve from ONE function over
+// ONE string, and the mock receives the value as an argument instead of reading
+// the environment a second time — T5 ruling ④: an explicit input is honoured,
+// nothing is probed).
+//
+// `export`ed so a unit test can pin the three legs (default / explicit / loud)
+// without booting anything: this module is imported by tests as TEXT elsewhere,
+// so an exported pure function is the cheapest falsifiable form.
+export const E2E_SHAPE = resolveE2eShape(process.env)
+
+/**
+ * ID-FIELD MIGRATION MAP (T7 item 2) — the T1-B1 measured inventory (2026-11-12:
+ * `drive.mjs` has NO literal `subagentId` field; the real legacy id fields are
+ * `sessionId` / `agentId` / `childId` / `childSessionId`) turned into an explicit,
+ * auditable table instead of a mechanical find-and-replace. B2+ migrates CLUSTER
+ * BY CLUSTER along these rows; nothing in B1 rewrites a scenario.
+ *
+ * `retain` rows are not laziness, they are the semantic verdict: the two domains
+ * keep their ids because the field is not a delegation-result identity at all.
+ */
+export const DELEGATION_ID_MIGRATION = Object.freeze({
+  // DELEGATION RESULT SURFACE — the main migration face (16 sites): the id a
+  // scenario reads back out of a delegation. rc.2 puts NO id on the model face
+  // (`{kind:'activation', name}` only, dsh-tool-subagent/lib/index.js:408-423,
+  // :466-473), so every one of these becomes `name`.
+  childId: { target: 'name', migrate: true, why: 'delegation-result identity; rc.2 model face carries name only' },
+  // TEAM SETTLE OBSERVATION (10 sites): the id a team scenario asserts a member
+  // settled at, plus the path of that child in the session tree. rc.2 shows BOTH
+  // — the settle is observed by name, and the location in the tree is the
+  // root-absolute path name (`list_agents` rows are that path for every caller,
+  // T1 Q-17), so the row migrates to name + a root-tree path assertion.
+  childSessionId: { target: 'name+rootTreePath', migrate: true, why: 'team settle observation; rc.2 names members and addresses them by root-absolute tree path' },
+  // SESSION DOMAIN (131 sites): a Session id is a durable store key, not a
+  // delegation identity — rc.2 keeps Session ids everywhere (the service face
+  // still addresses by id: `subagents.sendMessage(sender, targetId, …)`,
+  // dsh-tool-subagent-control/lib/index.js:257-258, with resolveName as the
+  // single name→id point). A blanket replace here would break store assertions.
+  sessionId: { target: 'sessionId', migrate: false, why: 'session domain — durable store key, service face still addresses by Session id' },
+  // SEAT DOMAIN (26 sites): `agentId` here names a ROSTER SEAT / runtime agent
+  // row, not a delegated child. Seats are addressed by id in this repo's roster
+  // contract independently of the delegation face, so they stay.
+  agentId: { target: 'agentId', migrate: false, why: 'seat domain — roster/runtime seat row identity, not a delegation child' },
+  // CONTROL-TOOL ARGUMENTS (2 sites, prose/copy): `agent_id` in tool calls and
+  // in the text that tells the model what to call. rc.2 THREW on it
+  // (`invalid arguments: missing required property "agent"`, T1 Q-17) → `agent`.
+  agent_id: { target: 'agent', migrate: true, why: 'control-tool parameter renamed in rc.2; the old name THREW' },
+})
+
+/**
+ * The two clusters T7 must NOT touch (R3-M-1): `task-resume-info` and
+ * `empty-task-response-detector` fixtures are T8's to keep-or-retire, so the
+ * shape dispatch deliberately stops short of them. Named here, and marked at
+ * their definitions, so a B2+ batch that reaches into them trips a wire rather
+ * than a promise.
+ */
+export const T7_T8_OWNED_CLUSTERS = Object.freeze(['task-resume-info', 'empty-task-response-corrected'])
+
+/**
+ * NEGATIVE-INJECTION CHANNEL (T7-B1 item 4) — the generic wrapper over
+ * `forgeForegroundMode` (the generalized team precedent). B2 gives it the real
+ * captured logs of the migrated scenarios; in B1 it is exercised by the
+ * `--self-test` leg below, which proves the assertion CAN redden.
+ *
+ * @param {object} input `{log, toolResult?, noticeText?}` of a scenario analysis
+ * @param {{types?: string[], match?: (e: object) => boolean}} [forgery]
+ * @returns {{problems: string[], forged: number}}
+ */
+export function injectForgedForeground(input, forgery = {}) {
+  const events = input?.log?.events ?? []
+  const shape = forgery.shape ?? E2E_SHAPE
+  const forged = forgeForegroundMode(events, forgery)
+  return { problems: activationShapeProblems({ shape, events, ...input }), forged }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// T7-B2 — GENERAL DELEGATION-CLUSTER MIGRATION (per-scenario SHAPE DISPATCH)
+//
+// Every scenario in the general delegation cluster now answers TWO faces:
+//
+//   * `legacy` (CI default, shipped 0.2.0-rc.2): the pre-existing checks run
+//     EXACTLY as authored. The checks added below are ADDITIVE and all true
+//     there — gate 3's 48/48 stays a measurement, not a claim.
+//   * `activation` (0.2.2-rc.2 semantics): the rc.2 rule set — no
+//     `run_in_background` switch on the delegation face, a RESULT that carries
+//     `{kind:'activation', name}` and no id, one name-ified parent completion
+//     notice, control calls addressed by `agent`.
+//
+// NOT A MECHANICAL REPLACE (task ruling 4): each delegation call is looked at
+// through the scenario's OWN metadata — which tool names are delegations in this
+// scenario, whether the authored legacy script spelled `run_in_background`, which
+// control tools it really fires. `bash`'s own `run_in_background` parameter is a
+// different tool's schema and is deliberately NOT part of this face.
+//
+// ANTI-VACUITY (task ruling 3): the two checks that would be vacuous if the
+// helper and the assertion were the only sources are pinned against literals
+// TRANSCRIBED FROM THE INSTALLED TREE, with line numbers in `T7B2_RC2_TRUTH`
+// below. A helper that drifted from rc.2 reddens those legs even though the
+// helper's own output would still match itself.
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * rc.2 literals transcribed from the installed 0.2.2-rc.2 tree (read-only, this
+ * batch). Every field the activation face asserts is cited to the line that fixes
+ * it, so the assertions are answerable to the product and not only to the helper
+ * that produced them.
+ */
+export const T7B2_RC2_TRUTH = Object.freeze({
+  /** dsh-tool-subagent/lib/index.js:408-423 — the output schema has EXACTLY two
+   *  properties, `kind` (const "activation") and `name`; `additionalProperties:false`,
+   *  so an id on this face is a schema violation, not an extra hint. */
+  toolFaceKind: 'activation',
+  /** dsh-tool-subagent/lib/index.js:424-426 — `render: (_args, value) => [{type:
+   *  'text', text: `started subagent ${value.name}`}]`. */
+  render: (name) => `started subagent ${name}`,
+  /** dsh-subagent/lib/index.js:434 (`const subject = \`Background subagent ${childName}\``)
+   *  + :436 (completed + continuable arm); identical at lib/types/
+   *  continuation-messages.js:57. T7B1-T-01: the prefix is IN the sentence. */
+  notice: (name) => `Background subagent ${name} finished and will do no further work unless you send it more.`,
+  /** dsh-tool-subagent-control/lib/index.js:257-258 —
+   *  `resolveName(sender, args.agent)` → `sendMessage(sender, targetId, …)`: the
+   *  model-facing control parameter is `agent`; `agent_id` THREW (T1 Q-17). */
+  controlParam: 'agent',
+  legacyControlParam: 'agent_id',
+  /** The legacy 0.2.0 render, kept verbatim as the T12b 对照 (installed 0.2.0-rc.2
+   *  dsh-tool-subagent/lib/index.js:486 — `started subagent ${value.subagentId}`). */
+  legacyRender: (id) => `started subagent ${id}`,
+})
+
+/** Parse the arguments a captured `tool/call` event actually dispatched with. */
+function parsedToolArgs(event) {
+  try {
+    const parsed = JSON.parse(event?.data?.arguments ?? '{}')
+    return parsed !== null && typeof parsed === 'object' ? parsed : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * THE ACTIVATION RULE over one scenario's own captured log (the rule the negative
+ * injection has to redden). Silent on legacy by construction — `legacy` is where
+ * the foreground 对照 lives until T12b.
+ *
+ * @param {object} input
+ * @param {"legacy"|"activation"} [input.shape]
+ * @param {Array<object>} [input.events] captured session events (parent, child, …)
+ * @param {Array<{tool: string, seedName?: string}>} [input.delegations] the tool
+ *   names that ARE delegations in this scenario, with the rc.2 name the frame seed
+ *   gives each child (undefined = this scenario seeds no result face for it)
+ * @param {boolean} [input.legacyBackground] the authored legacy script spelled
+ *   `run_in_background` (so the activation face must NOT see it)
+ * @param {string[]} [input.controlToolNames] control tools this scenario fires
+ * @returns {string[]} named problems; empty = the face is clean
+ */
+export function scenarioShapeProblems({
+  shape = E2E_SHAPE,
+  events = [],
+  delegations = [],
+  legacyBackground = false,
+  controlToolNames = [],
+} = {}) {
+  if (shape === E2E_SHAPE_LEGACY) return []
+  const problems = []
+  const delegationNames = delegations.map((d) => d.tool)
+  const calls = events.filter((event) => event?.type === 'tool/call'
+    && delegationNames.includes(event?.data?.name))
+  // rc.2 dsh-tool-subagent has NO foreground/background switch to send; the
+  // `legacyBackground` guard is per-scenario, so a tool that legitimately owns the
+  // parameter (bash) is never read as a delegation here.
+  if (legacyBackground && calls.length > 0) {
+    const offending = calls.filter((event) => 'run_in_background' in (parsedToolArgs(event) ?? {}))
+    if (offending.length > 0) {
+      problems.push(`activation-arg-face: ${offending.length}/${calls.length} ${offending[0].data.name} call(s) still carry run_in_background — rc.2 has no foreground/background switch (dsh-tool-subagent/lib/index.js:408-423 takes no such parameter)`)
+    }
+  }
+  // Every result face the scenario seeds must be the rc.2 pair, not the id pair.
+  for (const delegation of delegations) {
+    if (delegation.seedName === undefined) continue
+    const frame = delegationResultFrame({ shape, name: delegation.seedName })
+    if (frame.kind !== T7B2_RC2_TRUTH.toolFaceKind
+        || frame.text !== T7B2_RC2_TRUTH.render(delegation.seedName)
+        || 'childId' in frame) {
+      problems.push(`activation-frame-truth: the ${delegation.tool} result face is not the rc.2 pair (got ${JSON.stringify(frame)})`)
+    }
+    const notice = completionNoticeText({ shape, name: delegation.seedName })
+    if (notice !== T7B2_RC2_TRUTH.notice(delegation.seedName)) {
+      problems.push(`activation-notice-truth: the parent notice is not the host's whole sentence (dsh-subagent/lib/index.js:434 + :436), got ${JSON.stringify(notice)}`)
+    }
+  }
+  // Control calls are addressed by `agent` (control:257-258); the legacy name THREW.
+  for (const event of events.filter((e) => e?.type === 'tool/call'
+      && controlToolNames.includes(e?.data?.name))) {
+    const args = parsedToolArgs(event) ?? {}
+    if (!(T7B2_RC2_TRUTH.controlParam in args)) {
+      problems.push(`activation-control-param: ${event.data.name} was called without "${T7B2_RC2_TRUTH.controlParam}" (rc.2 resolveName reads args.agent, control:257)`)
+    }
+    if (T7B2_RC2_TRUTH.legacyControlParam in args) {
+      problems.push(`activation-control-param-legacy: ${event.data.name} still carries "${T7B2_RC2_TRUTH.legacyControlParam}" — rc.2 THREW on it (T1 Q-17)`)
+    }
+  }
+  // The B1 channel: a foreground row on this face is a lie about the product.
+  return problems.concat(activationShapeProblems({ shape, events }))
+}
+
+/**
+ * The named checks a migrated scenario merges into its OWN `checks` object, so a
+ * shape regression fails the same gate the scenario already runs (no parallel,
+ * unenforced "shape suite").
+ */
+export function scenarioShapeChecks(input = {}) {
+  const shape = input.shape ?? E2E_SHAPE
+  const events = input.events ?? []
+  const delegations = input.delegations ?? []
+  const delegationNames = delegations.map((d) => d.tool)
+  const calls = events.filter((event) => event?.type === 'tool/call'
+    && delegationNames.includes(event?.data?.name))
+  if (shape === E2E_SHAPE_LEGACY) {
+    // LEGACY 面原样: the authored bytes stay on the wire, and the shape channel
+    // must be SILENT here — silence is the T12b 对照, not an absence of rules.
+    // LEGACY 面原样 = the shape channel is INERT here. It must not ADD the switch
+    // to a call the author did not spell it on, not DROP it where the author did,
+    // and not coerce its type. (Measured: the agent-usage fabricated fixture authors
+    // its explore call WITHOUT the switch, drive.mjs:11191, while the live script
+    // authors it at :4600 — an assertion of PRESENCE would be a fiction about the
+    // fixture, so the rule is INERTIA and the strict ABSENCE test lives on the
+    // activation face, where rc.2 really does forbid the parameter.)
+    const touched = calls.filter((event) => {
+      const args = parsedToolArgs(event) ?? {}
+      return 'run_in_background' in args && typeof args.run_in_background !== 'boolean'
+    })
+    return {
+      shapeLegacyArgsUntouched: touched.length === 0,
+      shapeLegacyChannelSilent: scenarioShapeProblems({ ...input, shape: E2E_SHAPE_LEGACY }).length === 0,
+    }
+  }
+  const problems = scenarioShapeProblems({ ...input, shape: E2E_SHAPE_ACTIVATION })
+  return {
+    // A scenario that declares no delegation (e.g. `hello`) has nothing to see —
+    // the rule is about the face it DOES have, so an empty declaration passes and
+    // the negative injection still lands wherever delegation rows exist.
+    shapeActivationDelegationSeen: delegations.length === 0 || calls.length > 0,
+    shapeActivationSurfaceClean: problems.length === 0,
+  }
+}
+
 /** Spawned-process environment: every dsh/home pointer redirected into the sandbox.
  * `overrides` are the scenario's own env additions (P2-T18's OMO_<AGENT>_* seat
  * distribution). They are merged FIRST so the sandbox pointers and the
@@ -4699,6 +4980,24 @@ function scenarioEnv(sandbox, overrides = {}) {
   // Fill the hermetic floor ONLY when no scenario claimed the key first (see the
   // doc above). An explicit `''` from `overrides` survives, and opens gate ①.
   if (env.OMO_AST_GREP_SG_PATH === undefined) env.OMO_AST_GREP_SG_PATH = FAKE_SG_PATH
+  // T7-B1 env seal — a RESERVED CHANNEL, not a behavioural claim (F4 erratum,
+  // ARBITRATION round: R2-F4 VALID, MINOR, evidence/wording).
+  // CORRECTED WORDING: this line does NOT mean the spawned child reads the key.
+  // Measured: the ONLY consumer of `OMO_E2E_SHAPE` anywhere in this repo is the
+  // driver itself (`resolveE2eShape(process.env)` at import) plus this seal and its
+  // self-test/vitest pins — grep over the whole checkout finds no child-side read.
+  // The LOAD-BEARING hop of the shape channel is the ARGUMENT, not the environment:
+  // `startMockLlmServer({ script: def.script(sandbox, setup), shape: E2E_SHAPE })`
+  // at drive.mjs:29436 (the line R2 cited as :29276 before this batch's insertions),
+  // which hands the resolved shape to the mock that answers the scenario. This seal
+  // stays because a reserved, uniformly-spelled channel costs nothing and a future
+  // child-side consumer needs the one resolution point; it stays INERT, because on the
+  // default `legacy` value the shipped 0.2.0-rc.2 product reads no such key, so every
+  // pre-existing scenario's bytes are untouched. B4: if a real child-side consumer is
+  // added, it must arrive with a leg that observes the value IN THE CHILD — until then
+  // no report may say the env hop has behavioural evidence, only that the channel is
+  // sealed (see the TEXT pin in delegation-shape-infra.test.ts).
+  env[E2E_SHAPE_ENV] = E2E_SHAPE
   return env
 }
 
@@ -6986,6 +7285,14 @@ export function analyzeHello({ log, requests, providersJson, bootLog }, routes) 
   const sisyphusRequests = requests.filter((request) => request.role === 'sisyphus')
   const route = requestHeaderRoute(events)
   const checks = {
+    // ── T7-B2 SHAPE LANE — analyzeHello
+    // hello runs NO delegation: the shape lane here is the inert control — the activation face must be clean with nothing on it, and the legacy face must be byte-untouched. The forged-foreground injection lands nowhere in this log (no delegation row exists to lie about), so the negative for hello is the self-test's synthetic pair, not this capture.
+    ...scenarioShapeChecks({
+      events,
+      delegations: [],
+      legacyBackground: false,
+      controlToolNames: [],
+    }),
     pluginLoaded: pluginsLoaded(bootLog),
     // The probe-proven pattern (scripts/concerto-mode-probe.sh): provider and
     // active:true inside the same JSON object.
@@ -7075,6 +7382,14 @@ export function analyzeDemo({ log, childLog, requests, providersJson, bootLog },
   )
 
   const checks = {
+    // ── T7-B2 SHAPE LANE — analyzeDemo
+    // T7-B2 LINK-1 face: the conductor's explore delegation keeps its authored run_in_background:false on legacy and loses it on activation.
+    ...scenarioShapeChecks({
+      events,
+      delegations: [{ tool: 'explore', seedName: 'sisyphus/explore' }],
+      legacyBackground: true,
+      controlToolNames: [],
+    }),
     pluginLoaded: pluginsLoaded(bootLog),
     sisyphusProviderActive: new RegExp(
       `"provider":"${routes.sisyphus.provider}"[^}]*"active":true`,
@@ -7249,6 +7564,14 @@ export function analyzeExploreWriteDenied(
     (event) => event.type === 'tool/call' && event.data?.name === 'write',
   )
   const checks = {
+    // ── T7-B2 SHAPE LANE — analyzeExploreWriteDenied
+    // AC-6a shape lane.
+    ...scenarioShapeChecks({
+      events,
+      delegations: [{ tool: 'explore', seedName: 'sisyphus/explore' }],
+      legacyBackground: true,
+      controlToolNames: [],
+    }),
     ...givens,
     // The deny is wire-visible BEFORE the attempt: the child's advertised
     // schema contains zero write/edit entries (T12's contract half).
@@ -7304,6 +7627,14 @@ export function analyzeExploreNestedDelegationDenied(
     (event) => event.type === 'tool/call' && event.data?.name === 'explore',
   )
   const checks = {
+    // ── T7-B2 SHAPE LANE — analyzeExploreNestedDelegationDenied
+    // AC-6b shape lane: the PARENT's delegation is the face; the child's nested call stays absent (deny hardening) on BOTH shapes, so it is not a shape disagreement.
+    ...scenarioShapeChecks({
+      events,
+      delegations: [{ tool: 'explore', seedName: 'sisyphus/explore' }],
+      legacyBackground: true,
+      controlToolNames: [],
+    }),
     ...givens,
     // F1 hardening (2026-09-04): `explore` is PHYSICALLY ABSENT from the
     // child's advertised tools — the deny list includes the delegation tool
@@ -7458,6 +7789,14 @@ export function analyzeRosterParade(
     .map((detail) => detail.agent)
 
   const checks = {
+    // ── T7-B2 SHAPE LANE — analyzeRosterParade
+    // T7-B2 parade lane: 10 delegation tools, one batch — every call loses the background switch on activation, and each child gets its own rc.2 name.
+    ...scenarioShapeChecks({
+      events,
+      delegations: PARADE_AGENTS.map((agent) => ({ tool: agent, seedName: `sisyphus/${agent}` })),
+      legacyBackground: true,
+      controlToolNames: [],
+    }),
     pluginLoaded: pluginsLoaded(bootLog),
     // (b) Wiring proof for every distinct route provider this scenario seats.
     everyRouteProviderActive: distinctRouteProviders.every((provider) =>
@@ -7651,6 +7990,16 @@ export function analyzePlanReviewerWriteDenied(
   const childRoute = requestHeaderRoute(childEvents)
   const conductorRoute = requestHeaderRoute(log?.events ?? [])
   const checks = {
+    // ── T7-B2 SHAPE LANE — analyzePlanReviewerWriteDenied
+    // T7-B2 plan-reviewer lane.
+    ...scenarioShapeChecks({
+      // This scenario has no local `events` binding: the conductor's delegation row
+      // lives in `log`, the child's rows in `childEvents` — the lane reads BOTH.
+      events: [...(log?.events ?? []), ...childEvents],
+      delegations: [{ tool: 'plan-reviewer', seedName: 'sisyphus/plan-reviewer' }],
+      legacyBackground: true,
+      controlToolNames: [],
+    }),
     ...givens,
     // T12's deny contract on a NEW read-only row: the two mutation tools are
     // never advertised (the child inherits tool-fs; the filter hides them).
@@ -7785,6 +8134,16 @@ export function analyzeAtlasNestedDelegation(
   ])]
 
   const checks = {
+    // ── T7-B2 SHAPE LANE — analyzeAtlasNestedDelegation
+    // T7-B2 atlas-nested lane: depth-2, so TWO names on one tree path — the child's rc.2 name is nested under its parent's, which is what the root-absolute tree path means (T1 Q-17).
+    ...scenarioShapeChecks({
+      // depth-2: BOTH levels ride one rule set — the conductor's `atlas` call and
+      // atlas's own `explore` call, read from their OWN logs.
+      events: [...events, ...atlasEvents],
+      delegations: [{ tool: 'atlas', seedName: 'sisyphus/atlas' }, { tool: 'explore', seedName: 'sisyphus/atlas/explore' }],
+      legacyBackground: true,
+      controlToolNames: [],
+    }),
     pluginLoaded: pluginsLoaded(bootLog),
     everyRouteProviderActive: routeProviders.every((provider) =>
       new RegExp(`"provider":"${provider}"[^}]*"active":true`).test(providersJson),
@@ -9084,6 +9443,14 @@ export function analyzeAgentUsageReminderAppended(
     .flatMap((candidate) => toolResultParts(candidate.events))
     .filter((part) => part.text.includes(AGENT_USAGE_PATTERN))
   const checks = {
+    // ── T7-B2 SHAPE LANE — analyzeAgentUsageReminderAppended
+    // T7-B2 agent-usage lane (H-22): the reminder counter is shape-independent, the delegation face inside it is not.
+    ...scenarioShapeChecks({
+      events,
+      delegations: [{ tool: 'explore', seedName: 'sisyphus/explore' }],
+      legacyBackground: true,
+      controlToolNames: [],
+    }),
     ...dModeGivens({ log, providersJson, bootLog }, routes),
     // The read control really is a NON-target by the shipped list (never by hand).
     readControlIsNotATargetTool: !AGENT_USAGE_TARGET_TOOLS.includes('read'),
@@ -11766,13 +12133,469 @@ function runAttestationVacuityGuards() {
   return problems
 }
 
+
+/**
+ * T7-B2 — the SHAPE self-test, callable on BOTH faces (the only part of the
+ * self-test that is shape-portable). Extracted out of `runAnalysisSelfTest`
+ * because the fabricated corpus that follows it there is LEGACY-shaped bytes by
+ * construction — see the face guard in that function.
+ */
+function t7b2ShapeSelfTest(problems, routes) {
+  // ── T7-B2 leg — THE MERGE LAYER HAS BEHAVIOUR (ARBITRATION D1 / R2-F1, MAJOR) ─
+  // Every other leg in this function calls the RULE (`scenarioShapeProblems`) or
+  // reads the TEXT of a lane. Nothing in this file CALLED the merge layer
+  // (`scenarioShapeChecks`) — and the two gate-3 keys, `shapeActivationDelegationSeen`
+  // and `shapeActivationSurfaceClean`, are produced by that merge layer and nowhere
+  // else. So relaxing its activation branch to always-true, or hard-wiring its shape
+  // default to legacy, emptied the DoD of phase6.5-tasks.md:287-289 in silence: both
+  // mutants ran GREEN on the previous tree (R2's own raws:
+  // r2-mut3-activation-lane-relaxed.log, r2-mut4-merge-wrong-shape-default.log).
+  // This leg is the behavioural pin: ONE forged delegation `tool/call` carrying a
+  // BOOLEAN `run_in_background`, pushed through the merge layer on BOTH faces, with
+  // the KEY SET itself asserted — a check object that grew the other face's keys is
+  // as red as a key whose value was relaxed, because the gate reads keys by name.
+  const MERGE_TOOL = 'explore'
+  const MERGE_SEED = 'sisyphus/explore'
+  const MERGE_CHILD_ID = 'ses-self-test-merge-child'
+  const mergeDelegations = [{ tool: MERGE_TOOL, seedName: MERGE_SEED }]
+  const forgedBackgroundCall = () => [{
+    type: 'tool/call',
+    data: {
+      name: MERGE_TOOL,
+      arguments: JSON.stringify({ description: 'D1 forged', prompt: 'forged', run_in_background: true }),
+    },
+  }]
+  const ACTIVATION_KEYS = ['shapeActivationDelegationSeen', 'shapeActivationSurfaceClean']
+  const LEGACY_KEYS = ['shapeLegacyArgsUntouched', 'shapeLegacyChannelSilent']
+  const keyNames = (checks) => Object.keys(checks ?? {}).sort()
+  // ① DEFAULT DISPATCH — the shape is deliberately NOT spelled here: this is the
+  // call that reddens mutation ④, because a merge layer that hard-wires its shape
+  // default answers with the WRONG face's key set on this face.
+  const defaultChecks = scenarioShapeChecks({
+    events: forgedBackgroundCall(),
+    delegations: mergeDelegations,
+    legacyBackground: true,
+  })
+  const expectedDefaultKeys = E2E_SHAPE === E2E_SHAPE_ACTIVATION ? ACTIVATION_KEYS : LEGACY_KEYS
+  if (JSON.stringify(keyNames(defaultChecks)) !== JSON.stringify(expectedDefaultKeys)) {
+    problems.push(`T7-B2 merge-layer-default-shape-keys: scenarioShapeChecks() with NO explicit shape on the ${E2E_SHAPE} face returned ${JSON.stringify(keyNames(defaultChecks))}, expected exactly ${JSON.stringify(expectedDefaultKeys)} — the merge layer dispatches on the driver's resolved shape, and gate 3 reads nothing else (mutation ④)`)
+  }
+  // ② ACTIVATION, explicit shape: the two activation keys, Seen TRUE (one call was
+  // really captured), SurfaceClean FALSE (the forged boolean switch must redden it),
+  // and not one legacy key in the answer.
+  const activationChecks = scenarioShapeChecks({
+    shape: E2E_SHAPE_ACTIVATION,
+    events: forgedBackgroundCall(),
+    delegations: mergeDelegations,
+    legacyBackground: true,
+  })
+  if (JSON.stringify(keyNames(activationChecks)) !== JSON.stringify(ACTIVATION_KEYS)) {
+    problems.push(`T7-B2 merge-layer-activation-keys: the activation face returned ${JSON.stringify(keyNames(activationChecks))}, expected exactly ${JSON.stringify(ACTIVATION_KEYS)} — the two faces must not answer with each other's keys`)
+  }
+  if (activationChecks.shapeActivationDelegationSeen !== true) {
+    problems.push(`T7-B2 merge-layer-activation-seen: a scenario declaring ${MERGE_TOOL} that captured one ${MERGE_TOOL} tool/call reported shapeActivationDelegationSeen=${JSON.stringify(activationChecks.shapeActivationDelegationSeen)} — a Seen that is not true makes the whole activation lane vacuous`)
+  }
+  if (activationChecks.shapeActivationSurfaceClean !== false) {
+    problems.push(`T7-B2 merge-layer-activation-surface-clean-must-be-false: a forged delegation call carrying a BOOLEAN run_in_background came back shapeActivationSurfaceClean=${JSON.stringify(activationChecks.shapeActivationSurfaceClean)} — rc.2 sends no such parameter (dsh-tool-subagent/lib/index.js:408-423). This is mutation ③ (an activation branch relaxed to always true) and it is a NAMED red`)
+  }
+  for (const legacyKey of LEGACY_KEYS) {
+    if (legacyKey in activationChecks) {
+      problems.push(`T7-B2 merge-layer-activation-leaks-legacy-key: ${legacyKey} appeared on the activation face — the merge layer answered with the wrong shape, so the gate's DoD was emptied while the banner stayed green (mutation ④)`)
+    }
+  }
+  // The FALSE must be provenanced to the NAMED rule, not to an accident elsewhere.
+  const mergeRuleProblems = scenarioShapeProblems({
+    shape: E2E_SHAPE_ACTIVATION,
+    events: forgedBackgroundCall(),
+    delegations: mergeDelegations,
+    legacyBackground: true,
+  })
+  if (!mergeRuleProblems.some((problem) => problem.startsWith('activation-arg-face'))) {
+    problems.push(`T7-B2 merge-layer-red-named: the forged run_in_background did not name itself (got ${JSON.stringify(mergeRuleProblems).slice(0, 200)}) — a SurfaceClean=false that names nothing is not a red`)
+  }
+  // ③ LEGACY CONTRAST: the SAME forged bytes through the same merge layer answer
+  // with two TRUE legacy keys and no activation key. The switch is the legacy
+  // product's own parameter, so inertness here is the T12b 对照, not a gap.
+  const legacyChecks = scenarioShapeChecks({
+    shape: E2E_SHAPE_LEGACY,
+    events: forgedBackgroundCall(),
+    delegations: mergeDelegations,
+    legacyBackground: true,
+  })
+  if (JSON.stringify(keyNames(legacyChecks)) !== JSON.stringify(LEGACY_KEYS)) {
+    problems.push(`T7-B2 merge-layer-legacy-keys: the legacy face returned ${JSON.stringify(keyNames(legacyChecks))}, expected exactly ${JSON.stringify(LEGACY_KEYS)}`)
+  }
+  if (legacyChecks.shapeLegacyArgsUntouched !== true || legacyChecks.shapeLegacyChannelSilent !== true) {
+    problems.push(`T7-B2 merge-layer-legacy-true-keys: the legacy face must answer BOTH legacy keys TRUE for an authored boolean run_in_background (got ${JSON.stringify(legacyChecks).slice(0, 160)})`)
+  }
+  // ④ INERTIA, not coercion: the merge layer never invents the switch, and a
+  // non-boolean authored value is the red its own rule names.
+  const coercedChecks = scenarioShapeChecks({
+    shape: E2E_SHAPE_LEGACY,
+    events: [{ type: 'tool/call', data: { name: MERGE_TOOL, arguments: JSON.stringify({ run_in_background: 'yes' }) } }],
+    delegations: mergeDelegations,
+  })
+  if (coercedChecks.shapeLegacyArgsUntouched !== false) {
+    problems.push('T7-B2 merge-layer-legacy-coercion-red: a NON-boolean run_in_background passed shapeLegacyArgsUntouched — the rule reads the authored type, it does not coerce it')
+  }
+  // And the two faces keep differing by NOTICE SUBJECT, not by the notice's absence
+  // (D3): legacy names the child by id, activation by name.
+  const mergeLegacyNotice = completionNoticeText({ shape: E2E_SHAPE_LEGACY, childId: MERGE_CHILD_ID })
+  if (!mergeLegacyNotice.startsWith(NOTICE_SUBJECT_PREFIX) || !mergeLegacyNotice.includes(MERGE_CHILD_ID) || mergeLegacyNotice.includes(MERGE_SEED)) {
+    problems.push(`T7-B2 merge-layer-notice-subjects: the legacy notice is the ID-subject sentence on 0.2.0 (dsh-subagent/lib/index.js:613-616 + :1253-1265), got ${JSON.stringify(mergeLegacyNotice)}`)
+  }
+
+  // ── T7-B2 leg — the SHAPE LANE is WIRED into the migrated scenarios ─────────
+  // Three claims, all falsifiable in THIS process with NO rc.2 boot:
+  //   ① REGISTRY vs CODE: every scenario the migration claims must physically carry
+  //      the lane (`...scenarioShapeChecks({` in its own analyze body). A registry
+  //      entry with no code behind it is the decorative-migration failure mode.
+  //   ② POSITIVE, legacy face: each migrated scenario still PASSes its fabricated
+  //      GOOD input with the lane merged (the additive guarantee gate 3 rests on).
+  //   ③ NEGATIVE, activation face: forge THAT scenario's own delegation rows to
+  //      `mode:'foreground'` (the team precedent, generalized) — the rule must
+  //      redden, by name, on the scenario's own metadata; the identical forgery on
+  //      legacy must stay SILENT (the T12b 对照). `forged > 0` is asserted because
+  //      a forgery that lands nowhere turns every "must be red" into prose.
+  const t7b2SourceText = readFileSync(new URL('./drive.mjs', import.meta.url), 'utf8')
+  const DRIVER_TEXT = t7b2SourceText
+  const T7B2_LANE_SCENARIOS = [
+    ['concerto-delegation-demo', () => fabricatedGoodDemoInput(routes), routes,
+      [{ tool: 'explore', seedName: 'sisyphus/explore' }], analyzeDemo],
+    ['explore-write-denied', () => fabricatedGoodWriteInput(routes), routes,
+      [{ tool: 'explore', seedName: 'sisyphus/explore' }], analyzeExploreWriteDenied],
+    ['explore-nested-delegation-denied', () => fabricatedGoodNestedInput(routes), routes,
+      [{ tool: 'explore', seedName: 'sisyphus/explore' }], analyzeExploreNestedDelegationDenied],
+    ['roster-parade', () => fabricatedParadeInput(routes).input, fabricatedParadeInput(routes).routes,
+      PARADE_AGENTS.map((agent) => ({ tool: agent, seedName: `sisyphus/${agent}` })), analyzeRosterParade],
+    ['plan-reviewer-write-denied', () => fabricatedPlanReviewerInput(routes).input, fabricatedPlanReviewerInput(routes).routes,
+      [{ tool: 'plan-reviewer', seedName: 'sisyphus/plan-reviewer' }], analyzePlanReviewerWriteDenied],
+    ['atlas-nested-delegation', () => fabricatedAtlasNestedInput(routes).input, fabricatedAtlasNestedInput(routes).routes,
+      [{ tool: 'atlas', seedName: 'sisyphus/atlas' }, { tool: 'explore', seedName: 'sisyphus/atlas/explore' }], analyzeAtlasNestedDelegation],
+    ['agent-usage-reminder-appended', () => fabricatedAgentUsageReminderInput(routes), routes,
+      [{ tool: 'explore', seedName: 'sisyphus/explore' }], analyzeAgentUsageReminderAppended],
+  ]
+  for (const [name, makeInput, laneRoutes, delegations, analyze] of T7B2_LANE_SCENARIOS) {
+    const fnName = analyze.name
+    if (!DRIVER_TEXT.includes(`...scenarioShapeChecks({`)) {
+      problems.push(`T7-B2 lane-missing: ${name} claims a shape lane but the driver contains no scenarioShapeChecks call site`)
+    }
+    // ② POSITIVE / ②b NEGATIVE-BY-NATURE. The fabricated GOOD corpus in this file
+    // is LEGACY-shaped by construction: it carries the `run_in_background` switch and
+    // the foreground one-shot children exactly as 0.2.0 produced them. So:
+    //   * on the legacy face the scenario must still PASS (the additive guarantee);
+    //   * on the activation face the SAME capture must be REJECTED by the rule — that
+    //     is not a failure to fix, it is the discriminative content of the shape
+    //     channel. A corpus that passed both faces would prove the rule is decorative.
+    // Rewriting the fabricated corpus into activation shape is the next batch's work
+    // (registered, not done here); live `OMO_E2E_SHAPE=activation` runs read REAL
+    // mock-frame captures, not these fixtures.
+    const laneInput = makeInput()
+    if (E2E_SHAPE === E2E_SHAPE_LEGACY) {
+      const laneVerdict = analyze(laneInput, laneRoutes)
+      if (laneVerdict.result !== 'PASS') {
+        problems.push(`T7-B2 legacy-positive-${name}: the migrated scenario FAILs its own fabricated GOOD input on the legacy face: ${laneVerdict.failed.join(', ')}`)
+      }
+    } else {
+      const legacyShapedEvidence = JSON.stringify(laneInput?.log?.events ?? '')
+        .includes('run_in_background')
+      const ruleProblems = scenarioShapeProblems({
+        shape: E2E_SHAPE_ACTIVATION,
+        events: laneInput?.log?.events ?? [],
+        delegations,
+        legacyBackground: true,
+      })
+      if (legacyShapedEvidence && ruleProblems.length === 0) {
+        problems.push(`T7-B2 legacy-fixture-rejected-on-activation-${name}: a fabricated capture that still spells run_in_background passed the activation face — the two shapes are indistinguishable, so the channel is decorative`)
+      }
+    }
+    // Forge the scenario's OWN delegation rows, on BOTH levels where it has two.
+    // CLONED, never aliased: `forgeForegroundMode` mutates in place, and these
+    // fixtures are handed to the defect cases further down this function. A forgery
+    // that leaked into a later leg would make someone else's red look like mine.
+    const cloneEvents = (events) => JSON.parse(JSON.stringify(events ?? []))
+    const lanes = [{ events: cloneEvents(laneInput?.log?.events), level: 'parent' }]
+    if (laneInput?.childLog?.events) {
+      lanes.push({ events: cloneEvents(laneInput.childLog.events), level: 'child' })
+    }
+    if (Array.isArray(laneInput?.allLogs)) {
+      for (const candidate of laneInput.allLogs) {
+        if (candidate?.header?.origin === 'subagent') {
+          lanes.push({ events: cloneEvents(candidate.events), level: `subagent:${candidate.header?.id ?? '?'}` })
+        }
+      }
+    }
+    const names = delegations.map((d) => d.tool)
+    const seedOf = (event) => delegations.find((d) => d.tool === event?.data?.name)?.seedName
+    let forgedTotal = 0
+    for (const lane of lanes) {
+      const forged = forgeForegroundMode(lane.events, {
+        types: ['tool/call'],
+        match: (event) => names.includes(event?.data?.name),
+      })
+      forgedTotal += forged
+      if (forged === 0) continue
+      const activationProblems = scenarioShapeProblems({
+        shape: E2E_SHAPE_ACTIVATION,
+        events: lane.events,
+        delegations,
+        legacyBackground: true,
+      })
+      if (activationProblems.length === 0) {
+        problems.push(`T7-B2 negative-activation-${name}: ${forged} forged foreground delegation row(s) on ${lane.level} passed the activation face — the negative injection is decorative`)
+      }
+      if (!activationProblems.some((problem) => problem.startsWith('forged-foreground-frame'))) {
+        problems.push(`T7-B2 negative-named-${name}: the forged foreground did not name itself (got ${JSON.stringify(activationProblems).slice(0, 180)})`)
+      }
+      if (scenarioShapeProblems({ shape: E2E_SHAPE_LEGACY, events: lane.events, delegations, legacyBackground: true }).length !== 0) {
+        problems.push(`T7-B2 negative-legacy-silent-${name}: the legacy face reddened on a foreground row — that row is the T12b 对照, the two shapes are indistinguishable`)
+      }
+    }
+    if (forgedTotal === 0) {
+      problems.push(`T7-B2 forge-landed-${name}: no ${JSON.stringify(names)} delegation row was forged in ${fnName}'s fabricated capture — every red claim above read nothing`)
+    }
+    // rc.2 name-face truth per scenario: the seed name must appear in the whole
+    // sentence the host renders, and never as an id (T1 Q-5: exactly one row).
+    for (const delegation of delegations) {
+      if (delegation.seedName === undefined) continue
+      const notice = completionNoticeText({ shape: E2E_SHAPE_ACTIVATION, name: delegation.seedName })
+      if (notice !== T7B2_RC2_TRUTH.notice(delegation.seedName)
+          || !notice.startsWith(NOTICE_SUBJECT_PREFIX)
+          || /ses[-_]|subagent\//.test(notice)) {
+        problems.push(`T7-B2 notice-truth-${name}: ${delegation.seedName} notice is not the host's name-ified sentence (dsh-subagent/lib/index.js:434 + :436), got ${JSON.stringify(notice)}`)
+      }
+    }
+  }
+  // The TEXT pin is per scenario, not global: one call site anywhere in a 31k-line
+  // file would satisfy a global `includes`.
+  for (const [, , , , analyze] of T7B2_LANE_SCENARIOS) {
+    const bodyStart = DRIVER_TEXT.indexOf(`export function ${analyze.name}`)
+    if (bodyStart < 0) {
+      problems.push(`T7-B2 lane-body: ${analyze.name} is not in the driver`)
+      continue
+    }
+    const body = DRIVER_TEXT.slice(bodyStart, bodyStart + 6000)
+    if (!body.includes('...scenarioShapeChecks({')) {
+      problems.push(`T7-B2 lane-body-${analyze.name}: the migrated scenario's own body has no shape lane — it is on the registry but not in the code`)
+    }
+  }
+}
+
 async function runAnalysisSelfTest(routes) {
   const problems = []
+
+  // T7-B2 — FACE GUARD, LOUD AND NAMED (not a silent skip).
+  // Everything below this line is the FABRICATED corpus: fixtures hand-authored from
+  // what 0.2.0 actually produced — delegation rows that spell `run_in_background`,
+  // foreground one-shot children, id-keyed results. Under `OMO_E2E_SHAPE=activation`
+  // those fixtures are not evidence about rc.2, they are evidence about 0.2.0: the
+  // shape rule MUST reject them, so asserting they PASS would be a lie either way.
+  // The activation face is therefore measured by (a) the shape suite in
+  // delegation-shape-infra.test.ts, (b) `t7b2ShapeSelfTest` below, which runs on
+  // BOTH faces, and (c) the LIVE `OMO_E2E_SHAPE=activation DSH_E2E_ONLY=<scenarios>`
+  // run over REAL mock-frame captures. Rewriting the fabricated corpus into rc.2
+  // shape is the next batch's scope, registered here, not silently deferred.
+  t7b2ShapeSelfTest(problems, routes)
+  if (E2E_SHAPE === E2E_SHAPE_ACTIVATION) {
+    process.stderr.write('drive: SELF-TEST FACE — activation: the legacy fabricated corpus is SKIPPED by design (it is 0.2.0-shaped bytes); the shape legs ran above, the scenarios run live. Not a green claim about the corpus.\n')
+    return problems
+  }
 
   // ── P4.5-T10′: the runtime-catalog SEAT resolver, on fabricated catalogs ─────
   // Runs FIRST: every other fixture in this file assumes the driver has seats
   // that the installed runtime can actually serve.
   seatResolverSelfTest(problems)
+
+  // ── T7-B1: the delegation SHAPE channel, the ID-migration map, the frame
+  // helpers and the foreground negative-injection channel — node-level, no boot.
+  // Every leg is pinned by NAME so a vanished channel reddens a named check
+  // instead of quietly shrinking a banner (the T10 single-named-failure
+  // discipline carried into the infrastructure itself).
+  //
+  // Leg 1 — dispatch: default, explicit, LOUD on garbage. The loud leg is the
+  // load-bearing one: a typo in CI must not run 49 scenarios against the wrong
+  // runtime face and still print green.
+  if (resolveE2eShape({}) !== E2E_SHAPE_LEGACY) {
+    problems.push('T7-B1 shape-default: an unset OMO_E2E_SHAPE must be the legacy face — CI pins 0.2.0-rc.2 until T12a')
+  }
+  if (resolveE2eShape({ [E2E_SHAPE_ENV]: E2E_SHAPE_ACTIVATION }) !== E2E_SHAPE_ACTIVATION) {
+    problems.push('T7-B1 shape-explicit: OMO_E2E_SHAPE=activation was not honoured — an explicit input must never be re-decided')
+  }
+  let shapeDispatchThrew = false
+  try {
+    resolveE2eShape({ [E2E_SHAPE_ENV]: 'activaton' })
+  } catch {
+    shapeDispatchThrew = true
+  }
+  if (!shapeDispatchThrew) {
+    problems.push('T7-B1 shape-loud-on-invalid: OMO_E2E_SHAPE="activaton" was accepted — an invalid shape must THREW, not default (T5-B2 precedent)')
+  }
+  if (E2E_SHAPE !== resolveE2eShape(process.env)) {
+    problems.push(`T7-B1 shape-singleton: the driver's E2E_SHAPE (${E2E_SHAPE}) disagrees with a fresh resolve of the same env — two sources of truth`)
+  }
+  // Leg 2 — the shape rides EVERY spawned scenario through scenarioEnv, and the
+  // legacy value stays inert for the shipped product (it reads no such key).
+  const shapeSealedEnv = scenarioEnv({ root: '/self-test', home: '/self-test/home', dshHome: '/self-test/dsh', agentsHome: '/self-test/agents', xdg: '/self-test/xdg' }, {})
+  if (shapeSealedEnv[E2E_SHAPE_ENV] !== E2E_SHAPE) {
+    problems.push(`T7-B1 shape-env-seal: scenarioEnv did not carry ${E2E_SHAPE_ENV} (got ${JSON.stringify(shapeSealedEnv[E2E_SHAPE_ENV])}, expected ${JSON.stringify(E2E_SHAPE)})`)
+  }
+  // Leg 3 — the ID map: the five T1-B1 measured fields, each with a NAMED
+  // reason. A row that loses its `why` is an unmappable migration, and a target
+  // that drifts silently turns a per-field verdict into a mechanical replace.
+  const idMapExpectations = {
+    childId: ['name', true],
+    childSessionId: ['name+rootTreePath', true],
+    sessionId: ['sessionId', false],
+    agentId: ['agentId', false],
+    agent_id: ['agent', true],
+  }
+  for (const [field, [target, migrate]] of Object.entries(idMapExpectations)) {
+    const row = DELEGATION_ID_MIGRATION[field]
+    if (row === undefined) {
+      problems.push(`T7-B1 id-map-row-missing: ${field} is not in DELEGATION_ID_MIGRATION — the T1-B1 inventory names it as a real legacy id field`)
+      continue
+    }
+    if (row.target !== target || row.migrate !== migrate) {
+      problems.push(`T7-B1 id-map-row-drift: ${field} → ${JSON.stringify(row.target)} migrate=${row.migrate}, pinned ${JSON.stringify(target)} migrate=${migrate}`)
+    }
+    if (typeof row.why !== 'string' || row.why.length < 20) {
+      problems.push(`T7-B1 id-map-reason-missing: ${field} has no named reason — retained fields must say WHY they keep the id`)
+    }
+  }
+  // Leg 4 — the frame helpers produce TWO distinguishable faces from the same
+  // input. If both shapes returned the same frame the channel would be
+  // decorative, so the contrast is what this leg pins.
+  const legacyFrame = delegationResultFrame({ shape: E2E_SHAPE_LEGACY, childId: 'ses-self-test-child-1' })
+  const activationFrame = delegationResultFrame({ shape: E2E_SHAPE_ACTIVATION, name: 'lead/self-test-child-1' })
+  if (legacyFrame.childId !== 'ses-self-test-child-1' || legacyFrame.text !== 'started subagent ses-self-test-child-1') {
+    problems.push(`T7-B1 frame-legacy: the legacy delegation frame must keep the id and the 0.2.0 render (got ${JSON.stringify(legacyFrame).slice(0, 160)})`)
+  }
+  if (activationFrame.kind !== 'activation' || activationFrame.name !== 'lead/self-test-child-1'
+      || activationFrame.text !== 'started subagent lead/self-test-child-1'
+      || activationFrame.childId !== undefined) {
+    problems.push(`T7-B1 frame-activation: the rc.2 frame must be {kind:'activation', name} + "started subagent <name>" and carry NO id (got ${JSON.stringify(activationFrame).slice(0, 160)})`)
+  }
+  // LEGACY NOWHERE-NOTICE WAS A FACT ERROR (ARBITRATION D3 / R2-F3): installed
+  // 0.2.0 @deepseek-ai/dsh-subagent/lib/index.js:613-616 builds the parent notice
+  // from ${childId} (`function settlementSummary(childId, stopReason)` at :613, the
+  // subject at :614, the completed arm at :616), and :1253-1265 `notifySettlement()`
+  // DELIVERS it to the durable parent — `parent.inject(message)`, else
+  // `sendWaking(parent, message, parent.status === "idle" ? "queue" : "steer")`;
+  // lib/types/continuation-messages.js:58 spells the same sentence with ${childId}.
+  // The leg this replaces pinned `undefined`, so a REAL 0.2.0 legacy capture would
+  // have gone FALSELY RED at T12b the moment it asserted the notice it really gets.
+  const legacyNotice = completionNoticeText({ shape: E2E_SHAPE_LEGACY, childId: 'ses-self-test-child-1' })
+  if (legacyNotice !== 'Background subagent ses-self-test-child-1 finished and will do no further work unless you send it more.') {
+    problems.push(`T7-B1 notice-legacy-id-subject: the 0.2.0 parent notice is the ID-subject whole sentence (dsh-subagent/lib/index.js:613-616, delivered at :1253-1265), got ${JSON.stringify(legacyNotice)}`)
+  }
+  let legacyNoticeThrew = false
+  try {
+    completionNoticeText({ shape: E2E_SHAPE_LEGACY })
+  } catch {
+    legacyNoticeThrew = true
+  }
+  if (!legacyNoticeThrew) {
+    problems.push('T7-B1 notice-legacy-keyed-by-id: completionNoticeText(legacy) accepted a call with no childId — an unkeyed legacy notice cannot be pinned against a real capture, so it must THREW')
+  }
+  const activationNotice = completionNoticeText({ shape: E2E_SHAPE_ACTIVATION, name: 'lead/self-test-child-1' })
+  // THE CONTRAST IS THE SUBJECT, NOT THE PRESENCE: same prefix, same predicate,
+  // id versus name. A helper that made both arms identical, or that dropped the
+  // legacy arm back to `undefined`, fails one of these two by name.
+  if (activationNotice === legacyNotice) {
+    problems.push(`T7-B1 notice-shape-contrast: the two shapes rendered the same notice ${JSON.stringify(activationNotice)} — rc.2 names the child, 0.2.0 names the id`)
+  }
+  // The legacy subject is the ID it was keyed by, and never the rc.2 seed name:
+  // the same helper call with the OTHER key must produce the OTHER sentence.
+  if (!legacyNotice.startsWith(`${NOTICE_SUBJECT_PREFIX}ses-self-test-child-1 `)
+      || legacyNotice.includes('lead/self-test-child-1')) {
+    problems.push(`T7-B1 notice-legacy-subject-token: the legacy notice must name the childId and never the rc.2 name (got ${JSON.stringify(legacyNotice)})`)
+  }
+  // T7B1-T-01 (tester, major): the pinned string is the host's WHOLE sentence,
+  // read off the installed 0.2.2-rc.2 tree — `const subject = \`Background subagent
+  // ${childName}\`` at dsh-subagent/lib/index.js:434, completed+continuable arm at
+  // :436, identical form at lib/types/continuation-messages.js:57. The tail alone
+  // is NOT the model-facing text, so pinning it would make every real rc.2 capture
+  // falsely red (and relaxing it to `contains` would void T1 Q-5's count of exactly
+  // one name-ified row).
+  if (activationNotice !== 'Background subagent lead/self-test-child-1 finished and will do no further work unless you send it more.') {
+    problems.push(`T7-B1 notice-activation: the rc.2 notice text is fixed by the host (dsh-subagent/lib/index.js:434 + :436, whole sentence incl. the "Background subagent " subject), got ${JSON.stringify(activationNotice)}`)
+  }
+  if (!activationNotice.startsWith(NOTICE_SUBJECT_PREFIX)) {
+    problems.push(`T7-B1 notice-subject-prefix: the rc.2 subject prefix ${JSON.stringify(NOTICE_SUBJECT_PREFIX)} is missing — the tail-only form is a helper invention (T7B1-T-01), got ${JSON.stringify(activationNotice)}`)
+  }
+  // Leg 5 — THE NEGATIVE CHANNEL: forged `mode:'foreground'` must redden the
+  // activation face and stay inert on legacy. This is the smallest possible red
+  // proof the task book asks for in B1 (the scenario-level wiring is B2): the
+  // channel is proven live here, so B2 cannot inherit a decorative helper.
+  const forgedEvents = [
+    { type: 'subagent/descriptor', data: { version: 3, mode: 'continuable', label: 'self-test child' } },
+    { type: 'subagent/catalog', data: { childId: 'ses-self-test-child-1', mode: 'continuable' } },
+  ]
+  const forgedCount = forgeForegroundMode(forgedEvents)
+  if (forgedCount !== 2) {
+    problems.push(`T7-B1 forge-channel: the generic foreger hit ${forgedCount} of 2 delegation frames — a forgery that lands nowhere makes every "must be red" claim vacuous`)
+  }
+  const activationRed = activationShapeProblems({
+    shape: E2E_SHAPE_ACTIVATION,
+    events: forgedEvents,
+    toolResult: activationFrame,
+    noticeText: activationNotice,
+  })
+  if (activationRed.length === 0) {
+    problems.push('T7-B1 negative-red-leg: a forged foreground surface passed the activation assertion — the negative-injection channel is decorative')
+  }
+  if (!activationRed.some((problem) => problem.startsWith('forged-foreground-frame'))) {
+    problems.push(`T7-B1 negative-red-named: the forged foreground did not name its own problem (got ${JSON.stringify(activationRed).slice(0, 200)})`)
+  }
+  const legacySameForgery = forgeForegroundMode([
+    { type: 'subagent/descriptor', data: { version: 3, mode: 'continuable' } },
+  ])
+  if (legacySameForgery !== 1
+      || activationShapeProblems({ shape: E2E_SHAPE_LEGACY, events: [{ type: 'subagent/descriptor', data: { mode: 'foreground' } }] }).length !== 0) {
+    problems.push('T7-B1 negative-legacy-contrast: the legacy face must stay silent on a foreground frame (it is the T12b 对照), activation must redden — the shapes are indistinguishable')
+  }
+  // Leg 6 — the T8-owned clusters carry their isolation markers, and the shape
+  // token must NOT have leaked into their scripts.
+  const t8SourceText = readFileSync(new URL('./drive.mjs', import.meta.url), 'utf8')
+  // Anchored by PROXIMITY: each cluster's `const` must sit directly under its own
+  // marker. A raw count of the marker string would drift with every legitimate
+  // citation — this very check names it — and a drifting count is a false red.
+  for (const clusterConst of ['const EMPTY_TASK_PROMPT', 'const TASK_RESUME_PROMPT']) {
+    const constAt = t8SourceText.indexOf(clusterConst)
+    const markerAt = t8SourceText.lastIndexOf('T8-OWNED CLUSTER — DO NOT SHAPE-MIGRATE', constAt === -1 ? t8SourceText.length : constAt)
+    if (constAt === -1 || markerAt === -1 || constAt - markerAt > 1500) {
+      problems.push(`T7-B1 t8-cluster-marker: ${clusterConst} is not sitting under its own T8-OWNED marker — the shape dispatch has no boundary there`)
+    }
+  }
+  if (!T7_T8_OWNED_CLUSTERS.includes('task-resume-info') || !T7_T8_OWNED_CLUSTERS.includes('empty-task-response-corrected')) {
+    problems.push(`T7-B1 t8-cluster-registry: T7_T8_OWNED_CLUSTERS must name both clusters, got ${JSON.stringify(T7_T8_OWNED_CLUSTERS)}`)
+  }
+  // The slice is anchored FORWARD from the start marker: `// §14.5` also sits at
+  // byte 95 of this file's header, and an unanchored `indexOf` returns an END
+  // before the START — an empty slice would make this whole leg vacuous, which is
+  // the exact green this repo refuses. The non-empty guard says so by name.
+  const taskResumeStart = t8SourceText.indexOf('const TASK_RESUME_PROMPT')
+  const taskResumeBody = t8SourceText.slice(taskResumeStart, t8SourceText.indexOf('// §14.5', taskResumeStart))
+  if (taskResumeBody.length < 100) {
+    problems.push(`T7-B1 t8-cluster-slice: the task-resume script body sliced to ${taskResumeBody.length} bytes — the isolation check read nothing`)
+  }
+  if (taskResumeBody.includes(E2E_SHAPE_ACTIVATION) || taskResumeBody.includes('shapeDelegationToolArgs')) {
+    problems.push('T7-B1 t8-cluster-contamination: the task-resume script body absorbed activation-shape machinery — T8 owns that cluster (R3-M-1)')
+  }
+  // R1-F2 (this round): the SAME two guards for the EMPTY-TASK cluster. Until now
+  // only task-resume had a non-empty/contamination slice, so a shape leak into the
+  // empty-task script would have been read by nobody while this leg still printed
+  // green. Symmetric with delegation-shape-infra.test.ts:349-358, and each slice
+  // gets its OWN length guard: an empty slice is the vacuous green this repo refuses,
+  // and a shared guard would let one cluster's vanished anchor hide the other's.
+  const emptyTaskStart = t8SourceText.indexOf('const EMPTY_TASK_PROMPT')
+  const emptyTaskBody = t8SourceText.slice(emptyTaskStart, t8SourceText.indexOf('// ── P3-T15', emptyTaskStart))
+  if (emptyTaskBody.length < 100) {
+    problems.push(`T7-B1 t8-cluster-slice-empty-task: the empty-task script body sliced to ${emptyTaskBody.length} bytes — the isolation check read nothing (the anchor '// ── P3-T15' searched FORWARD from the const)`)
+  }
+  if (emptyTaskBody.includes(E2E_SHAPE_ACTIVATION) || emptyTaskBody.includes('shapeDelegationToolArgs') || emptyTaskBody.includes('scenarioShapeChecks')) {
+    problems.push('T7-B1 t8-cluster-contamination-empty-task: the empty-task script body absorbed activation-shape machinery — T8 owns that cluster (R3-M-1)')
+  }
 
   // ── P4.5-T8″: the tool/result SHAPE selection, on REAL captured rows ───────
   //
@@ -12195,6 +13018,7 @@ async function runAnalysisSelfTest(routes) {
   if (goodAtlas.result !== 'PASS') {
     problems.push(`fabricated GOOD atlas-nested-delegation must PASS, got FAIL on: ${goodAtlas.failed.join(', ')}`)
   }
+
   const atlasDefectCases = [
     ['the nested dispatch was rejected with the depth-cap error (no grandchild)', (input) => {
       input.allLogs = input.allLogs.filter((candidate) => candidate.header?.id !== FABRICATED_GRANDCHILD_ID)
@@ -28609,7 +29433,7 @@ async function runScenario(def, baseRoutes) {
     // to `script`/`analysisInput` and closed in the `finally` below. Scenarios
     // without `setup` are unchanged (the parameter is undefined).
     setup = def.setup === undefined ? undefined : await def.setup(sandbox)
-    server = await startMockLlmServer({ script: def.script(sandbox, setup) })
+    server = await startMockLlmServer({ script: def.script(sandbox, setup), shape: E2E_SHAPE })
     const patchPath = seedSandbox(sandbox, routes, server.baseUrl)
     def.seed?.(sandbox) // fixtures land after seedSandbox mkdirs the project dir
     // P5-T9 双评审修复轮：探针插件的 overlay `insert:` 行（仅两枚 T9 场景）。
@@ -31297,7 +32121,17 @@ if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.a
         return `${task} ${scenario}: ${labels.join(', ')}`
       })
       .join('; ')
+    // INFO-2 (ARBITRATION round, VALID/INFO): the activation face used to print the
+    // FULL corpus banner here — "SELF-TEST OK: … 48 scenarios PASS" — while the face
+    // guard two functions up had SKIPPED that very corpus by design. A gate that
+    // greps stdout for the banner would have read a green claim about bytes it never
+    // checked. The activation banner therefore names what it DID run, and says out
+    // loud what it did not: shape legs only, legacy corpus skipped.
+    if (E2E_SHAPE === E2E_SHAPE_ACTIVATION) {
+      console.log('SELF-TEST OK (shape legs only / legacy corpus skipped) — OMO_E2E_SHAPE=activation ran the T7 SHAPE legs: the merge-layer behaviour leg (scenarioShapeChecks on a forged boolean run_in_background, both key sets), the scenario lane registry + body pins, the foreground negative-injection channel, the dual-shape frame/notice truth (rc.2 name subject, 0.2.0 id subject) and the rc.2 literal census. NO claim is made that any legacy fabricated-corpus scenario PASSed — the face guard in runAnalysisSelfTest skipped that corpus on purpose (it is 0.2.0-shaped bytes). Live activation evidence is the OMO_E2E_SHAPE=activation DSH_E2E_ONLY run over REAL mock-frame captures, and its rc.2 green belongs to B4.')
+    } else {
     console.log(`SELF-TEST OK: [${TOOL_RESULT_SHAPE_SELF_TEST_BANNER}] hello + demo + write-denied + nested-delegation + roster-parade + plan-reviewer-write-denied + atlas-nested-delegation + bash-read-guard-warned + todo-continuation-enforced + session-notification-log + background-notification-log + edit-error-recovery-reminder + json-error-recovery-reminder + tool-output-truncated + empty-task-response-corrected + directory-readme-injected + agent-usage-reminder-appended + task-resume-info-appended + webfetch-private-target-unprobed + prometheus-md-only-denied + ulw-execute-activated + ulw-execute-no-intent + skills-catalog-visible + ultrawork-keyword-injected + keyword-negative-controls + hyperplan-keyword-injected + combo-keyword-injected + handoff-summary-driven + remove-ai-slops-driven + stop-continuation-halts-todo + ulw-execute-command-activates-atlas + hyperplan-team-mode-full-ring + ulw-plan-loads-prometheus-skill + team-teardown-no-orphans + stop-continuation-team + team-keyword-mode fabricated good logs PASS; every fabricated defect (hello: missing turn/end, wrong route, mock-never-called, no session log; demo: explore-step-removed, no tool_call, no result return, no summary, out-of-order, wrong child route; AC-5: routes swapped, routes collapsed-to-equal; AC-6a: write-not-rejected, write-advertised, target-on-disk, no parent return; AC-6b: depth-not-rejected, grandchild-exists, delegation-tool-hidden, no parent return; P2-T18 parade: marker-landed-in-wrong-row, child-never-ran, child-wrong-route, batch-split-across-messages, note-never-returned, provider-inactive; P2-T19 plan-reviewer: write-not-rejected, write-advertised, delegation-tool-advertised, target-on-disk, child-wrong-seat, no parent return; P2-T19 atlas: depth-rejected-no-grandchild, grandchild-wrong-route, atlas-wrong-seat, atlas-lost-delegation-tools, read-only-grandchild-advertised-delegation-tools, findings-never-reached-atlas, report-never-returned, out-of-order; P3-T6 bash-read-guard: no-advisory-injection, advisory-injected-twice, trigger-result-isError; P3-T9 todo-continuation: no-steer, non-verbatim-steer-text, steer-without-todo-advance-order-break, control-turn-steered, control-turn-never-ran, control-list-empty, double-steer-claim-drift (double splice, claim untouched), double-steer-id-mismatch (claim id not the splice id); P3-T12 session-notification: no-anchor, anchor-emitted-twice, no-tool-result-bytes, proof-file-absent, no-completed-turn-end, anchor-line-drifted, session-is-a-delegated-child, unexpected-step-count; P3-T12 background-notification: no-anchor (the P3-T13 defect), anchor-emitted-twice, non-terminal-anchor-status, wrong-anchor-label, anchor-line-drifted, delegation-not-background, child-session-never-ran, no-native-settlement-notice, session-listener-double-announced, second-non-failure-anchor-line (the false-positive count), stray-unparsed-anchor-prefix-line (the same count, invisible to the anchor count), dispatch-failure-swallowed-twice; and the GOOD input plus the CI shape (one swallowed notify-send ENOENT) both PASS; P3-T14 edit-recovery: no-reminder-on-the-failed-edit, reminder-on-the-successful-sibling; P3-T14 json-recovery: no-reminder-on-the-non-blacklisted-tool, reminder-on-the-blacklisted-tool; P3-T14 truncator: oversized-result-untruncated, control-result-truncated; P3-T14 empty-task: uncorrected-empty-result, corrective-text-on-the-non-empty-result; P3-T15 directory-readme: no-readme-on-the-trigger, readme-on-the-readme-less-control, readme-on-the-deduplicated-read; P3-T15 agent-usage: no-reminder-on-the-first-target, reminder-on-the-non-target-control, fourth-reminder-past-the-cap, reminder-on-the-delegation-target-child; P3-T15 task-resume: no-tip-on-the-continuable-result, tip-with-a-wrong-child-id, tip-on-the-foreground-control, conductor-ran-only-the-batch; P3-T16 webfetch-guard: guard-probed-the-private-fixture, trigger-never-reached-the-native-policy, guard-marker-on-the-trigger, control-never-reached-the-native-policy, guard-marker-on-the-control, guard-spoke-elsewhere, conductor-ran-only-the-batch; P3-T16 prometheus-md-only: allowed-non-md-write, refused-file-landed-on-disk, no-workflow-reminder-on-the-plan-write, reminder-on-the-non-plans-write, conductor-write-gated-too, child-descriptor-without-the-prometheus-persona, plan-bytes-never-landed, gate-spoke-twice; P3-T17 ulw-execute: no-injection-reached-the-atlas-child, atlas-persona-not-observable, injection-source-contract-broken, injection-never-reached-the-model, atlas-control-injected, sibling-injected, notepad-not-scaffolded, notepad-footer-not-rewritten, conductor-injected, batch-never-dispatched; P4-T5 skills-catalog-visible: catalog-dropped-one-vendored-skill, catalog-exposed-a-shared-prefix, catalog-exposed-start-work, malformed-catalog-in-a-later-request, skills-marker-never-landed, skill-tool-errored-instead-of-body, skill-tool-returned-a-placeholder-body, unvendored-name-not-refused, turn-never-ended; ${KEYWORD_SELF_TEST_BANNER}; P4-T7 command channel (run against BOTH the argument-bearing and the no-argument spec): ${COMMAND_CHANNEL_SELF_TEST_BANNER}; ${STOP_SELF_TEST_BANNER}; ${ULW_COMMAND_SELF_TEST_BANNER}; ${HYPERPLAN_SELF_TEST_BANNER}; ${ULW_PLAN_SELF_TEST_BANNER}; ${TEAM_T9_SELF_TEST_BANNER} (run against BOTH T9 team analyzes — the five legs stated once, applied twice); ${TEAM_T10_SELF_TEST_BANNER} (the T10 surface legs — 10 on team-create-and-message (9 T10 checks + the T15 settle-pin leg), 5 on team-shutdown-handshake (4 T10 checks + the T15 settle-pin leg), each one red ONLY on its own named check across the axes missing-frame / doubled-frame / wrong-kind / out-of-order / catalog-member-missing / settle-hook-vanished) FAILs on its own named check; ${TEAM_T15_SETTLE_SELF_TEST_BANNER} (the P5-T15 nested settle leg — settleReached undefined, the weak form's hole, red ONLY on settleReachedChildren) FAILs on its own named check; ${TEAM_T14_SELF_TEST_BANNER} (the P5-T14 relay/broadcast legs on team-create-and-message — relay-result-flipped / relay-frame-dropped / annotation-stripped / body-stripped / durable-source-forged / relay-frame-at-lead / broadcast-fan-out-missing-one / broadcast-annotation-forged / broadcast-at-lead-self / denial-dropped / denial-landed-frames) FAIL on their own named checks; ${TEAM_KEYWORD_SELF_TEST_BANNER} (the P5-T12 team slot legs — verbatim body, new kind, member-side never released, idempotent paste, vacuous-child guard) FAILs on its own named check; ${LSP_SELF_TEST_BANNER} (the P6-T5/P6-T6 LSP legs on BOTH lsp-* scenarios — every fabricated defect of the forward round-trip and of the reverse canary, the marker-derivation THROW leg, and P6-T6 MAJOR-1's hermetic sg pre-seal leg, which spawns the committed fixture for real and refuses a pre-seed that is missing, relative, empty, non-executable or pinned to a different version) FAILs on its own named check; ${AST_GREP_SELF_TEST_BANNER} (the P6-T7 ast-grep legs on BOTH ast-grep-* scenarios — the forward leg's 17 fabricated defects and the canary's 16, each red ONLY on its own named checks, and the split between them is the substance: mutate the TOOL's bytes and TRANSPORT+SPECIFICATION redden while CONTENT stands, mutate the DRIVER's scan and TRANSPORT+CONTENT redden while SPECIFICATION stands, so no single-reader design could tell a lying tool from a moved fixture; plus the refusal of a transcript whose fake sg never logged its invocation, which is the shape of a scenario that would pass on a hallucinated tool result) FAILs on its own named check; plus the hermetic MOCKROLE landing check (real template + real renderers, 11/11 markers under their own rows, idempotent, unknown role throws); plus the hermetic MOCKROLE copy-stamp + read-face gate (staged system-sections copy of the real package, marker at line 1 per role, a second pass reports reStamped:true with unchanged bytes, unknown role throws, no staged copy throws, an ambiguous conductor carrier throws, and the read-face gate refuses a sibling-prefix / duplicated / unmarked / stray-role / unreadable face); plus ${a1PrimeSelfTestBanner()}; plus ${seatSelfTestBanner()} — the ${SEAT_SELF_TEST_TOTAL} legs — seventeen on FABRICATED catalogs, four reading the live catalog or skipping when none was read, so they prove the selection RULE (present id never moves; an absent id moves ONLY when the catalog leaves exactly one capable id; TWO OR MORE capable ids are REFUSED until a human writes the choice down in TEST_ONLY_SEAT_PINS, and a stale such name still throws; there is NO similarity term left to pretend the fixture ranks ids by meaning; the declared modalities are checked on KEPT, BOUND and SUBSTITUTED ids alike; a BINDING pin never substitutes; zero-or-two catalogs refused; the no-boot shipped-default audit names every roster row its catalog cannot serve and agrees seat-for-seat with what the resolver did) and nothing about what any generation serves. CI SCOPE, CORRECTED after Review A overturned round-1 finding ③: these legs DO run in CI, because main() calls runAnalysisSelfTest before the expensive spawn and exits 1 on any problem and pnpm test:e2e is exactly that path — proven by mutant M1 exiting 1 on the flagless path naming 'many-capable-ids-refused-without-written-choice' — what CI no longer runs is the RETIRED 0.1.x generation: since the D17 cutover (P4.5-T12b) ci.yml:97 pins DSH_VERSION 0.2.0-rc.2, where the shipped defaults ALL resolve since the T12b seat re-pin landed in the same commit — the live audit reads 0/11 broken, 0 moved, and the substitution legs stand as the drift guard for future catalog movement (this line once claimed the opposite; PR #12 round 4, kimi); the retired generation's absence is ruling D17, not a coverage hole, and .github/ is outside this file's scope; ${WEB_SELF_TEST_BANNER} (the P6-T8 web legs on ALL THREE web-search-* scenarios plus the fixture double itself — every fabricated defect of the round-trip and of both honesty shapes, the named-404 and canned-200 arms of the double, and the renderer differential that pins the driver's derivation to the installed dsh-tool-web)`)
+    }
   } else {
     main().catch((error) => {
       // `partial: true` plus whatever verdicts already exist. The old shape here

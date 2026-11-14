@@ -126,6 +126,290 @@
 
 import { createServer } from "node:http";
 
+// ─────────────────────────────────────────────────────────────────────────────
+// T7-B1 — DELEGATION-SHAPE INFRASTRUCTURE (通道, not assertions)
+//
+// Two shapes, selected by ONE explicit value, never probed (T5 ruling ④
+// carried forward: an explicit input is honoured, a missing input falls back —
+// nothing inspects the runtime to guess). `drive.mjs` resolves `OMO_E2E_SHAPE`
+// once and passes the resolved value in as `shape`; this module never reads
+// process.env, so the mock and the driver can never disagree by reading two
+// different sources.
+//
+//   legacy     = the shipped 0.2.0-rc.2 face (CI's default; byte-identical).
+//   activation = the 0.2.2-rc.2 face pinned by T1 Q-5/Q-17.
+//
+// FIELD FACTS the activation branch is built on (all read out of the installed
+// trees, no invention):
+//   * model-tool-face output schema = `{kind: "activation", name: string}` with
+//     `additionalProperties:false` and `kind` a `const` — installed
+//     /tmp/dsh-0.2.2-rc.2/node_modules/@deepseek-ai/dsh-tool-subagent/lib/index.js
+//     :408-423; `execute()` returns exactly that pair (:466-473) and delegates
+//     through `ctx.subagents.startActivation({provider,label,name?,…,
+//     delivery:"parent"})` (:468-473);
+//   * the tool RESULT text is `started subagent ${value.name}` (:424-426) and
+//     `presentationMeta` is `{kind,name}` (:427-430) — the name, never an id;
+//   * the legacy contrast leg is installed 0.2.0-rc.2's own render
+//     `started subagent ${value.subagentId}`
+//     (~/.npm-global/lib/node_modules/@deepseek-ai/dsh-tool-subagent/lib/index.js
+//     :486) — that is why the legacy branch keeps ids and keeps working;
+//   * the parent completion notice is `${subject} finished and will do no
+//     further work unless you send it more.` where subject is `Background
+//     subagent ${NAME}` — the prefix is part of the host's sentence
+//     (installed 0.2.2-rc.2 @deepseek-ai/dsh-subagent/lib/index.js:434 and
+//     :436, T1 Q-5:
+//     "parent 完成通知恰 1 条 name 化" + real wake turn);
+//   * default names are `agent-N`; a reused name THREW `DUPLICATE_AGENT_NAME`
+//     (T1 Q-5), and `list_agents` rows carry keys ⊆ {name,status,description}
+//     with name = the root-absolute tree path, identical for every caller
+//     (T1 Q-17).
+//
+// SCOPE DISCIPLINE (T7-B1): this section only LAYS the channels. No scenario's
+// assertion semantics change here (B2 onward). The legacy branch below adds ZERO
+// bytes to the legacy wire: the activation arms are reachable only when the
+// caller passes `shape: "activation"`, and the default is `legacy`.
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** The only two accepted shape tokens. Anything else is author error, not a fallback. */
+export const E2E_SHAPE_LEGACY = "legacy";
+export const E2E_SHAPE_ACTIVATION = "activation";
+/** The env var the DRIVER (not this module) reads; named here so both files cite one spelling. */
+export const E2E_SHAPE_ENV = "OMO_E2E_SHAPE";
+
+/**
+ * Resolve a delegation shape LOUDLY. An absent value means `legacy` (CI's
+ * current green face on 0.2.0-rc.2); any other unrecognised value THROWS rather
+ * than silently defaulting — the T5-B2 fail-loud dispatch precedent: a typo like
+ * `activaton` must not quietly run the whole suite against the wrong runtime face
+ * and print green.
+ *
+ * @param {Record<string, string | undefined>} env the env map to read (passed IN —
+ *   this function never touches process.env, so it is unit-testable and cannot be
+ *   fed a different environment than its caller asserts about)
+ * @returns {"legacy"|"activation"}
+ */
+export function resolveE2eShape(env) {
+  const raw = env?.[E2E_SHAPE_ENV];
+  if (raw === undefined || raw === "") return E2E_SHAPE_LEGACY;
+  if (raw === E2E_SHAPE_LEGACY || raw === E2E_SHAPE_ACTIVATION) return raw;
+  throw new Error(
+    `${E2E_SHAPE_ENV}=${JSON.stringify(raw)} is not a valid delegation shape — accepted values are `
+    + `${JSON.stringify(E2E_SHAPE_LEGACY)} (the shipped 0.2.0-rc.2 face, CI default) and `
+    + `${JSON.stringify(E2E_SHAPE_ACTIVATION)} (the 0.2.2-rc.2 activation face). Refusing to guess: `
+    + `the two faces disagree about foreground results, ids and names, and a silent default would print green for the wrong runtime.`,
+  );
+}
+
+/**
+ * Dual-shape seed for a delegation tool-call's ARGUMENTS — the one place the
+ * mock authors still spell the legacy `run_in_background` switch.
+ *
+ *  * legacy: the object is returned IDENTICALLY (same reference) — zero bytes
+ *    change for every pre-existing scenario, which is what gate 3's
+ *    non-regression requirement rests on;
+ *  * activation: `run_in_background` is DROPPED, because the rc.2 delegation
+ *    face has no such parameter (`dsh-tool-subagent/lib/index.js:408-423 fixes
+ *    the child face; there is no foreground/background switch to send) and a
+ *    leftover key is a schema violation at the real boundary. Everything else
+ *    rides through untouched — this is a shape seam for B2's migrated scripts,
+ *    not a rewriting engine.
+ *
+ * @param {Record<string, unknown>} args
+ * @param {"legacy"|"activation"} shape
+ * @returns {Record<string, unknown>}
+ */
+export function shapeDelegationToolArgs(args, shape = E2E_SHAPE_LEGACY) {
+  if (shape === E2E_SHAPE_LEGACY) return args;
+  if (shape !== E2E_SHAPE_ACTIVATION) {
+    throw new Error(`shapeDelegationToolArgs: unknown shape ${JSON.stringify(shape)}`);
+  }
+  if (args === null || typeof args !== "object" || !("run_in_background" in args)) return args;
+  const { run_in_background: _dropped, ...rest } = args;
+  return rest;
+}
+
+/**
+ * The delegation RESULT of ONE delegation, in both shapes (frame helper — T7-B1
+ * lays it, B2 consumes it per scenario).
+ *
+ * legacy: `{childId, foreground}` — the caller keeps the id it must later name
+ *   in `send_message(agent_id=…)`, and a foreground delegation carries the
+ *   child's own bytes (installed 0.2.0-rc.2 render `started subagent
+ *   ${value.subagentId}` for the continuable leg).
+ * activation: `{kind:"activation", name}` + `started subagent <name>` — the
+ *   pinned rc.2 pair; there is NO foreground result and NO id on the model face
+ *   (rc.2 `execute()` returns the pair only, :466-473).
+ *
+ * @param {object} input
+ * @param {"legacy"|"activation"} input.shape
+ * @param {string} [input.childId] legacy: the id the host rendered
+ * @param {string} input.name the rc.2 activation name (root-absolute tree path)
+ * @param {string} [input.foregroundText] legacy foreground child bytes
+ */
+export function delegationResultFrame({ shape = E2E_SHAPE_LEGACY, childId, name, foregroundText }) {
+  if (shape === E2E_SHAPE_LEGACY) {
+    return {
+      kind: childId === undefined ? "foreground" : "continuable",
+      childId,
+      text: childId === undefined ? foregroundText ?? "" : `started subagent ${childId}`,
+    };
+  }
+  if (shape !== E2E_SHAPE_ACTIVATION) {
+    throw new Error(`delegationResultFrame: unknown shape ${JSON.stringify(shape)}`);
+  }
+  if (typeof name !== "string" || name.length === 0) {
+    throw new Error("delegationResultFrame(activation): a name is required — the rc.2 model face carries no id");
+  }
+  return {
+    kind: "activation",
+    name,
+    text: `started subagent ${name}`,
+  };
+}
+
+/**
+ * The notice SUBJECT prefix, read off BOTH installed trees — the prefix is the
+ * SAME bytes on both shapes; only the SUBJECT differs.
+ * rc.2 0.2.2: `grep -rn "Background subagent" /tmp/dsh-0.2.2-rc.2/node_modules/
+ * @deepseek-ai/dsh-subagent` hits EXACTLY two places, both spelled with
+ * ${childName} — lib/index.js:434 (`settlementSummary(childName, …)`, completed+
+ * continuable arm at :436) and lib/types/continuation-messages.js:57.
+ * legacy 0.2.0: the same grep hits the same two files, spelled with ${childId} —
+ * lib/index.js:613-616 (`function settlementSummary(childId, stopReason)` /
+ * \`const subject = \`Background subagent ${childId}\`\` / the completed arm) and
+ * lib/types/continuation-messages.js:58.
+ * So there is no variant prefix to hedge against, and this constant is the whole
+ * difference between the host's sentence and the tail-only string B1 shipped.
+ */
+export const NOTICE_SUBJECT_PREFIX = "Background subagent ";
+
+/** The predicate the host appends to its subject on the completed arm. VERBATIM
+ * identical on both installed trees: rc.2 dsh-subagent/lib/index.js:436 (the
+ * continuable arm) and legacy 0.2.0 dsh-subagent/lib/index.js:616. Split out so
+ * the two shapes cannot drift apart in the PREDICATE while they differ —
+ * legitimately — in the SUBJECT. */
+const NOTICE_COMPLETED_TAIL = " finished and will do no further work unless you send it more.";
+
+/**
+ * The parent completion NOTICE, in both shapes.
+ * activation: exactly one name-ified row — VERBATIM the rc.2 model-facing whole
+ *   sentence `Background subagent <name> finished and will do no further work
+ *   unless you send it more.` (installed rc.2
+ *   @deepseek-ai/dsh-subagent/lib/index.js:434 `const subject = \`Background
+ *   subagent ${childName}\`` + :436 `case "completed": return continuable ?
+ *   \`${subject} finished and will do no further work unless you send it more.\``;
+ *   same form in lib/types/continuation-messages.js:57; T1 Q-5 counts exactly one
+ *   and asserts the subject is the NAME, not a session id).
+ *   T7B1-T-01 (tester, major) — the `Background subagent ` prefix belongs to the
+ *   host's sentence, it is not prose around it. Emitting the tail alone was a
+ *   helper invention: a B2 scenario pinning this helper against a real rc.2
+ *   capture would go FALSELY RED, and relaxing such a pin to `contains` would
+ *   quietly destroy T1 Q-5's "exactly one name-ified row" discriminative power.
+ *   Fixed at the single source so every consumer inherits the host's bytes.
+ * legacy: the ID-subject whole sentence, `Background subagent <childId> finished
+ *   and will do no further work unless you send it more.` ARBITRATION D3 / R2-F3
+ *   (this round) OVERTURNS B1's `undefined`: installed 0.2.0
+ *   @deepseek-ai/dsh-subagent/lib/index.js:613-616 builds exactly this line from
+ *   ${childId} (`function settlementSummary(childId, stopReason)` at :613, the
+ *   subject at :614, the completed arm at :616), and :1253-1265 `notifySettlement()`
+ *   DELIVERS it to the durable parent via `parent.inject(message)` or
+ *   `sendWaking(parent, message, "queue"|"steer")`; lib/types/continuation-messages.js
+ *   :58 spells the same sentence with ${childId}. B1's "0.2.0 delivers no parent
+ *   notice, the consumer polls the Job face instead" was a fact error about the
+ *   product, and pinning it would have made a REAL 0.2.0 legacy capture FALSELY RED
+ *   the moment T12b asserted the notice. The old `background-notification` listener
+ *   still survives to T12b (plan §4.5 first row) — it rides ALONGSIDE this notice.
+ */
+export function completionNoticeText({ shape = E2E_SHAPE_LEGACY, childId, name }) {
+  if (shape === E2E_SHAPE_LEGACY) {
+    if (typeof childId !== "string" || childId.length === 0) {
+      throw new Error("completionNoticeText(legacy): the 0.2.0 notice is keyed by childId (dsh-subagent/lib/index.js:613-616)");
+    }
+    // legacy 0.2.0 dsh-subagent/lib/index.js:614 — same prefix, the ID as subject.
+    return `${NOTICE_SUBJECT_PREFIX}${childId}${NOTICE_COMPLETED_TAIL}`;
+  }
+  if (shape !== E2E_SHAPE_ACTIVATION) {
+    throw new Error(`completionNoticeText: unknown shape ${JSON.stringify(shape)}`);
+  }
+  if (typeof name !== "string" || name.length === 0) {
+    throw new Error("completionNoticeText(activation): the notice is keyed by name");
+  }
+  // rc.2 dsh-subagent/lib/index.js:434 — the host builds the subject line from
+  // this exact prefix; the notice is NOT the bare tail (T7B1-T-01).
+  return `${NOTICE_SUBJECT_PREFIX}${name}${NOTICE_COMPLETED_TAIL}`;
+}
+
+/**
+ * NEGATIVE-INJECTION CHANNEL (T7-B1 item 4) — the generalized form of the team
+ * precedent at drive.mjs:22641-22647 (`row.data.mode = 'foreground'` /
+ * `descriptor.data.mode = 'foreground'`), lifted out of the team cluster so ANY
+ * scenario can forge the same thing.
+ *
+ * It MUTATES `events` in place (same discipline as the precedent: a mutant is a
+ * fact about the captured log, not a re-authored fixture) and returns how many
+ * frames it hit, so a caller can assert the forgery actually landed — a helper
+ * that forged nothing would make every downstream "must be red" claim vacuous.
+ *
+ * @param {Array<{type: string, data?: {mode?: string}}>} events
+ * @param {{types?: string[], match?: (event: object) => boolean}} [options]
+ * @returns {number} frames forged
+ */
+export function forgeForegroundMode(events, options = {}) {
+  const types = options.types ?? ["subagent/descriptor", "subagent/catalog"];
+  let forged = 0;
+  for (const event of events ?? []) {
+    if (!types.includes(event?.type)) continue;
+    if (options.match !== undefined && !options.match(event)) continue;
+    event.data = { ...(event.data ?? {}), mode: "foreground" };
+    forged += 1;
+  }
+  return forged;
+}
+
+/**
+ * THE NEGATIVE ASSERTION SKELETON (B1 lays the logic; B2 wires it into the 49
+ * scenarios). Under `activation` a foreground surface is a LIE: rc.2 has no
+ * foreground delegation, so any `mode:"foreground"` frame, any id-bearing
+ * delegation result, or any non-`activation` tool-face kind must turn the run
+ * RED. Under `legacy` the same forgery is the historical foreground 对照 that
+ * survives to T12b, so this returns NO problems there — the two shapes must be
+ * distinguishable, otherwise the shape channel is decorative.
+ *
+ * @param {object} input
+ * @param {"legacy"|"activation"} input.shape
+ * @param {Array<object>} [input.events] session events (descriptor/catalog rows)
+ * @param {object} [input.toolResult] a `delegationResultFrame()` product
+ * @param {string} [input.noticeText] the parent completion notice text
+ * @returns {string[]} named problems; empty = nothing to report
+ */
+export function activationShapeProblems({ shape = E2E_SHAPE_LEGACY, events = [], toolResult, noticeText }) {
+  if (shape === E2E_SHAPE_LEGACY) return [];
+  if (shape !== E2E_SHAPE_ACTIVATION) {
+    throw new Error(`activationShapeProblems: unknown shape ${JSON.stringify(shape)}`);
+  }
+  const problems = [];
+  for (const event of events) {
+    if (event?.data?.mode === "foreground") {
+      problems.push(`forged-foreground-frame: a ${event.type} row carries mode:"foreground" — rc.2 has no foreground delegation (T7 negative-injection red)`);
+    }
+  }
+  if (toolResult !== undefined) {
+    if (toolResult.kind !== "activation") {
+      problems.push(`tool-face-kind: delegation result kind is ${JSON.stringify(toolResult.kind)}, rc.2 fixes it to "activation"`);
+    }
+    if (typeof toolResult.childId === "string" && toolResult.childId.length > 0) {
+      problems.push(`tool-face-id: delegation result still carries childId ${JSON.stringify(toolResult.childId)} — the rc.2 model face carries name only`);
+    }
+    if (typeof toolResult.name !== "string" || toolResult.name.length === 0) {
+      problems.push("tool-face-name: the rc.2 delegation result must name the activation");
+    }
+  }
+  if (typeof noticeText === "string" && /subagent\/|ses[-_]/.test(noticeText)) {
+    problems.push(`notice-id: the completion notice names an id, rc.2 names the activation: ${noticeText.slice(0, 80)}`);
+  }
+  return problems;
+}
+
 const TOOL_CALL_ID_PREFIX = "mock-llm-tool-";
 const ROLE_MARKER = /MOCKROLE=([A-Za-z0-9_-]+)/;
 const CREATED = 0;
@@ -154,15 +438,26 @@ const STOP_TOOL_USE = "tool_use";
 
 /**
  * Start the mock server.
- * @param {{ script: Record<string, MockStep[]>, host?: string }} options
+ * @param {{ script: Record<string, MockStep[]>, host?: string,
+ *   shape?: "legacy"|"activation" }} options
+ *   `shape` (T7-B1) is the resolved delegation shape the CALLER already decided —
+ *   this module never reads the environment to find out. Default `legacy`, which
+ *   replays every authored step EXACTLY as before (zero bytes on the wire).
+ *   `activation` routes delegation tool-call arguments through
+ *   `shapeDelegationToolArgs()`, which drops the legacy `run_in_background`
+ *   switch that the rc.2 delegation schema does not accept.
  * @returns {Promise<{ baseUrl: string, port: number,
  *   requests: Array<{ role: string, body: Record<string, unknown>, receivedAt: number }>,
  *   modeCounts: { openai: number, messages: number },
+ *   shape: "legacy"|"activation",
  *   close: () => Promise<void> }>}
  */
-export async function startMockLlmServer({ script, host = "127.0.0.1" }) {
+export async function startMockLlmServer({ script, host = "127.0.0.1", shape = E2E_SHAPE_LEGACY }) {
   if (script === null || typeof script !== "object" || Array.isArray(script)) {
     throw new TypeError("mock-llm: script must be a Record<role, MockStep[]>");
+  }
+  if (shape !== E2E_SHAPE_LEGACY && shape !== E2E_SHAPE_ACTIVATION) {
+    throw new TypeError(`mock-llm: shape must be ${JSON.stringify(E2E_SHAPE_LEGACY)} or ${JSON.stringify(E2E_SHAPE_ACTIVATION)}, got ${JSON.stringify(shape)}`);
   }
   assertScriptShape(script);
   const cursors = new Map(); // role -> next step index (see SESSION MODEL above)
@@ -222,6 +517,12 @@ export async function startMockLlmServer({ script, host = "127.0.0.1" }) {
       let step;
       try {
         step = materializeStep(rawStep, body);
+        // T7-B1 shape seam: the activation face re-shapes delegation ARGUMENTS
+        // only (legacy returns the same reference — the wire bytes below are
+        // byte-identical to every pre-existing run, which is gate 3's
+        // non-regression floor). A bad shape surfaced here is a 500, never a
+        // silently mis-shaped replay.
+        if (shape === E2E_SHAPE_ACTIVATION) step = reshapeStepForActivationShape(step);
       } catch (captureErr) {
         sendError(response, 500, `mock-llm: ${captureErr.message}`, "mock_capture_failed");
         return;
@@ -260,6 +561,7 @@ export async function startMockLlmServer({ script, host = "127.0.0.1" }) {
     port: server.address().port,
     requests,
     modeCounts,
+    shape,
     close: () =>
       new Promise((resolve) => {
         if (closed) {
@@ -360,6 +662,23 @@ function materializeStep(step, body) {
     return { ...step, arguments: substitute(step.arguments ?? {}) };
   }
   return { ...step, calls: calls.map((call) => ({ ...call, arguments: substitute(call.arguments ?? {}) })) };
+}
+
+/**
+ * T7-B1 activation reshaping of ONE replayed step (see `shapeDelegationToolArgs`
+ * for the field-level rule and its citation). Delegation calls are identified by
+ * carrying the legacy `run_in_background` switch — the only argument the two
+ * faces disagree about — so every non-delegation step passes through by
+ * reference. Never called on the legacy lane.
+ *
+ * @param {object} step the materialized step
+ * @returns {object} the step to replay on the activation face
+ */
+function reshapeStepForActivationShape(step) {
+  if (step.type !== "tool_call" && step.type !== "tool_calls") return step;
+  const shapeCall = (call) => ({ ...call, arguments: shapeDelegationToolArgs(call.arguments ?? {}, E2E_SHAPE_ACTIVATION) });
+  if (step.type === "tool_calls") return { ...step, calls: step.calls.map(shapeCall) };
+  return shapeCall(step);
 }
 
 /**
