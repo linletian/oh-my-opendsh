@@ -24,7 +24,7 @@ import {
   scanDescriptorPersona,
   type ChildIdentityDeps,
   type PresetProjectionsLike,
-} from '../../patches/omo-dsh/omo-hooks/src/hooks/child-identity.ts'
+} from '../../patches/omo-dsh/omo-hooks/src/child-identity.ts'
 import { OMO_ROSTER_AGENT_IDS } from '../../patches/omo-dsh/omo-hooks/src/hooks/keyword-detector/constants.ts'
 import { ROSTER, childPresetId, isDelegationEntry } from '../../patches/omo-dsh/omo-agents/src/roster.ts'
 

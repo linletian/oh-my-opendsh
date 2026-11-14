@@ -159,7 +159,7 @@ import {
   resolveRosterSeat,
   type SessionDescriptor,
 } from '../../patches/omo-dsh/omo-hooks/src/hooks/keyword-detector/filters.ts'
-import type { ChildIdentityVerdict, PresetProjectionsLike } from '../../patches/omo-dsh/omo-hooks/src/hooks/child-identity.ts'
+import type { ChildIdentityVerdict, PresetProjectionsLike } from '../../patches/omo-dsh/omo-hooks/src/child-identity.ts'
 import {
   KEYWORD_DETECTOR_ID,
   KEYWORD_DETECTOR_PLUGIN,

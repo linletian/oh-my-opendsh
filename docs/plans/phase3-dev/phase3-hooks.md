@@ -50,13 +50,13 @@
 | H-22 | `agent-usage-reminder/` | 目录 | D | 工具结果尾部追加 agent 使用提醒（REMINDER_MESSAGE 按 DSH 名册现实改写） | ✅ **已移植**（场景 `agent-usage-reminder-appended`，P3-T15） |
 | H-23 | `task-resume-info/` | 目录 | D | 工具结果追加任务恢复信息。前置闭环：可独立成立、不依赖 OMO task 系统；foreground 不产提示的登记假设已注记 | ✅ **已移植**（场景 `task-resume-info-appended`，P3-T15） |
 | H-24 | `webfetch-redirect-guard/`（**5 文件**） | 目录 | B + D | webfetch 重定向护栏：B 段 deny（reason 携带最终 URL 指引）+ D 段（被 row-10 agent-usage-reminder 抢占 = ACCEPTED 登记）。**PR #9 评审 F1 推翻早前的「预解析 GET 绕过 DSH resolvePublicAddresses = upstream parity」登记**：每跳请求前先做公网地址镜像校验（DNS → 逐地址判非公网 → 终止链路）+ 原生同源约束，非公网目标零请求，B 段 fail open（拒绝文案仍由原生 provider 给出）。**遗留**：B 段 live deny 现需同源**公网**重定向链，hermetic e2e 无法提供 → 仅单测钉死 | ✅ **已移植**（场景 `webfetch-private-target-unprobed`，P3-T16 listener+单测+e2e，B 模式打样） |
-| H-26 | `prometheus-md-only/` | 目录 | B + D | prometheus 仅可写 .md：B 段 deny 非 .md 写（hook.ts:40-62 1:1）+ D 段劝导落 post-execute（注入警告段无附言缝）。foreground one-shot 委派身份缺口已注记（标识面收窄）。Phase 2"有意不镜像"是 persona/permission 层的决策，本模块在 hook listener 层补齐，层不冲突 | ✅ **已移植**（场景 `prometheus-md-only-denied`，P3-T16 listener+单测+e2e） |
+| H-26 | `prometheus-md-only/` | 目录 | B + D | prometheus 仅可写 .md：B 段 deny 非 .md 写（hook.ts:40-62 1:1）+ D 段劝导落 post-execute（注入警告段无附言缝）。foreground one-shot 委派身份缺口已注记（标识面收窄）。**身份面 T6-B1/B2 迁移（语义摘要同步，非判定逻辑变更）**：主身份源 = `readChildIdentity` 双读序 effective preset→legacy persona（Q-4 实测：rc.2 新 child 的 descriptor 无 persona，身份住 effective preset=child preset id；legacy child 的 preset 为父 conductor preset，persona 锚点仅作回退面），one-shot 缺口在 undecidable 语义下保持注记。Phase 2"有意不镜像"是 persona/permission 层的决策，本模块在 hook listener 层补齐，层不冲突 | ✅ **已移植**（场景 `prometheus-md-only-denied`，P3-T16 listener+单测+e2e） |
 
 ### P5 ulw-execute（= start-work hook 语义，WP-6 尾部）
 
 | # | 模块 | 形态 | 模式 | 语义摘要 | 状态 |
 |---|---|---|---|---|---|
-| H-32 | `start-work/`（20 文件）→ **ulw-execute** | 目录 | A/E + `ctx.jobs` | **逐文件划分实测：20:0 全属 Phase 3 侧**（命令面在 hooks/ 之外的 `features/builtin-commands/`，天然 Phase 4）。移植 = 计划发现 / 上下文构建 / 脚手架语义；**收窄①**：激活信号 = DSH 原生形态（指挥显式委派 atlas + 工作计划意图 pre-step 检测）；命令模板 marker 随 Phase 4 对接（R-10 常量已登记）；**收窄②**：依赖 boulder-state 的部分记跳过段（逐条理由）；E 段续行机属 atlas/（S-39 deferred，Phase 5） | ✅ **已移植**（场景 `ulw-execute-activated` + `ulw-execute-no-intent` 对照，P3-T17 listener+单测+e2e） |
+| H-32 | `start-work/`（20 文件）→ **ulw-execute** | 目录 | A/E + `ctx.jobs` | **逐文件划分实测：20:0 全属 Phase 3 侧**（命令面在 hooks/ 之外的 `features/builtin-commands/`，天然 Phase 4）。移植 = 计划发现 / 上下文构建 / 脚手架语义；**收窄①**：激活信号 = DSH 原生形态（指挥显式委派 atlas + 工作计划意图 pre-step 检测）；命令模板 marker 随 Phase 4 对接（R-10 常量已登记）；**收窄②**：依赖 boulder-state 的部分记跳过段（逐条理由）；**身份面 T6-B2 迁移（语义摘要同步）**：激活身份 = `readChildIdentity` 双读序 effective preset→legacy persona（rc.2 新形正判 `omo-atlas` presetId，persona 锚点降为 legacy 回退面——Q-4 实测，非判定逻辑变更）；E 段续行机属 atlas/（S-39 deferred，Phase 5） | ✅ **已移植**（场景 `ulw-execute-activated` + `ulw-execute-no-intent` 对照，P3-T17 listener+单测+e2e） |
 
 ## 2. 跳过 / deferred / 排除组（本节 45 行；全组 47 = 本节 45 + §1 P2 组原地跳过的 H-08/H-09 两行）
 

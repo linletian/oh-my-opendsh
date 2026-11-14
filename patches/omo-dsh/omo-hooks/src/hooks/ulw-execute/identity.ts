@@ -14,7 +14,7 @@
 // 这个动作（agent 在子会话创建时按 roster 行固定），所以本移植的激活目标是
 // **已被委派出来的 atlas 子会话**（Phase 2 名册已就位）。
 //
-// 身份面（T6-B2 迁移后）= B1 的唯一新数据层 `readChildIdentity`（../child-identity.ts）：
+// 身份面（T6-B2 迁移后）= B1 的唯一新数据层 `readChildIdentity`（../../child-identity.ts，T6 微修轮起住 src/ 根）：
 // child 判定（`header.origin === 'subagent'`）→ effective preset（rc.2 registry 面
 // `agentPresets.presetForSession` 优先，0.2.0 `sessionProjections.stateOf` 次之，
 // 已登记）→ preset ∈ roster 派生集 ⇒ **新形 atlas**（`presetId === 'omo-atlas'`）；
@@ -46,7 +46,7 @@ import {
   readChildIdentity,
   type ChildIdentityDeps,
   type PresetProjectionsLike,
-} from '../child-identity.ts'
+} from '../../child-identity.ts'
 import { OMO_ROSTER_AGENT_IDS } from '../keyword-detector/constants.ts'
 
 /**

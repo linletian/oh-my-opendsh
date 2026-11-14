@@ -337,7 +337,7 @@ import {
   narrowPresetProjections,
   type ChildIdentityVerdict,
   type PresetProjectionsLike,
-} from './child-identity.ts'
+} from '../child-identity.ts'
 import {
   describeInstructionTexts,
   loadInstructionTexts,

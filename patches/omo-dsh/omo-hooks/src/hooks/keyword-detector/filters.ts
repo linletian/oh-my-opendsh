@@ -72,7 +72,7 @@ import {
   type ChildIdentityDeps,
   type ChildIdentityVerdict,
   type PresetProjectionsLike,
-} from '../child-identity.ts'
+} from '../../child-identity.ts'
 import {
   OMO_ROSTER_AGENT_IDS,
   SYSTEM_DIRECTIVE_LEADING_KEYWORD_PATTERN,

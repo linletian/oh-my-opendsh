@@ -68,6 +68,14 @@ describe('P4-T16 the omo-hooks sources are loadable by Node strip-only type eras
       'ast-grep/sg-resolver.ts',
       'ast-grep/types.ts',
       'boot-markers.ts',
+      // P6.5-T6-B1, placed at src/ root by the T6 micro-fix round — the SHARED
+      // child-identity data layer (`src/child-identity.ts`). 更正：B1 把它落在
+      // `src/hooks/` 时，注释写「c13 orphan scan cannot see it」是**误记**——c13 的
+      // `extra` 臂恰恰看得见 src/hooks/ 顶层非 listener（这正是 cbb023f 门 6 c13
+      // 红的成因，`.omo/evidence/p65t6/b3/gate-fix.md` §1）。迁到 `src/` 根后这句
+      // 成为**事实**：它与 `dsh-runtime-shape.ts` 同一口径，c12/c13/c21 都扫不到它，
+      // 本名册就是它唯一的覆盖（B2 收口 B1 leftover 的同一句话，现在才说得通）。
+      'child-identity.ts',
       // P4.5-T2 — the second file outside src/hooks/. It is the SHARED jobs
       // runtime-identity marker (`src/dsh-runtime-shape.ts`), placed at `src/`
       // root precisely so gate 6's c13 orphan scan over `src/hooks/` cannot see
@@ -82,11 +90,6 @@ describe('P4-T16 the omo-hooks sources are loadable by Node strip-only type eras
       'hooks/ast-grep-sg-provision.ts',
       'hooks/background-notification.ts',
       'hooks/bash-file-read-guard.ts',
-      // P6.5-T6-B1 — the SHARED child-identity data layer (`src/hooks/child-identity.ts`).
-      // It is a support library inside src/hooks/, not a listener: it has no manifest
-      // id, so gate 6's c13 orphan scan cannot see it. Same invisibility as the two
-      // blocks above, same cover: this roster registers it (B2 收口 of the B1 leftover).
-      'hooks/child-identity.ts',
       'hooks/directory-readme-injector.ts',
       'hooks/edit-error-recovery.ts',
       'hooks/empty-task-response-detector.ts',

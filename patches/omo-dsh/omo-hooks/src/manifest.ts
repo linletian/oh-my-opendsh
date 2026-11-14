@@ -230,6 +230,28 @@ export interface HookManifestEntry {
  */
 export const EXPECTED_HOOK_COUNT = 16
 
+// P6.5-T6-B3 (gate-6 fix round), CLOSED by the T6 micro-fix round — what this 16
+// deliberately does NOT count, and why it cannot: `src/child-identity.ts` is the
+// shared child-identity data layer
+// consumed by `prometheus-md-only`, `ulw-execute` and `keyword-detector`. It registers
+// no event, so it takes NO row here (validateManifest demands a non-empty
+// `upstreamFiles` and a registration `event` on every row — this module has neither,
+// and inventing either to satisfy a file-set census would be a false statement in the
+// machine-readable roster). The precedent for a non-listener is placement, not a row:
+// `src/dsh-runtime-shape.ts` lives at `src/` root and its header says the c12
+// signature-header contract is "a rule about PORTED listeners, and this is not one";
+// `src/services/stop-continuation-guard.ts` is recorded in THIRD_PARTY_NOTICES.md as
+// 「无 manifest 条目 … 不入 c13 文件集核对」. `child-identity.ts` had been landed INSIDE
+// `src/hooks/`, which is why c13's backward arm reported it as `extra` and gate 6 sat
+// at 38/39; the T6 micro-fix round performed the terminal fix named by
+// `.omo/evidence/p65t6/b3/gate-fix.md` §5 — relocation to `src/child-identity.ts`
+// (this file's own directory, outside the arms of c12/c13/c21) + the 5 consumer
+// specifiers + the test specifiers + the `strip-only.test.ts` census line. The only
+// remaining leg of that fix — the NOTICES row and the two c21 count anchors returning
+// to `16 / 27` — is OUTSIDE this round's write allowlist (THIRD_PARTY_NOTICES.md is
+// not in it) and is handed to the main thread's same commit. No count in THIS file
+// moves: the 16 ids never included it.
+
 /**
  * The 16-row port roster, in ROADMAP priority order (P0 文件护栏 → P1 todo/goal
  * 执行器 → P3 会话通知 → P4 其余 → P5 ulw-execute → **P4 keyword-detector** →
@@ -750,8 +772,12 @@ const MANIFEST_ROWS = [
   //    id/options/session/inbox/status/ctx（id 在基接口 dsh-agent types:11-13，
   //    其余五员在 runtime-types:139-149 的 declaration merge），
   //    session.header 只到 cwd/parentSession/origin/delegationDepth/agentPreset
-  //    （dsh-session types:58-95），且子会话 agentPreset 与父相同
-  //    （dsh-subagent:502-513 childSessionMeta）；委派工具名（座位名）不落任何持久面，
+  //    （dsh-session types:58-95）；T16 当时 legacy 子会话 agentPreset 与父相同
+  //    （dsh-subagent:502-513 childSessionMeta）。⚠️ T6-B1 迁移注记（说明性元数据，
+  //    判定逻辑在 listener/child-identity.ts）：「与父相同」只是 legacy（0.2.0）形态；
+  //    rc.2 新形子会话该字段盖 CHILD preset id（Q-4 实测），本行身份面现为
+  //    `readChildIdentity` 双读序 = effective preset → legacy descriptor.persona；
+  //    委派工具名（座位名）不落任何持久面，
   //    descriptor 唯一的自由字段 label 是模型自填的 description。能力探针也不判别
   //    （prometheus 属 read-only 类，deny 与其他 5 个 read-only 行完全相同，
   //    roster.ts:361 denyToolNamesFor）。
@@ -796,7 +822,7 @@ const MANIFEST_ROWS = [
     event: 'tools/pre-execute',
     mode: 'B',
     summary:
-      'prometheus 仅可写 .omo/*.md：B 段 deny 非 .md 写（hook.ts:40-62 可 1:1，身份面 = 子会话 descriptor.persona 的 omo-prometheus 锚点）+ D 段劝导落 post-execute 追加（含 D）',
+      'prometheus 仅可写 .omo/*.md：B 段 deny 非 .md 写（hook.ts:40-62 可 1:1，身份面 = readChildIdentity 双读序：effective preset ∈ roster 派生集 ⇒ presetId 新形正判，缺席 ⇒ legacy descriptor.persona 的 omo-prometheus 锚点回退——T6-B1，Q-4 实测）+ D 段劝导落 post-execute 追加（含 D）',
     e2eScenario: 'prometheus-md-only-denied',
     // P3-T16: flipped 'pending' → 'ported' (listener + unit test + the
     // `prometheus-md-only-denied` scenario all landed).
@@ -849,8 +875,11 @@ const MANIFEST_ROWS = [
     //    marker（`<session-context>` + "You are starting an Atlas work session."），
     //    两个 marker 都是 Phase 4 模板产物；Phase 3 于是定义为「指挥显式委派
     //    atlas + 任务含工作计划意图」的 pre-step 检测。身份面 = 子会话
-    //    descriptor.persona 的 `omo-atlas` 锚点（T16 先例；⚠️ 同 H-26 的实测边界：
-    //    只有 `run_in_background: true`（continuable）的委派会持久 persona，
+    //    身份面（T6-B2 迁移后，说明性元数据）= `readChildIdentity` 双读序：effective
+    //    preset ∈ roster 派生集 ⇒ 新形正判（`omo-atlas` presetId；rc.2 activation
+    //    descriptor 不带 persona，Q-4 §a/F-5），preset 不在集内 ⇒ legacy 回退扫
+    //    descriptor.persona 的 `omo-atlas` 锚点（T16 先例；⚠️ T16 实测边界仍在 legacy
+    //    腿上成立：只有 `run_in_background: true`（continuable）的委派会持久 persona，
     //    前台 one-shot 委派不可识别、静默）；意图面 = WORK_INTENT_MARKERS 表
     //    （含 Phase 4 模板 marker 语义 + 上游模板措辞 + `ultrawork|ulw`）。
     // ② **R-10 常量同步**：TEMPLATE_HEADER_MARKER / TEMPLATE_SESSION_CONTEXT_OPEN

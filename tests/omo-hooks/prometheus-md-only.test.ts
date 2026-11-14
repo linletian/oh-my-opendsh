@@ -66,7 +66,7 @@ import {
 import type {
   ChildIdentityDeps,
   PresetProjectionsLike,
-} from '../../patches/omo-dsh/omo-hooks/src/hooks/child-identity.ts'
+} from '../../patches/omo-dsh/omo-hooks/src/child-identity.ts'
 
 /** One recorded `ctx.on` call — the registration observable. */
 interface OnCall {

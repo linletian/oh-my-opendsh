@@ -225,7 +225,7 @@ import {
 } from './ulw-execute/constants.ts'
 import { parseUserRequest, hasUserRequestTag, EMPTY_REQUEST, type ParsedUserRequest } from './ulw-execute/parse-request.ts'
 import { readDescriptorIdentity, readAtlasIdentity, isAtlasIdentity, isAtlasPersona, isAtlasChildPreset, ULW_KNOWN_CHILD_PRESET_IDS, type SessionLike } from './ulw-execute/identity.ts'
-import { narrowPresetProjections, type PresetProjectionsLike } from './child-identity.ts'
+import { narrowPresetProjections, type PresetProjectionsLike } from '../child-identity.ts'
 import {
   EMPTY_BOULDER_VIEW,
   buildStaticTextBlocks,

@@ -367,7 +367,10 @@ export type HookRegistrar = (
  *     the live execution object.
  *   'prometheus-md-only': registerPrometheusMdOnly (hooks/prometheus-md-only.ts)
  *     — denies a non-`.omo/*.md` `write`/`edit` from the prometheus child
- *     (identity from the child's own durable `subagent/descriptor` persona) and
+ *     (identity via T6 `readChildIdentity`: effective preset `omo-prometheus` from
+ *     the roster-derived set first, the child's own durable `subagent/descriptor`
+ *     persona as the LEGACY fallback only — Q-4 measured that an rc.2 child's
+ *     descriptor carries no persona) and
  *     appends the workflow reminder to an allowed `.omo/plans/*.md` write's
  *     result; ALSO registers `session/disposed` to reset its identity cache.
  *
@@ -487,8 +490,10 @@ export type HookRegistrar = (
  * decision/append:
  *   'ulw-execute': registerUlwExecute (hooks/ulw-execute.ts) — ONE `agent/pre-step`
  *     waterfall listener that detects "the conductor explicitly delegated atlas
- *     WITH work-plan intent" (identity = the child's own `descriptor.persona`
- *     `omo-atlas` anchor, exactly the H-26 surface; intent = the child's task
+ *     WITH work-plan intent" (identity via T6 `readChildIdentity` — effective preset
+ *     `omo-atlas` ⇒ new-shape verdict; preset absent/foreign ⇒ the child's own
+ *     `descriptor.persona` `omo-atlas` anchor as the LEGACY fallback, the H-26
+ *     legacy leg; per Q-4 an rc.2 child's descriptor carries no persona at all), intent = the child's task
  *     text hitting WORK_INTENT_MARKERS) and, on first activation, `agent.inject()`s
  *     the plan-discovery/work-context document plus registers a `ctx.jobs`
  *     work-session job and writes the notepad scaffold. Its `jobs` acquisition is

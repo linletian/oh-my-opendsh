@@ -193,7 +193,7 @@ import {
   readChildIdentity,
   scanDescriptorPersona,
   type ChildIdentityDeps,
-} from './child-identity.ts'
+} from '../child-identity.ts'
 import { OMO_ROSTER_AGENT_IDS } from './keyword-detector/constants.ts'
 
 /** The manifest id this registrar implements (manifest.ts row H-26). */

@@ -1,6 +1,50 @@
 // child-identity.ts — T6-B1 (phase6.5-plan.md §4.4 WP-3): the ONE new child
 // identity data layer. Pure, deps-injected, zero boot, never throws.
 //
+// ═══════════ UPSTREAM SOURCE / ATTRIBUTION (frozen tag v4.19.4, commit b072d279110bdda2c6ac2525d0d24dc54d16148a; PRE-1) ═══════════
+// 语义移植 of ONE half, not a copy of any single upstream file. SEMANTIC 出处:
+//   packages/omo-opencode/src/hooks/prometheus-md-only/agent-resolution.ts
+//   packages/omo-opencode/src/hooks/prometheus-md-only/agent-matcher.ts
+//   packages/omo-opencode/src/hooks/prometheus-md-only/hook.ts
+// — the upstream sites that answer「which seat is this session」; their
+// `descriptor.persona` read is exactly the semantics step ⑤ below carries (the
+// legacy fallback). These three paths are the manifest's OWN verified
+// `upstreamFiles` of the `prometheus-md-only` row — quoted from there, not
+// re-surveyed here — and no line number is claimed, because nothing was copied
+// line for line.
+// The OTHER halves — `header.origin === 'subagent'` as the ONLY child criterion,
+// the effective-preset projection, and the two read faces (`presetForSession` /
+// `stateOf`) — are **DSH 原生 / 无上游对应物**: original work of this repository
+// (P6.5-T6-B1, measured by the Q-4 probe). Upstream v4.19.4 has no `origin`
+// field and no preset projection, so those halves have no upstream file and none
+// is claimed (the NATIVE_DECLARATIONS vocabulary gate 6 c16/c25 uses).
+//
+// ═══════════ PLACEMENT — RESOLVED (T6 micro-fix round, after the B3 registration) ═══════════
+// This file is a support library, NOT a listener: it registers nothing and
+// therefore can have NO manifest row — `validateManifest` demands a non-empty
+// `upstreamFiles` AND a registration `event` on every row, and a module that
+// registers nothing could state neither without inventing upstream files and a
+// fake event. The house rule for such a module is precedented TWICE and says it
+// lives OUTSIDE `src/hooks/`, where c12/c13/c21 do not enumerate it:
+// `src/dsh-runtime-shape.ts` (same face — shared, DSH-native, consumed by
+// several listeners; its own header says the c12 contract is 「a rule about
+// PORTED listeners, and this is not one」) and
+// `src/services/stop-continuation-guard.ts` (NOTICES row: 「无 manifest 条目 …
+// 不入 c13 文件集核对」; record c29's header states the same rule for
+// `src/ast-grep/`). Placing this file at `src/hooks/child-identity.ts` was the
+// error that turned gate 6 red at cbb023f: c13's BACKWARD arm
+// (`src/hooks/<id>.ts with no manifest entry`) does not skip non-listeners, so
+// the invisibility `tests/omo-hooks/strip-only.test.ts` originally assumed for it
+// was FALSE for a TOP-LEVEL file in that directory. The terminal fix named by
+// `.omo/evidence/p65t6/b3/gate-fix.md` §5 has now been PERFORMED: the file lives
+// at `src/child-identity.ts` (the dsh-runtime-shape precedent), all 5 consumer
+// specifiers and the test specifiers moved with it, and the strip-only census line
+// registers it under its new `src/`-root name — where the invisibility is now
+// TRUE and this roster, not c13, is its only coverage. The NOTICES row + the two
+// c21 count anchors returning to `16 / 27` sit OUTSIDE this round's write
+// allowlist (THIRD_PARTY_NOTICES.md is not in it) and are handed to the main
+// thread's same commit, registered in `.omo/evidence/p65t6/b3/gate-fix.md`.
+//
 // ═══════════ WHY THIS EXISTS (plan §4.4; Q-4 钉测 `.omo/evidence/p65t1/q4-identity-probe.md`) ═══════════
 // Before 6.5 every consumer identified a delegation child through the child's
 // durable `subagent/descriptor.persona`. Two real-data shapes break that:

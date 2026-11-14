@@ -194,6 +194,23 @@ landed — the +1 id and the +1 top-level listener file are the same row; the
 hook's `src/ast-grep/` provisioning layer (6 files) is **not** in these two
 numbers either (same exclusion discipline as `src/services/` above), and is
 disclosed as its own section below with record c29 as its re-counter.
+P6.5-T6-B1: the file count moved `27` → `28` (id count UNCHANGED at 16) when the
+shared child-identity data layer landed as a 17th top-level file,
+`src/hooks/child-identity.ts`. That file is a support library, **not** a listener,
+and it has **no manifest row** — by precedent (`src/dsh-runtime-shape.ts` at `src/`
+root; `src/services/stop-continuation-guard.ts`, whose row below says 「无 manifest
+条目 … 不入 c13 文件集核对」) a non-listener does not join the 16 ids, and it could
+not take a row even if it wanted one: `validateManifest` requires a non-empty
+`upstreamFiles` AND a registration `event` per row, and this module registers nothing.
+What the precedent does NOT license is its **directory**: c13 enumerates
+`src/hooks/` in BOTH directions, so a top-level non-listener there is reported as
+`extra` and record c13 stays RED until the file is relocated to `src/child-identity.ts`
+with its 5 consumer specifiers, 6 test specifiers, `tests/omo-hooks/strip-only.test.ts`
+census line and the row below — at which point these two numbers go back to `16 / 27`
+in the same commit. Registered in `.omo/evidence/p65t6/b3/gate-fix.md.
+P6.5-T6 closeout: the relocation was executed — the numbers moved `28` → `27`
+(id count UNCHANGED at 16) in the same commit that relocated the file to
+`src/child-identity.ts` with its 11 specifiers; the row below now says CLOSED.
 
 No existing entry above this section was modified (additions only).
 
@@ -202,6 +219,12 @@ No existing entry above this section was modified (additions only).
 | Derived file under `patches/omo-dsh/omo-hooks/` | Upstream source file(s) at `v4.19.4` | Disposition |
 |---|---|---|
 | `src/services/stop-continuation-guard.ts`（**无 manifest 条目** —— 它是 cordis **服务提供方**，发布 `omoStopContinuation` 供 `omo-commands` 的 `/stop-continuation` 消费，H-03 在同一插件内经 `ctx.get` 读取） | hooks/stop-continuation-guard/hook.ts, index.ts, index.test.ts（12 its 作移植种子）, plugin/stop-continuation.ts（命令侧四机制调用序列） | semantic port only（continuation marker 文件不移植：本仓无该读写面；后台级联改为 `ctx.jobs.list(caller)` + 同步 `kill(id, caller, reason)`—— **caller 必须传**：`list` 对无 caller 只回无主 job，而真实生产者一律带 owner（实测 dsh-jobs-local:178-180、dsh-tool-bash:416-417），不传会真机静默空转；再按 `ownerSession === sessionId` 收窄到本会话，对齐上游 `getAllDescendantTasks`；状态词表 `running｜stopping` —— DSH 无上游的 `pending`；`session.deleted` → `session/disposed`；**不入 c13 文件集核对**（`src/services/` 不在 `src/hooks/`），故 16 ids / 27 files 的计数不含它） |
+
+**P6.5-T6-B1 addition (add-only, and deliberately NOT one of the 16 manifest rows):**
+
+| Derived file under `patches/omo-dsh/omo-hooks/` | Upstream source file(s) at `v4.19.4` | Disposition |
+|---|---|---|
+| `src/child-identity.ts`（**无 manifest 条目** —— 它是被 `prometheus-md-only` / `ulw-execute` / `keyword-detector` 三个 listener 共读的**共享身份数据层**，不注册任何事件，因此既不能占一个 manifest 行（`validateManifest` 要求每行有非空 `upstreamFiles` 与一个注册 `event`），也不该占——先例 = `src/dsh-runtime-shape.ts` 与上一行的 `src/services/stop-continuation-guard.ts`） | packages/omo-opencode/src/hooks/prometheus-md-only/agent-resolution.ts, agent-matcher.ts, hook.ts（身份读语义出处，即本文件步骤⑤的 `descriptor.persona` legacy 兜底；路径取自 manifest 该行的 `upstreamFiles`，未重抄上游） | 语义移植（仅 persona 身份读一半）＋ **DSH 原生 / 无上游对应物**（`header.origin === 'subagent'` 唯一 child 判据、effective-preset 投影、`presetForSession` / `stateOf` 双读面分派——上游无 `origin` 字段、无 preset 投影；实测出处 = Q-4 钉测 `.omo/evidence/p65t1/q4-identity-probe.md`）；**CLOSED（P6.5-T6 微修轮已迁）**：原落在 `src/hooks/` 内使 c13 反向臂报 `extra`（gate 6 曾 38/39），已迁至 `src/child-identity.ts` 并同步 5 处生产 specifier + 6 处测试 specifier + `tests/omo-hooks/strip-only.test.ts` 名册行 + 本行，同一 commit 内两数回到 `16 / 27`（见 `.omo/evidence/p65t6/b3/gate-fix.md`） |
 
 ### Phase 6 provisioning layer: `src/ast-grep/` (P6-T6, ast-grep-sg-provision)
 

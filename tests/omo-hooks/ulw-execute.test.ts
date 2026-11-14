@@ -96,7 +96,7 @@ import {
   readDescriptorIdentity,
   ULW_KNOWN_CHILD_PRESET_IDS,
 } from '../../patches/omo-dsh/omo-hooks/src/hooks/ulw-execute/identity.ts'
-import type { PresetProjectionsLike } from '../../patches/omo-dsh/omo-hooks/src/hooks/child-identity.ts'
+import type { PresetProjectionsLike } from '../../patches/omo-dsh/omo-hooks/src/child-identity.ts'
 import {
   EMPTY_PLAN_PROGRESS,
   buildAutoSelectedPlanContextInfoOnly,
