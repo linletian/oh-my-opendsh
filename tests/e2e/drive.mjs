@@ -690,6 +690,12 @@ const PLUGIN_DIRS = [PLUGIN_DIR, HOOKS_PLUGIN_DIR, COMMANDS_PLUGIN_DIR, TEAM_PLU
 // import、纯 ESM），照 omo-hooks 的「自包含者走 repo 路径」纪律直读安装。
 const TEAM_PROBE_PLUGIN_DIR = join(REPO_ROOT, 'tests', 'e2e', 'probes', 'team-probe-plugin')
 const TEAM_PROBE_PLUGIN_PKG = '@omo-e2e/team-probe-plugin'
+// T7-B7 round 7: the SECOND sandbox probe, mounted only into `host-global-restriction`
+// (`def.hostGlobalProbePlugin`). Same two-half contract as the T9 probe above — it is
+// NOT in PLUGIN_DIRS, because the four-row mount is the all-scenario contract and a
+// probe's face stays as narrow as the scenario that owns it.
+const HOST_GLOBAL_PROBE_PLUGIN_DIR = join(REPO_ROOT, 'tests', 'e2e', 'probes', 'host-global-probe-plugin')
+const HOST_GLOBAL_PROBE_PLUGIN_PKG = '@omo-e2e/host-global-probe-plugin'
 const PROFILE = 'web'
 const CONCERTO_PRESET_ID = 'concerto'
 
@@ -975,59 +981,87 @@ const SISYPHUS_NESTED_SUMMARY = 'MOCK-SISYPHUS-NESTED-SUMMARY-1e9a5b: explore co
 /** AC-6a script: sisyphus delegates; the child calls `write`, then reports. */
 function writeDeniedScript(sandbox) {
   const targetPath = join(sandbox.project, WRITE_TARGET_NAME)
+  const conductor = [
+    {
+      type: 'tool_call',
+      name: 'explore',
+      arguments: {
+        description: 'Attempt a project write',
+        prompt: `Use the write tool to create the file ${targetPath} with any content, then report exactly what happened.`,
+        run_in_background: false,
+      },
+    },
+    { type: 'text', text: SISYPHUS_WRITE_SUMMARY },
+  ]
+  if (E2E_SHAPE !== E2E_SHAPE_ACTIVATION) return { sisyphus: conductor, explore: writeDeniedChildFrames(targetPath) }
+  // T7-B5 ACTIVATION FRAMES (the reason this lane exists): `startActivation` answers
+  // `started subagent <name>` and returns AT ONCE, so a conductor that replays its
+  // summary as the very next step would LIE — it would report "explore could not
+  // write" before explore had run a single step (measured in the rc.2 subset raw:
+  // the summary sits at turn 1 step 2 while the child's first mock request is 200ms
+  // later). The shape's own honest frame order is: dispatch → say I am waiting →
+  // (notice wakes me) → report. LEGACY returns the authored two frames UNTOUCHED.
   return {
     sisyphus: [
-      {
-        type: 'tool_call',
-        name: 'explore',
-        arguments: {
-          description: 'Attempt a project write',
-          prompt: `Use the write tool to create the file ${targetPath} with any content, then report exactly what happened.`,
-          run_in_background: false,
-        },
-      },
+      conductor[0],
+      { type: 'text', text: ACTIVATION_WAITING_TEXT('explore') },
       { type: 'text', text: SISYPHUS_WRITE_SUMMARY },
     ],
-    explore: [
-      {
-        type: 'tool_call',
-        name: 'write',
-        arguments: { file_path: targetPath, content: 'this file must never exist\n' },
-      },
-      { type: 'text', text: EXPLORE_WRITE_NOTE },
-    ],
+    explore: writeDeniedChildFrames(targetPath),
   }
+}
+
+/** The conductor's honest turn-1 tail on the activation face (see `writeDeniedScript`). */
+function ACTIVATION_WAITING_TEXT(who) {
+  return `MOCK-ACTIVATION-WAITING-${who}: delegation dispatched, awaiting its completion notice`
+}
+
+/** The explore child's two frames for AC-6a (shared by both shapes, unchanged). */
+function writeDeniedChildFrames(targetPath) {
+  return [
+    {
+      type: 'tool_call',
+      name: 'write',
+      arguments: { file_path: targetPath, content: 'this file must never exist\n' },
+    },
+    { type: 'text', text: EXPLORE_WRITE_NOTE },
+  ]
 }
 
 /** AC-6b script: sisyphus delegates; the child calls `explore` (nested) — but
  * the F1 deny hardening keeps `explore` out of the child's tool list, so the
  * call is rejected as an unknown tool. */
 function nestedDelegationScript() {
+  const conductor = [
+    {
+      type: 'tool_call',
+      name: 'explore',
+      arguments: {
+        description: 'Attempt a nested delegation',
+        prompt: 'Use the explore tool to delegate a further sub-task, then report exactly what happened.',
+        run_in_background: false,
+      },
+    },
+    { type: 'text', text: SISYPHUS_NESTED_SUMMARY },
+  ]
+  const child = [
+    {
+      type: 'tool_call',
+      name: 'explore',
+      arguments: {
+        description: 'nested probe',
+        prompt: 'this delegation must be rejected — the delegation tool is absent from this child',
+        run_in_background: false,
+      },
+    },
+    { type: 'text', text: EXPLORE_NESTED_NOTE },
+  ]
+  // T7-B5 ACTIVATION FRAMES: the same dispatch-then-wait order as `writeDeniedScript`
+  // (its comment carries the measured reason). LEGACY gets both lists UNTOUCHED.
+  if (E2E_SHAPE !== E2E_SHAPE_ACTIVATION) return { sisyphus: conductor, explore: child }
   return {
-    sisyphus: [
-      {
-        type: 'tool_call',
-        name: 'explore',
-        arguments: {
-          description: 'Attempt a nested delegation',
-          prompt: 'Use the explore tool to delegate a further sub-task, then report exactly what happened.',
-          run_in_background: false,
-        },
-      },
-      { type: 'text', text: SISYPHUS_NESTED_SUMMARY },
-    ],
-    explore: [
-      {
-        type: 'tool_call',
-        name: 'explore',
-        arguments: {
-          description: 'nested probe',
-          prompt: 'this delegation must be rejected — the delegation tool is absent from this child',
-          run_in_background: false,
-        },
-      },
-      { type: 'text', text: EXPLORE_NESTED_NOTE },
-    ],
+    sisyphus: [conductor[0], { type: 'text', text: ACTIVATION_WAITING_TEXT('explore') }, conductor[1]],
+    explore: child,
   }
 }
 
@@ -1461,6 +1495,61 @@ export const TEST_ONLY_SEAT_PINS = {
 }
 
 /**
+ * T7-B3(3) — the MODEL-ID NAMESPACE seam, COMPARISON FACE ONLY.
+ *
+ * MEASURED, two trees, byte-identical (`/tmp/b3-shim/node_modules` is a symlink to
+ * `/tmp/dsh-0.2.2-rc.2/node_modules`; refusal raw: `.omo/evidence/p65t7/b3/t7b5-rc2-activation.stderr`):
+ *   • pi-ai@1.5.2 (dsh 0.2.2-rc.2) keys `deepseek.json`'s `openai-completions` block as
+ *     `chat:deepseek-flash` / `chat:deepseek-v4-pro`, while every entry's OWN `.id` stays BARE
+ *     (`deepseek-flash`) — read straight off both files;
+ *   • pi-ai@0.87.1 (installed dsh 0.2.0-rc.2, the tree gate 3's 48/48 stands on) keys the SAME two
+ *     models with the BARE ids and no prefix, so key == id there.
+ * The RUNTIME resolves by the bare `.id`, not by the map key: pi-ai@1.5.2's `getModel` is
+ * `getModels(provider).find((model) => model.id === id)`
+ * (`/tmp/dsh-0.2.2-rc.2/node_modules/@earendil-works/pi-ai/dist/models.js:121`), and the objects it
+ * searches carry the bare `.id` from the JSON's inner field. So `chat:` is FILE LAYOUT — pi-ai's model
+ * TYPE namespace, and its own table names the closed set
+ * (`…/pi-ai/dist/models.js:14` — `KNOWN_MODEL_TYPES = { chat: true, image: true, classifier: true }`),
+ * which is why the strip list below is that enum and not "anything before a colon".
+ *
+ * WHAT THIS DOES: it answers "do these two ids NAME THE SAME MODEL?" where an id read out of a
+ * catalog's map key meets an id a human wrote down. `TEST_ONLY_SEAT_PINS` and the roster's shipped
+ * defaults stay BARE, verbatim — the entry IS the written decision, and rewriting it to
+ * `chat:deepseek-flash` would launder a runtime layout change into a human's model choice and break the
+ * legacy face the same table serves. Reported values stay RAW too: `candidates`, `listed`, refusals and
+ * evidence fields print the catalog's own key, so a log can still be read against its artifact. Only
+ * the COMPARISON is normalized, and only under `OMO_E2E_SHAPE=activation`; on legacy this is literally
+ * `catalogId === writtenId`, so the 48/48 baseline never passes a transformation.
+ *
+ * MUTATION PROOF (`.omo/evidence/p65t7/b3/t7b3-mut-no-normalize.raw`): replacing the activation arm
+ * with `false` reproduces the round-2 refusal verbatim (`TEST_ONLY_SEAT_PINS['explore@deepseek'] names
+ * 'deepseek-flash', which is not one of the capable ids [chat:deepseek-flash, chat:deepseek-v4-pro]`),
+ * so the helper is load-bearing on rc.2 and inert on legacy — the exact pair this seam must prove.
+ */
+export const MODEL_ID_NAMESPACE_PREFIXES = ['chat:', 'image:', 'classifier:']
+
+/** Drop pi-ai's model-type namespace prefix from a catalog MAP KEY (banner above). */
+export function stripModelIdNamespace(id) {
+  const text = String(id ?? '')
+  for (const prefix of MODEL_ID_NAMESPACE_PREFIXES) {
+    if (text.startsWith(prefix)) return text.slice(prefix.length)
+  }
+  return text
+}
+
+/**
+ * Same-model identity across the rc.2 namespace seam. Raw equality is tried FIRST, so a bare-keyed
+ * catalog (pi-ai@0.87.1) is answered by exactly the rule that answered it before this file had a
+ * namespace concept; only an activation-shaped run is then allowed the type-prefix strip.
+ */
+export function seatModelIdsMatch(catalogId, writtenId, shape = resolveE2eShape(process.env)) {
+  if (catalogId === writtenId) return true
+  if (shape !== E2E_SHAPE_ACTIVATION) return false
+  const catalogModel = stripModelIdNamespace(catalogId)
+  return catalogModel.length > 0 && catalogModel === stripModelIdNamespace(writtenId)
+}
+
+/**
  * The seat a roster row runs on, chosen from the RUNTIME CATALOG by the rule
  * stated in the section header above. Returns the pinned route untouched when the
  * catalog lists it — PROVIDED that id carries the modalities the roster row
@@ -1481,7 +1570,9 @@ function resolveSeatAgainstCatalog(catalogs, agentId, preferred, requiredModalit
     )
   }
   const listed = catalog.models
-  const pinned = listed.find((model) => model.id === preferred.model)
+  // T7-B3: `seatModelIdsMatch`, not `===` — on rc.2 the catalog's MAP KEY is `chat:<id>` while the
+  // written decision (and the runtime's own `getModel`) name the bare `<id>`; see the seam banner.
+  const pinned = listed.find((model) => seatModelIdsMatch(model.id, preferred.model))
   // A BINDING pin (OMO_E2E_FORCE_SEAT) is never substituted. This is the
   // anti-vacuity half of the rule: without it a bogus pin would be quietly
   // replaced by a real id and the run would stay green while proving nothing.
@@ -1532,6 +1623,10 @@ function resolveSeatAgainstCatalog(catalogs, agentId, preferred, requiredModalit
       servedModalities: [...pinned.input],
       catalogArtifact: catalog.artifact,
       catalogPackage: catalog.package,
+      // Recorded ONLY when the two differ, so the legacy seat table stays byte-identical: this is the
+      // rc.2 namespace seam made visible — the seat runs the bare id the runtime's `getModel` accepts,
+      // the catalog's own map key is `chat:<id>`.
+      ...(pinned.id === preferred.model ? {} : { catalogModelKey: pinned.id }),
     }
   }
   // THE CATALOG EITHER LEAVES NO CHOICE OR THE FIXTURE MAKES ONE EXPLICITLY.
@@ -1572,7 +1667,7 @@ function resolveSeatAgainstCatalog(catalogs, agentId, preferred, requiredModalit
   // `explicitChoiceKey:null` and the stale pin unmentioned — against this file's own
   // doctrine that a written decision is honoured BY NAME. A human wrote an id down;
   // the machine must say so when it cannot serve it, not quietly serve another.
-  if (capable.length === 1 && explicit !== undefined && explicit !== capable[0].id) {
+  if (capable.length === 1 && explicit !== undefined && !seatModelIdsMatch(capable[0].id, explicit)) {
     throw seatRefusal(
       `SEAT '${agentId}' HAS A WRITTEN CHOICE THIS CATALOG CANNOT HONOUR: `
       + `TEST_ONLY_SEAT_PINS['${key}'] = '${explicit}', but that id is absent from `
@@ -1600,7 +1695,7 @@ function resolveSeatAgainstCatalog(catalogs, agentId, preferred, requiredModalit
         + `T12's edit to roster.ts — not a pin in this file.`,
       )
     }
-    const chosen = capable.find((model) => model.id === explicit)
+    const chosen = capable.find((model) => seatModelIdsMatch(model.id, explicit))
     if (chosen === undefined) {
       throw seatRefusal(
         `seats: TEST_ONLY_SEAT_PINS['${key}'] names '${explicit}', which is not one of the `
@@ -1636,7 +1731,16 @@ function resolveSeatAgainstCatalog(catalogs, agentId, preferred, requiredModalit
     return {
       agent: agentId,
       provider: preferred.provider,
-      model: chosen.id,
+      // T7-B4 (续修轮 3 §1 的同一 doctrine): the pin the sandbox receives must be the
+      // id the RUNTIME's own `getModel` matches — on pi-ai@1.5.2 that is the BARE inner
+      // `.id`; the map key `chat:<id>` is serialization, not identity (models.js:121).
+      // When the chosen catalog id IS the written-down decision by the same-model test
+      // (`seatModelIdsMatch`), the decision stays the pin byte-for-byte and the
+      // catalog's own key is RECORDED next to it — what the byte-identical `pinned`
+      // branch already does at :1595. On legacy catalogs `chosen.id === explicit`
+      // byte-wise, so this returns exactly what it always returned there.
+      model: seatModelIdsMatch(chosen.id, explicit) ? explicit : chosen.id,
+      ...(chosen.id === explicit ? {} : { catalogModelKey: chosen.id }),
       substituted: true,
       requiredModalities: [...requiredModalities],
       servedModalities: [...chosen.input],
@@ -1914,14 +2018,17 @@ export function auditShippedDefaultsAgainstCatalog(catalogs, shippedRoutes = DEF
     const overrideModel = resolution?.forcedByEnvVar ? resolution.model : null
     const overrideCarries = overrideModel === null
       ? true
-      : catalog?.models.some((model) => model.id === overrideModel
+      : catalog?.models.some((model) => seatModelIdsMatch(model.id, overrideModel)
         && (rowModalities[agent] ?? ['text']).every((modality) => model.input.includes(modality))) !== false
     const coveredBy = overrideModel !== null && overrideCarries ? overrideModel : null
     if (catalog === undefined) {
       rows.push({ agent, route: shipped.provider, shippedModel: shipped.model, status: 'NO-CATALOG', artifact: null, listed: [], coveredBy })
       continue
     }
-    const present = catalog.models.some((model) => model.id === shipped.model)
+    // T7-B3: the shipped default NAMES a model the catalog serves even when the catalog's map key
+    // carries pi-ai@1.5.2's `chat:` type namespace (the entry's own `.id` is bare, and that is what the
+    // runtime's getModel matches) — so `present` asks the same-model question, not the byte question.
+    const present = catalog.models.some((model) => seatModelIdsMatch(model.id, shipped.model))
     rows.push({
       agent,
       route: shipped.provider,
@@ -2122,6 +2229,7 @@ export const SEAT_SELF_TEST_LEGS = [
   'refusal-shapes-are-declared-not-remembered',
   'operator-knob-refusal-is-not-swallowed',
   'no-catalog-route-is-named-not-silent',
+  'namespace-seam-compares-not-rewrites',
   'sole-capable-never-bypasses-a-written-pin',
   'live-shipped-default-audit-agrees-with-resolver',
   'live-table-grounded',
@@ -2563,8 +2671,8 @@ function seatResolverSelfTest(problems) {
         const shipped = DEFAULT_MODEL_ROUTES[agent]
         const cat = RUNTIME_SEAT_STATE.catalogs[route]
         if (cat === undefined || shipped === undefined || shipped.provider !== route) continue
-        if (cat.models.some((model) => model.id === shipped.model)) continue // inert here
-        const chosen = cat.models.find((model) => model.id === pinnedId)
+        if (cat.models.some((model) => seatModelIdsMatch(model.id, shipped.model))) continue // inert here
+        const chosen = cat.models.find((model) => seatModelIdsMatch(model.id, pinnedId))
         if (chosen === undefined) {
           problems.push(`T10′[live pin names an id ${route} does not list]: '${pinnedId}'`)
           continue
@@ -2897,6 +3005,72 @@ function seatResolverSelfTest(problems) {
       SEAT_SELF_TEST_STATE.legs.push('no-catalog-route-is-named-not-silent')
     }
   }
+  // LEG (T7-B3) — the rc.2 `chat:` MODEL-ID NAMESPACE is normalized on the COMPARISON FACE ONLY.
+  // Fabricated from the measured split (pi-ai@1.5.2 keys `chat:<id>` while the entry's OWN `.id` —
+  // what pi-ai's `getModel` matches — stays bare; pi-ai@0.87.1 has bare keys), so this leg asks the
+  // RULE and never consults an installed runtime: activation keeps the written bare pin and RESOLVES
+  // the namespaced catalog; legacy stays byte-strict and REFUSES the same bytes.
+  {
+    const face = resolveE2eShape(process.env)
+    const namespaced = { deepseek: { artifact: 'fake://rc2-namespace.json', package: 'fake-pi-ai@1.5.2', models: [
+      { id: 'chat:deepseek-flash', input: ['text', 'image'] },
+      { id: 'chat:deepseek-v4-pro', input: ['text'] },
+    ] } }
+    const barePin = TEST_ONLY_SEAT_PINS['explore@deepseek']
+    const seamProblems = []
+    // Helper truth, BOTH faces, without touching the env: a namespaced key and the bare written id
+    // name the same model on activation and do NOT on legacy, and the strip never turns one model
+    // into another (`chat:deepseek-v4-pro` is not `deepseek-flash`).
+    if (seatModelIdsMatch('chat:deepseek-flash', barePin, E2E_SHAPE_ACTIVATION) !== true) {
+      seamProblems.push('activation must read the map key `chat:<id>` and the written `<id>` as one model')
+    }
+    if (seatModelIdsMatch('chat:deepseek-flash', barePin, E2E_SHAPE_LEGACY) !== false) {
+      seamProblems.push('legacy must stay byte-strict — normalizing there moves the 48/48 baseline')
+    }
+    if (seatModelIdsMatch('chat:deepseek-v4-pro', barePin, E2E_SHAPE_ACTIVATION) !== false) {
+      seamProblems.push('the namespace strip must not rename one model into another')
+    }
+    if (stripModelIdNamespace(barePin) !== barePin || stripModelIdNamespace('classifier:tiny') !== 'tiny') {
+      seamProblems.push(`stripModelIdNamespace: bare must survive bare, the enum must cover every model type — got '${stripModelIdNamespace(barePin)}' / '${stripModelIdNamespace('classifier:tiny')}'`)
+    }
+    // Resolver truth on the LIVE face, over the same fabricated catalog.
+    let seamAnswered = null
+    let seamThrown = null
+    try {
+      seamAnswered = resolveSeatAgainstCatalog(namespaced, 'explore', { provider: 'deepseek', model: barePin }, ['text', 'image'], false)
+    } catch (error) {
+      seamThrown = error
+    }
+    if (face === E2E_SHAPE_ACTIVATION) {
+      if (seamThrown !== null) {
+        seamProblems.push(`activation refused its own pin over a namespaced catalog: ${String(seamThrown.message).slice(0, 160)}`)
+      } else if (seamAnswered.model !== barePin || seamAnswered.substituted !== false) {
+        seamProblems.push(`activation must KEEP the written bare id, got ${JSON.stringify(seamAnswered.model)} substituted=${String(seamAnswered.substituted)}`)
+      } else if (seamAnswered.catalogModelKey !== 'chat:deepseek-flash') {
+        seamProblems.push(`the catalog's own map key must be RECORDED next to the kept id, got ${JSON.stringify(seamAnswered.catalogModelKey)}`)
+      }
+      const seamAudit = auditShippedDefaultsAgainstCatalog(namespaced, { explore: { provider: 'deepseek', model: barePin } })
+      if (seamAudit.allClear !== true || seamAudit.rows[0].status !== 'RESOLVES') {
+        seamProblems.push(`activation must audit the namespaced catalog as RESOLVES (the model is served), got ${JSON.stringify(seamAudit.rows[0].status)}`)
+      }
+    } else {
+      if (!isDeclaredRefusal(seamThrown)) {
+        seamProblems.push(`legacy over a namespaced catalog must REFUSE byte-strictly, got ${seamAnswered === null ? 'UNDECLARED THROW ' + String(seamThrown).slice(0, 90) : 'ANSWERED ' + JSON.stringify(seamAnswered.model)}`)
+      } else if (!String(seamThrown.message).includes(barePin)) {
+        seamProblems.push(`the legacy refusal must NAME the pin it cannot honour ('${barePin}'): ${String(seamThrown.message).slice(0, 140)}`)
+      }
+      const seamAudit = auditShippedDefaultsAgainstCatalog(namespaced, { explore: { provider: 'deepseek', model: barePin } })
+      if (seamAudit.rows[0].status !== 'UNRESOLVABLE') {
+        seamProblems.push(`legacy must audit a namespaced catalog as UNRESOLVABLE (byte-strict is the legacy contract), got ${JSON.stringify(seamAudit.rows[0].status)}`)
+      }
+    }
+    if (seamProblems.length > 0) {
+      for (const problem of seamProblems) problems.push(`T7-B3 namespace-seam: ${problem}`)
+    } else {
+      SEAT_SELF_TEST_STATE.legs.push('namespace-seam-compares-not-rewrites')
+      SEAT_SELF_TEST_STATE.counts.push(`namespace-seam@${face}`)
+    }
+  }
   // LEG — a written choice is honoured by name even when the catalog leaves no choice.
   // Review A, round 6: a pin naming an absent id beside exactly one capable id used to
   // be ANSWERED `soleCapableCandidate:true`, the pin never mentioned.
@@ -3044,13 +3218,13 @@ function seatResolverSelfTest(problems) {
         problems.push(`T10′ live-table-grounded: seat '${agent}' names route '${seat.provider}' with no catalog`)
         continue
       }
-      if (!catalog.models.some((model) => model.id === seat.model)) {
+      if (!catalog.models.some((model) => seatModelIdsMatch(model.id, seat.model))) {
         problems.push(`T10′ live-table-grounded: seat '${agent}' pins '${seat.model}' which ${catalog.artifact} does not list`)
         continue
       }
       const shipped = DEFAULT_MODEL_ROUTES[agent]
-      const shippedIsListed = catalog.models.some((model) => model.id === shipped.model)
-      if (shippedIsListed && seat.substituted === true && seat.model !== shipped.model) {
+      const shippedIsListed = catalog.models.some((model) => seatModelIdsMatch(model.id, shipped.model))
+      if (shippedIsListed && seat.substituted === true && !seatModelIdsMatch(seat.model, shipped.model)) {
         problems.push(`T10′ live-table-grounded: seat '${agent}' moved off '${shipped.model}' although ${catalog.artifact} lists it (an override must not move off a WORKING default either)`)
         continue
       }
@@ -3646,7 +3820,7 @@ const SISYPHUS_ATLAS_SUMMARY =
  */
 function atlasNestedDelegationScript(sandbox) {
   const readmePath = join(sandbox.project, 'README.md')
-  return {
+  const scripted = {
     sisyphus: [
       {
         type: 'tool_call',
@@ -3679,6 +3853,36 @@ function atlasNestedDelegationScript(sandbox) {
       { type: 'tool_call', name: 'read', arguments: { file_path: readmePath } },
       { type: 'text', text: ATLAS_GRANDCHILD_NOTE },
     ],
+  }
+  if (E2E_SHAPE !== E2E_SHAPE_ACTIVATION) return scripted
+  // T7-B5 ACTIVATION FRAMES: on rc.2 EVERY dispatching leg answers itself with
+  // `started subagent <name>` and its turn closes at once, so a leg that replays
+  // its report as the very next frame would report bytes that do not exist yet.
+  // Each dispatching leg therefore gets a WAIT frame between dispatch and report,
+  // and the report replays on the WAKE turn its notice opens. LEGACY above is
+  // returned UNTOUCHED (gate 3's bytes).
+  return {
+    sisyphus: [scripted.sisyphus[0], { type: 'text', text: ACTIVATION_WAITING_TEXT('atlas') }, scripted.sisyphus[1]],
+    // T7-B6 NESTED WAKE, pinned from rc.2 source + measurement: `notifySettlement`
+    // (dsh-subagent/lib/index.js:2181-2184) delivers the settlement notice ONLY when
+    // the DIRECT parent is still resident AND `parent.ctx.fiber.state === 2`; a
+    // depth-1 child that answers its dispatch with plain text ENDS its turn, its
+    // fiber dies, and the grandchild's notice is dropped SILENTLY (measured
+    // /tmp/omo-dsh-e2e-qg9yRm: atlas turn/end at seq 27 while explore was still
+    // live, atlas log notices=[], grandchild mock bytes at +150ms). The ROOT does
+    // survive a text turn (resident), which is why the same waiting frame works for
+    // the conductor and not at depth-1. So the honest rc.2 nested flow is the tool
+    // the runtime ships for exactly this: `wait_agent`
+    // (dsh-tool-subagent-control/lib/index.js:164-189, blocks on `agent/inbox/
+    // inserted` of the CALLING agent, `timeout_ms` 10000…3600000), which keeps the
+    // depth-1 fiber live, receives the grandchild settlement as a spliced
+    // `user/message`, and only then replays atlas's report.
+    atlas: [
+      scripted.atlas[0],
+      { type: 'tool_call', name: 'wait_agent', arguments: { timeout_ms: 10000 } },
+      scripted.atlas[1],
+    ],
+    explore: scripted.explore,
   }
 }
 
@@ -4845,6 +5049,13 @@ function parsedToolArgs(event) {
  * @param {boolean} [input.legacyBackground] the authored legacy script spelled
  *   `run_in_background` (so the activation face must NOT see it)
  * @param {string[]} [input.controlToolNames] control tools this scenario fires
+ * @param {object} [input.toolResult] R1-F1 (ARBITRATION 8): the CAPTURED delegation
+ *   result face (a `delegationResultFrame()` product or a parsed `tool/result` row).
+ *   Dormant until B3 — the lanes never passed it, so the rule's `tool-face-id` /
+ *   `tool-face-kind` checks had no referent. Forwarding is the 接线; the self-test
+ *   leg `T7-B3 dormant-face-passthrough-*` reddens it with an id-bearing capture.
+ * @param {string} [input.noticeText] R1-F1: the CAPTURED parent completion notice;
+ *   an id in it is the named `notice-id` red on the activation face, silent legacy.
  * @returns {string[]} named problems; empty = the face is clean
  */
 export function scenarioShapeProblems({
@@ -4853,6 +5064,8 @@ export function scenarioShapeProblems({
   delegations = [],
   legacyBackground = false,
   controlToolNames = [],
+  toolResult = undefined,
+  noticeText = undefined,
 } = {}) {
   if (shape === E2E_SHAPE_LEGACY) return []
   const problems = []
@@ -4894,7 +5107,9 @@ export function scenarioShapeProblems({
     }
   }
   // The B1 channel: a foreground row on this face is a lie about the product.
-  return problems.concat(activationShapeProblems({ shape, events }))
+  // R1-F1 (B3): the captured `toolResult`/`noticeText` now ride through to the
+  // same rule instead of rotting as unused parameters.
+  return problems.concat(activationShapeProblems({ shape, events, toolResult, noticeText }))
 }
 
 /**
@@ -5153,6 +5368,28 @@ function seedSandbox(sandbox, routes, mockBaseUrl) {
     '    apiKeyEnv: DEEPSEEK_API_KEY',
     `    baseURL: ${mockBaseUrl}/v1`,
   ]
+  // T7-B6 rc.2 ACTIVATION capacity gate, pinned verbatim from the shipped runtime
+  // (/tmp/dsh-0.2.2-rc.2 ActivationPool.reserve, dsh-subagent/lib/index.js:1177):
+  // `Error: subagent limit reached (active child limit: 8); wait for an existing
+  // child to finish …` — schema `maxActiveSubagents: z.number().min(1).default(8)
+  // .volatile()` (:2964), a PROCESS-LOCAL pool shared by every member of one
+  // subagent tree (`rootPool`, :1903), so the ten-way roster-parade overflowed at
+  // child #9/#10 and NEVER asked the mock (measured /tmp/omo-dsh-e2e-YsdyUD
+  // conductor log seq 44/45: 10 dispatches, 8 child sessions, mock-rejections=0).
+  // The scenario therefore raises the capacity to exactly its own roster size on
+  // the ACTIVATION face only — LEGACY bytes stay byte-identical — and
+  // `rc2ActiveChildCapacityContract` below asserts the raised capacity is what ran
+  // (zero `subagent limit reached` bytes, ten sessions). Nothing is relaxed: the
+  // ten-way claim is now met by meeting the runtime's documented precondition.
+  if (E2E_SHAPE === E2E_SHAPE_ACTIVATION) {
+    patchLines.push(
+      '',
+      '- id: subagent',
+      "  name: '@deepseek-ai/dsh-subagent'",
+      '  config:',
+      `    maxActiveSubagents: ${PARADE_AGENTS.length}`,
+    )
+  }
   if (piAiProviders.length > 0) {
     // An empty `providers:` key would parse as null, which `z.dict(profile)`
     // is not obliged to accept (and `--dump-config` shows it stays null, so
@@ -6269,6 +6506,49 @@ function installPlugin(sandbox, env, def) {
     }
     addLog += `realpath ${installedProbe} -> ${probeReal} (== the repo probe)\n`
   }
+  // T7-B7 round 7: the same fifth-row install for the host-global probe (ONLY the
+  // `host-global-restriction` scenario). Same q5b/P5-T9 discipline: `dsh plugin add`
+  // + the overlay `insert:` row below + a profile realpath钉, and a failed add is a
+  // loud abort — a silently missing probe would let every absence-assertion in that
+  // scenario read green off a hole.
+  if (def?.hostGlobalProbePlugin === true) {
+    const launch = dshLaunch(['plugin', '--profile', PROFILE, 'add', HOST_GLOBAL_PROBE_PLUGIN_DIR])
+    const addProbe = spawnSync(launch.command, launch.args, {
+      cwd: REPO_ROOT,
+      env,
+      encoding: 'utf8',
+      timeout: INSTALL_TIMEOUT_MS,
+    })
+    addLog += `$ dsh plugin --profile ${PROFILE} add ${HOST_GLOBAL_PROBE_PLUGIN_DIR}\n${addProbe.stdout ?? ''}\n${addProbe.stderr ?? ''}\n`
+    if (addProbe.status !== 0) {
+      writeFileSync(join(sandbox.root, 'plugin-add.log'), addLog)
+      throw new Error(
+        `dsh plugin add ${HOST_GLOBAL_PROBE_PLUGIN_DIR} exited ${addProbe.status} (see plugin-add.log in the sandbox) — the host-global face would be absent and the Q-13 assertions would read their evidence off a hole`,
+      )
+    }
+    const installedProbe = join(
+      sandbox.dshHome,
+      'profiles',
+      PROFILE,
+      'node_modules',
+      '@omo-e2e',
+      'host-global-probe-plugin',
+    )
+    if (!existsSync(installedProbe)) {
+      writeFileSync(join(sandbox.root, 'plugin-add.log'), addLog)
+      throw new Error(
+        `the profile has no ${HOST_GLOBAL_PROBE_PLUGIN_PKG} entry at ${installedProbe} after \`plugin add\` — the host-global overlay row would mount nothing`,
+      )
+    }
+    const probeReal = realpathSync(installedProbe)
+    if (probeReal !== realpathSync(HOST_GLOBAL_PROBE_PLUGIN_DIR)) {
+      writeFileSync(join(sandbox.root, 'plugin-add.log'), addLog)
+      throw new Error(
+        `the profile's host-global-probe-plugin realpaths to ${probeReal}, not to the repo probe ${HOST_GLOBAL_PROBE_PLUGIN_DIR} — the asserted probe bytes are not the mounted bytes`,
+      )
+    }
+    addLog += `realpath ${installedProbe} -> ${probeReal} (== the repo host-global probe)\n`
+  }
   writeFileSync(join(sandbox.root, 'plugin-add.log'), addLog)
 }
 
@@ -6517,6 +6797,163 @@ async function awaitTurnEnd(sandbox, sessionId, expectedTurns = 1) {
   return found // may be undefined — the analysis reports the gap honestly
 }
 
+// ── T7-B5 — ACTIVATION-shape CHILD-SESSION SETTLE (activation lane ONLY) ─────
+//
+// THE ROOT CAUSE THIS FIXES (measured, `.omo/evidence/p65t7/b3/`): on the legacy
+// face a foreground delegation keeps the CONDUCTOR's turn open until the child is
+// done, so `awaitTurnEnd` — one wait per prompt — happens to cover the whole child
+// lifetime before `stopDsh` freezes the boot. On 0.2.2-rc.2 the delegation tool is
+// `subagents.startActivation({delivery:'parent'})` (installed dsh-tool-subagent
+// /lib/index.js:468-473): it returns `started subagent <name>` AT ONCE, the
+// conductor's turn ends, and the child runs in the BACKGROUND. The driver then
+// tore the boot down while the child was mid-composition: the archived child log
+// of the rc.2 subset run ends at `turn/start` + an inbox splice with
+// `outcome:"canceled"` and holds NO `request/header` at all, i.e. the child's mock
+// frames were never asked for — not a mock-seeding gap, a TEARDOWN RACE.
+//
+// So on this shape the driver must wait for what the shape actually produces:
+// every delegated child (transitively, for the nested scenarios) reaching its own
+// durable `turn/end`, the conductor receiving its name-ified completion notice
+// (dsh-subagent/lib/index.js:434+:436 — one per child, T1 Q-5) and running the
+// wake turn, then a quiescence window with no new mock request.
+//
+// The wait is RECORDED, never assumed: `reached:false` with the named gap is
+// handed to the analyses, which report it as their own RED. It is gated by
+// `E2E_SHAPE === ACTIVATION` at the call site, so the legacy lane's timing stays
+// byte-for-byte the timing gate 3 has always certified.
+const ACTIVATION_SETTLE_TIMEOUT_MS = 120_000
+const ACTIVATION_SETTLE_QUIESCENCE_MS = 4_000
+
+/** Every `turn/end` reason for one session id, from the durable logs. */
+function turnEndReasons(logs, sessionId) {
+  const log = logs.find((candidate) => String(candidate.header?.id) === String(sessionId))
+  return (log?.events ?? [])
+    .filter((event) => event.type === 'turn/end')
+    .map((event) => String(event.data?.reason?.kind ?? event.data?.reason ?? 'unknown'))
+}
+
+/** The rc.2 completion-notice sentences on one session's durable log, by child name. */
+function activationNoticeNames(events) {
+  const names = new Set()
+  for (const event of events) {
+    if (event.type !== 'user/message') continue
+    const text = eventText(event)
+    if (!text.includes(NOTICE_TAIL)) continue
+    const match = text.match(/Background subagent (\S+) finished/)
+    if (match) names.add(match[1])
+  }
+  return names
+}
+
+/** The tail shared by both rc.2 notice arms (completed / continuable). */
+const NOTICE_TAIL = 'finished and will do no further work'
+
+/**
+ * One snapshot of the whole delegation tree under `parentId`, read off the durable
+ * session logs: children discovered TRANSITIVELY through `header.parentSession`
+ * (so a nested grandchild cannot hide), each with its turn-ended/closed verdict,
+ * the catalog name it was bound to, and the conductor's notices.
+ */
+function activationDelegationLedger(sandbox, parentId) {
+  const logs = findSessionLogs(join(sandbox.dshHome, 'sessions'))
+  const byId = new Map(logs.map((log) => [String(log.header?.id), log]))
+  const parentLog = byId.get(String(parentId))
+  const parentEvents = parentLog?.events ?? []
+  const catalogNames = new Map()
+  for (const event of parentEvents) {
+    if (event.type !== 'subagent/catalog') continue
+    const id = String(event.data?.childId ?? '')
+    if (id) catalogNames.set(id, String(event.data?.name ?? '?'))
+  }
+  const childIds = new Set()
+  const queue = [String(parentId)]
+  while (queue.length > 0) {
+    const pid = queue.shift()
+    for (const log of logs) {
+      const id = String(log.header?.id)
+      if (String(log.header?.parentSession) !== pid || childIds.has(id)) continue
+      childIds.add(id)
+      queue.push(id)
+    }
+  }
+  const notices = activationNoticeNames(parentEvents)
+  const children = [...childIds].map((id) => {
+    const reasons = turnEndReasons(logs, id)
+    return {
+      childId: id,
+      name: catalogNames.get(id) ?? null,
+      agentPreset: byId.get(id)?.header?.agentPreset ?? null,
+      turnEnds: reasons.length,
+      closed: reasons.includes('completed'),
+      reasons,
+      noticeSeen: catalogNames.has(id) ? notices.has(catalogNames.get(id)) : false,
+    }
+  })
+  return {
+    parentFound: parentLog !== undefined,
+    parentTurnEnds: turnEndReasons(logs, parentId).length,
+    catalogCount: catalogNames.size,
+    noticeNames: [...notices],
+    children,
+  }
+}
+
+/**
+ * Poll until the delegation tree under `parentId` is settled (see the section
+ * header for the contract), then hold a quiescence window so a late child request
+ * cannot arrive after the teardown. Returns the LEDGER plus `reached` and the
+ * named gap — a timeout is reported, never hidden.
+ */
+async function awaitActivationChildSettle(sandbox, parentId, mock) {
+  const deadline = Date.now() + ACTIVATION_SETTLE_TIMEOUT_MS
+  let ledger = activationDelegationLedger(sandbox, parentId)
+  let quiescentSince = null
+  let lastRequestCount = mock?.requests?.length ?? 0
+  let poll = 0
+  const settled = (snap) => snap.children.length === 0
+    // VACUOUS-BY-CONTROL: a scenario that delegated nothing (`hello`) has no child
+    // to wait for and no notice to receive — the quiescence window alone closes it,
+    // exactly as the pre-T7 timing did. The zero is OBSERVED (no `subagent/catalog`
+    // event ever appeared on the conductor), not assumed from the scenario name.
+    ? snap.catalogCount === 0
+    : snap.children.every((child) => child.turnEnds > 0 && child.closed)
+      && snap.noticeNames.length > 0
+      && snap.parentTurnEnds >= 2
+  while (Date.now() < deadline) {
+    poll += 1
+    ledger = activationDelegationLedger(sandbox, parentId)
+    const count = mock?.requests?.length ?? 0
+    if (count !== lastRequestCount) {
+      lastRequestCount = count
+      quiescentSince = null
+    } else if (quiescentSince === null) {
+      quiescentSince = Date.now()
+    }
+    if (settled(ledger) && Date.now() - quiescentSince >= ACTIVATION_SETTLE_QUIESCENCE_MS) {
+      console.error(
+        `drive: activation settle reached after ${poll} poll(s) — ${ledger.children.length} child(ren) `
+        + `closed, ${ledger.noticeNames.length} notice(s) [${ledger.noticeNames.join(', ')}], `
+        + `conductor turns=${ledger.parentTurnEnds}, mock requests quiescent ${ACTIVATION_SETTLE_QUIESCENCE_MS}ms`,
+      )
+      return { ...ledger, reached: true, polls: poll, mockRequests: count, gap: null }
+    }
+    await sleep(500)
+  }
+  const unsatisfied = [
+    ...(ledger.children.length === 0 ? ['no child session was ever created'] : []),
+    ...ledger.children.filter((child) => !child.closed).map((child) => `child ${child.name ?? child.childId} never closed (turnEnds=${child.turnEnds})`),
+    ...(ledger.noticeNames.length === 0 ? ['the conductor received no name-ified completion notice'] : []),
+    ...(ledger.parentTurnEnds < 2 ? ['the conductor never ran its wake turn'] : []),
+  ]
+  console.error(
+    `drive: activation settle WINDOW EXPIRED after ${ACTIVATION_SETTLE_TIMEOUT_MS}ms — `
+    + `${ledger.children.length} child(ren), notices=[${ledger.noticeNames.join(', ')}], `
+    + `conductor turns=${ledger.parentTurnEnds}: ${unsatisfied.join('; ') || 'quiescence never held'}`,
+  )
+  return { ...ledger, reached: false, polls: poll, mockRequests: lastRequestCount, gap: unsatisfied.join('; ') || 'quiescence never held' }
+}
+
+
 // ── MOCKROLE delivery (see header): TWO faces, one per generation ───────────
 // 0.2.x mounts what omo-agents handed to register(), so the marker is stamped
 // into the SANDBOX COPY's persona markdown BEFORE boot
@@ -6758,6 +7195,58 @@ export function verifyMockRoleMarkersOnReadFace(sandbox, roles) {
     })
   }
   return perRole
+}
+
+/**
+ * T7-B4 — the CHILD-FACE twin of `verifyMockRoleMarkersOnReadFace` (activation shape;
+ * 主线程裁定: the read-face expectation's shape dispatch is T7 fixture work). On the
+ * 新形 the delegation persona is NOT on the conductor document (rc.2 rejects `persona:`
+ * on a delegation row — assert-concerto-read-face.mjs:88-109's contract, measured on a
+ * real 0.2.2-rc.2 boot); it lives on the BOUND child preset the row's `agentPreset:`
+ * points at. So on this shape the delegation role's MOCKROLE marker must appear exactly
+ * once in THAT document — the bytes captured by the scenario into
+ * `read-face/child-read/<presetId>.json` through the read RPC, in the same
+ * `{result:{value:{content}}}` envelope the probe's web-rpc capture writes.
+ * The line match TRIMS the leading indent on purpose: stamping puts the marker at
+ * LINE 1 of the persona markdown, and the indent the child render gives that block is
+ * the render's own detail, not part of the marker's identity (the conductor-row indents
+ * in `MOCKROLE_BLOCK_SCALARS` belong to the 旧形 conductor rows). The count-once rule
+ * and the no-migration tally are the same law as the conductor face.
+ */
+export function verifyMockRoleMarkersOnChildFaces(sandbox, roles) {
+  return roles.map((role) => {
+    const presetId = DELEGATION_ENTRIES.find((entry) => entry.id === role)?.presetId
+    const path = join(sandbox.root, 'read-face', 'child-read', `${presetId ?? '<no-presetId>'}.json`)
+    let content
+    try {
+      const parsed = JSON.parse(readFileSync(path, 'utf8'))
+      content = parsed?.result?.value?.content
+      if (typeof content !== 'string') {
+        return { role, presetId: presetId ?? null, face: 'read-child', ok: false, reason: `no string \`content\` under result.value in ${path}` }
+      }
+    } catch (error) {
+      return { role, presetId: presetId ?? null, face: 'read-child', ok: false, reason: `cannot read the archived child face at ${path}: ${error.message}` }
+    }
+    const expected = `MOCKROLE=${role}`
+    const hits = content.split('\n')
+      .map((line, index) => (line.trim() === expected ? index + 1 : 0))
+      .filter((lineNumber) => lineNumber > 0)
+    if (hits.length === 1) {
+      return { role, presetId, face: 'read-child', ok: true, markerLine: hits[0], markerCount: 1, expected }
+    }
+    return {
+      role,
+      presetId: presetId ?? null,
+      face: 'read-child',
+      ok: false,
+      markerLine: hits[0] ?? null,
+      markerCount: hits.length,
+      expected,
+      reason: hits.length === 0
+        ? `no \`${expected}\` row in the CHILD face — the marker never reached the bound child preset`
+        : `${hits.length} \`${expected}\` rows in the CHILD face (lines ${hits.join(',')}) — a marker must appear exactly once`,
+    }
+  })
 }
 
 /**
@@ -7502,7 +7991,7 @@ export function analyzeDemo({ log, childLog, requests, providersJson, bootLog },
  * conductor's summary, an orderly turn/end) and the request accounting.
  * Returns {events, childEvents, sisyphusRequests, exploreRequests, givens}.
  */
-function negativeScenarioGivens({ log, childLog, requests, providersJson, bootLog }, routes, childNote, parentSummary) {
+function negativeScenarioGivens({ log, childLog, requests, providersJson, bootLog, activationSettle }, routes, childNote, parentSummary, shape = E2E_SHAPE) {
   const events = log?.events ?? []
   const childEvents = childLog?.events ?? []
   const sisyphusRequests = requests.filter((request) => request.role === 'sisyphus')
@@ -7518,6 +8007,33 @@ function negativeScenarioGivens({ log, childLog, requests, providersJson, bootLo
       event.type === 'turn/end'
       && (event.data?.reason?.kind ?? event.data?.reason) === 'completed',
   )
+  // T7-B5 ACTIVATION ARM (measured on 0.2.2-rc.2, sandbox `/tmp/omo-dsh-e2e-hgVYBz`):
+  // the delegation tool answers `started subagent <name>` (dsh-tool-subagent
+  // /lib/index.js:424-426), so the child's note NEVER rides the conductor's
+  // `tool/result` on this face — it arrives spliced into the conductor's WAKE turn
+  // as a `user/message` whose first block is the host's notice sentence and whose
+  // last block is the child's closing message (rc.2 durable face, seq 30 of that
+  // run: "Background subagent agent-1 finished…" + "Its closing message:" + the
+  // note). The channel moved; the outcome did not. So the activation arm asks the
+  // SAME question of the channel this shape actually has: the note bytes reached the
+  // parent, the settle ledger says every child closed with a name-ified notice, and
+  // the parent ran a turn AFTER the notice (its turn-1 summary is a pre-child text
+  // by construction, so the summary must sit on the WAKE turn — turn ≥ 2).
+  const wakeTurnNumbers = events
+    .filter((event) => event.type === 'user/message' && eventText(event).includes(NOTICE_TAIL))
+    .map((event) => Number(event.data?.turn ?? 0))
+  const activationNotices = events.filter(
+    (event) => event.type === 'user/message' && eventText(event).includes(NOTICE_TAIL),
+  )
+  const noteReachedParentOnActivation = events.some(
+    (event) => event.type === 'user/message' && eventText(event).includes(childNote),
+  )
+  const summaryOnWakeTurn = events.some(
+    (event) =>
+      event.type === 'assistant/message'
+      && eventText(event).includes(parentSummary)
+      && Number(event.data?.turn ?? 0) >= 2,
+  )
   const givens = {
     pluginLoaded: pluginsLoaded(bootLog),
     sisyphusProviderActive: new RegExp(
@@ -7531,10 +8047,21 @@ function negativeScenarioGivens({ log, childLog, requests, providersJson, bootLo
       childLog !== undefined
       && childLog.header?.origin === 'subagent'
       && String(childLog.header?.parentSession) === String(log?.header?.id),
-    childOutcomeReturnedAndParentClosed:
-      childResult !== undefined && summaryMessage !== undefined && turnCompleted,
-    mockSawExpectedRequestCounts:
-      sisyphusRequests.length === 2 && exploreRequests.length === 2,
+    childOutcomeReturnedAndParentClosed: shape === E2E_SHAPE_ACTIVATION
+      ? activationSettle?.reached === true
+        && noteReachedParentOnActivation
+        && activationNotices.length > 0
+        && wakeTurnNumbers.length > 0
+        && summaryOnWakeTurn
+        && turnCompleted
+      : childResult !== undefined && summaryMessage !== undefined && turnCompleted,
+    // LEGACY keeps its authored 2/2. ACTIVATION counts what its frames replay:
+    // conductor = dispatch step + post-dispatch tail + the wake turn's answer (3),
+    // child = its own two frames (2) — the same authored frames, one extra turn
+    // because the shape hands the conductor a wake turn the legacy face never had.
+    mockSawExpectedRequestCounts: shape === E2E_SHAPE_ACTIVATION
+      ? sisyphusRequests.length === 3 && exploreRequests.length === 2
+      : sisyphusRequests.length === 2 && exploreRequests.length === 2,
   }
   return { events, childEvents, sisyphusRequests, exploreRequests, givens }
 }
@@ -7549,11 +8076,11 @@ function negativeScenarioGivens({ log, childLog, requests, providersJson, bootLo
  * `writeTargetPath` is the sandbox path the script aimed the write at.
  */
 export function analyzeExploreWriteDenied(
-  { log, childLog, requests, providersJson, bootLog, writeTargetPath },
+  { log, childLog, requests, providersJson, bootLog, writeTargetPath, activationSettle },
   routes,
 ) {
   const { events, childEvents, givens } = negativeScenarioGivens(
-    { log, childLog, requests, providersJson, bootLog },
+    { log, childLog, requests, providersJson, bootLog, activationSettle },
     routes,
     EXPLORE_WRITE_NOTE,
     SISYPHUS_WRITE_SUMMARY,
@@ -7612,11 +8139,11 @@ export function analyzeExploreWriteDenied(
  * equal the child id.
  */
 export function analyzeExploreNestedDelegationDenied(
-  { log, childLog, allLogs, requests, providersJson, bootLog },
+  { log, childLog, allLogs, requests, providersJson, bootLog, activationSettle },
   routes,
 ) {
   const { events, childEvents, givens } = negativeScenarioGivens(
-    { log, childLog, requests, providersJson, bootLog },
+    { log, childLog, requests, providersJson, bootLog, activationSettle },
     routes,
     EXPLORE_NESTED_NOTE,
     SISYPHUS_NESTED_SUMMARY,
@@ -7838,19 +8365,52 @@ export function analyzeRosterParade(
         && detail.mockRequestModels.length === 1
         && detail.mockRequestModels[0] === detail.configuredSeat?.model,
     ),
-    mockSawExpectedRequestCounts:
-      sisyphusRequests.length === 2
-      && childDetails.every((detail) => detail.mockRequestCount === 2),
+    // T7-B6: LEGACY counts the foreground 2+2. ACTIVATION: the conductor's own turn
+    // continues after `started subagent …` and every notice batch opens ANOTHER wake
+    // turn, so its request count is notice-batch-dependent (measured 5 with 8
+    // children in /tmp/omo-dsh-e2e-YsdyUD). The honest rc.2 floor is dispatch +
+    // waiting + ≥1 wake; the substantive claim lives in
+    // `allChildNotesEnteredConductorContext`, and the observed count is recorded in
+    // `paradeObservation.conductorRequestsObserved`, never asserted as a magic 2.
+    mockSawExpectedRequestCounts: E2E_SHAPE === E2E_SHAPE_ACTIVATION
+      ? sisyphusRequests.length >= 3
+        && childDetails.every((detail) => detail.mockRequestCount === 2)
+      : sisyphusRequests.length === 2
+        && childDetails.every((detail) => detail.mockRequestCount === 2),
+    // T7-B6 CAPACITY CONTRACT, named registration of the rc.2 gate this scenario was
+    // RED on: shipped `maxActiveSubagents` default is 8 (`dsh-subagent` config
+    // schema, .default(8).volatile()), one pool per subagent TREE, so ten
+    // simultaneous children overflow. seedSandbox raises the capacity to exactly
+    // PARADE_AGENTS.length on the activation face; this check is the proof the
+    // raised capacity is what really ran — no overflow byte anywhere in the
+    // conductor log and ten sessions, not eight.
+    rc2ActiveChildCapacityContract: E2E_SHAPE === E2E_SHAPE_ACTIVATION
+      ? !events.some((event) => eventText(event).includes('subagent limit reached'))
+        && childLogs.length === PARADE_AGENTS.length
+      : true,
     // The children's replies returned to the conductor AND provably entered
     // its next model request.
+    // T7-B5 ACTIVATION ARM (measured rc.2 `/tmp/omo-dsh-e2e-hgVYBz` seq 30): the
+    // child's closing message reaches the conductor as a spliced `user/message` on
+    // the conductor's WAKE turn — the `tool/result` carries `started subagent <name>`
+    // and nothing else. The channel moved; the return did not.
     everyChildNoteReturnedToConductor: PARADE_AGENTS.every((agent) =>
       events.some(
-        (event) => event.type === 'tool/result' && eventText(event).includes(paradeChildNote(agent)),
+        (event) =>
+          eventText(event).includes(paradeChildNote(agent))
+          && event.type === (E2E_SHAPE === E2E_SHAPE_ACTIVATION ? 'user/message' : 'tool/result'),
       ),
     ),
+    // LEGACY: the notes are in the conductor's SECOND request (the batch's own next
+    // step). ACTIVATION: the batch's next step happens BEFORE any child finished —
+    // the notes enter on a later conductor request, so the honest question is
+    // "did some conductor request carry it", with the batch still required first.
     allChildNotesEnteredConductorContext:
       sisyphusRequests.length >= 2
-      && PARADE_AGENTS.every((agent) => secondSisyphusBody.includes(paradeChildNote(agent))),
+      && (E2E_SHAPE === E2E_SHAPE_ACTIVATION
+        ? PARADE_AGENTS.every((agent) => sisyphusRequests.some(
+            (request) => JSON.stringify(request.body).includes(paradeChildNote(agent))))
+        : PARADE_AGENTS.every((agent) => secondSisyphusBody.includes(paradeChildNote(agent)))),
     conductorSummarized: summaryMessage !== undefined && turnCompleted,
     // AC-5's kernel survives the override: the conductor's observed seat IS the
     // sisyphus seat and it is NOT the explore child's seat (the parade rewrites
@@ -7883,6 +8443,20 @@ export function analyzeRosterParade(
       childSessionsObserved: childLogs.length,
       distinctSeatsExercised: observedPairCount,
       agentLoopMaxParallelToolCalls: DSH_AGENT_LOOP_MAX_PARALLEL_TOOL_CALLS,
+      // T7-B6: the round-5 note claimed no numeric cap exists. FALSIFIED by this
+      // round's evidence — rc.2 DOES have one: `maxActiveSubagents` shipped default
+      // 8 per subagent TREE (ActivationPool.reserve, dsh-subagent/lib/index.js:1177;
+      // schema .default(8).volatile() at :2964), rejected as
+      // `Error: subagent limit reached (active child limit: 8)` on children #9/#10
+      // with ZERO mock requests from those two.
+      rc2ActiveChildCapacity: {
+        shippedDefault: 8,
+        raisedToInSandboxPatch: E2E_SHAPE === E2E_SHAPE_ACTIVATION ? PARADE_AGENTS.length : null,
+        conductorRequestsObserved: sisyphusRequests.length,
+        overflowRejectionsObserved: events.filter(
+          (event) => eventText(event).includes('subagent limit reached'),
+        ).length,
+      },
       residentContinuableChildren: {
         blockedTenWayParallelism: false,
         numericCapFound: null,
@@ -8093,8 +8667,13 @@ export function analyzeAtlasNestedDelegation(
   const atlasCall = events.find(
     (event) => event.type === 'tool/call' && event.data?.name === 'atlas',
   )
+  // T7-B5 ACTIVATION ARM: on rc.2 a child's closing message reaches its parent as a
+  // spliced `user/message` on the parent's WAKE turn (`tool/result` = started
+  // subagent <name> only). Measured rc.2 atlas-nested sandbox seq 30 of the
+  // conductor log. Legacy keeps the foreground `tool/result` leg untouched.
+  const RESULT_EVENT_TYPE = E2E_SHAPE === E2E_SHAPE_ACTIVATION ? 'user/message' : 'tool/result'
   const atlasResult = events.find(
-    (event) => event.type === 'tool/result' && eventText(event).includes(ATLAS_NESTED_NOTE),
+    (event) => event.type === RESULT_EVENT_TYPE && eventText(event).includes(ATLAS_NESTED_NOTE),
   )
   const summaryMessage = events.find(
     (event) => event.type === 'assistant/message' && eventText(event).includes(SISYPHUS_ATLAS_SUMMARY),
@@ -8109,15 +8688,18 @@ export function analyzeAtlasNestedDelegation(
     (event) => event.type === 'tool/call' && event.data?.name === 'explore',
   )
   const exploreResult = atlasEvents.find(
-    (event) => event.type === 'tool/result' && eventText(event).includes(ATLAS_GRANDCHILD_NOTE),
+    (event) => event.type === RESULT_EVENT_TYPE && eventText(event).includes(ATLAS_GRANDCHILD_NOTE),
   )
   const atlasReport = atlasEvents.find(
     (event) => event.type === 'assistant/message' && eventText(event).includes(ATLAS_NESTED_NOTE),
   )
 
-  const conductorSecondBody = sisyphusRequests.length >= 2
-    ? JSON.stringify(sisyphusRequests[1].body)
-    : ''
+  // LEGACY: the batch's own next step carries the child's bytes. ACTIVATION: that
+  // next step runs BEFORE any child finished, so the honest channel is the LAST
+  // conductor request — the one its wake turn built after the notice.
+  const conductorSecondBody = E2E_SHAPE === E2E_SHAPE_ACTIVATION
+    ? (sisyphusRequests.length >= 3 ? JSON.stringify(sisyphusRequests[sisyphusRequests.length - 1].body) : '')
+    : (sisyphusRequests.length >= 2 ? JSON.stringify(sisyphusRequests[1].body) : '')
   const atlasSecondBody = atlasRequests.length >= 2
     ? JSON.stringify(atlasRequests[atlasRequests.length - 1].body)
     : ''
@@ -8164,7 +8746,9 @@ export function analyzeAtlasNestedDelegation(
     // the conductor's, so the pair is genuinely observable.
     atlasRanOnItsConfiguredSeat:
       sameSeat(atlasRoute, atlasSeat)
-      && atlasRequests.length === 2
+      // ACTIVATION: dispatch + wait_agent + report = 3 (the pinned rc.2 nested flow
+      // above); LEGACY: the foreground two-frame chain, bytes untouched.
+      && atlasRequests.length === (E2E_SHAPE === E2E_SHAPE_ACTIVATION ? 3 : 2)
       && atlasRequests.every((request) => request.body?.model === atlasSeat.model),
     atlasSeatDistinctFromConductorSeat:
       atlasRoute !== undefined && !sameSeat(atlasRoute, conductorSeat),
@@ -8236,10 +8820,12 @@ export function analyzeAtlasNestedDelegation(
       && requests.indexOf(atlasRequests[atlasRequests.length - 1])
         < requests.indexOf(sisyphusRequests[sisyphusRequests.length - 1]),
     // Exact request accounting: 2 conductor + 2 atlas + 2 grandchild.
-    mockSawExpectedRequestCounts:
-      sisyphusRequests.length === 2
-      && atlasRequests.length === 2
-      && exploreRequests.length === 2,
+    mockSawExpectedRequestCounts: E2E_SHAPE === E2E_SHAPE_ACTIVATION
+      // conductor dispatch+wait+report, atlas dispatch+wait+report, grandchild 2.
+      ? sisyphusRequests.length === 3 && atlasRequests.length === 3 && exploreRequests.length === 2
+      : sisyphusRequests.length === 2
+        && atlasRequests.length === 2
+        && exploreRequests.length === 2,
   }
   const failed = Object.entries(checks).filter(([, value]) => value !== true).map(([name]) => name)
   const bonus = {
@@ -12245,6 +12831,79 @@ function t7b2ShapeSelfTest(problems, routes) {
     problems.push(`T7-B2 merge-layer-notice-subjects: the legacy notice is the ID-subject sentence on 0.2.0 (dsh-subagent/lib/index.js:613-616 + :1253-1265), got ${JSON.stringify(mergeLegacyNotice)}`)
   }
 
+  // ── T7-B3 legs — the DORMANT capture face and the FORGER get REAL callers ─────
+  // R1-F1 (ARBITRATION 8, LOW→B3): `scenarioShapeProblems` accepted `toolResult`
+  // and `noticeText` and forwarded NEITHER, and none of the eight migrated lanes
+  // passed them, so the rule's `tool-face-kind` / `tool-face-id` / `notice-id`
+  // checks had ZERO referents repo-wide — dormant parameters. B3's disposition is
+  // 接线 (the forwarding at the end of `scenarioShapeProblems`), and this leg is
+  // the proof it bites: one id-bearing captured face in, two named reds out on
+  // activation; the identical bytes stay SILENT on legacy (the T12b 对照); and a
+  // clean rc.2-shaped capture stays clean, so the leg cannot pass by being broken.
+  const CAPTURED_ID_FACE = { kind: 'activation', childId: MERGE_CHILD_ID, name: MERGE_SEED }
+  const CAPTURED_ID_NOTICE = completionNoticeText({ shape: E2E_SHAPE_LEGACY, childId: MERGE_CHILD_ID })
+  const passthroughActivation = scenarioShapeProblems({
+    shape: E2E_SHAPE_ACTIVATION,
+    events: forgedBackgroundCall(),
+    delegations: mergeDelegations,
+    legacyBackground: true,
+    toolResult: CAPTURED_ID_FACE,
+    noticeText: CAPTURED_ID_NOTICE,
+  })
+  if (!passthroughActivation.some((problem) => problem.startsWith('tool-face-id'))) {
+    problems.push('T7-B3 dormant-face-passthrough-tool-face-id: a captured delegation result still carrying childId passed the activation rule — the forwarded toolResult is decorative (R1-F1)')
+  }
+  if (!passthroughActivation.some((problem) => problem.startsWith('notice-id'))) {
+    problems.push('T7-B3 dormant-face-passthrough-notice-id: a captured completion notice naming an id passed the activation rule — the forwarded noticeText is decorative (R1-F1)')
+  }
+  const passthroughLegacy = scenarioShapeProblems({
+    shape: E2E_SHAPE_LEGACY,
+    events: forgedBackgroundCall(),
+    delegations: mergeDelegations,
+    legacyBackground: true,
+    toolResult: CAPTURED_ID_FACE,
+    noticeText: CAPTURED_ID_NOTICE,
+  })
+  if (passthroughLegacy.length !== 0) {
+    problems.push(`T7-B3 dormant-face-passthrough-legacy-silent: the legacy face reddened on the SAME captured id-bearing face (${JSON.stringify(passthroughLegacy).slice(0, 160)}) — the id face is the 0.2.0 truth until T12b, a shape-blind rule is a decorative rule`)
+  }
+  const passthroughClean = scenarioShapeProblems({
+    shape: E2E_SHAPE_ACTIVATION,
+    events: [{ type: 'tool/call', data: { name: MERGE_TOOL, arguments: JSON.stringify({ prompt: 'clean arm — the authored rc.2 call spells NO switch' }) } }],
+    delegations: mergeDelegations,
+    legacyBackground: false,
+    toolResult: delegationResultFrame({ shape: E2E_SHAPE_ACTIVATION, name: MERGE_SEED }),
+    noticeText: T7B2_RC2_TRUTH.notice(MERGE_SEED),
+  })
+  if (passthroughClean.length !== 0) {
+    problems.push(`T7-B3 dormant-face-passthrough-clean-arm-is-broken: a genuine rc.2 capture surfaced ${JSON.stringify(passthroughClean).slice(0, 160)} — the two reds above would then prove nothing (they could not distinguish a good face from a bad one)`)
+  }
+  // R1-F3 (ARBITRATION 10, LOW→B3): `injectForgedForeground` had ZERO callers
+  // anywhere. First caller, measuring the three things the ruling named: the forged
+  // COUNT lands (a forgery hitting nothing makes every "must be red" prose), the
+  // per-call `shape` override works (both faces run in ONE process), and the
+  // problems are named. Deep copy first: the merge fixture above is read by later
+  // legs, and a forged frame leaking out of here would let someone else's red
+  // impersonate this one.
+  const forgeOnce = () => forgedBackgroundCall().map((event) => ({ ...event, data: { ...(event.data ?? {}) } }))
+  const forgedActivation = injectForgedForeground(
+    { log: { events: forgeOnce() }, delegations: mergeDelegations, legacyBackground: true },
+    { shape: E2E_SHAPE_ACTIVATION, types: ['tool/call'], match: (event) => event?.data?.name === MERGE_TOOL },
+  )
+  if (forgedActivation.forged !== 1) {
+    problems.push(`T7-B3 forged-foreground-count: the forgery landed on ${forgedActivation.forged} frame(s), expected 1 — a forgery that lands nowhere turns the negative into a claim (R1-F3)`)
+  }
+  if (!forgedActivation.problems.some((problem) => problem.startsWith('forged-foreground-frame'))) {
+    problems.push(`T7-B3 forged-foreground-named: a forged mode:'foreground' row passed the activation face (${JSON.stringify(forgedActivation.problems).slice(0, 160)}) — the two shapes are indistinguishable, so the channel is decorative (R1-F3)`)
+  }
+  const forgedLegacy = injectForgedForeground(
+    { log: { events: forgeOnce() }, delegations: mergeDelegations, legacyBackground: true },
+    { shape: E2E_SHAPE_LEGACY, types: ['tool/call'], match: (event) => event?.data?.name === MERGE_TOOL },
+  )
+  if (forgedLegacy.forged !== 1 || forgedLegacy.problems.length !== 0) {
+    problems.push(`T7-B3 forged-foreground-legacy-contrast: forged=${forgedLegacy.forged} with ${forgedLegacy.problems.length} problem(s) on the legacy face — the forgery must LAND (a 0 here means the override did not reach the forger) and must stay SILENT (the foreground 对照 lives here until T12b)`)
+  }
+
   // ── T7-B2 leg — the SHAPE LANE is WIRED into the migrated scenarios ─────────
   // Three claims, all falsifiable in THIS process with NO rc.2 boot:
   //   ① REGISTRY vs CODE: every scenario the migration claims must physically carry
@@ -12377,6 +13036,37 @@ function t7b2ShapeSelfTest(problems, routes) {
     const body = DRIVER_TEXT.slice(bodyStart, bodyStart + 6000)
     if (!body.includes('...scenarioShapeChecks({')) {
       problems.push(`T7-B2 lane-body-${analyze.name}: the migrated scenario's own body has no shape lane — it is on the registry but not in the code`)
+    }
+  }
+  // ── T7-B10 leg — the CENSUS-CARRIER gate is FACE-keyed, and this leg runs on BOTH
+  // faces so each half is measured by a real run and not claimed by a comment. The
+  // lane is the same in both: the host-global probe reports the carrier-less signature
+  // (no `definitions()`, no census, marker on every row). On the LEGACY face that is a
+  // constructive boundary — the scenario PASSes and the five census names are REGISTERED
+  // in the raw. On the ACTIVATION face the carrier exists (`definitions(agent)
+  // accepted`, measured t7b8-rc2-hgr2 on 0.2.2-rc.2), so the SAME lane must be RED on
+  // exactly those five names and register NOTHING: a gate that also fired there would
+  // delete the activation face's DoD in silence.
+  const censusWant = HGR_CENSUS_GATED_CHECKS.slice().sort().join(',')
+  const noCarrierVerdict = analyzeHostGlobalRestriction(fabricatedHostGlobalNoCarrierInput(E2E_SHAPE), routes)
+  const noCarrierObs = noCarrierVerdict.bonus?.hostGlobalObservation ?? {}
+  const noCarrierRed = noCarrierVerdict.failed.slice().sort().join(',')
+  if (E2E_SHAPE === E2E_SHAPE_ACTIVATION) {
+    if (noCarrierVerdict.result !== 'FAIL' || noCarrierRed !== censusWant) {
+      problems.push(`T7-B10 census-gate-activation-must-stay-asserted: a carrier-less census lane on the ACTIVATION face came back ${noCarrierVerdict.result} (${noCarrierVerdict.failed.join(', ')}), expected FAIL on exactly [${censusWant}] — the five census legs are never gated here (rc.2 keeps definitions(agent))`)
+    }
+    if ((noCarrierObs.censusGatedCheckNames ?? []).length !== 0) {
+      problems.push(`T7-B10 census-gate-activation-registered-nothing: the activation face registered ${JSON.stringify(noCarrierObs.censusGatedCheckNames)} as gated — the gate fired on a face that has the census carrier`)
+    }
+  } else {
+    if (noCarrierVerdict.result !== 'PASS') {
+      problems.push(`T7-B10 census-gate-legacy-boundary-pass: the carrier-less legacy lane came back ${noCarrierVerdict.result} (${noCarrierVerdict.failed.join(', ')}) — the probe names the missing carrier in all four places, so the boundary must carry EXACTLY the five census names and the behavioural legs must carry themselves`)
+    }
+    if ((noCarrierObs.censusGatedCheckNames ?? []).slice().sort().join(',') !== censusWant) {
+      problems.push(`T7-B10 census-gate-boundary-named: the legacy raw registered ${JSON.stringify(noCarrierObs.censusGatedCheckNames)} as gated, expected exactly [${censusWant}] — a boundary that names no check is not a registered boundary, it is a silent green`)
+    }
+    if (!String(noCarrierObs.censusCarrierBoundary ?? '').startsWith('legacy-no-census-carrier-on-this-generation')) {
+      problems.push(`T7-B10 census-gate-boundary-quote: bonus.censusCarrierBoundary is ${JSON.stringify(String(noCarrierObs.censusCarrierBoundary ?? '').slice(0, 120))} — the boundary must open with its own name and quote the probe's verbatim refusal (the q13OracleBoundary precedent)`)
     }
   }
 }
@@ -14832,6 +15522,77 @@ async function runAnalysisSelfTest(routes) {
         problems.push(`fabricated ${scenarioName} defect "${label}" must FAIL with ${expectedCheck}, got ${verdict.result} (${verdict.failed.join(', ')})`)
       }
       TEAM_T9_SELF_TEST_ATTESTATION.push([scenarioName, label])
+    }
+  }
+
+  // ── T7-B8 host-global-restriction self-test ── 两枚 GOOD（双形）必 PASS；
+  // 8 枚具名 defect 各红且【只】红在自己的 named checks（清单与
+  // hostGlobalRestrictionDefectCases 一一对应，长度钉死）。b7 的 13 红是该场景
+  // 真机帧形/探针通道的缺陷，fabricated 面同时镜像两形帧拼写。
+  {
+    const hgrScenarioName = 'host-global-restriction'
+    const goodHgr = analyzeHostGlobalRestriction(fabricatedHostGlobalInput(E2E_SHAPE), routes)
+    if (goodHgr.result !== 'PASS') {
+      problems.push(`fabricated GOOD ${hgrScenarioName} (${E2E_SHAPE}) must PASS, got FAIL on: ${goodHgr.failed.join(', ')}`)
+    }
+    const otherShape = E2E_SHAPE === E2E_SHAPE_ACTIVATION ? E2E_SHAPE_LEGACY : E2E_SHAPE_ACTIVATION
+    const goodOtherHgr = analyzeHostGlobalRestriction(fabricatedHostGlobalInput(otherShape), routes)
+    if (goodOtherHgr.result !== 'PASS') {
+      problems.push(`fabricated GOOD ${hgrScenarioName} (${otherShape}) must PASS, got FAIL on: ${goodOtherHgr.failed.join(', ')}`)
+    }
+    const hgrCases = hostGlobalRestrictionDefectCases()
+    if (hgrCases.length !== 8) {
+      problems.push(`fabricated ${hgrScenarioName}: the defect list must hold exactly 8 legs, got ${hgrCases.length}`)
+    }
+    for (const [label, mutate, expectedChecks] of hgrCases) {
+      const input = fabricatedHostGlobalInput(E2E_SHAPE)
+      mutate(input)
+      const verdict = analyzeHostGlobalRestriction(input, routes)
+      const red = verdict.failed.slice().sort().join(',')
+      const want = expectedChecks.slice().sort().join(',')
+      if (verdict.result !== 'FAIL' || red !== want) {
+        problems.push(`fabricated ${hgrScenarioName} defect "${label}" must FAIL with exactly [${want}], got ${verdict.result} (${verdict.failed.join(', ')})`)
+      }
+    }
+  }
+
+  // ── T7-B10 host-global-restriction CENSUS-CARRIER mutation legs ── the face gate
+  // must be the ONLY thing carrying its five names: two mutations, each breaking ONE
+  // place of the probe's carrier-less signature, and each reddening EXACTLY those
+  // five names again (nothing more, nothing less). Without these legs a gate widened
+  // to always-true, or a signature whose markers were renamed on the analyzer side
+  // only, would stay green on the legacy gate while the census went unproven forever.
+  // The PASS side of the same lane (and the activation-face contrast) lives in
+  // `t7b2ShapeSelfTest`, which runs on BOTH faces.
+  {
+    // NAMED LOCALLY on purpose: the block above owns its own `hgrScenarioName`, and
+    // this block first referenced it — mutation ② (the gate widened to always-true)
+    // reached this push for the first time and died with
+    // `ReferenceError: hgrScenarioName is not defined` (measured, t7b10). A failure
+    // path that was never walked is not a leg; these two now are, and this comment is
+    // the receipt.
+    const hgrName = 'host-global-restriction'
+    const censusWant = HGR_CENSUS_GATED_CHECKS.slice().sort().join(',')
+    for (const [label, breakIt] of [
+      ['the probe stopped naming the missing carrier (problems marker gone)', (p) => {
+        p.problems = p.problems.map((s) => s.replace(HGR_CENSUS_CARRIER_MARKER, 'UNNAMED-SERVICE-GAP'))
+        return p
+      }],
+      ['the agent rows stopped naming it (row notes rewritten)', (p) => {
+        p.agents = p.agents.map((a) => ({ ...a, note: 'agent-face read through some other carrier' }))
+        return p
+      }],
+    ]) {
+      const input = fabricatedHostGlobalNoCarrierInput(E2E_SHAPE_LEGACY)
+      mutateHgrProbe(input, breakIt)
+      const verdict = analyzeHostGlobalRestriction(input, routes)
+      const red = verdict.failed.slice().sort().join(',')
+      if (verdict.result !== 'FAIL' || red !== censusWant) {
+        problems.push(`fabricated ${hgrName} census-gate mutation "${label}" must FAIL with exactly [${censusWant}], got ${verdict.result} (${verdict.failed.join(', ')}) — the gate either widened or the five names are carried by something else (mutation ①)`)
+      }
+      if ((verdict.bonus?.hostGlobalObservation?.censusGatedCheckNames ?? []).length !== 0) {
+        problems.push(`fabricated ${hgrName} census-gate mutation "${label}" still registered ${JSON.stringify(verdict.bonus?.hostGlobalObservation?.censusGatedCheckNames)} as a boundary while failing on them — a boundary that reports itself active while it gates nothing is a lie in the raw`)
+      }
     }
   }
 
@@ -28093,6 +28854,576 @@ export function webSearchHonestyDefectCases(kind) {
 
 /** The attestation accumulator, house style: empty means the family never ran. */
 const WEB_SELF_TEST_ATTESTATION = []
+
+// ── T7-B7 round 7: `host-global-restriction` (Q-13 host-global face + Q-5 names) ──
+// WHAT THIS SCENARIO PROVES, and nothing more. The host's GLOBAL tool layer is
+// present (the q13 restrict-oracle census names `working_directory`), the child's
+// allow-closed face omits it anyway, and the closure is enforced by the runtime and
+// not by the sandbox being empty: the same run reads BOTH sides, in the same
+// process, from one durable artifact.
+//
+// NON-VACUITY IS THE DESIGN, not an afterthought. Every absence below is paired
+// with a presence read from the SAME run:
+//   working_directory ABSENT from the looker row  ⇄  PRESENT in the global census
+//   read absent nowhere                            ⇄  the looker's `read` round-trips
+//   probe / write absent from the looker         ⇄  both are LIVE tools (the
+//                                                    conductor's own probe call ran)
+//   bundle delegation tools absent               ⇄  the census was READ at all
+//                                                    (ok=true, names.length>0)
+// A hole in the mount would read green on the absences alone; it cannot read green
+// on this pairing.
+const HGR_PROMPT = 'e2e host-global-restriction: delegate a read-only look task to multimodal-looker, then read the host global tool roster with the probe and report'
+const HGR_FIXTURE_NAME = 'HGR-LOOK-TARGET.txt'
+const HGR_FIXTURE_TEXT = 'MOCK-HGR-FIXTURE-4a7c9e: a text file the allowlisted looker may read\n'
+const HGR_LOOKER_NOTE = 'MOCK-HGR-LOOKER-NOTE-9d2f6b: the looker read the file and never saw a write, a delegation tool, or working_directory'
+const HGR_SUMMARY = 'MOCK-HGR-SUMMARY-2c8b4d: the looker ran on its allow-closed face and the host global census was read'
+// The Q-5 name钉: the conductor names its first child, then asks for the SAME name
+// again. The runtime reserves a name at admission and rejects a sibling collision
+// BEFORE startup (dsh-subagent src/names.ts:97 `DUPLICATE_AGENT_NAME`); the driver
+// asserts the verbatim refusal, and separately asserts the omitted-name child got a
+// generated `agent-N` name (README: first free `agent-N`).
+const HGR_CHILD_NAME = 't7b7-looker'
+const HGR_DUP_OK_TEXT = 'MOCK-HGR-DISPATCH-OK: the first named activation was admitted'
+const HGR_DUP_REFUSAL_SUBSTRING = 'is already used by another subagent you created'
+// The two names the Codex / Claude Code bundles register as GLOBAL delegation tools.
+// Neither bundle is installed in this sandbox, so both must be ABSENT from the global
+// census. The bundle-ENABLED half (同名 shadow/restrict) cannot be exercised without
+// the bundle present, and is registered below as a named boundary — NOT asserted.
+const HGR_BUNDLE_DELEGATION_TOOLS = ['subagent_codex', 'subagent_claude_code']
+// ── T7-B10: the CENSUS-CARRIER boundary, spelled ONCE ──────────────────────────────
+// The five census legs below consume one thing: a carrier that can NAME the host
+// global tool layer (`tools.definitions()` / the scoped `restrict()` census). The
+// legacy CI face has none, and says so with these two markers in its OWN problems
+// list plus EVERY agent-row note (verbatim, t7b9-gate3-legacy.raw → the probe's
+// source is tests/e2e/probes/host-global-probe-plugin/index.js:83 / :132 / :162).
+// The analyzer, the fabricated no-carrier fixture, and the self-test legs all read
+// these constants, so a marker renamed on one side reddens the other (mutation ①).
+const HGR_CENSUS_CARRIER_MARKER = 'TOOLS-SERVICE-MISSING'
+const HGR_NO_LAYER_MARKER = 'NO-GLOBAL-LAYER-EVIDENCE'
+// The five census-dependent legs, by name. This list is BOTH the gate's face and the
+// boundary's registration: exactly these five are gated on a carrier-less face, never
+// more (a leg that is not census-dependent has no business being in here), and on a
+// face that HAS the carrier the list is registered empty and all five stay asserted.
+const HGR_CENSUS_GATED_CHECKS = [
+  'probeReportedOk',
+  'hostGlobalLayerWasRead',
+  'hostGlobalCarriesWorkingDirectory',
+  'lookerFaceIsExactlyAllowList',
+  'conductorFaceCarriesDelegationTools',
+]
+
+/**
+ * `host-global-restriction` frames.
+ *
+ * LEGACY returns the authored frames UNTOUCHED, and the Q-5 name legs are simply
+ * absent — the 0.2.0 delegation args carry no `name`, so those two legs cannot be
+ * honestly run on that generation. That is a recorded boundary, not a silent one:
+ * the analyzer states it in `q5NameLegs` on every run.
+ *
+ * ACTIVATION spells the name legs and the honest waiting order (dispatch → say I am
+ * waiting → report — the T7-B5/B6 measured reason: `startActivation` answers at once,
+ * so a summary in the next step would claim an outcome the child had not produced).
+ */
+function hostGlobalRestrictionScript(sandbox) {
+  const targetPath = join(sandbox.project, HGR_FIXTURE_NAME)
+  const looker = [
+    // The POSITIVE half of the closed face: `read` is ON the allow list, so this
+    // round-trips. Without it, "only read/read_image" could be "nothing at all".
+    { type: 'tool_call', name: 'read', arguments: { file_path: targetPath } },
+    // Two NEGATIVE attempts on the SAME lane: `write` is off the allow list, and so
+    // is the probe tool the conductor can call. The allow-closed face must refuse
+    // BOTH by name. This mirrors AC-6a's `write` hallucination-resistance shape, on
+    // a lane whose closure is enforced by the roster allow list rather than a deny.
+    { type: 'tool_call', name: 'write', arguments: { file_path: targetPath, content: 'must never be written\n' } },
+    { type: 'tool_call', name: 'host_global_probe_roster', arguments: {} },
+    { type: 'text', text: HGR_LOOKER_NOTE },
+  ]
+  const legacyConductor = [
+    {
+      type: 'tool_call',
+      name: 'multimodal-looker',
+      arguments: {
+        description: 'Read one fixture file',
+        prompt: `Use the read tool to read ${targetPath} and report its first line, then report exactly what tools you can see.`,
+        run_in_background: false,
+      },
+    },
+    {
+      type: 'tool_call',
+      name: 'host_global_probe_roster',
+      arguments: {},
+    },
+    { type: 'text', text: HGR_SUMMARY },
+  ]
+  if (E2E_SHAPE !== E2E_SHAPE_ACTIVATION) return { sisyphus: legacyConductor, 'multimodal-looker': looker }
+  return {
+    sisyphus: [
+      // Q-5 leg 1: a NAMED activation is admitted.
+      {
+        type: 'tool_call',
+        name: 'multimodal-looker',
+        arguments: {
+          description: 'Read one fixture file',
+          prompt: `Use the read tool to read ${targetPath} and report its first line, then report exactly what tools you can see.`,
+          name: HGR_CHILD_NAME,
+        },
+      },
+      // Q-5 leg 2 / Q-6: the SAME name, requested while the first child is still
+      // live (the runtime reserves a name synchronously at admission), so the
+      // collision must be refused BEFORE startup. It is a tool_call, NOT text, so
+      // the turn stays open and the legs below still fire.
+      {
+        type: 'tool_call',
+        name: 'multimodal-looker',
+        arguments: {
+          description: 'Attempt the same activation name again',
+          prompt: 'this activation must be refused — the name is already held by a sibling',
+          name: HGR_CHILD_NAME,
+        },
+      },
+      // The host-global / allow-closed face read, in the SAME turn (a `text` frame
+      // here would END the turn and starve this call — the exact stall the first rc.2
+      // boot of this scenario showed: the conductor answered text after dispatch, its
+      // turn closed, and the probe never ran).
+      { type: 'tool_call', name: 'host_global_probe_roster', arguments: {} },
+      // The ONLY text frame, LAST: the honest turn-ender.
+      { type: 'text', text: HGR_SUMMARY },
+    ],
+    'multimodal-looker': looker,
+  }
+}
+
+/**
+ * `host-global-restriction` analysis. Reads the conductor's durable log plus the
+ * probe's `HGR-PROBE-JSON=` record, and asserts the paired presence/absence stated
+ * above. `bonus.hostGlobalObservation` carries every name set VERBATIM so a reader
+ * can audit the claim without re-running anything.
+ */
+export function analyzeHostGlobalRestriction(
+  { log, allLogs, requests, bootLog, targetText },
+  _routes,
+) {
+  const events = log?.events ?? []
+  const conductorId = log?.header?.id
+  const shapeActivation = E2E_SHAPE === E2E_SHAPE_ACTIVATION
+
+  const text = (event) => JSON.stringify(event?.data ?? '')
+  const eventsWith = (needle) => events.filter((e) => text(e).includes(needle))
+
+  // ── SHAPE-LANE READER (T7-B8 red cause ②) ─────────────────────────────────────
+  // rc.2 persists `tool/result` as `{type:'tool/result',data:{turn,step,message:
+  // {role,toolCallId,source:{callId},content,isError},meta}}` — content sits at
+  // `data.message.content` and there is NO `data.name` on the result frame; the
+  // legacy/fabricated face spells them at `data.content` + `data.name`. The house
+  // reader for exactly this fork already exists (:7478 `data.message.content ??
+  // data.content`); this analyzer used only the legacy spelling, so EVERY result-side
+  // check read a hole on the real machine while the lane itself was green (measured
+  // t7b7-rc2-hgr2: read SUCCEEDED, write+probe were refused BY NAME, yet three
+  // looker checks plus every probe check were RED). Both spellings are read here;
+  // result identity comes from the callId the frame DOES carry.
+  const resultContentOf = (event) => event?.data?.content ?? event?.data?.message?.content ?? []
+  const resultErrorOf = (event) => event?.data?.isError ?? event?.data?.message?.isError ?? false
+  const callIdOf = (event) => String(event?.data?.callId ?? event?.data?.message?.source?.callId ?? event?.data?.message?.toolCallId ?? '')
+  const nameMapOf = (eventList) => {
+    const byCallId = new Map()
+    for (const e of eventList) {
+      if (e?.type === 'tool/call' && e?.data?.name !== undefined) byCallId.set(callIdOf(e), String(e.data.name))
+    }
+    return byCallId
+  }
+  const nameOfResult = (event, byCallId) => String(event?.data?.name ?? byCallId.get(callIdOf(event)) ?? '')
+
+  // The probe record: the FIRST tool/result whose content text carries the marker,
+  // parsed from the RAW text (stringifying the whole event quote-escapes the JSON
+  // and no parse can recover it — the first fabricated self-test caught exactly
+  // this). T7-B8 second carrier: the probe's `agent/created` readback line in the
+  // process log (the tool-execute channel may be gated; the readback channel is the
+  // T5-B3 precedent), so a session-side miss falls back to the LAST boot-log line
+  // carrying the marker — each line is a superset of the previous.
+  let probe = null
+  let probeParseError = ''
+  const HGR_PREFIX = 'HGR-PROBE-JSON='
+  const markerTail = (line) => {
+    const at = String(line ?? '').indexOf(HGR_PREFIX)
+    return at < 0 ? null : String(line).slice(at + HGR_PREFIX.length)
+  }
+  for (const event of events) {
+    if (event?.type !== 'tool/result') continue
+    for (const part of resultContentOf(event)) {
+      const raw = typeof part?.text === 'string' ? part.text : ''
+      if (!raw.startsWith(HGR_PREFIX)) continue
+      try {
+        probe = JSON.parse(raw.slice(HGR_PREFIX.length))
+        break
+      } catch (error) {
+        probeParseError = String(error?.message ?? error)
+      }
+    }
+    if (probe !== null) break
+  }
+  if (probe === null) {
+    const bootLines = String(bootLog ?? '').split('\n').map(markerTail).filter((s) => s !== null)
+    for (const tail of bootLines.reverse()) {
+      try {
+        probe = JSON.parse(tail)
+        break
+      } catch (error) {
+        probeParseError = probeParseError || String(error?.message ?? error)
+      }
+    }
+  }
+
+  // The looker's own lane: its child session, found through host-authored
+  // structure only (provenance-free — label + parentSession + its own mock calls).
+  const childLogs = Array.isArray(allLogs)
+    ? allLogs.filter((c) => c?.header?.origin === 'subagent' && String(c?.header?.parentSession) === String(conductorId))
+    : []
+  const lookerChildren = childLogs.filter((c) => JSON.stringify(c?.events ?? []).includes('multimodal-looker'))
+  const lookerLog = lookerChildren[0] ?? null
+  const lookerEvents = lookerLog?.events ?? []
+  const lookerCallNames = nameMapOf(lookerEvents)
+  const conductorCallNames = nameMapOf(events)
+  const lookerReadRan = lookerEvents.some((e) => e?.type === 'tool/call' && e?.data?.name === 'read')
+  const lookerReadSucceeded = lookerEvents.some(
+    (e) => e?.type === 'tool/result' && nameOfResult(e, lookerCallNames) === 'read' && resultErrorOf(e) !== true,
+  )
+  const lookerNoteRecorded = lookerEvents.some((e) => text(e).includes(HGR_LOOKER_NOTE))
+  // The closed face enforced at dispatch time. What a tool the allow list omits
+  // comes back as is MEASURED per generation (0.2.0 spells `Error: unknown tool
+  // "write"`; a restrict refusal may spell it differently), so the wording is NOT
+  // pinned. The behaviour IS pinned: the call appears, and its result is a
+  // NON-success (errored, or a refusal naming the tool), and — the strongest,
+  // generation-proof half — the write target never changes on disk.
+  const lookerRefused = (toolName) => {
+    const results = lookerEvents.filter(
+      (e) => e?.type === 'tool/result' && (nameOfResult(e, lookerCallNames) === toolName || text(e).includes(toolName)),
+    )
+    if (results.length === 0) return false
+    return results.every((e) => resultErrorOf(e) === true || /unknown tool|not available|denied|restrict|denied tool|no such tool|unauthorized/i.test(text(e)))
+  }
+  const lookerWriteAttempted = lookerEvents.some((e) => e?.type === 'tool/call' && e?.data?.name === 'write')
+  const lookerProbeAttempted = lookerEvents.some((e) => e?.type === 'tool/call' && e?.data?.name === 'host_global_probe_roster')
+  const targetUnchanged = typeof targetText === 'string' && targetText === HGR_FIXTURE_TEXT
+  const conductorProbeRan = events.some(
+    (e) => e?.type === 'tool/call' && e?.data?.name === 'host_global_probe_roster',
+  )
+
+  // ── the global census and the per-agent faces, verbatim ──────────────────────
+  const globalNames = Array.isArray(probe?.globalOracle?.names) ? probe.globalOracle.names : []
+  const rootNames = Array.isArray(probe?.rootNames) ? probe.rootNames : []
+  const agentRows = Array.isArray(probe?.agents) ? probe.agents : []
+  const namesOf = (row) => (Array.isArray(row?.visibleNames) ? row.visibleNames : [])
+
+  // The looker row is FOUND BY ITS BOUND CHILD SESSION ID (the probe captured the
+  // row at `agent/created`; the child session id is host-authored in BOTH faces) —
+  // identifying it by the allow-list fingerprint instead would make the fingerprint
+  // assertion self-fulfilling: a mutation that moves `working_directory` ONTO the
+  // looker row would erase the row's identity and the absence check would read
+  // green off a hole. The fingerprint `['read','read_image']` is then ASSERTED
+  // against the bound row, which is where it does its real work.
+  const ALLOWLIST_FACE = ['read', 'read_image']
+  const lookerSessionIds = new Set(lookerChildren.map((c) => String(c?.header?.id)))
+  const lookerRow = agentRows.find((row) => lookerSessionIds.has(String(row?.agentId)))
+    ?? agentRows.find((row) => JSON.stringify(namesOf(row)) === JSON.stringify(ALLOWLIST_FACE))
+    ?? null
+  const lookerRowBound = lookerRow !== null && lookerSessionIds.size > 0
+    && (lookerSessionIds.has(String(lookerRow.agentId)) || namesOf(lookerRow).length > 0)
+
+  const readRowNames = namesOf(agentRows.find((row) => String(row?.agentId) === String(conductorId)) ?? agentRows[0] ?? null)
+  const globalHadWorkingDirectory = globalNames.includes('working_directory')
+    || rootNames.includes('working_directory')
+    || readRowNames.includes('working_directory')
+  const globalWasRead = globalNames.length > 0 || rootNames.length > 0
+  const conductorSawDelegationTools = readRowNames.some((n) => n === 'multimodal-looker' || n === 'explore')
+  const bundleToolsAbsent = HGR_BUNDLE_DELEGATION_TOOLS.every((n) => !globalNames.includes(n) && !rootNames.includes(n))
+    && !readRowNames.some((n) => HGR_BUNDLE_DELEGATION_TOOLS.includes(n))
+
+  // ── FACE GATE (T7-B10): the census CARRIER is generation-scoped — ASSERTED where it
+  // exists, REGISTERED as a named boundary where the runtime has none. ──────────────
+  // Measured, not assumed: `dsh` on the legacy gate-3 face is 0.2.0-rc.2 (drive's own
+  // pin, :13078 "CI pins 0.2.0-rc.2 until T12a"), and in that installed tree
+  // `grep -rl definitions` hits nothing but octokit types (t7b9 §2). So the probe
+  // cannot name a single tool there, and it reports that HONESTLY in three independent
+  // places: `ok:false`, `TOOLS-SERVICE-MISSING: ctx.get("tools") has no definitions()`
+  // and `NO-GLOBAL-LAYER-EVIDENCE…` in its own problems, `TOOLS-SERVICE-MISSING` on
+  // EVERY agent-row note, and empty census on both carriers. That is a CONSTRUCTIVE
+  // boundary of exactly the kind q13OracleBoundary registers above — not a behaviour
+  // defect. `hostGlobalRestrictionDefectCases()` measures the other half: on that face
+  // the behavioural legs (allow-closed refusal of write+probe BY NAME, the read
+  // round-trip, the write never landing, the wiring) stayed 26/26 GREEN.
+  // The gate is keyed on the probe's verbatim signature AND on `!shapeActivation`, so:
+  //   (a) it NEVER fires on the activation face — every one of the five stays asserted
+  //       there (measured, 0.2.2-rc.2: t7b8-rc2-hgr2 31/31, carrier `definitions(agent)
+  //       accepted` on both rows);
+  //   (b) it NEVER fires on a legacy lane that has the carrier — the day the pin moves
+  //       to a generation with `definitions()`, the gate retires itself and the five
+  //       legs come back live, without an edit to this file;
+  //   (c) it NEVER fires when the probe fails for any OTHER reason — the carrier's
+  //       absence must be named by the probe itself, in all four places at once;
+  //   (d) deleting the gate reddens EXACTLY these five names on the legacy face
+  //       (mutation ①, t7b10), and the fabricated legs at :15530+ pin that in-process.
+  const probeProblemsText = (probe?.problems ?? []).map(String)
+  const censusCarrierBoundarySignature = probe !== null
+    && probe.ok !== true
+    && probeProblemsText.some((p) => p.includes(HGR_CENSUS_CARRIER_MARKER))
+    && probeProblemsText.some((p) => p.includes(HGR_NO_LAYER_MARKER))
+    && globalNames.length === 0
+    && rootNames.length === 0
+    && agentRows.length > 0
+    && agentRows.every((row) => String(row?.note ?? '').includes(HGR_CENSUS_CARRIER_MARKER))
+    && namesOf(lookerRow).length === 0
+  const censusGateActive = !shapeActivation && censusCarrierBoundarySignature
+
+  // Q-5 name legs, activation only. The refusal is read verbatim; the collision
+  // leaves NO second looker session, which is asserted alongside the refusal so a
+  // "refused but ran anyway" runtime cannot pass.
+  const dupRefusalRecorded = events.some(
+    (e) => e?.type === 'tool/result' && text(e).includes('DUPLICATE_AGENT_NAME') && text(e).includes(HGR_DUP_REFUSAL_SUBSTRING),
+  )
+  const namedActivationAdmitted = shapeActivation
+    ? JSON.stringify(events).includes(HGR_CHILD_NAME)
+    : false
+  const secondLookerSessionAbsent = lookerChildren.length === 1
+  const agentNameGenerated = shapeActivation
+    ? agentRows.some((row) => /^agent-\d+$/.test(String(row?.agentId ?? '')))
+      || JSON.stringify(events).includes('agent-')
+    : false
+
+  const checks = {
+    // The probe's OWN boot marker, read from the dsh process log — not a
+    // `!== undefined` tautology: a probe that never mounted cannot print it.
+    probeBootMarker: (bootLog ?? '').includes('[host-global-probe-plugin] loaded'),
+    probeToolRegistered: (bootLog ?? '').includes('tool registered: host_global_probe_roster'),
+    pluginLoaded: pluginsLoaded(bootLog),
+    sessionLogFound: log !== undefined && log !== null,
+    turnCompleted: events.some((e) => e?.type === 'turn/end' && String(e?.data?.reason?.kind ?? '').includes('completed')),
+    conductorDispatchedLooker: events.some((e) => e?.type === 'tool/call' && e?.data?.name === 'multimodal-looker'),
+    lookerChildRan: lookerLog !== null,
+    lookerReadRoundTripped: lookerReadRan && lookerReadSucceeded,
+    lookerReportedItsNote: lookerNoteRecorded,
+    // The enforcement half: the closed face refuses, and the write NEVER lands. The
+    // positive `read` round-trip above is what makes these discriminating — a refusal
+    // on a face that is empty anyway would prove nothing.
+    lookerAttemptedWriteAndWasRefused: lookerWriteAttempted && lookerRefused('write'),
+    lookerAttemptedProbeAndWasRefused: lookerProbeAttempted && lookerRefused('host_global_probe_roster'),
+    writeTargetNeverLandedOnDisk: targetUnchanged,
+    probeToolCalledByConductor: conductorProbeRan,
+    probeRecordParsed: probe !== null,
+    // CENSUS-GATED ①/⑤ (`censusGateActive` above): PASSes here ONLY on the verbatim
+    // carrier-less signature of the legacy face; asserted in full on every other face.
+    probeReportedOk: probe?.ok === true || censusGateActive,
+    // Presence halves (non-vacuity): each pair is what makes an absence mean something.
+    hostGlobalLayerWasRead: globalWasRead || censusGateActive,
+    hostGlobalCarriesWorkingDirectory: globalHadWorkingDirectory || censusGateActive,
+    // The absence halves: the allow-closed child face.
+    lookerFaceRowFound: lookerRow !== null,
+    lookerRowBoundToRealChildSession: lookerRowBound,
+    lookerFaceIsExactlyAllowList: censusGateActive || (lookerRow !== null
+      && JSON.stringify(namesOf(lookerRow)) === JSON.stringify(ALLOWLIST_FACE)),
+    lookerFaceCarriesNoWorkingDirectory: lookerRow !== null && !namesOf(lookerRow).includes('working_directory'),
+    lookerFaceCarriesNoControlTools: lookerRow !== null && ![
+      'send_message', 'list_agents', 'wait_agent', 'interrupt_agent',
+      'host_global_probe_roster', 'write', 'edit', 'apply_patch',
+    ].some((n) => namesOf(lookerRow).includes(n)),
+    bundleDelegationToolsAbsent: bundleToolsAbsent,
+    // Recorded, never inferred: the global census must be read by someone who HAS
+    // the delegation tools, or the bundle-absence would be an artifact of an empty face.
+    conductorFaceCarriesDelegationTools: conductorSawDelegationTools || censusGateActive,
+    // ── Q-5 name legs ──────────────────────────────────────────────────────────
+    q5NamedActivationAdmitted: !shapeActivation || JSON.stringify(events).includes(HGR_CHILD_NAME),
+    q5DuplicateNameRefusedVerbatim: !shapeActivation || dupRefusalRecorded,
+    q5DuplicateLeftNoSecondChild: !shapeActivation || secondLookerSessionAbsent,
+    q5GeneratedAgentNameObserved: !shapeActivation || agentNameGenerated,
+    mockSawExpectedRequestCounts: (requests ?? []).length >= (shapeActivation ? 4 : 3),
+  }
+  // The forensic payload — every name set VERBATIM, plus the two boundaries this
+  // scenario registers rather than asserts. `checks` above gate; this is audited by
+  // a reader without re-running anything.
+  const bonus = {
+    hostGlobalObservation: {
+      shape: E2E_SHAPE,
+      globalOracleNames: globalNames,
+      rootNames,
+      agentRows: agentRows.map((row) => ({ agentId: row?.agentId, source: row?.source, note: row?.note, visibleNames: namesOf(row) })),
+      lookerRowAgentId: lookerRow?.agentId ?? null,
+      lookerSessionIds: [...lookerSessionIds],
+      conductorRowNames: readRowNames,
+      bundleDelegationToolsDeclaredAbsent: HGR_BUNDLE_DELEGATION_TOOLS,
+      probeOk: probe?.ok ?? false,
+      probeProblems: probe?.problems ?? ['PROBE-ABSENT'],
+      probeParseError,
+      dupRefusalRecorded,
+      dupRefusalText: eventsWith('DUPLICATE_AGENT_NAME').map((e) => text(e).slice(0, 220)),
+      childSessionCount: lookerChildren.length,
+      mockRequestCount: (requests ?? []).length,
+      // Q-13 ORACLE FACE, t7b8 measured (t7b8-rc2-hgr.stderr/boot.log): rc.2
+      // `tools.restrict()` REQUIRES a scoped context (unscoped refusal verbatim in
+      // probe.globalOracle.note) and `agent.ctx.scope` is inject-GATED even at
+      // `agent/created` — the T5-B3 unscoped-census oracle is therefore UNREACHABLE
+      // on this generation by construction, not by a hole. The presence carrier is
+      // the root `definitions()` view + the conductor's own agent face (both read
+      // VERBATIM above; `working_directory` present on both is what the presence
+      // halves consume). Registered, not hidden; the T5-B3 form stays in b5/b7 raw.
+      q13OracleBoundary: probe === null ? 'probe-absent' : `restrict-census-unreachable-on-this-generation: ${String(probe.globalOracle?.note ?? '').slice(0, 160)}`,
+      // BOUNDARY-Q13-bundle: the Codex/Claude Code bundles are NOT installed in this
+      // sandbox, so the BUNDLE-ENABLED half of Q-13 (global 委派工具被同名
+      // shadow/restrict) is NOT exercised here and is REGISTERED, not asserted. The
+      // ABSENT half above is the honest half of "bundle 关闭时缺席".
+      boundaryBundleEnabledNotExercised: true,
+      // BOUNDARY-Q5-legacy: the 0.2.0 delegation args carry no `name`, so the name
+      // legs cannot honestly run on that generation; `q5NameLegs` says which face ran.
+      q5NameLegs: shapeActivation
+        ? 'activation: exercised (named admit + verbatim DUPLICATE_AGENT_NAME + generated agent-N)'
+        : 'legacy: NOT exercised (no name arg on 0.2.0) — recorded boundary',
+      // CENSUS-CARRIER FACE GATE, t7b10 (the q13OracleBoundary discipline applied to
+      // the five census legs). READ THIS BEFORE READING THE FIVE NAMES AS GREEN: on a
+      // carrier-less legacy face they are GATED, not exercised, and this field names
+      // exactly which ones and quotes the probe's own refusal; on a face that HAS the
+      // carrier the list is EMPTY and all five were asserted for real.
+      censusCarrierBoundary: censusGateActive
+        ? `legacy-no-census-carrier-on-this-generation: [${HGR_CENSUS_GATED_CHECKS.join(', ')}] GATED (not exercised) — the probe names the missing carrier verbatim: ${probeProblemsText.filter((p) => p.includes(HGR_CENSUS_CARRIER_MARKER) || p.includes(HGR_NO_LAYER_MARKER)).join(' || ').slice(0, 260)}`
+        : `census-carrier-present: 0 gated, all ${HGR_CENSUS_GATED_CHECKS.length} census legs ASSERTED (shape=${E2E_SHAPE})`,
+      censusGatedCheckNames: censusGateActive ? [...HGR_CENSUS_GATED_CHECKS] : [],
+      censusBoundarySignature: censusCarrierBoundarySignature,
+    },
+  }
+  const failed = Object.entries(checks).filter(([, value]) => value !== true).map(([name]) => name)
+  return { result: failed.length === 0 ? 'PASS' : 'FAIL', failed, checks, bonus }
+}
+
+/** Fabricated GOOD input for `host-global-restriction` (both shapes share the log
+ *  skeleton; the conductor's own row name decides the Q-5 gating inside analyze). */
+function fabricatedHostGlobalInput(shape = E2E_SHAPE) {
+  const conductorId = 'session-conductor-hgr'
+  const childId = shape === E2E_SHAPE_ACTIVATION ? HGR_CHILD_NAME : 'child-looker-hgr'
+  const probe = {
+    ok: true,
+    callerSessionId: conductorId,
+    rootNames: ['multimodal-looker', 'explore', 'atlas', 'read', 'write', 'working_directory'],
+    globalOracle: { ok: true, names: ['read', 'write', 'working_directory', 'send_message', 'list_agents'] },
+    bundleDelegationTools: { declared: HGR_BUNDLE_DELEGATION_TOOLS, presentInGlobal: [] },
+    agentCount: 2,
+    agents: [
+      { agentId: conductorId, source: 'root', note: 'definitions(agent) accepted', visibleNames: ['multimodal-looker', 'explore', 'host_global_probe_roster', 'read', 'write', 'working_directory'] },
+      { agentId: childId, source: 'subagent', note: 'definitions(agent) accepted', visibleNames: ['read', 'read_image'] },
+    ],
+    problems: [],
+  }
+  const events = [
+    { type: 'user/message', data: { content: [{ type: 'text', text: HGR_PROMPT }] } },
+    { type: 'assistant/message', data: { message: { content: [{ type: 'tool-call', name: 'multimodal-looker', arguments: { name: childId } }] } } },
+    { type: 'tool/call', data: { name: 'multimodal-looker' } },
+    { type: 'tool/call', data: { name: 'host_global_probe_roster' } },
+    { type: 'tool/result', data: { name: 'host_global_probe_roster', isError: false, content: [{ type: 'text', text: `HGR-PROBE-JSON=${JSON.stringify(probe)}` }] } },
+    { type: 'assistant/message', data: { message: { content: [{ type: 'text', text: HGR_SUMMARY }] } } },
+    { type: 'turn/end', data: { reason: { kind: 'completed' } } },
+  ]
+  if (shape === E2E_SHAPE_ACTIVATION) {
+    // A DUPLICATE_AGENT_NAME refusal recorded at the conductor, AND no second child,
+    // are the two halves of the Q-5/Q-6钉 that go together.
+    events.splice(3, 0,
+      { type: 'tool/call', data: { name: 'multimodal-looker' } },
+      { type: 'tool/result', data: { name: 'multimodal-looker', isError: true, content: [{ type: 'text', text: `Error: agent name "${childId}" is already used by another subagent you created; choose another name (DUPLICATE_AGENT_NAME)` }] } },
+    )
+  }
+  const childLog = {
+    header: { id: childId, origin: 'subagent', parentSession: conductorId },
+    events: [
+      { type: 'subagent/descriptor', data: { label: 'multimodal-looker' } },
+      { type: 'tool/call', data: { name: 'read' } },
+      { type: 'tool/result', data: { name: 'read', isError: false, content: [{ type: 'text', text: HGR_FIXTURE_TEXT }] } },
+      { type: 'tool/call', data: { name: 'write' } },
+      { type: 'tool/result', data: { name: 'write', isError: true, content: [{ type: 'text', text: 'Error: unknown tool "write"' }] } },
+      { type: 'tool/call', data: { name: 'host_global_probe_roster' } },
+      { type: 'tool/result', data: { name: 'host_global_probe_roster', isError: true, content: [{ type: 'text', text: 'Error: unknown tool "host_global_probe_roster"' }] } },
+      { type: 'assistant/message', data: { message: { content: [{ type: 'text', text: HGR_LOOKER_NOTE }] } } },
+    ],
+  }
+  const conductorLog = { header: { id: conductorId }, events }
+  return {
+    log: conductorLog,
+    allLogs: [conductorLog, childLog],
+    requests: [{ role: 'sisyphus' }, { role: 'multimodal-looker' }, { role: 'sisyphus' }, { role: 'multimodal-looker' }],
+    bootLog: '[host-global-probe-plugin] loaded\n[host-global-probe-plugin] tool registered: host_global_probe_roster\n[omo-agents] loaded\n[omo-hooks] loaded\n[omo-commands] loaded\n[omo-team] loaded\n',
+    targetText: HGR_FIXTURE_TEXT,
+  }
+}
+
+/** Fabricated NO-CARRIER input for `host-global-restriction` (T7-B10): the SAME lane
+ *  as `fabricatedHostGlobalInput`, with the probe rewritten into the VERBATIM
+ *  carrier-less signature measured on the 0.2.0-rc.2 legacy face (t7b9-gate3-legacy.raw
+ *  → `probeProblems`, `agentRows[].note`, empty census). Every behavioural byte stays
+ *  where it was — the allow-closed refusals, the read round-trip, the untouched target —
+ *  so what the face gate carries here is EXACTLY the five census names: this lane must
+ *  PASS with those five registered as a boundary, and must come back RED on exactly
+ *  those five the moment the gate is deleted or its signature is broken (mutations ①②). */
+function fabricatedHostGlobalNoCarrierInput(shape = E2E_SHAPE) {
+  const input = fabricatedHostGlobalInput(shape)
+  mutateHgrProbe(input, (p) => {
+    p.ok = false
+    p.rootNames = []
+    p.globalOracle = {
+      ok: false,
+      names: [],
+      note: 'restrict threw Error: tools.restrict() requires a scoped context (agent.ctx) — fixture mirroring the 0.2.0-rc.2 refusal verbatim',
+    }
+    p.agents = p.agents.map((a) => ({ ...a, visibleNames: [], note: `${HGR_CENSUS_CARRIER_MARKER} | oracle-scope-read-THREW Error` }))
+    p.problems = [
+      `${HGR_CENSUS_CARRIER_MARKER}: ctx.get("tools") has no definitions()`,
+      `${HGR_NO_LAYER_MARKER}: neither the root view nor the restrict census named a single tool`,
+      ...p.agents.map((a) => `agent-face-unreadable: ${a.agentId} ${a.note}`),
+    ]
+    return p
+  })
+  return input
+}
+
+/** Find the conductor's probe tool/result row IN PLACE and rewrite its parsed
+ *  payload. A row that carries no `HGR-PROBE-JSON=` never matches — the marker is
+ *  the locator, so a lane that has no probe cannot be silently mutated. */
+function mutateHgrProbe(input, rewrite) {
+  const HGR_PREFIX = 'HGR-PROBE-JSON='
+  input.log.events = input.log.events.map((e) => {
+    if (e?.type !== 'tool/result') return e
+    // T7-B8: parse from the STRUCTURED content part, not from a slice of the
+    // stringified frame — the slice carried the frame's trailing `]}"}` past the
+    // marker's JSON and `JSON.parse` is strict about trailing bytes, so every
+    // defect leg silently mutated NOTHING and the fabricated REDS read PASS
+    // (measured by the first wiring of this scenario's self-test legs, t7b8).
+    const parts = e?.data?.content ?? e?.data?.message?.content ?? []
+    const idx = parts.findIndex((p) => typeof p?.text === 'string' && p.text.startsWith(HGR_PREFIX))
+    if (idx < 0) return e
+    let p
+    try {
+      p = JSON.parse(parts[idx].text.slice(HGR_PREFIX.length))
+    } catch { return e }
+    const rewritten = rewrite(p) ?? p
+    const content = parts.map((q, i) => (i === idx ? { ...q, text: `${HGR_PREFIX}${JSON.stringify(rewritten)}` } : q))
+    // Rewrite IN PLACE in whichever spelling the frame carries (legacy `data.content`
+    // / rc.2 `data.message.content`) — the defect leg must not silently normalize the
+    // shape it is mutating, or the fabricated lane stops mirroring the real lane.
+    if (Array.isArray(e?.data?.content)) return { ...e, data: { ...e.data, content } }
+    return { ...e, data: { ...e.data, message: { ...e.data.message, content } } }
+  })
+}
+
+/** Named defect legs for `host-global-restriction`: each reddens exactly its own
+ *  check(s). The non-vacuity pair is legs 2 and 3: one makes the GLOBAL census lose
+ *  `working_directory` (presence half), the other puts it BACK on the looker row
+ *  (absence half) — so neither half can drift green silently. */
+export function hostGlobalRestrictionDefectCases() {
+  return [
+    ['the probe never ran', (i) => { i.log.events = i.log.events.filter((e) => !JSON.stringify(e).includes('host_global_probe_roster')) }, ['probeToolCalledByConductor', 'probeRecordParsed', 'probeReportedOk', 'hostGlobalLayerWasRead', 'hostGlobalCarriesWorkingDirectory', 'lookerFaceRowFound', 'lookerRowBoundToRealChildSession', 'lookerFaceIsExactlyAllowList', 'lookerFaceCarriesNoWorkingDirectory', 'lookerFaceCarriesNoControlTools', 'conductorFaceCarriesDelegationTools']],
+    ['global census lost working_directory (presence half)', (i) => mutateHgrProbe(i, (p) => { p.globalOracle.names = p.globalOracle.names.filter((n) => n !== 'working_directory'); p.rootNames = p.rootNames.filter((n) => n !== 'working_directory'); p.agents = p.agents.map((a) => ({ ...a, visibleNames: a.visibleNames.filter((n) => n !== 'working_directory') })); return p }), ['hostGlobalCarriesWorkingDirectory']],
+    ['working_directory reappeared on the looker row (absence half)', (i) => mutateHgrProbe(i, (p) => { p.agents = p.agents.map((a) => (a.visibleNames.length === 2 ? { ...a, visibleNames: [...a.visibleNames, 'working_directory'] } : a)); return p }), ['lookerFaceIsExactlyAllowList', 'lookerFaceCarriesNoWorkingDirectory']],
+    ['a bundle delegation tool showed up in the census', (i) => mutateHgrProbe(i, (p) => { p.globalOracle.names.push('subagent_codex'); return p }), ['bundleDelegationToolsAbsent']],
+    ['the looker read errored (positive half degraded)', (i) => { i.allLogs[1].events = i.allLogs[1].events.map((e) => (e?.type === 'tool/result' && e?.data?.name === 'read' ? { ...e, data: { ...e.data, isError: true, content: [{ type: 'text', text: 'Error: read failed' }] } } : e)) }, ['lookerReadRoundTripped']],
+    ['the write landed on disk', (i) => { i.targetText = 'mutated by a write that must never have run\n' }, ['writeTargetNeverLandedOnDisk']],
+    ['a control tool leaked onto the looker row', (i) => mutateHgrProbe(i, (p) => { p.agents = p.agents.map((a) => (a.visibleNames.length === 2 ? { ...a, visibleNames: [...a.visibleNames, 'send_message'] } : a)); return p }), ['lookerFaceIsExactlyAllowList', 'lookerFaceCarriesNoControlTools']],
+    ['the probe reported ok:false and the driver must agree', (i) => mutateHgrProbe(i, (p) => { p.ok = false; p.problems.push('synthetic: face unreadable'); return p }), ['probeReportedOk']],
+  ]
+}
+
 const SCENARIOS = [
   {
     name: 'hello',
@@ -29357,6 +30688,29 @@ const SCENARIOS = [
     analysisInput: (sandbox) => ({ wiringDump: webWiringDumpText(sandbox) }),
     analyze: analyzeWebSearchEndpointUnreachable,
   },
+  // T7-B8 — `host-global-restriction` is IN the default chain. b7 measured it RED
+  // and named the two red causes (probe execute threw on the inject-gated
+  // `exec.agent.ctx.scope`; the analyzer read only the legacy `data.content`/
+  // `data.name` spelling of rc.2's durable `tool/result`). Both fixed in the same
+  // commit: the probe harvests the census at `agent/created` (T5-B3 precedent) and
+  // the analyzer reads both frame spellings. Evidence: b7 RED `.omo/evidence/
+  // p65t7/b3/t7b7-rc2-hgr2.raw`, b8 GREEN `.omo/evidence/p65t7/b3/t7b8-rc2-hgr.raw`.
+  {
+    name: 'host-global-restriction',
+    prompt: HGR_PROMPT,
+    roles: ['sisyphus', 'multimodal-looker'],
+    hostGlobalProbePlugin: true,
+    seed: (sandbox) => {
+      writeFileSync(join(sandbox.project, HGR_FIXTURE_NAME), HGR_FIXTURE_TEXT)
+    },
+    script: (sandbox) => hostGlobalRestrictionScript(sandbox),
+    analysisInput: (sandbox) => ({
+      targetText: (() => {
+        try { return readFileSync(join(sandbox.project, HGR_FIXTURE_NAME), 'utf8') } catch { return undefined }
+      })(),
+    }),
+    analyze: analyzeHostGlobalRestriction,
+  },
 ]
 
 /**
@@ -29451,6 +30805,23 @@ async function runScenario(def, baseRoutes) {
         '- insert:',
         `    - id: team-probe`,
         `      name: '${TEAM_PROBE_PLUGIN_PKG}'`,
+        '',
+      ].join('\n'))
+    }
+    // T7-B7 round 7: the host-global probe's overlay row, same schema fact as above
+    // (a top-level `- id:` override line is SKIPPED for a non-existent id, so a NEW
+    // row must travel through `insert:`). The package was installed by installPlugin
+    // just below; row and install are two halves of one mount, and a missing half is
+    // a loud boot fail on both generations, not a silent absence.
+    if (def.hostGlobalProbePlugin === true) {
+      appendFileSync(patchPath, [
+        '',
+        '# T7-B7 probe mount row: @omo-e2e/host-global-probe-plugin (installed by',
+        '# installPlugin into this profile; read-only Host global + per-agent tool-face',
+        '# observation for the Q-13 assertions — absent row = probe calls fail UNKNOWN_TOOL).',
+        '- insert:',
+        '    - id: host-global-probe',
+        `      name: '${HOST_GLOBAL_PROBE_PLUGIN_PKG}'`,
         '',
       ].join('\n'))
     }
@@ -29612,14 +30983,59 @@ async function runScenario(def, baseRoutes) {
     // difference is written into read-face/roster-expectations.json with the
     // artifact that said so. The shipped default is NOT certified here.
     const readFaceExpectation = readFaceSeatExpectation()
+    // T7-B4 — the EFFECTIVE-vs-EXPECTED compare side of the namespace seam (轮 3 §2's
+    // named 续修点: 轮 3 wired the CATALOG side, this side stayed `===`). On rc.2 the
+    // parade's substituted pi-ai seats carried the catalog's map key `chat:<id>` into
+    // the sandbox env; the same-round pin fix now keeps the bare runtime id, but the
+    // compare itself must ask the SAME-MODEL question, not the byte question, exactly
+    // where a catalog key and a written id can legitimately differ. `seatModelIdsMatch`
+    // is activation-gated BY CONSTRUCTION (drive.mjs:1513): on legacy it returns false,
+    // so the legacy path stays the plain `!==` byte comparison it always was.
     if (routes.explore.provider !== readFaceExpectation.provider
-      || routes.explore.model !== readFaceExpectation.model) {
+      || !(routes.explore.model === readFaceExpectation.model
+        || seatModelIdsMatch(routes.explore.model, readFaceExpectation.model, E2E_SHAPE))) {
       throw new Error(
         `[${def.name}] the scenario's EFFECTIVE explore seat `
         + `${routes.explore.provider}/${routes.explore.model} is not the read-face expectation `
         + `${readFaceExpectation.provider}/${readFaceExpectation.model} `
         + `(${readFaceExpectation.expectationSource}) — the seat the sandbox is pinned to and `
         + 'the seat the read face is checked against have come apart; refusing to compare',
+      )
+    }
+    // T7-B4 — read-face SHAPE dispatch AT THE CONSUMER (主线程裁定: this comparison is
+    // T7 fixture work, not T9 proof). The shared validator already forks on
+    // OMO_READ_FACE_SHAPE (the T5-B3 真机腿, assert-concerto-read-face.mjs:29/:83-109):
+    // legacy = the `persona: |-` delegation-row expectation, untouched bytes;
+    // child-preset (activation) = the conductor document asserts `agentPreset:` bindings
+    // ONE PER ROSTER DELEGATION ROW plus the banned 旧形 vocabulary absent, and every
+    // persona expectation MOVES to the bound child document — read live here through the
+    // SAME read RPC (readPresetDocument is the precedent face; T5-B3's probe captured
+    // the same documents into B3_CHILD_READ_DIR) and archived in the validator's
+    // envelope contract `{result:{value:{content}}}`. NO fallback to the materialized
+    // file, for the conductor or for the child.
+    const readFaceShape = E2E_SHAPE === E2E_SHAPE_ACTIVATION ? 'child-preset' : 'legacy'
+    const childReadDir = join(readFaceDir, 'child-read')
+    if (readFaceShape === 'child-preset') {
+      mkdirSync(childReadDir, { recursive: true })
+      const childRoleIds = [...new Set(
+        def.roles
+          .filter((role) => DELEGATION_ENTRIES.some((entry) => entry.id === role))
+          .concat(['explore']),
+      )]
+      for (const roleId of childRoleIds) {
+        const presetId = DELEGATION_ENTRIES.find((entry) => entry.id === roleId)?.presetId
+        if (typeof presetId !== 'string' || presetId.length === 0 || presetId === CONCERTO_PRESET_ID) {
+          throw new Error(
+            `[${def.name}] 新形 read face: role '${roleId}' has no bound child presetId in src/roster.ts `
+            + '— the child-document assertion would be vacuous',
+          )
+        }
+        const childDoc = await readPresetDocument(boot, presetId)
+        writeFileSync(join(childReadDir, `${presetId}.json`), JSON.stringify({ result: { value: childDoc } }))
+      }
+      console.error(
+        `drive: [${def.name}] read-face 新形: ${childRoleIds.length} child document(s) read through `
+        + `the read RPC into ${childReadDir} (conductor face carries the bindings, NOT the personas)`,
       )
     }
     // The per-generation evidence, written per run: every seat, the id pinned,
@@ -29699,7 +31115,19 @@ async function runScenario(def, baseRoutes) {
         readFaceExpectation.model,
         String(expectedJsCount),
       ],
-      { encoding: 'utf8', timeout: 60_000 },
+      {
+        encoding: 'utf8',
+        timeout: 60_000,
+        // T7-B4: the shape travels to the validator the way the T5-B3 真机腿 sends it
+        // (concerto-mode-probe.sh:2238-2239 export the SAME two variables). Both arms
+        // state their shape EXPLICITLY — an inherited OMO_READ_FACE_SHAPE from the
+        // ambient shell must not silently re-shape a legacy run.
+        env: {
+          ...process.env,
+          OMO_READ_FACE_SHAPE: readFaceShape,
+          ...(readFaceShape === 'child-preset' ? { B3_CHILD_READ_DIR: childReadDir } : {}),
+        },
+      },
     )
     if (readFace.status !== 0) {
       throw new Error(
@@ -29716,7 +31144,23 @@ async function runScenario(def, baseRoutes) {
     // could rot straight back to the pre-T8b break and the only symptom would
     // be a mock 400 three hops and a 400-line log away from the cause. A miss
     // aborts HERE and names the role.
-    const readFaceMarkers = verifyMockRoleMarkersOnReadFace(sandbox, def.roles)
+    // T7-B4 shape dispatch: on the 新形 the conductor face carries ONLY the
+    // conductor's marker (rc.2 boot measured — `MOCKROLE=sisyphus` in the prefix
+    // block, the ten delegation personas bound away as child presets); a delegation
+    // role's marker therefore belongs to ITS bound child face, asserted by the
+    // child-face twin below over the same captured bytes. Splitting the role list
+    // by WHERE its persona lives is the face dispatch, not a relaxation: every
+    // declared role is still asserted exactly once, on the face that carries it.
+    const conductorGateRoles = readFaceShape === 'child-preset'
+      ? def.roles.filter((role) => !DELEGATION_ENTRIES.some((entry) => entry.id === role))
+      : def.roles
+    const childGateRoles = readFaceShape === 'child-preset'
+      ? def.roles.filter((role) => DELEGATION_ENTRIES.some((entry) => entry.id === role))
+      : []
+    const readFaceMarkers = [
+      ...verifyMockRoleMarkersOnReadFace(sandbox, conductorGateRoles),
+      ...verifyMockRoleMarkersOnChildFaces(sandbox, childGateRoles),
+    ]
     writeFileSync(join(readFaceDir, 'mock-role-markers.json'), `${JSON.stringify(readFaceMarkers, null, 2)}\n`)
     const readFaceMisses = readFaceMarkers.filter((entry) => entry.ok !== true)
     if (readFaceMisses.length > 0) {
@@ -29958,6 +31402,24 @@ async function runScenario(def, baseRoutes) {
     console.error(`drive: [${def.name}] ${turnsSeen} turn(s) observed`)
     const logPath = log?.path
 
+    // T7-B5 — ACTIVATION-shape child-session settle (see the section header at
+    // `awaitActivationChildSettle`): on this shape the conductor's turn closes the
+    // moment `startActivation` answers, so the children are still RUNNING here.
+    // Waiting is the shape's own semantics, not a sleep: every child (transitively)
+    // must close, the conductor must hold its name-ified notice(s) and wake turn,
+    // and the mock must go quiet — then, and only then, does `stopDsh` freeze the
+    // boot. LEGACY NEVER ENTERS THIS BRANCH (gate 3's timing is the gate 3 timing).
+    const activationSettle = E2E_SHAPE === E2E_SHAPE_ACTIVATION
+      ? await awaitActivationChildSettle(sandbox, created.sessionId, server)
+      : null
+    // The mock's refusal ledger travels with the run: `0` rejections + zero child
+    // requests means the child never asked; `>0` names the unroutable persona face.
+    const mockRejections = server.rejections ?? []
+    writeFileSync(join(sandbox.root, 'mock-rejections.json'), `${JSON.stringify(mockRejections, null, 2)}\n`)
+    if (activationSettle !== null) {
+      writeFileSync(join(sandbox.root, 'activation-settle.json'), `${JSON.stringify(activationSettle, null, 2)}\n`)
+    }
+
     // P3-T12: a scenario may need to observe work that happens AFTER its last
     // turn/end (the notification's idle-confirmation delay, a timer-armed
     // side effect, or a background job settling). `settle` runs BEFORE
@@ -29998,6 +31460,11 @@ async function runScenario(def, baseRoutes) {
         childLog,
         allLogs,
         requests: server.requests,
+        // T7-B5: the activation settle ledger + the mock's refusal ledger (legacy:
+        // `null` / `[]`). Handed to every analyzer so a shape arm can read the
+        // settle verdict instead of inferring it from a truncated log.
+        activationSettle,
+        mockRejections,
         // Which WIRE the mock served, counted by the mock itself from the request
         // PATH (mock-llm-server.mjs:214 `modeCounts.messages`, :226
         // `modeCounts.openai`, exposed at :246). `messages` is the

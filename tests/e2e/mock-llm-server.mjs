@@ -462,6 +462,10 @@ export async function startMockLlmServer({ script, host = "127.0.0.1", shape = E
   assertScriptShape(script);
   const cursors = new Map(); // role -> next step index (see SESSION MODEL above)
   const requests = []; // observation channel: T18/T20 assert on recorded payloads
+  // T7-B5: refused requests (400s). A SEPARATE ledger by design — `requests` is
+  // the accepted-call channel every pre-existing count assertion reads.
+  const rejections = [];
+  const startedAt = Date.now(); // mock-lifetime origin for `atMs`
   // Observation channel for T8c: how many requests each dialect path served.
   // Mutable and shared by reference, like `requests`, so a caller can read it
   // after the scenario to prove the Messages branch is not dead code.
@@ -484,6 +488,15 @@ export async function startMockLlmServer({ script, host = "127.0.0.1", shape = E
       }
       const role = detectRole(body);
       if (role === undefined) {
+        // T7-B5 OBSERVATION CHANNEL (activation diagnosis): a request the mock
+        // refuses is NOT a request that never happened. `requests` stays exactly
+        // what it always was (accepted, role-resolved calls — every pre-existing
+        // count assertion reads it unchanged), and refusals land in a SEPARATE
+        // ledger so a scenario can tell "the child never asked" from "the child
+        // asked and the mock could not route it". Without this the two are
+        // indistinguishable from the driver's side, which is what made the rc.2
+        // child-session REDs ambiguous for two rounds.
+        rejections.push({ reason: "mock_role_missing", path: request.url ?? null, model: body.model ?? null, atMs: Date.now() - startedAt, systemPreview: systemPreviewOf(body) });
         sendError(
           response,
           400,
@@ -496,6 +509,7 @@ export async function startMockLlmServer({ script, host = "127.0.0.1", shape = E
       const steps = script[role];
       if (!Array.isArray(steps) || steps.length === 0) {
         const known = Object.keys(script).join(", ") || "<none>";
+        rejections.push({ reason: "mock_role_unknown", role, path: request.url ?? null, model: body.model ?? null, atMs: Date.now() - startedAt });
         sendError(
           response,
           400,
@@ -560,6 +574,9 @@ export async function startMockLlmServer({ script, host = "127.0.0.1", shape = E
     baseUrl,
     port: server.address().port,
     requests,
+    // T7-B5: 400-ledger (see the handler). The driver archives it so a scenario
+    // that saw zero child requests can name the reason instead of speculating.
+    rejections,
     modeCounts,
     shape,
     close: () =>
@@ -731,6 +748,33 @@ function assertScriptShape(script) {
  * Same single ROLE_MARKER rule, no second rule. A request with neither still
  * returns undefined and is 400'd with the pre-existing message.
  */
+/**
+ * T7-B5 — WHY a request was unroutable, in bytes. Archived into the rejection
+ * ledger only (never on the accepted path), so no pre-existing behaviour moves.
+ * It answers the question a `mock_role_missing` 400 cannot answer alone: did the
+ * persona ride a top-level `system`, an in-history `system` row, a `developer`
+ * row (which detectRole deliberately does NOT scan), or nothing at all?
+ */
+function systemPreviewOf(body) {
+  const flatten = (value) => (typeof value === "string"
+    ? value
+    : Array.isArray(value)
+      ? value.map((block) => (typeof block === "string" ? block : block?.text ?? "")).join(" ")
+      : "");
+  const parts = [];
+  if (body?.system !== undefined) parts.push(flatten(body.system));
+  const messages = Array.isArray(body?.messages) ? body.messages : [];
+  const systemish = messages.filter((m) => m?.role === "system" || m?.role === "developer");
+  for (const message of systemish) parts.push(flatten(message.content));
+  const text = parts.join(" ␤ ");
+  return {
+    hasSystemField: body?.system !== undefined,
+    systemishRows: systemish.length,
+    messageRoles: [...new Set(messages.map((m) => m?.role))].join(","),
+    preview: text.slice(0, 240),
+  };
+}
+
 function detectRole(body) {
   const messages = body !== null && typeof body === "object" ? body.messages : undefined;
   if (Array.isArray(messages)) {

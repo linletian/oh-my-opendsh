@@ -557,3 +557,56 @@ describe("T7-B2 merge-layer behaviour pins (D1/R2-F1)", () => {
     expect(guardAt).toBeGreaterThan(legAt + 200);
   });
 });
+
+// ── T7-B3 / R1-F1 + R1-F3 ─────────────────────────────────────────────────────
+// The dormant capture face (`toolResult` / `noticeText`) and the forger
+// (`injectForgedForeground`) each had ZERO referents after B2 — ARBITRATION 8 and
+// 10 assigned the disposition to B3: 接线 and a real caller, or delete. This
+// describe pins the 接线 from the import seam (the rule bites an id-bearing
+// captured face by name, and stays silent on legacy) AND pins that the drive now
+// forwards both parameters and actually CALLS the forger, so a future re-dormancy
+// reddens a name here instead of rotting quietly.
+describe("T7-B3 — the dormant capture face and the forger have real wiring (R1-F1 / R1-F3)", () => {
+  it("reddens an id-bearing captured face by name and stays silent on legacy", () => {
+    const idFace = { kind: "activation", childId: "ses-captured-1", name: "sisyphus/explore", text: "started subagent sisyphus/explore" };
+    const idNotice = "Background subagent ses-captured-1 finished and will do no further work unless you send it more.";
+    const activation = mockLlm.activationShapeProblems({
+      shape: "activation",
+      events: [],
+      toolResult: idFace,
+      noticeText: idNotice,
+    });
+    expect(activation.some((p) => p.startsWith("tool-face-id"))).toBe(true);
+    expect(activation.some((p) => p.startsWith("notice-id"))).toBe(true);
+    // NOT kind: the capture is a genuine rc.2 kind, so kind must NOT be a red.
+    expect(activation.some((p) => p.startsWith("tool-face-kind"))).toBe(false);
+    expect(mockLlm.activationShapeProblems({ shape: "legacy", events: [], toolResult: idFace, noticeText: idNotice })).toEqual([]);
+    const clean = mockLlm.activationShapeProblems({
+      shape: "activation",
+      events: [],
+      toolResult: mockLlm.delegationResultFrame({ shape: "activation", name: "sisyphus/explore" }),
+      noticeText: "Background subagent sisyphus/explore finished and will do no further work unless you send it more.",
+    });
+    expect(clean).toEqual([]);
+  });
+
+  it("pins that the drive forwards the capture face and calls the forger (TEXT)", () => {
+    expect(DRIVER_SOURCE).toContain("activationShapeProblems({ shape, events, toolResult, noticeText })");
+    for (const name of [
+      "T7-B3 dormant-face-passthrough-tool-face-id",
+      "T7-B3 dormant-face-passthrough-notice-id",
+      "T7-B3 dormant-face-passthrough-legacy-silent",
+      "T7-B3 dormant-face-passthrough-clean-arm-is-broken",
+      "T7-B3 forged-foreground-count",
+      "T7-B3 forged-foreground-named",
+      "T7-B3 forged-foreground-legacy-contrast",
+    ]) {
+      expect(DRIVER_SOURCE, `the B3 leg ${name} is gone`).toContain(name);
+    }
+    // The forger has a real caller inside the self-test — and it is called TWICE
+    // (activation + the legacy contrast), which is what makes the two shapes and
+    // the per-call `shape` override falsifiable rather than asserted in prose.
+    const forgeCalls = DRIVER_SOURCE.split("injectForgedForeground(").length - 1;
+    expect(forgeCalls).toBeGreaterThanOrEqual(2);
+  });
+});

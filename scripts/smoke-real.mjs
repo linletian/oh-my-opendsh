@@ -191,6 +191,61 @@ const BOOT_TIMEOUT_MS = Number(process.env.DSH_SMOKE_BOOT_TIMEOUT_MS ?? 90_000)
 // manual run — bound it generously, overridable.
 const SCENARIO_TIMEOUT_MS = Number(process.env.DSH_SMOKE_SCENARIO_TIMEOUT_MS ?? 300_000)
 
+// ── SHAPE seam (T7-B5) ──────────────────────────────────────────────────────
+// WHY INLINE (registered, per the batch ruling — not laziness): smoke-real is a
+// STANDALONE script with its own CLI, its own boot and NO mock server. Pulling
+// the canonical helpers in would drag `tests/e2e/drive.mjs`'s T17 http mock
+// (`tests/e2e/mock-llm-server.mjs`) into a script whose whole point is that it
+// never talks to a mock, and the shape this script dispatches is NARROWER than
+// the driver's: it only OBSERVES a real boot, it never SEEDS a frame or a notice
+// for a scripted model. So the seam is inline and minimal (args / face /
+// descriptor), and it is pinned AGAINST the canonical source by
+// `runShapeCrossCheck()` below, which imports the real resolver and compares the
+// verdicts byte-for-byte — an inline copy that drifts from `resolveE2eShape`
+// (mock-llm-server.mjs:191) or `shapeDelegationToolArgs` (:236) reddens
+// `--self-test`. Documented narrow seam, never a second competing engine.
+const SMOKE_SHAPE_LEGACY = 'legacy'
+const SMOKE_SHAPE_ACTIVATION = 'activation'
+// Same spelling as the canonical `E2E_SHAPE_ENV` (mock-llm-server.mjs:176) — one
+// env var, two faces; the identity is pinned by `runShapeCrossCheck`.
+const SMOKE_SHAPE_ENV = 'OMO_E2E_SHAPE'
+
+/** Resolve the shape LOUDLY (the T5-B2 fail-loud precedent, the same three
+ *  verdicts as the canonical `resolveE2eShape`): unset/empty = legacy (the
+ *  shipped 0.2.0-rc.2 face gate 3 measures), `activation` = the 0.2.2-rc.2 face,
+ *  ANY other value THROWS rather than silently printing green for the wrong
+ *  runtime. */
+export function resolveSmokeShape(env) {
+  const raw = env?.[SMOKE_SHAPE_ENV]
+  if (raw === undefined || raw === '') return SMOKE_SHAPE_LEGACY
+  if (raw === SMOKE_SHAPE_LEGACY || raw === SMOKE_SHAPE_ACTIVATION) return raw
+  throw new Error(
+    `${SMOKE_SHAPE_ENV}=${JSON.stringify(raw)} is not a valid delegation shape — accepted values are `
+    + `${JSON.stringify(SMOKE_SHAPE_LEGACY)} (the shipped 0.2.0-rc.2 face, CI default) and `
+    + `${JSON.stringify(SMOKE_SHAPE_ACTIVATION)} (the 0.2.2-rc.2 activation face). Refusing to guess.`,
+  )
+}
+
+const SMOKE_SHAPE = resolveSmokeShape(process.env)
+
+/** The delegation tool-call ARGUMENTS in both shapes (the args half of the seam).
+ *  Shape is passed IN, never read from the environment, so ONE process can pin
+ *  both faces. legacy returns the SAME reference — zero bytes for every authored
+ *  byte, which is what gate 3's non-regression rests on. activation DROPS
+ *  `run_in_background`: the rc.2 delegation face takes no such parameter
+ *  (dsh-tool-subagent/lib/index.js:408-423 fixes the child face to
+ *  `{kind:'activation', name}`; there is no foreground/background switch to send)
+ *  and a leftover key is a schema violation at the real boundary. */
+export function shapeDelegationArgsSmoke(args, shape = SMOKE_SHAPE) {
+  if (shape === SMOKE_SHAPE_LEGACY) return args
+  if (shape !== SMOKE_SHAPE_ACTIVATION) {
+    throw new Error(`shapeDelegationArgsSmoke: unknown shape ${JSON.stringify(shape)}`)
+  }
+  if (args === null || typeof args !== 'object' || !('run_in_background' in args)) return args
+  const { run_in_background: _dropped, ...rest } = args
+  return rest
+}
+
 // ── Scenario constants (real-model variant of the T19 dummy demo) ──────────
 // The prompt NUDGES delegation (and foreground execution, so the chain lands
 // inside one bounded turn) but scripts nothing: no tool names' arguments, no
@@ -203,9 +258,23 @@ const SCENARIO_TIMEOUT_MS = Number(process.env.DSH_SMOKE_SCENARIO_TIMEOUT_MS ?? 
 // other roster delegation id (librarian, oracle, multimodal-looker, …) is
 // selected with --agent.
 const DEFAULT_AGENT_ID = 'explore'
-const DEFAULT_QUESTION =
+// T7-B5 dual form, same shape seam as everything else here (the seam itself is
+// declared above the scenario constants so this initializer is not in TDZ). The
+// LEGACY bytes are byte-identical to the MVP question (that is the T12b 对照
+// gate 3 measures); the ACTIVATION question drops the mode word `前台委派` and
+// keeps the WAITING clause, because the rc.2 face has no foreground/background
+// switch to ask for (dsh-tool-subagent/lib/index.js:408-423) while AC-4 link 3
+// still requires the result to settle back in the parent log. Pinned by the
+// `T7B5 question-*` self-test legs.
+const DEFAULT_QUESTION_LEGACY =
   '这个仓库的 README 讲了什么？请把读取工作委派给 explore 子代理去做'
   + '（前台委派，等它的结果返回），然后基于它的发现用一句话总结。'
+const DEFAULT_QUESTION_ACTIVATION =
+  '这个仓库的 README 讲了什么？请把读取工作委派给 explore 子代理去做'
+  + '（等它的结果返回），然后基于它的发现用一句话总结。'
+const DEFAULT_QUESTION = SMOKE_SHAPE === SMOKE_SHAPE_ACTIVATION
+  ? DEFAULT_QUESTION_ACTIVATION
+  : DEFAULT_QUESTION_LEGACY
 // The vision fixture (P2-T22). A 16x16 two-tone PNG, embedded as base64 so the
 // script stays dependency-free and the bytes are deterministic. `read_image`
 // commits the image itself as a session-log content part, and toolResultParts()
@@ -1007,6 +1076,7 @@ export function analyzeRealRun(
   routes,
   agentId = DEFAULT_AGENT_ID,
   question = DEFAULT_QUESTION,
+  shape = SMOKE_SHAPE,
 ) {
   const events = log?.events ?? []
   const childEvents = childLog?.events ?? []
@@ -1030,6 +1100,17 @@ export function analyzeRealRun(
   } catch {
     // unparseable model output fails link 1 below
   }
+
+  // T7-B5 face observables (parent log): the child DESCRIPTOR rows and any
+  // completion NOTICE the host wrote. Both are read, never authored; the notice is
+  // recognised by the host's own subject prefix (`Background subagent `, rc.2
+  // dsh-subagent/lib/index.js:434 = mock-llm-server.mjs:178 NOTICE_SUBJECT_PREFIX)
+  // so the rule fires only on a real notice row, not on arbitrary prose.
+  const descriptorEvents = events.filter((event) => event?.type === 'subagent/descriptor')
+  const noticeText = events
+    .map((event) => eventText(event))
+    .filter((text) => text.includes('Background subagent '))
+    .join(' | ')
 
   // AC-4 link 2: the delegated child RAN and really consumed its channel — its
   // own session exists under the parent, it issued at least one tool call, and
@@ -1105,6 +1186,18 @@ export function analyzeRealRun(
       && typeof delegationArgs.description === 'string'
       && typeof delegationArgs.prompt === 'string'
       && delegationArgs.prompt.trim().length > 0,
+    // T7-B5 ACTIVATION-only keys, added by CONDITIONAL SPREAD so the legacy
+    // checks object — and with it verdict.json and the rendered checklist — stays
+    // byte-identical on the shipped face. Three rules, each cited to rc.2: no
+    // foreground switch on the args face, no forged `mode:"foreground"` row on
+    // the descriptor face, and a host notice that NAMES the child instead of
+    // naming an id (the predicate is the canonical one, mock-llm-server.mjs:411).
+    ...(shape === SMOKE_SHAPE_ACTIVATION ? {
+      ac4ActivationNoForegroundSwitch: !('run_in_background' in delegationArgs),
+      ac4ActivationNoForgedForeground: descriptorEvents
+        .every((event) => event?.data?.mode !== 'foreground'),
+      ac4ActivationNoticeNamesNoId: !/subagent\/|ses[-_]/.test(noticeText),
+    } : {}),
     [`ac4Link2${role}RanAndConsumedChannel`]:
       childLog !== undefined
       && childLog.header?.origin === 'subagent'
@@ -1153,7 +1246,13 @@ export function analyzeRealRun(
           callId: delegationCallId ?? null,
           description: typeof delegationArgs.description === 'string' ? delegationArgs.description : null,
           promptSnippet: typeof delegationArgs.prompt === 'string' ? delegationArgs.prompt.slice(0, 200) : null,
-          runInBackground: delegationArgs.run_in_background ?? null,
+          ...(shape === SMOKE_SHAPE_ACTIVATION
+            ? {
+                face: 'activation',
+                runInBackgroundSent: 'run_in_background' in delegationArgs,
+                descriptorModes: descriptorEvents.map((event) => event?.data?.mode ?? '—'),
+              }
+            : { runInBackground: delegationArgs.run_in_background ?? null }),
         },
     childToolCallNames: childToolCalls.map((call) => call.data?.name ?? '?'),
     childConsumptionChannel: childChannel,
@@ -1165,7 +1264,7 @@ export function analyzeRealRun(
     parentSessionId: log?.header?.id ?? null,
     childSessionId: childLog?.header?.id ?? null,
   }
-  return { result: failed.length === 0 ? 'PASS' : 'FAIL', failed, checks, evidence }
+  return { result: failed.length === 0 ? 'PASS' : 'FAIL', failed, checks, evidence, shape }
 }
 
 // ── Evidence rendering (transcript.md + machine verdict) ───────────────────
@@ -1176,7 +1275,7 @@ function truncate(text, max) {
 }
 
 /** One line per event — the human-scanable transcript of a session log. */
-function transcriptLines(log) {
+function transcriptLines(log, shape = SMOKE_SHAPE) {
   const lines = []
   for (const event of log.events) {
     let detail = ''
@@ -1193,6 +1292,13 @@ function transcriptLines(log) {
       detail = `reason=${truncate(JSON.stringify(event.data?.reason ?? {}), 80)}`
     } else if (event.type === 'subagent/descriptor') {
       detail = truncate(eventText(event), 160)
+      // T7-B5 dual form: legacy prints the text exactly as before; activation
+      // additionally surfaces the descriptor MODE, because on the rc.2 face a
+      // `foreground` row is a false statement about the product (no foreground
+      // delegation exists) and the transcript is the human gate's view of it.
+      if (shape === SMOKE_SHAPE_ACTIVATION) {
+        detail = `mode=${event.data?.mode ?? '—'}${detail.length > 0 ? ` · ${detail}` : ''}`
+      }
     }
     lines.push(`  - seq ${event.seq} ${event.type}${detail.length > 0 ? ` — ${detail}` : ''}`)
   }
@@ -1213,6 +1319,7 @@ function checkMark(value) {
  */
 export function renderTranscript({ analysis, log, childLog, routes, meta }) {
   const { checks, evidence } = analysis
+  const shape = analysis.shape ?? SMOKE_SHAPE
   const agentId = meta.agentId ?? DEFAULT_AGENT_ID
   const role = roleTag(agentId)
   const agentRoute = routes[agentId] ?? { provider: '?', model: '?' }
@@ -1245,7 +1352,9 @@ export function renderTranscript({ analysis, log, childLog, routes, meta }) {
     '',
     '## AC-4 delegation chain (人工核对 — confirm each against the transcripts below, then tick)',
     '',
-    `- ${checkMark(checks.ac4Link1DelegationCall)} 1. sisyphus CALLED the ${agentId} delegation tool (seq ${evidence.delegationCall?.seq ?? '?'}; description: ${evidence.delegationCall?.description ?? '—'}; run_in_background: ${evidence.delegationCall?.runInBackground ?? '—'})`,
+    `- ${checkMark(checks.ac4Link1DelegationCall)} 1. sisyphus CALLED the ${agentId} delegation tool (${shape === SMOKE_SHAPE_ACTIVATION
+  ? `seq ${evidence.delegationCall?.seq ?? '?'}; description: ${evidence.delegationCall?.description ?? '—'}; ACTIVATION arg face: run_in_background sent = ${evidence.delegationCall?.runInBackgroundSent ?? '?'} (rc.2 has no such switch); descriptor modes: ${(evidence.delegationCall?.descriptorModes ?? []).join(', ') || '—'}`
+  : `seq ${evidence.delegationCall?.seq ?? '?'}; description: ${evidence.delegationCall?.description ?? '—'}; run_in_background: ${evidence.delegationCall?.runInBackground ?? '—'}`})`,
     `- ${checkMark(checks[`ac4Link2${role}RanAndConsumedChannel`])} 2. the ${agentId} child RAN and consumed its channel (child session ${evidence.childSessionId ?? '—'}; tool calls: ${(evidence.childToolCallNames ?? []).join(', ') || '—'}; consumption channel: ${evidence.childConsumptionChannel ?? 'NONE'}; README sentinel reached the child: ${evidence.childSawReadmeSentinel ? 'yes' : 'no'}; binary fixture call: ${evidence.childBinaryFixtureCall == null ? 'none' : `${evidence.childBinaryFixtureCall.tool} → ${evidence.childBinaryFixtureCall.fixture} (settled, non-error)`}; web tool call: ${evidence.childWebToolCall == null ? 'none' : `${evidence.childWebToolCall.tool} (settled, non-error)`})`,
     `- ${checkMark(checks.ac4Link3ResultReturnedToSisyphus)} 3. the child's findings RETURNED to sisyphus (settled non-error tool/result in the parent log)`,
     `- ${checkMark(checks.ac4Link4SisyphusSummarizedAndTurnCompleted)} 4. sisyphus SUMMARIZED and the turn completed`,
@@ -1259,7 +1368,7 @@ export function renderTranscript({ analysis, log, childLog, routes, meta }) {
     '',
     '## Parent session transcript (one line per event)',
     '',
-    ...(log === undefined ? ['  (no parent session log)'] : transcriptLines(log)),
+    ...(log === undefined ? ['  (no parent session log)'] : transcriptLines(log, shape)),
     '',
     `## Child (${agentId}) session transcript`,
     '',
@@ -1470,6 +1579,42 @@ async function runSmoke(routes, apiKey, keySource, agentId, question) {
   return verdict.result === 'PASS' ? 0 : 1
 }
 
+/**
+ * T7-B5: the INLINE seam pinned against the CANONICAL one. This imports the T17
+ * mock module for its THREE pure resolvers only — it never calls
+ * `startMockLlmServer`, so no server stands up and this script still talks to no
+ * mock. Any drift between the inline copy and the driver's shape source (the env
+ * name, the two face labels, the resolver verdicts, the args drop) is a named red
+ * here: the inline seam stays a documented narrow seam, not a second engine.
+ */
+export async function runShapeCrossCheck() {
+  const problems = []
+  const canonical = await import(new URL('../tests/e2e/mock-llm-server.mjs', import.meta.url).href)
+  if (canonical.E2E_SHAPE_ENV !== SMOKE_SHAPE_ENV) {
+    problems.push(`T7B5 seam-drift: env name ${SMOKE_SHAPE_ENV} vs canonical ${canonical.E2E_SHAPE_ENV}`)
+  }
+  if (canonical.E2E_SHAPE_LEGACY !== SMOKE_SHAPE_LEGACY || canonical.E2E_SHAPE_ACTIVATION !== SMOKE_SHAPE_ACTIVATION) {
+    problems.push('T7B5 seam-drift: the inline face labels differ from the canonical E2E_SHAPE_* constants')
+  }
+  for (const env of [{}, { OMO_E2E_SHAPE: '' }, { OMO_E2E_SHAPE: 'legacy' }, { OMO_E2E_SHAPE: 'activation' }]) {
+    const mine = resolveSmokeShape(env)
+    const theirs = canonical.resolveE2eShape(env)
+    if (mine !== theirs) problems.push(`T7B5 seam-drift: resolveSmokeShape(${JSON.stringify(env)})=${mine} vs canonical=${theirs}`)
+  }
+  const args = { description: 'd', prompt: 'p', run_in_background: false }
+  for (const shape of [SMOKE_SHAPE_LEGACY, SMOKE_SHAPE_ACTIVATION]) {
+    const mine = JSON.stringify(shapeDelegationArgsSmoke(args, shape))
+    const theirs = JSON.stringify(canonical.shapeDelegationToolArgs(args, shape))
+    if (mine !== theirs) problems.push(`T7B5 seam-drift args@${shape}: inline ${mine} vs canonical ${theirs}`)
+  }
+  let mineThrew = false
+  let theirsThrew = false
+  try { resolveSmokeShape({ OMO_E2E_SHAPE: 'activaton' }) } catch { mineThrew = true }
+  try { canonical.resolveE2eShape({ OMO_E2E_SHAPE: 'activaton' }) } catch { theirsThrew = true }
+  if (mineThrew !== theirsThrew) problems.push('T7B5 seam-drift: one resolver accepts a typo the other throws on')
+  return problems
+}
+
 // ── --self-test: the analysis must earn its PASS (hermetic, no spawn) ──────
 // Fabricated logs carry the REAL run's shape (no MOCKROLE, free-form model
 // text). Each fabricated defect must FAIL on its own named check — a checklist
@@ -1497,11 +1642,15 @@ function selfParentLog(routes, agentId = DEFAULT_AGENT_ID, question = DEFAULT_QU
           step: 1,
           callId: 'real-call-1',
           name: agentId,
-          arguments: JSON.stringify({
+          // T7-B5: authored THROUGH the seam. legacy ⇒ the bytes are identical
+          // to the MVP fixture (gate 3's non-regression); activation ⇒ the switch
+          // is dropped, because the script would otherwise dispatch a parameter the
+          // rc.2 face has no such parameter to receive.
+          arguments: JSON.stringify(shapeDelegationArgsSmoke({
             description: `委派 ${agentId}`,
             prompt: `请处理：${question}`,
             run_in_background: false,
-          }),
+          })),
         },
       },
       {
@@ -2134,6 +2283,62 @@ function runSelfTest(routes) {
   }
   if (transcript.includes(fakeKey)) problems.push('transcript must never contain key material')
 
+  // ── T7-B5 SHAPE legs (inline seam; the canonical copy is pinned by
+  //    runShapeCrossCheck, which needs no boot either) ────────────────────────
+  if (resolveSmokeShape({}) !== SMOKE_SHAPE_LEGACY) problems.push('T7B5 shape-default: an unset OMO_E2E_SHAPE must be the legacy face')
+  if (resolveSmokeShape({ [SMOKE_SHAPE_ENV]: '' }) !== SMOKE_SHAPE_LEGACY) problems.push('T7B5 shape-empty: an empty OMO_E2E_SHAPE must be the legacy face')
+  if (resolveSmokeShape({ [SMOKE_SHAPE_ENV]: SMOKE_SHAPE_ACTIVATION }) !== SMOKE_SHAPE_ACTIVATION) problems.push('T7B5 shape-explicit: OMO_E2E_SHAPE=activation was not honoured')
+  let loudOnInvalid = false
+  try { resolveSmokeShape({ [SMOKE_SHAPE_ENV]: 'activaton' }) } catch { loudOnInvalid = true }
+  if (!loudOnInvalid) problems.push('T7B5 shape-loud-on-invalid: OMO_E2E_SHAPE="activaton" was accepted — a typo must THROW, not run the wrong runtime face green (T5-B2 precedent)')
+
+  // args half: legacy identity BY REFERENCE, activation drops the switch and keeps
+  // every other key, an unknown shape THROWS.
+  const seamArgs = { description: 'd', prompt: 'p', run_in_background: false }
+  if (shapeDelegationArgsSmoke(seamArgs, SMOKE_SHAPE_LEGACY) !== seamArgs) problems.push('T7B5 shape-legacy-args-identity: legacy must hand back the SAME object, zero bytes touched')
+  const seamDropped = shapeDelegationArgsSmoke(seamArgs, SMOKE_SHAPE_ACTIVATION)
+  if ('run_in_background' in seamDropped || seamDropped.description !== 'd' || seamDropped.prompt !== 'p') problems.push(`T7B5 shape-activation-drops-switch: expected only description+prompt, got ${JSON.stringify(seamDropped)}`)
+  let loudOnShape = false
+  try { shapeDelegationArgsSmoke(seamArgs, 'sideways') } catch { loudOnShape = true }
+  if (!loudOnShape) problems.push('T7B5 shape-args-loud: an unknown shape must THROW')
+
+  // question half
+  if (DEFAULT_QUESTION_LEGACY !== '这个仓库的 README 讲了什么？请把读取工作委派给 explore 子代理去做'
+    + '（前台委派，等它的结果返回），然后基于它的发现用一句话总结。') problems.push('T7B5 question-legacy-bytes: the legacy question drifted from the MVP bytes')
+  if (DEFAULT_QUESTION_ACTIVATION.includes('前台')) problems.push('T7B5 question-activation-no-mode-word: rc.2 has no foreground/background switch to ask for')
+
+  // face half: a leftover switch, a forged foreground descriptor and a notice that
+  // names an id must each redden a NAMED activation check, while the LEGACY face
+  // stays SILENT and key-free on the very same bytes (that silence is T12b 对照).
+  const forged = selfInput(routes)
+  // The forgery itself: put the legacy switch BACK on the wire. Under
+  // `OMO_E2E_SHAPE=activation` the fixture authors its args through the seam and
+  // is therefore clean by construction, so a leg that only relied on the fixture
+  // would be vacuous — this line is what the activation rule has to catch.
+  const forgedCall = forged.log.events.find((event) => event.type === 'tool/call' && event.data?.name === DEFAULT_AGENT_ID)
+  forgedCall.data.arguments = JSON.stringify({ ...(JSON.parse(forgedCall.data.arguments) ?? {}), run_in_background: false })
+  forged.log.events.push(
+    { seq: 97, type: 'subagent/descriptor', data: { version: 3, mode: 'foreground', label: 'forged' } },
+    { seq: 98, type: 'assistant/message', data: { turn: 1, step: 9, message: { content: [{ type: 'text', text: 'Background subagent ses_forged_child finished and will do no further work unless you send it more.' }] } } },
+  )
+  const forgedActivation = analyzeRealRun(forged, routes, DEFAULT_AGENT_ID, DEFAULT_QUESTION, SMOKE_SHAPE_ACTIVATION)
+  for (const name of ['ac4ActivationNoForegroundSwitch', 'ac4ActivationNoForgedForeground', 'ac4ActivationNoticeNamesNoId']) {
+    if (!forgedActivation.failed.includes(name)) problems.push(`T7B5 activation-face-must-be-red: ${name} passed over a forged foreground row + id-naming notice + leftover run_in_background`)
+  }
+  const forgedLegacy = analyzeRealRun(forged, routes, DEFAULT_AGENT_ID, DEFAULT_QUESTION, SMOKE_SHAPE_LEGACY)
+  for (const name of ['ac4ActivationNoForegroundSwitch', 'ac4ActivationNoForgedForeground', 'ac4ActivationNoticeNamesNoId']) {
+    if (name in forgedLegacy.checks) problems.push(`T7B5 legacy-must-not-gain-keys: the legacy checks object gained ${name} (verdict.json would no longer be the shipped bytes)`)
+  }
+  if (!('runInBackground' in (forgedLegacy.evidence.delegationCall ?? {}))) problems.push('T7B5 legacy-evidence: the legacy delegation evidence must still carry run_in_background')
+  if ('runInBackground' in (forgedActivation.evidence.delegationCall ?? {})) problems.push('T7B5 activation-evidence: the activation face must capture the activation fields, not the legacy run_in_background value')
+
+  // render half: two lines, each carrying its own face's truth.
+  const legacyTranscript = renderTranscript({ analysis: forgedLegacy, log: forged.log, childLog: forged.childLog, routes, meta: selfMeta() })
+  if (!legacyTranscript.includes('run_in_background: false')) problems.push('T7B5 render-legacy: the legacy AC-4 line lost its run_in_background observation')
+  const activationTranscript = renderTranscript({ analysis: forgedActivation, log: forged.log, childLog: forged.childLog, routes, meta: selfMeta() })
+  if (activationTranscript.includes('run_in_background:') || !activationTranscript.includes('ACTIVATION arg face')) problems.push('T7B5 render-activation: the AC-4 line still prints the legacy arg face')
+  if (!activationTranscript.includes('mode=foreground')) problems.push('T7B5 render-activation-descriptor: the transcript must surface the descriptor mode on the activation face')
+
   return problems
 }
 
@@ -2166,11 +2371,12 @@ async function main() {
 
   if (cli.flags.includes('--self-test')) {
     const problems = runSelfTest(routes)
+    problems.push(...(await runShapeCrossCheck()))
     if (problems.length > 0) {
       console.error(`SELF-TEST FAIL: ${problems.join('; ')}`)
       process.exit(1)
     }
-    console.log('SELF-TEST OK: credential parse (bare/quoted/absent/empty, plus the dsh flow-map nesting: indented entries with and without the trailing comma, tabs, and a space before the comma) correct; CLI parse (defaults, --agent/--question in both spellings, missing/empty values rejected, the separated-value knob boundary enforced symmetrically for both knobs with the --question=<text> escape hatch intact, mode flags preserved) and --agent validation (all 10 delegation ids accepted, sisyphus rejected as the conductor, unknown id rejected naming the roster) correct; the session-log matcher accepts every format generation (session.jsonl / session.vN.jsonl); seeded settings.yaml for explore/oracle/multimodal-looker carries no baseURL, no key material, and the llm-pi-ai profile row exactly when the seat needs it; fabricated GOOD runs PASS for explore (README sentinel channel), librarian (both the README channel and the settled-web-tool channel), oracle (coalesced seat) and multimodal-looker (settled read_image on the seeded PNG, binary channel); the three consumption channels are agent-independent tool/fixture-kind rules; every fabricated defect (no delegation call, wrong-agent delegation, no child, README bytes unseen — i.e. no channel consumed, errored or un-settled image/web call, no result return, no summary/turn-end, wrong child route, oracle child on another seat, collapsed routes, inactive agent provider, unrecorded custom question) FAILs on its own named check; transcript renders all sections (agent id, question, transport, seeded fixtures, per-channel consumption line, coalesced-seat N/A note) without key material')
+    console.log('SELF-TEST OK: credential parse (bare/quoted/absent/empty, plus the dsh flow-map nesting: indented entries with and without the trailing comma, tabs, and a space before the comma) correct; CLI parse (defaults, --agent/--question in both spellings, missing/empty values rejected, the separated-value knob boundary enforced symmetrically for both knobs with the --question=<text> escape hatch intact, mode flags preserved) and --agent validation (all 10 delegation ids accepted, sisyphus rejected as the conductor, unknown id rejected naming the roster) correct; the session-log matcher accepts every format generation (session.jsonl / session.vN.jsonl); seeded settings.yaml for explore/oracle/multimodal-looker carries no baseURL, no key material, and the llm-pi-ai profile row exactly when the seat needs it; fabricated GOOD runs PASS for explore (README sentinel channel), librarian (both the README channel and the settled-web-tool channel), oracle (coalesced seat) and multimodal-looker (settled read_image on the seeded PNG, binary channel); the three consumption channels are agent-independent tool/fixture-kind rules; every fabricated defect (no delegation call, wrong-agent delegation, no child, README bytes unseen — i.e. no channel consumed, errored or un-settled image/web call, no result return, no summary/turn-end, wrong child route, oracle child on another seat, collapsed routes, inactive agent provider, unrecorded custom question) FAILs on its own named check; transcript renders all sections (agent id, question, transport, seeded fixtures, per-channel consumption line, coalesced-seat N/A note) without key material; the T7-B5 SHAPE seam: default/explicit/loud over OMO_E2E_SHAPE, legacy args identity BY REFERENCE, activation DROPS run_in_background, three activation-face named reds over a forged foreground descriptor + id-naming notice + leftover switch with the LEGACY face SILENT and key-free on the same bytes, dual-face AC-4 render + descriptor mode, and the inline seam byte-compared against the canonical mock-llm-server resolvers (no mock is ever started)')
     process.exit(0)
   }
 
