@@ -36,6 +36,8 @@
 
 > - **2026-11-14 T6 实现裁定（DoD-d 留痕）**——① **child 判据=origin 单源**（`header.origin==='subagent'`，两版 childSessionMeta 硬字面量同面；descriptor 仅辅助输出不作判据；selected 事件不单独读——投影 stateOf 已含 P=f(header,selected)，Q-4）。② **双读面分派各用本版非废弃面**：rc.2=registry `presetForSession`（:479）、0.2.0=`sessionProjections.stateOf(session,'agentPreset')`（0.2.0 未标废弃；rc.2 泛化面 @deprecated 不用）；both 时 registry 独占（call-counter 钉）。③ **omo-hooks↔omo-agents 不共享判定实现**（跨插件 import 禁令）：hooks 侧新模块 `src/child-identity.ts`（原 hooks/ 迁出=c13 listener 名册目录纪律），omo-agents `resolveChildPresetIdentity` 保持不动——两裁定方向不同（restriction=NOT-APPLIED vs hooks=legacy persona 回退，均为计划钦定），对偶漂移由联合钉（共享输入重叠域+DIV-1..4 具名分歧）承担。④ 已知 child preset id 集=hooks `OMO_ROSTER_AGENT_IDS` 派生 `omo-<id>`（派生非重复名单）+repo 测试钉===roster presetId 集。⑤ **门 6 名册纪律**：c12/c13/c21 全量无豁免臂——非 listener 共享库不得放 `src/hooks/`（listener 名册目录），共享库住 `src/` 根（先例 dsh-runtime-shape.ts/src/services/）；强占 manifest 行=在机读名册编造上游与假事件（否决留痕 gate-fix.md）。⑥ 门 6 红窗口责任事实：cbb023f 起 36/39 曾提交（主线程终局回归漏跑门 6+tester/评审未覆盖）——评审2号抓出、gate-fix.md 诚实登记，修复同 commit 回 39/39。证据：`.omo/evidence/p65t6/`。
 
+> - **2026-11-14/15 T7 实现裁定（DoD-d 留痕）**——① **shape 分派=OMO_E2E_SHAPE 显式**（缺省 legacy=CI 0.2.0；非法 loud 抛；T5-B3 裁定④延续），场景级双形分派+FACE GUARD 响亮弃权 legacy 语料。② **旧 id 字段语义分类落映射表**（T1-B1 实测）：childId(16)→name、childSessionId(10)→name+根树路径、sessionId(131)=会话域/agentId(26)=席位域保留具名、agent_id(2)=文案；**rc.2 `subagent/catalog` 实测同时带 childId+name（:935-942）**——catalog-childId 是真机忠实非漏钉。③ **rc.2 四项真 delta 钉测入库**：pi-ai 模型键 `chat:` 命名空间（比较面归一非改 pin）、read-face 无 `persona: |-`（双形化+禁回落）、`maxActiveSubagents` 默认 8（场景级 seedSandbox 追加+契约腿）、嵌套 wake=depth-1 存活期 mid-turn splice 唯一通道（notifySettlement 静默丢弃实测）。④ **activation settle 状态机**：teardown race（conductor 即返、child 零 request）→`awaitActivationChildSettle` 递归 parentSession+durable turn/end+name 化通知+4s 静默+120s 具名 gap。⑤ **census 按面门控**：legacy 无 `definitions()` 承载面的 5 断言门控为具名 boundary（q13OracleBoundary 先例），承载面出现自动退役；activation 零放宽。⑥ **新场景登基线纪律**：RED 场景不入默认链/基线（不造假），绿后才入链+manifest/coverage 同步。⑦ **门 3 rc.2 activation 全量（49 场景）归 T12a flip**——新形侧现只有 6 场景活体证据（R2-N1）。证据：`.omo/evidence/p65t7/`。
+
 ---
 
 ## 1. 进度总表
@@ -50,7 +52,7 @@
 | T4 | 委派行改造 + 显式 shape + 注册编排 + post-boot 引用验证 | WP-2 | T3, Q-1/Q-2/Q-4/Q-15 | 2–2.5 d | [x] |
 | T5 | 静态门 / doctor-lite / probe 改读子 preset + global + restriction | WP-2 | T4 | 1.5–2.5 d | [x] |
 | T6 | 身份面迁移（3 个消费者 + 拆分金丝雀 + legacy/反例） | WP-3 | T4, Q-4 | 1–2 d | [x] |
-| T7 | e2e 通用委派夹具与 AC-6a/6b/explore/parade + name/control-tool/global/bundle 断言 | WP-4 | T2a, T4, T5, T6 | 2.5–3.5 d | [ ] |
+| T7 | e2e 通用委派夹具与 AC-6a/6b/explore/parade + name/control-tool/global/bundle 断言 | WP-4 | T2a, T4, T5, T6 | 2.5–3.5 d | [x] |
 | T8 | hook 处置 + activation-name/control-tool 文案 + active skills/references 盘点与适配 | WP-4 | T1 Q-7/Q-14, T4, T7 | 2–2.5 d | [ ] |
 | T9 | proofs（route logging / maxdepth / guardrail / run-proofs）迁移到 rc.2 扁平 activation | WP-4 | T2a, T4, T6, Q-12 | 1–2 d | [ ] |
 | T10 | Team 双通道 + 精确 dispose/drainDescendants + stop-continuation 级联 + 原生 Team 隔离 + team e2e/L2 | WP-5 | Q-5/Q-6/Q-17, T2a, T4 | 3.5–4.5 d | [ ] |
@@ -288,7 +290,12 @@
 - 负例注入 `foreground` 结果时断言红；
 - 委派工具面断言读组合树，不读行配置。
 
-**证据栏**：待填。
+**证据栏**：
+- ① 基础设施+8 场景双形迁移（1bd7034）：`OMO_E2E_SHAPE=legacy|activation` 显式分派（非法 loud）、`DELEGATION_ID_MIGRATION` 语义映射（childId→name/childSessionId→name+根树路径、sessionId=131 会话域/agentId=26 席位域保留具名、agent_id=2 文案）、双形帧 helper（activation 面真机 schema `dsh-tool-subagent:408-430/:466-476`+完成通知 `dsh-subagent:434-436` 整句——T7B1-T-01 缺前缀缺陷修复+异源真值 `T7B2_RC2_TRUTH` 双向钉）、合并层行为钉（仲裁 D1 MAJOR：face guard 前真调 scenarioShapeChecks、变异③④具名红）、legacy 通知 id 主语修正（0.2.0 `:613-616` 实测非"无通知"——仲裁 D3，tester 自相矛盾处勘误）、伪造 foreground 负例逐场景接线（forge-landed 钉+activation 具名红/legacy 静默）、task-resume/empty-task 簇 T8 隔离（前向锚定+双簇对称切片+空转 vacuity 修复）；门 3 legacy 48/48（651s 基线）→ 后 49/49×2（670s）。→ `.omo/evidence/p65t7/{b1,b2}/`
+- ② rc.2 子集收口（d31f443）：**真 delta 钉测四项入库**——①rc.2 pi-ai 模型键 `chat:` 命名空间（`seatModelIdsMatch` 三函数+catalog/effective 双侧比较面，pinned 裸名书面决定不动）；②rc.2 `agentPresets/read` 无 `persona: |-`（read-face 双形化 spawnSync 显式传形+禁回落物化）；③rc.2 `maxActiveSubagents` 默认 8（ActivationPool.reserve :1177，第 9/10 委派拒）→ 场景 seedSandbox 追加 10+`rc2ActiveChildCapacityContract` 腿；④嵌套 wake=depth-1 fiber 存活期 mid-turn inbox splice 唯一通道（notifySettlement :2181 静默丢弃实测、wait_agent 探针钉测嵌套树相对名）；activation settle 状态机（teardown race 修复：conductor 即返+child 零 request→`awaitActivationChildSettle` 递归 parentSession+durable turn/end+name 化通知+4s 静默窗口）→ `.omo/evidence/p65t7/b3/t7b{4,5,6}-*`
+- ③ 新场景+门面（d31f443）：`host-global-restriction` 入默认链（48→49）——探针双通道落盘（agent/created readback boot/session marker）、13→31 checks、8 defect 腿自钉、Q-5 `DUPLICATE_AGENT_NAME` 逐字落、bundle 关闭态委派工具缺席绿、census 5 断言按面门控（q13OracleBoundary 先例；承载面出现自动退役）；smoke-real 双形迁移（内联窄缝+`runShapeCrossCheck` 动态比对防第二引擎）；maxdepth 旧形保活零 diff（rc.2 腿=BOUNDARY-T9 归 T9）。
+- ④ DoD 对账：**门 3 legacy 49/49（0.2.0，670s×2 独立复跑）**+**rc.2 子集+新场景 6/6 绿（activation 面真 boot，新场景 31/31 checks）**+负例 foreground 红全链+委派工具面读组合树+每 P0/P1 代表真 boot（legacy 49 场景全 boot+rc.2 6 场景）。→ `.omo/evidence/p65t7/b3/`（t7b1-t7b11 台账+raw）+tester t7b11（50/50+49/49+6 场景+4 变异全红）+双评审双 APPROVE（r1-final/r2-final）。
+- 收尾遗留登记：**rc.2 activation 全量门 3（49 场景）未跑——归 T12a flip**（R2-N1；新形侧现只有 6 场景活体证据）；bundle 选中态 shadow/restrict=具名边界（沙箱无 bundle，Q-13 钉测形态）；child-face 禁回落无牙（R2-F1）、4s 窗常量/命名空间闭集枚举无腿钉（R2-F2/F3）归 T9/T12b；容量播种回读改进（D-T41-01）；`prove-explore-maxdepth` rc.2 激活腿归 T9（BOUNDARY-T9）；team-* 簇随 T10 迁移；background-notification-log 场景归 T8。
 
 ---
 
