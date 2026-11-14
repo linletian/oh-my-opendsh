@@ -222,6 +222,103 @@ describe('roster ↔ rendered composition consistency (P2-T17 · A)', () => {
   })
 })
 
+describe('T5-B2 two-form tool-face SEMANTIC parity (同一 roster，两形工具面)', () => {
+  // phase6.5-tasks.md T5 完成判定 "parity 测试证明两形无数据漂移"; plan §4.3
+  // 过渡期双形态. THIS ARM IS SEMANTIC, NOT BYTE-W: the LEGACY form expresses
+  // the tool face as `toolFilter.deny` / `toolFilter.allow` on the delegation
+  // row of ONE preset; the NEW form expresses it as the child preset's own row
+  // set (`tool-fs` knobs + composition absence) closed by `restrictionFor()`.
+  // The comparison is therefore over the derived VISIBLE NAME SET per seat,
+  // computed by the same derivation gate 6 uses under
+  // OMO_RUNTIME_SHAPE=child-preset (`deriveVisibleToolFace`) — one source, two
+  // forms. `missing` (legacy-visible but new-invisible) must be EMPTY: that is
+  // the no-drift statement. `extra` may only be the REGISTERED rc.2 Host-global
+  // leak (N-T1: `working_directory`), never a delegation tool, never a mutation
+  // tool the class turns off, never anything on the allowlist seat.
+  const SANCTIONED_RC2_GLOBAL_ADDITION = 'working_directory'
+
+  /** A row list's visible names, in the form that authored them. */
+  function legacyVisibleFor(entry: (typeof DELEGATION_ENTRIES)[number], parentFace: string[]): string[] {
+    const allow = allowToolNamesFor(entry)
+    if (allow !== undefined) return [...allow].sort()
+    const deny = denyToolNamesFor(entry) ?? []
+    return parentFace.filter((n) => !deny.includes(n)).sort()
+  }
+
+  it('every seat: the new form derives the SAME visible names, plus at most the registered rc.2 global', async () => {
+    const { loadGateStaticFace } = await import('./gate-static-face')
+    const gate = await loadGateStaticFace()
+    const { restrictionFor, RC2_DENY_TOOL_NAMES } = await import('../../patches/omo-dsh/omo-agents/src/roster')
+    const { buildChildPresetDefinitions, CLASS_TOOL_FS_CONFIG } = await import('../../patches/omo-dsh/omo-agents/src/child-presets')
+    const parent = gate.collectScopedToolNames(
+      await loadYamlDialect(join(sandbox, '.agent-presets', 'concerto', 'agent.cordis.yml')) as any,
+      'legacy concerto', false)
+    expect(parent.names.size, 'the legacy face must really yield a tool universe (anti-vacuous)').toBeGreaterThan(20)
+    const defs = buildChildPresetDefinitions({})
+    const problems: string[] = []
+    for (const entry of DELEGATION_ENTRIES) {
+      const legacy = legacyVisibleFor(entry, [...parent.names].sort())
+      const def = defs.find((d) => d.id === entry.presetId)
+      if (def === undefined) { problems.push(`${entry.id}: no child definition`); continue }
+      const face = gate.deriveVisibleToolFace(def, restrictionFor(entry) ?? null, true)
+      const missing = legacy.filter((n) => !face.visible.includes(n))
+      const extra = face.visible.filter((n) => !legacy.includes(n))
+      if (missing.length > 0) {
+        problems.push(`${entry.id}: legacy-visible name(s) INVISIBLE in the new form: ${missing.join(', ')} — data drift`)
+      }
+      const unsanctioned = extra.filter((n) => n !== SANCTIONED_RC2_GLOBAL_ADDITION)
+      if (unsanctioned.length > 0) {
+        problems.push(`${entry.id}: new form exposes name(s) the legacy form does not: ${unsanctioned.join(', ')}`)
+      }
+      if (entry.class === 'allowlist' && extra.length > 0) {
+        problems.push(`${entry.id}: the allowlist seat gained ${extra.join(', ')} across forms — allow semantics drifted`)
+      }
+    }
+    expect(problems, problems.join(' | ')).toEqual([])
+    // SEMANTIC mapping of the closure, seat by seat: every name the LEGACY form
+    // denied must be invisible in the NEW form, closed by ONE of its mechanisms
+    // (the deny metadata, a `false` knob on the child's own tool-fs row, or the
+    // row simply not mounted). The names are not restated — legacy side comes
+    // from `denyToolNamesFor`, new side from `restrictionFor` + the class table.
+    const unmappedProblems: string[] = []
+    for (const entry of DELEGATION_ENTRIES) {
+      const legacyDeny = denyToolNamesFor(entry) ?? []
+      const restriction = restrictionFor(entry)
+      const def = defs.find((d) => d.id === entry.presetId)
+      if (def === undefined) { unmappedProblems.push(`${entry.id}: no child definition`); continue }
+      const face = gate.deriveVisibleToolFace(def, restriction ?? null, true)
+      const fsCfg = CLASS_TOOL_FS_CONFIG[entry.class as keyof typeof CLASS_TOOL_FS_CONFIG] ?? {}
+      for (const n of legacyDeny) {
+        const knob = Object.entries(gate.FS_KNOB_TO_TOOL).find(([, t]) => t === n)?.[0]
+        const closedByKnob = knob !== undefined && fsCfg[knob as string] === false
+        const closedByDeny = (restriction?.deny ?? []).includes(n)
+        const closedByAbsence = !face.scoped.includes(n)
+        if (!(closedByDeny || closedByKnob || closedByAbsence) || face.visible.includes(n)) {
+          unmappedProblems.push(`${entry.id}: legacy denied ${n} is VISIBLE in the new form (deny=${closedByDeny} knob=${closedByKnob} absent=${closedByAbsence})`)
+        }
+      }
+      // Reverse direction: a new deny name must be legacy-justified or an rc.2 name.
+      for (const n of restriction?.deny ?? []) {
+        if (!legacyDeny.includes(n)) {
+          expect(RC2_DENY_TOOL_NAMES, `${entry.id}: new deny name ${n} is neither legacy-denied nor an rc.2 name`).toContain(n)
+        }
+      }
+      if (entry.class === 'allowlist') {
+        expect(restriction?.allow ?? [], `${entry.id}: allow metadata vs legacy allow`).toEqual([...legacyVisibleFor(entry, [])])
+      } else if (entry.class === 'orchestrator') {
+        expect(restriction, `${entry.id}: the orchestrator carries NO restriction layer (legacy carries no toolFilter either)`).toBeUndefined()
+        expect(denyToolNamesFor(entry), 'legacy orchestrator row carries no deny').toBeUndefined()
+      } else {
+        // read-only / worker: legacy denied through the ROW, the new form denies
+        // through the restriction metadata — the same closed set, two carriers.
+        expect(restriction?.deny ?? [], `${entry.id}: the new form must carry a deny layer for a ${entry.class} seat`).not.toEqual([])
+        expect(legacyDeny.length, 'the legacy form carried a deny list here').toBeGreaterThan(0)
+      }
+    }
+    expect(unmappedProblems, unmappedProblems.join(' | ')).toEqual([])
+  })
+})
+
 describe('roster structure snapshot (P2-T17 · B · exit criterion b)', () => {
   /** Absolute path of the checked-in snapshot (read here, never written). */
   const snapshotFile = fileURLToPath(new URL('./__snapshots__/roster.md', import.meta.url))
