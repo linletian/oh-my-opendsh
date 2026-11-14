@@ -16,6 +16,17 @@
 import { readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 const [nm, contentPath, expectPath, expectedProvider, expectedModel, expectedJsCountRaw] = process.argv.slice(2)
+// T5-B3 真机腿 — SHAPE argument (7th argv: child-preset; ABSENT = legacy, so every existing
+// caller keeps byte-identical behaviour). Declared HERE because the text anchors at :70+ run
+// before the comparison block; a const declared further down would sit in its own TDZ.
+// Measured on a real 0.2.2-rc.2 boot: the 新形 conductor document binds each seat with
+// `agentPreset:` and carries NO delegation `persona:`, NO `toolFilter`, NO `backgroundMode`
+// (rc.2 rejects the first two; the third is statically banned — child-presets.ts:252-260).
+// The shape arrives through the ENVIRONMENT (OMO_READ_FACE_SHAPE), the same variable that
+// selects the shape at boot — c23 pins one argv arity across every consumer of this file, so a
+// trailing optional argv here would silently break the OTHER consumer (drive.mjs). ABSENT =
+// legacy: every pre-T5-B3 caller keeps byte-identical behaviour.
+const READ_FACE_SHAPE = process.env.OMO_READ_FACE_SHAPE === 'child-preset' ? 'child-preset' : 'legacy'
 // The expected number of `!!js` gates comes from OUTSIDE this face — the
 // probe passes the count it greps off the materialized file, which both faces
 // are rendered from. Self-counting cannot catch silent degradation: dropping a
@@ -69,13 +80,37 @@ if (text.includes('__OMO_')) {
 if (!/^    prefix: \|[-+]?$/m.test(text)) {
   problems.push('read content has no `prefix: |-` block scalar for the conductor persona')
 }
-if (!/^        persona: \|[-+]?$/m.test(text)) {
-  problems.push('read content has no `persona: |-` block scalar on a delegation row')
+if (READ_FACE_SHAPE === 'legacy') {
+  if (!/^        persona: \|[-+]?$/m.test(text)) {
+    problems.push('read content has no `persona: |-` block scalar on a delegation row')
+  }
+} else {
+  // 新形 (measured on a real 0.2.2-rc.2 boot): the conductor document holds NO delegation
+  // `persona:` block scalar at all — every seat BINDS a child preset instead. The anchor
+  // moves to the binding and stays a COUNT, one per roster delegation row, and the 旧形
+  // vocabulary must be absent from this document. The explore persona did not disappear: it
+  // lives on the bound child document, asserted below through B3_CHILD_READ_DIR.
+  const bound = (text.match(/^ +agentPreset: \S+/gm) ?? []).length
+  if (bound !== expectations.rows.length) {
+    problems.push('新形 read face: ' + bound + ' agentPreset bindings, expected one per roster delegation row (' + expectations.rows.length + ')')
+  }
+  for (const gone of ['toolFilter', 'backgroundMode']) {
+    if (text.includes(gone)) problems.push('新形 read face carries the banned 旧形 vocabulary: ' + gone)
+  }
+  const childDir = process.env.B3_CHILD_READ_DIR
+  if (!childDir) problems.push('新形 read face: B3_CHILD_READ_DIR is unset — the explore persona has no assertion location on this shape')
+  else {
+    let childText = ''
+    try { childText = JSON.parse(readFileSync(childDir + '/omo-explore.json', 'utf8'))?.result?.value?.content ?? '' }
+    catch (e) { problems.push('新形 read face: the explore CHILD document could not be read: ' + e.name) }
+    if (!childText.includes('# Explore: Read-Only Retrieval Agent')) problems.push('新形 read face: the explore child document is missing the explore persona heading')
+    if (/__OMO_/.test(childText)) problems.push('新形 read face: the explore child document carries unrendered __OMO_ sentinel residue')
+  }
 }
 for (const marker of ['      # Orchestrator Role', '      # Delegation Discipline', '      ## Hard Blocks']) {
   if (!text.includes(marker)) problems.push(`read content missing conductor persona section: ${marker}`)
 }
-if (!text.includes('          # Explore: Read-Only Retrieval Agent')) {
+if (READ_FACE_SHAPE === 'legacy' && !text.includes('          # Explore: Read-Only Retrieval Agent')) {
   problems.push('read content missing the explore persona heading')
 }
 // `!!js` must still be a REAL tag on this face, not a stringified one — the
@@ -258,7 +293,43 @@ const getPath = (obj, path) => {
 }
 // The keys this validator owns. A declaration naming anything else is either
 // junk or a key nobody asserts; both must be loud, never silently ignored.
+// T5-B3 真机腿 — the SHAPE argument (7th argv: `child-preset`; ABSENT = legacy,
+// byte-identical behaviour for every existing caller). Measured on a real
+// 0.2.2-rc.2 boot: on the 新形 the concerto document's delegation rows carry
+// `provider/toolName/agentOptions{provider,model}/agentPreset/maxDepth` and NO
+// `toolFilter`/`persona`/`backgroundMode` (rc.2 rejects the first two; the third
+// is statically banned — child-presets.ts:255-260). So `toolFilter.deny` and
+// `toolFilter.allow` have NO referent on this document: keeping them here made
+// the whole FACE B block red before the child-face validator could even run.
+// The tool-face closure does not disappear — it MOVES to the child documents,
+// where scripts/concerto-mode-probe.sh's child-face validator asserts it
+// element-wise (class-table tool-fs knobs per child, row-absence closure for the
+// allowlist seat, delegation rows only on the orchestrator). What THIS face keeps
+// on 新形: every other compared key (toolName/maxDepth), the `!!js` tally, the
+// persona section markers, plus the 新形 vocabulary asserted below BY NAME.
+// The gate scripts/verify-concerto-static.mjs c24 parses the LITERAL array declaration of
+// COMPARED_KEY_PATHS, so the full vocabulary stays spelled out here and the 新形 narrowing
+// happens in a second, explicitly named list — the narrowing is visible, not hidden inside
+// a ternary on the declaration the gate reads.
 const COMPARED_KEY_PATHS = ['toolName', 'maxDepth', 'toolFilter.deny', 'toolFilter.allow']
+// 新形 (measured): the conductor document carries NO `toolFilter` at all (0 occurrences in
+// the read bytes), so its two paths have no referent here; the tool-face closure lives on
+// the CHILD documents and the probe's child-face validator judges it there, per class.
+const COMPARED_KEY_PATHS_ON_FACE = READ_FACE_SHAPE === 'child-preset'
+  ? ['toolName', 'maxDepth']
+  : COMPARED_KEY_PATHS
+if (READ_FACE_SHAPE === 'child-preset') {
+  walk(rows, (row) => {
+    if (row?.name !== '@deepseek-ai/dsh-tool-subagent') return
+    const cfg = row.config ?? {}
+    if (typeof cfg.agentPreset !== 'string' || cfg.agentPreset.length === 0) {
+      problems.push(`新形 read face: delegation row ${row.id} carries NO \`agentPreset\` binding`)
+    }
+    for (const banned of ['toolFilter', 'persona', 'backgroundMode']) {
+      if (cfg[banned] !== undefined) problems.push(`新形 read face: delegation row ${row.id} carries the banned 旧形 key \`${banned}\``)
+    }
+  })
+}
 const DECLARED_NOT_COMPARED_KEYS = ['backgroundMode']
 // LEAF PATHS ONLY. A container declaration (`toolFilter`) is rejected: one
 // container edit exempts EVERY key beneath it, so a single sloppy `after`
@@ -320,7 +391,7 @@ for (const [index, edit] of sandboxEdits.entries()) {
     continue
   }
   const want = expectations.rows.find((entry) => entry.id === edit.row)
-  const governed = COMPARED_KEY_PATHS.filter((keyPath) => governs(edit.key, keyPath))
+  const governed = COMPARED_KEY_PATHS_ON_FACE.filter((keyPath) => governs(edit.key, keyPath))
   const differsFromRoster = governed.some((keyPath) => !sameNorm(declaredValueFor(edit, keyPath), norm(rosterValueFor(want, keyPath))))
   if (!differsFromRoster) {
     problems.push(
@@ -363,7 +434,7 @@ for (const want of expectations.rows) {
   // roster gives NO filter — orchestrator `atlas`, allowlist
   // `multimodal-looker` — now fails if the key APPEARS on the face; measured
   // green before this round with `toolFilter.deny: [read]` injected into atlas).
-  for (const keyPath of COMPARED_KEY_PATHS) {
+  for (const keyPath of COMPARED_KEY_PATHS_ON_FACE) {
     const wantValue = norm(rosterValueFor(want, keyPath))
     const got = getPath(config, keyPath)
     const governingEdits = sandboxEdits.filter((edit) => edit.row === want.id && governs(edit.key, keyPath))
@@ -394,7 +465,11 @@ for (const want of expectations.rows) {
     const seat = config.agentOptions ?? {}
     if (seat.provider !== expectedProvider) problems.push(`explore: parsed agentOptions.provider=${JSON.stringify(seat.provider)} want ${expectedProvider}`)
     if (seat.model !== expectedModel) problems.push(`explore: parsed agentOptions.model=${JSON.stringify(seat.model)} want ${expectedModel}`)
-    if (typeof config.persona !== 'string' || !config.persona.includes('# Explore: Read-Only Retrieval Agent')) {
+    if (READ_FACE_SHAPE === 'child-preset') {
+      // 新形: the explore persona is NOT on the conductor row — it lives on the child the
+      // binding points at (asserted above, through B3_CHILD_READ_DIR, on the same face).
+      if (config.persona !== undefined) problems.push('explore: 新形 conductor row carries a persona (banned; the persona belongs to the bound child preset)')
+    } else if (typeof config.persona !== 'string' || !config.persona.includes('# Explore: Read-Only Retrieval Agent')) {
       problems.push('explore: parsed persona missing the heading')
     }
   }
@@ -428,7 +503,7 @@ if (problems.length > 0) {
 // file owns is the one named in the header comment above.
 console.log(
   `READ-FACE PASS: ${expectations.rows.length} delegation rows compared element-wise against src/roster.ts `
-    + `(${comparisons} row-key comparisons over ${COMPARED_KEY_PATHS.join('/')}, expectations consumed AS HANDED IN on \`expectations.rows\` — this file cannot see their provenance and so asserts no absolute like "never derived from these bytes"; its two real consumers do derive them from src/roster.ts (drive.mjs DELEGATION_ENTRIES.map over denyToolNamesFor/allowToolNamesFor, the probe's roster \`node -e\`), which is a fact about them and not a fact this gate verifies), `
+    + `(${comparisons} row-key comparisons over ${COMPARED_KEY_PATHS_ON_FACE.join('/')}, expectations consumed AS HANDED IN on \`expectations.rows\` — this file cannot see their provenance and so asserts no absolute like "never derived from these bytes"; its two real consumers do derive them from src/roster.ts (drive.mjs DELEGATION_ENTRIES.map over denyToolNamesFor/allowToolNamesFor, the probe's roster \`node -e\`), which is a fact about them and not a fact this gate verifies), `
     + `${editMatches.length} of them resolved against a DECLARED sandbox edit [${editMatches.join(', ') || 'none'}]`
     + (editMatches.length > 0
       ? ' — on this runtime agentPresets/read is FILE-supplied, i.e. the sandbox copy the scenario edited'

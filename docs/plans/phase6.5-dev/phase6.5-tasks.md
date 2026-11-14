@@ -32,6 +32,8 @@
 
 > - **2026-11-14 T4 实现裁定（DoD-d 留痕）**——① **双模板文件方案**：legacy `agent.cordis.yml` 字节零变化 + 新形 `agent.cordis.child-preset.yml`（parity 臂防漂移）；shape 由 `ConcertoRenderOptions.shape` 显式贯穿（默认 legacy、无探测），`omoRuntimeShape` 服务按 q15 契约提供（互斥判别+有界轮询 250ms/8s+explicit 免探测+失败 fail-loud 零注册），注册编排**后移到 shape 解析之后**（post-settle 序列解掉"注册在 inject 早于 shape 终值"竞态）。② `tool-subagent-list-agents` 子路径行**legacy-only**（rc.2 exports 无该子路径、父行 `dsh-tool-subagent-control` 自带四工具=零功能损失；0.2.0 可挂载故 legacy 模板字节不动到 T12b）。③ 原生 `agent-team`/`tool-agent-team` 处置：**T4 在 rc.2 测试 profile overlay 实做 disabled=true + 运行时工具目录断言**（dump-config 只证配置输入）；安装器 overlay 归 T11。④ 双形负例红实证：rc.2 旧形红在**注册期**（persona `no longer supported`，非 F-3 的 `unknown prompt variable`——红点前移如实钉测）；0.2.0 新形=agentPreset 静默忽略（NG01/NG02 量到），NG03（子会话继承面直证）0.2.0 pre-prompt 工具面无值不可判定（OK_WITH_UNDECIDABLE 诚实登记）。⑤ **0.2.0 兼容裁定：`tools.definitions` 面缺席=该运行时无 restriction 能力=不施加+具名 NOTE（fail-safe 不抛）**——0.2.0 真实委派曾因 T3-B2 层 TypeError，修复后 0.2.0 真机 boot 实测 0 hits；0.2.0 隔离仍由 legacy toolFilter 承担（plan"工具面表达随形"一致）。⑥ 脚本 shape 传参必须落 `ConcertoRenderOptions` 第 5 槽（4 槽 inputs 无 shape 键=静默吞掉假绿，tester 实测钉死）；doctor-lite 分形契约读 RAW row.config（validated 侧 backgroundMode 默认 one-shot 会假红）。证据：`.omo/evidence/p65t4/`。
 
+> - **2026-11-14 T5 实现裁定（DoD-d 留痕）**——① **c10 保持不动，新形判定=新增 c31 族**（组合树 buildChildPresetDefinitions+Host global 固定清单静态面+`restrictionFor` 收口推导可见工具名集；T12a 前两形都接受=c10 读行内、c31 读组合树）；**可见集推导纯函数化**（scope∪global−restriction，禁手写每类常数）。② Host global **工具名权威源=运行时面**（静态 base yml 只有行 id 无工具名；dump-config 只证配置输入）——T5 静态面用固定清单 6 名+c32 独立名单钉 ledger（非同源自指），**真机钉 OPEN 归 T7/T12a**（root dump 实测 32 名/4 在场/26→28 extra/`definitions()` 非 global 判别面）。③ census 门双形物化（32↔31 delta=list-agents 子路径行可见化）；五槽出口+三态交叉断言双层防 shape 错槽（T4-B1b D-1 同族缺陷二次出现即被抓）。④ doctor-lite shape 只认 explicit env（auto→default-legacy 诚实标注），无第三判别；FACE B 新形**禁回落物化文件**（T4-B2b BOUNDARY 延续）。⑤ probe 集成 proof 腿（T15 route-logging 等）属 T9 迁移范围——**BOUNDARY-T9 具名跳过**不静默不计绿；probe 的 rc.2 新形 PASS 不含这些腿（台账如实）。⑥ team-face loud 文案断言=`NAME+短语+可选 : detail 后缀` TAIL-ONLY 锚（rc.2 追加 detail 不破坏语义牙齿；防退化腿：detail 含他插件名仍按名红）。证据：`.omo/evidence/p65t5/`。
+
 ---
 
 ## 1. 进度总表
@@ -44,7 +46,7 @@
 | T2b | 运行时首轮 prompt 证据（concerto + 1+1） | WP-1 | T2a, T4, T7, T11 | 0.5–1 d | [ ] |
 | T3 | roster builder + 10 个 child preset + restriction 元数据 | WP-2 | T1 Q-1/Q-3/Q-13 | 1.5–2 d | [x] |
 | T4 | 委派行改造 + 显式 shape + 注册编排 + post-boot 引用验证 | WP-2 | T3, Q-1/Q-2/Q-4/Q-15 | 2–2.5 d | [x] |
-| T5 | 静态门 / doctor-lite / probe 改读子 preset + global + restriction | WP-2 | T4 | 1.5–2.5 d | [ ] |
+| T5 | 静态门 / doctor-lite / probe 改读子 preset + global + restriction | WP-2 | T4 | 1.5–2.5 d | [x] |
 | T6 | 身份面迁移（3 个消费者 + 拆分金丝雀 + legacy/反例） | WP-3 | T4, Q-4 | 1–2 d | [ ] |
 | T7 | e2e 通用委派夹具与 AC-6a/6b/explore/parade + name/control-tool/global/bundle 断言 | WP-4 | T2a, T4, T5, T6 | 2.5–3.5 d | [ ] |
 | T8 | hook 处置 + activation-name/control-tool 文案 + active skills/references 盘点与适配 | WP-4 | T1 Q-7/Q-14, T4, T7 | 2–2.5 d | [ ] |
@@ -237,7 +239,11 @@
 - 把某个子 preset 的委派工具行加回 → 门 6 红（负例）；
 - parity 测试证明两形无数据漂移。
 
-**证据栏**：待填。
+**证据栏**：
+- ① B1 doctor-lite 形态分派（c57cc99）：`staticRuntimeShape`/`runtimeShapeSource` 与 `runtime-shape.ts:resolveExplicitRuntimeShape` 逐值钉齐（auto→default-legacy 诚实标注+垃圾具名拒收——tester D01 修复后三态文本有牙）；agentPreset absent-id 静态校验（声明集=`buildChildPresetDefinitions()` 含 atlas 内委派行，真门 6 向变异红）；census 门双形物化（legacy 32/child-preset 31 delta=`[tool-subagent-list-agents]` 推导、五槽出口+三态交叉断言双层防错槽——tester D02 修复）；removed-key 新形红（DoD 负例 1，模板副本 harness+真门红）；26 行 schema 保留；**rc.2 真机 schema 腿归 B3**（B1 静态面登记）→ `.omo/evidence/p65t5/b1/`；625 绿。
+- ② B2 c31 组合树判定族（ce1fd9e）：新形 c31.1–6（组合树+Host global 固定清单静态面+`restrictionFor` 收口推导可见工具名集；read-only/worker 无 10 委派名+`apply_patch`、atlas 有、looker 恰 `{read,read_image}` 且 `working_directory` 不出现、双层咬合 c31.5/c31.6）；shape fail-loud dispatch（垃圾标签抛/缺省 legacy，19 垃圾标签亲验）；两形工具面语义 parity 臂（deny 三分支收口+working_directory 唯一 extra，独立 walker 逐名一致）；DoD 负例 2（子 preset 委派工具行加回→门红+provenance 具名）；c10 legacy 逐字节零变化 → `.omo/evidence/p65t5/b2/`；642 绿。门强度缺口（R2-F-01 ledger 错映射自指/F-02 c31 记录数无钉/F-06 注释）登记并入 B3。
+- ③ B3 FACE B 新形真 boot+门强度收口：**c32 独立名单钉**（`INDEPENDENT_MODEL_FACING_NAMES` 非 ledger 同源，错映射/越权双向红）；**census CENSUS 钉**（39 legacy/46 child-preset 总数+c31.1…6 逐名恰一，删 emit→FAIL）；shape 缺席 fail-loud（SHAPE-MARKER-MISSING 结构化行锚钉，注释化变异红）；FACE B 新形 rc.2 真 boot **PASS（PROBE_EXIT=0，两次独立 run builder+tester 判定行对齐）**：child-face 断言（新形词汇 agentPreset/禁键全文不出现/类表 knob 逐值/委派名仅 atlas/working_directory 子面零出现/NG01 非空守卫 tracked）、`broken=`×10 ABSENT、T12-NEW PROOF 4 runs（knob ROW+真实 `tools.restrict` 含 2 open controls；**I-9 诚实注记：新形 write/edit 隔离对 inheriting child 依赖 row knobs，c31 覆盖 own face 非 host-global 继承，restriction=belt**）；**负例真 boot 红**（篡改模板→registration FAILED→read THREW `agent-preset/not-found`，NEG_EXIT=1）；BOUNDARY-T9 三腿显性跳过（route-logging/maxdepth/explore-toolfilter=T9 迁移，具名行×6+NOTE count，静默化无 tracked 牙登记 T9）；assert-team-probe-face.mjs 尾锚 TAIL-ONLY 放宽（rc.2 `: <detail>` 后缀——tester 纠正根因非文案漂移，8 态矩阵+self-test 21 腿）；台账三轮演化诚实（b3d PROBE_EXIT=1 原样留档、probe-faceb-final 归属更正）→ `.omo/evidence/p65t5/b3/`；646 绿、tsc 0、门 39/46、doctor-lite 双形 pass。
+- 收尾：三批均 tester 独立复测+双评审→仲裁→修复→差量复审；B3 经三轮差量（R2 REQUEST_CHANGES→仲裁 8 项全 VALID→收口→微修→R2 APPROVE）。遗留登记（归 T7/T9/T12a）：**host-global 真机钉 OPEN**（root dump 实测 32 名/固定 6 中 4 在场/interrupt_agent+apply_patch 缺席/extra=28；definitions() 非 global 判别面——归 T7/T12a）；BOUNDARY-T9 tracked harness 断言（T9）；T12/T13 新形强制证据面与 route-logging/maxdepth executor proof 迁移（T9）；旧形 rc.2 真 boot 未跑（不得宣称已验）；probe "17 named legs" 文本漂移；NG03（T4 遗留）仍开放。
 
 ---
 

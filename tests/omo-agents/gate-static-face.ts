@@ -29,6 +29,19 @@ export type GateStaticFace = {
   MUTATION_FS_KNOBS: readonly (readonly [string, string])[]
   LEGACY_FS_DEFAULT_KNOBS: readonly string[]
   C31_ASSERTIONS: readonly (readonly [string, string])[]
+  /**
+   * T5-B3 R2-F-01 close-out: the gate exports this independent name ledger
+   * (`scripts/verify-concerto-static.mjs`:584, `Object.freeze([...])` ⇒ a
+   * readonly string tuple/array) and `tests/omo-agents/`-side test
+   * `concerto-static-child-preset.test.ts`:298-328 reads it NAME BY NAME against
+   * its own hand-maintained snapshot of `roster-toolfilter-mechanism.test.ts`'s
+   * CONCERTO_TOOLS. Declared HERE (declaration face only — the judgement stays in
+   * the gate, and `REQUIRED_EXPORTS` below keeps a rename/remove Loud) so the
+   * two hand-maintained sources stay cross-pinned under `tsc --noEmit`.
+   */
+  INDEPENDENT_MODEL_FACING_NAMES: readonly string[]
+  /** Ledger names the snapshot predates — the gate's sanctioned-extras list. */
+  SANCTIONED_LEDGER_EXTRAS: readonly string[]
   collectScopedToolNames: (rows: unknown, label?: string, explicitFsKnobs?: boolean) => { names: Set<string>; provenance: Map<string, string[]>; problems: string[] }
   deriveVisibleToolFace: (def: unknown, restriction: { allow?: readonly string[]; deny?: readonly string[] } | null | undefined, explicitFsKnobs?: boolean) => DerivedFace
   childSeatFaceProblems: (defs: unknown, entries: readonly any[], tables?: { classTable?: Record<string, Record<string, boolean>>; rc2Deny?: readonly string[]; delegationNames?: readonly string[] }) => string[]
@@ -41,6 +54,7 @@ const GATE_MODULE = '../../scripts/verify-concerto-static.mjs'
 const REQUIRED_EXPORTS = [
   'HOST_GLOBAL_TOOL_NAMES', 'HOST_GLOBAL_TOOL_NAMES_NOTE', 'HOST_GLOBAL_SOURCE_PACKAGE',
   'FS_KNOB_TO_TOOL', 'MUTATION_FS_KNOBS', 'LEGACY_FS_DEFAULT_KNOBS', 'C31_ASSERTIONS',
+  'INDEPENDENT_MODEL_FACING_NAMES', 'SANCTIONED_LEDGER_EXTRAS',
   'collectScopedToolNames', 'deriveVisibleToolFace', 'childSeatFaceProblems',
   'newShapeCompositionProblems', 'newShapeAgentPresetProblems',
 ] as const

@@ -36,7 +36,12 @@
 // CLASS MATRIX (plan §4.3 table; mainline ruling T3-B1 §2). The tool-fs config
 // per class is the ONLY per-class difference in the mounted rows; everything
 // else is the shared set. `applyPatch:false` is written explicitly on every
-// class (rc.2 F-10: base/standard default applyPatch is NOT inherited).
+// class. rc.2 实测事实 (T5B2-O01 回灌, 与 T3-B1 裁定⑤一致): the tool-fs SCHEMA
+// default IS `applyPatch:false` AND the base/standard presets write it
+// explicitly false (q16-delta-probe D-B4-1) — the pre-rc.2 wording "base/
+// standard default applyPatch is NOT inherited" was wrong for rc.2; OMO still
+// writes the explicit `applyPatch:false` per class, so the net is unchanged
+// (corrected fact, same net — mirrored at verify-concerto-static.mjs T5B2-O01).
 //
 // The conductor's own preset (`concerto`) is NOT built here: its persona is the
 // assembled omo-sisyphus prompt and its delegation rows are the legacy

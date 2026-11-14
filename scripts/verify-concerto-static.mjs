@@ -461,7 +461,7 @@ export const HOST_GLOBAL_TOOL_NAMES = Object.freeze([
   'interrupt_agent',
   'apply_patch',
 ])
-export const HOST_GLOBAL_TOOL_NAMES_NOTE = 'fixed static enumeration; runtime authority = real-boot tool dump (T5-B3)'
+export const HOST_GLOBAL_TOOL_NAMES_NOTE = 'OPEN (R2B3-06): fixed static enumeration; the real-boot tool dump pin is NOT yet wired anywhere — runtime pin belongs to T7/T12a, not attained here (T5-B3)'
 
 /**
  * Which package owns each global name — the SHADOW rule of plan §4.3 H-3
@@ -494,9 +494,20 @@ export const FS_KNOB_TO_TOOL = Object.freeze({
 /**
  * The 0.2.0 tool-fs face when a row carries NO knobs (the LEGACY template's
  * `- id: tool-fs` with no config): read / read_image / write / edit are all on
- * and `apply_patch` does not exist yet (rc.2 F-10 introduced it). A NEW-shape
- * row that omits a knob does NOT get this fallback — `deriveVisibleToolFace`
- * reports it, because there the host default would decide the F1 boundary.
+ * and `apply_patch` does not exist yet (rc.2 F-10 introduced it).
+ * HONEST SCOPE, stated as the code really behaves (T5-B3 R2-F-06 doc fix):
+ * `collectScopedToolNames` consults this list for EVERY omitted knob, on BOTH
+ * shapes (see the `cfg[knob] === undefined ? LEGACY_FS_DEFAULT_KNOBS…` line
+ * below) — a NEW-shape row that omits a knob DOES silently take this fallback
+ * in the name derivation. What makes the new-shape face safe is NOT the
+ * absence of the fallback: it is the explicit-knob PROBLEM emitted separately
+ * by the MUTATION-knob guard above (`… not explicit — the host default decides
+ * the mutation face`), which turns every omitted MUTATION knob into a loud
+ * FAIL even though the name derivation already fell back to this list. An
+ * omitted READ knob takes the fallback quietly on both shapes by design (a
+ * read tool is not the F1 boundary). Behaviour registered, not a defect; the
+ * previous wording ("a NEW-shape row that omits a knob does NOT get this
+ * fallback") overstated the guard and is corrected here.
  */
 export const LEGACY_FS_DEFAULT_KNOBS = Object.freeze(['read', 'readImage', 'write', 'edit'])
 
@@ -551,6 +562,46 @@ const ROW_NO_TOOL_PROVIDER = new Set([
   '@deepseek-ai/dsh-compaction-tool-result-pruner',
   'cordis:group',
 ])
+
+/**
+ * R2-F-01 (T5-B3): INDEPENDENT NAME LEDGER — the anti-self-reference pin for
+ * `ROW_TOOL_FACE`. Every c31 assertion derives its expected names from the
+ * SAME ledger the derivation reads, so renaming a ledger value
+ * (ask_user_question → ask_user) moved BOTH sides of every comparison and the
+ * gate stayed green (measured: full suite green under the mis-map). This list
+ * breaks the circle: it is a hand-maintained copy of the model-facing name
+ * roster of tests/omo-agents/roster-toolfilter-mechanism.test.ts's
+ * `CONCERTO_TOOLS` (its :48-59 list, minus the delegation names — those are
+ * boundary names pinned by c31, not ledger names), and
+ * tests/omo-agents/concerto-static-child-preset.test.ts pins this copy
+ * against the test's list NAME BY NAME, so a mis-map must be made in two
+ * hand-maintained places to survive.
+ * OPEN (D2 / R2B3-06): the host-global fixed list has **no runtime comparison
+ * wired anywhere yet**. scripts/concerto-mode-probe.sh (FACE B, T5-B3) covers the
+ * LIVE CHILD document only — its :2607 is an open NOTE(I-9); the probe issues NO
+ * `definitions(agent)` dump comparison against THIS list. The real-machine pin of
+ * the host-global roster is **OPEN** and belongs to **T7** (Host-global/bundle
+ * assertions, phase6.5-tasks.md:268) and **T12a** (双形全链, :364-380) — NOT T9,
+ * and NOT closed by this static gate. The standalone
+ * .omo/evidence/p65t5/b3/raw/host-global-dump.json is independent evidence whose
+ * globalOracle=[] (restrict THREW without inject): it documents the open face, it
+ * is not a wired-in authority leg. Do not claim Host-global DoD closed.
+ * SANCTIONED_EXTRAS names ledger entries the snapshot predates; anything else
+ * appearing or disappearing is a ledger miss, reported LOUD.
+ */
+export const INDEPENDENT_MODEL_FACING_NAMES = Object.freeze([
+  'read', 'write', 'edit', 'read_image', // tool-fs
+  'glob', 'grep', // tool-fs-search
+  process.platform === 'win32' ? 'pwsh' : 'bash', // tool-bash / tool-pwsh (platform pair, same rule as the test's SHELL)
+  'job_list', 'job_output', 'job_kill', // tool-jobs
+  'skill', // tool-skill
+  'create_goal', 'get_goal', 'update_goal', // tool-goal
+  'ask_user_question', // tool-ask-user
+  'todo_write', // tool-todo
+  'web_search', // tool-web
+])
+/** Ledger names the roster-toolfilter snapshot predates — allowed extras, named. */
+export const SANCTIONED_LEDGER_EXTRAS = Object.freeze(['pwsh', 'web_fetch', 'present'])
 
 /** The two platform gates the composition authors actually use (exact match). */
 function platformDisabledExpr(expr) {
@@ -4463,7 +4514,71 @@ async function run() {
     }
   }
 
+  // c32 — R2-F-01 (T5-B3): the ledger-vs-INDEPENDENT-list anti-self-reference
+  // pin. Derivation input = the SAME rows c31 consumes (legacy conductor rows
+  // + the child-preset composition tree); expectation = INDEPENDENT_MODEL_FACING
+  // _NAMES, a hand-maintained copy of roster-toolfilter-mechanism.test.ts's
+  // CONCERTO_TOOLS that does NOT read ROW_TOOL_FACE. A ledger mis-map drops a
+  // name from `derived` while the independent list still demands it → RED.
+  if (RUNTIME_SHAPE === 'child-preset') {
+    const c32 = (pass, detail) => results.push(check('c32', 'ROW_TOOL_FACE ledger re-pinned against the INDEPENDENT name roster (R2-F-01 anti-self-reference)', pass, detail))
+    try {
+      const roster = await import(
+        pathToFileURL(join(REPO_ROOT, 'patches', 'omo-dsh', 'omo-agents', 'src', 'roster.ts')).href
+      )
+      const childPresets = await import(
+        pathToFileURL(join(REPO_ROOT, 'patches', 'omo-dsh', 'omo-agents', 'src', 'child-presets.ts')).href
+      )
+      const legacyRows = await loadYamlDialect(join(REPO_ROOT, 'patches', 'omo-dsh', 'omo-agents', 'concerto', 'agent.cordis.yml'))
+      const derived = collectScopedToolNames(
+        [...(Array.isArray(legacyRows) ? legacyRows : []), ...childPresets.buildChildPresetDefinitions({}).flatMap((d) => d.plugins)],
+        'c32 ledger face',
+      )
+      const missing = INDEPENDENT_MODEL_FACING_NAMES.filter((n) => !derived.names.has(n))
+      const extras = [...derived.names].filter((n) => !INDEPENDENT_MODEL_FACING_NAMES.includes(n)
+        && !roster.DELEGATION_TOOL_NAMES.includes(n)
+        && !HOST_GLOBAL_TOOL_NAMES.includes(n)
+        && !SANCTIONED_LEDGER_EXTRAS.includes(n))
+      const problems = [
+        ...missing.map((n) => `independent roster name ${JSON.stringify(n)} is NOT derivable from ROW_TOOL_FACE over the conductor+child rows — a ledger value was renamed or dropped`),
+        ...extras.map((n) => `ledger derives ${JSON.stringify(n)}, outside the independent roster and outside SANCTIONED_LEDGER_EXTRAS — register it in both lists or revert the ledger`),
+        ...derived.problems,
+      ]
+      c32(problems.length === 0, problems.length > 0 ? problems.join('; ')
+        : `${INDEPENDENT_MODEL_FACING_NAMES.length} independent names all derivable from the ledger over conductor+child rows; extras beyond the snapshot are exactly the sanctioned [${SANCTIONED_LEDGER_EXTRAS.join(', ')}] plus boundary names pinned by c31`)
+    } catch (e) {
+      c32(false, `could not run the independent-ledger pin: ${String(e.message ?? e)}`)
+    }
+  }
+
   // Report.
+  // R2-F-02 (T5-B2 review; pinned T5-B3): RECORD-COUNT + NAME CENSUS. Every
+  // assertion above emits its record, but nothing counted them — deleting a
+  // `results.push` (measured: dropping the c31.6 emit) shrank the tally and the
+  // gate printed n/n PASS anyway. The census is the count钉: the total emitted
+  // record count is pinned per shape (39 legacy — byte-unchanged until T12b —
+  // 46 child-preset = the 39 + c31.1…c31.6 + c32), ids must be unique, and on
+  // the new shape every c31.N name of C31_ASSERTIONS must appear EXACTLY once.
+  // A missing record fails here BEFORE the report, exit 1, by name.
+  {
+    const census = []
+    const expectedTotal = RUNTIME_SHAPE === 'child-preset' ? 46 : 39
+    if (results.length !== expectedTotal) {
+      census.push(`emitted ${results.length} record(s), census pins ${expectedTotal} for shape ${JSON.stringify(RUNTIME_SHAPE)} — a results.push was deleted or duplicated`)
+    }
+    const idCounts = new Map()
+    for (const r of results) idCounts.set(r.id, (idCounts.get(r.id) ?? 0) + 1)
+    for (const [id, n] of idCounts) if (n !== 1) census.push(`record id ${id} emitted ${n}× (must be exactly once)`)
+    if (RUNTIME_SHAPE === 'child-preset') {
+      for (const [id] of C31_ASSERTIONS) {
+        if ((idCounts.get(id) ?? 0) !== 1) census.push(`${id} ${idCounts.has(id) ? `emitted ${idCounts.get(id)}×` : 'MISSING'} — the c31 family census names c31.1…c31.6, each exactly once`)
+      }
+    }
+    if (census.length > 0) {
+      console.error(`verify-concerto-static: CENSUS FAIL — ${census.join('; ')}`)
+      process.exit(1)
+    }
+  }
   const json = process.argv.includes('--json')
   if (json) {
     console.log(JSON.stringify(results, null, 2))

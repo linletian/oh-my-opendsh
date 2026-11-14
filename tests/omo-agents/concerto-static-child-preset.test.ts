@@ -292,3 +292,81 @@ describe('T5-B2-O02 — shape dispatch is fail-loud (three states, no silent gua
     expect(gate.newShapeAgentPresetProblems(clean, 'child-preset')).toEqual([])
   })
 })
+
+// ── T5-B3 R2-F-01 / R2-F-02 / NG01-class pins ─────────────────────────────
+describe('T5-B3 R2-F-01: the INDEPENDENT name ledger re-pins ROW_TOOL_FACE', () => {
+  it('gate.INDEPENDENT_MODEL_FACING_NAMES equals roster-toolfilter-mechanism.test.ts CONCERTO_TOOLS minus delegation names', () => {
+    // The independence is the point: this expectation is read off the TEST file's
+    // own hand-maintained CONCERTO_TOOLS text — it never consults ROW_TOOL_FACE.
+    // A ledger mis-map (ask_user_question → ask_user) reddens gate c32 AND, if
+    // someone "fixes" the gate list, it reddens THIS test (two hand-maintained
+    // sources must be edited in one commit to survive).
+    const testSrc = readFileSync(new URL('./roster-toolfilter-mechanism.test.ts', import.meta.url), 'utf8')
+    const m = testSrc.match(/const CONCERTO_TOOLS = \[([\s\S]*?)\]/)
+    expect(m).not.toBeNull()
+    const literals = [...(m![1].matchAll(/'([a-z_]+)'/g))].map((x) => x[1])
+    expect(literals.length).toBeGreaterThanOrEqual(16)
+    const nonBoundary = literals.filter((n) => !DELEGATION_TOOL_NAMES.includes(n as any))
+    // the SHELL entry in the test list is a variable, not a literal — the platform
+    // pair is exempted from the text extraction and covered by the gate itself:
+    if (process.platform !== 'win32') nonBoundary.push('bash'); else nonBoundary.push('pwsh')
+    for (const n of nonBoundary) expect(gate.INDEPENDENT_MODEL_FACING_NAMES).toContain(n)
+    for (const n of gate.INDEPENDENT_MODEL_FACING_NAMES) expect(nonBoundary).toContain(n)
+    // A mis-mapped ledger value is NOT in the independent list — prove the red
+    // surface exists without touching the ledger itself:
+    expect(gate.INDEPENDENT_MODEL_FACING_NAMES).toContain('ask_user_question')
+    expect(gate.INDEPENDENT_MODEL_FACING_NAMES).not.toContain('ask_user')
+  })
+  it('the ledger itself still yields every independent name (live wiring, red on mis-map)', async () => {
+    // Same derivation the gate runs at c32: rename one ledger value in the gate
+    // source and THIS turns red — measured green now.
+    // `loadYamlDialect` is declared `Promise<unknown>` in scripts/doctor-lite.d.mjs
+    // (a file outside this batch's write list), so the row-array cast lives HERE —
+    // a type-face annotation, no judgement change: the bytes still come from the
+    // tracked legacy composition and the derivation is still the gate's own.
+    const legacyRows = (await loadYamlDialect(join(REPO_ROOT, 'patches/omo-dsh/omo-agents/concerto/agent.cordis.yml'))) as unknown[]
+    const derived = gate.collectScopedToolNames(
+      [...legacyRows, ...buildChildPresetDefinitions({}).flatMap((d: any) => d.plugins)], 'pin',
+    )
+    for (const n of gate.INDEPENDENT_MODEL_FACING_NAMES) expect(derived.names.has(n)).toBe(true)
+  })
+})
+
+describe('T5-B3 R2-F-02/NG01: census + non-emptiness are non-vacuous', () => {
+  it('c31 family census is exactly six unique ids (deleting an emit reddens the gate census)', () => {
+    // Inference kept (`readonly [string, string]` elements, exactly as the gate
+    // declares and as :242 already reads them); the old `[string]` annotation was a
+    // mutable 1-tuple that TypeScript could not feed from a readonly pair — TS2345.
+    const ids = gate.C31_ASSERTIONS.map(([id]) => id)
+    expect(ids).toEqual(['c31.1', 'c31.2', 'c31.3', 'c31.4', 'c31.5', 'c31.6'])
+    // The gate census钉 (T5-B3): totals 39 legacy / 46 child-preset are written
+    // into verify-concerto-static.mjs; deleting any push prints CENSUS FAIL.
+    const src = readFileSync(join(REPO_ROOT, 'scripts/verify-concerto-static.mjs'), 'utf8')
+    expect(src).toContain('census pins ${expectedTotal}')
+    expect(src.match(/expectedTotal = RUNTIME_SHAPE === 'child-preset' \? 46 : 39/)).not.toBeNull()
+  })
+  it('NG01-class non-emptiness: the roster binds more than zero child presets (tracked, not evidence-dir)', () => {
+    // The probe's 新形 child fetch refuses an EMPTY child-id list; the static
+    // leg of that guard lives HERE so the rule can never vanish from tracked
+    // code: bound seats > 0 is a precondition of every child-face zero-hit fact.
+    const bound = [...new Set(DELEGATION_ENTRIES.map((e) => e.presetId))].filter((id) => id !== 'concerto')
+    expect(bound.length).toBe(10)
+    const probe = readFileSync(join(REPO_ROOT, 'scripts/concerto-mode-probe.sh'), 'utf8')
+    // D5 / R2B3-05 (arbitration, T5-B3): these were BARE `toContain` calls, which a
+    // COMMENTED-OUT guard still satisfies (measured: r2-review/raw/mut3-vitest.raw —
+    // commenting out the guard left 646 GREEN). Pinned STRUCTURALLY instead: the
+    // token must sit in an ACTIVE block, never in a comment.
+    //  (a) NG01 = probe:1774-1775, `[[ -n "$child_ids" ]]` whose very NEXT LINE is
+    //      the `|| fail … NG01-class non-emptiness guard, T5-B3` continuation;
+    //  (b) SHAPE-MARKER = probe:2264-2265, a LINE-START-anchored ACTIVE
+    //      `if [[ -z "$runtime_shape" ]] …; then` whose very NEXT LINE is
+    //      `fail … SHAPE-MARKER-MISSING`.
+    // `m`-anchors + `[ \t]*` (never `#`) before `[[` / `if` / `fail` mean commenting
+    // out, deleting, or splitting either block reddens THIS test BY NAME. No runtime
+    // code changed; the real red block stays probe:2262-2266.
+    const ng01ActiveBlock = /^[ \t]*\[\[ -n "\$child_ids" \]\].*\n[ \t]*\|\| fail.*NG01-class non-emptiness guard, T5-B3/m
+    expect(ng01ActiveBlock.test(probe), 'NG01 guard must be an ACTIVE `[[ … ]] || fail` pair, not a commented-out token').toBe(true)
+    const shapeMarkerActiveBlock = /^[ \t]*if \[\[ -z "\$runtime_shape" \]\].*\n[ \t]*fail.*SHAPE-MARKER-MISSING/m
+    expect(shapeMarkerActiveBlock.test(probe), 'SHAPE-MARKER-MISSING must be an ACTIVE `if [[ -z "$runtime_shape" ]]` + next-line `fail`, not a commented-out token').toBe(true)
+  })
+})
