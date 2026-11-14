@@ -39,10 +39,14 @@
 //     in the runtime declaration merge
 //     (dsh-agent/lib/types/runtime-types.d.ts:139-149); `session.header` carries
 //     `cwd`, `parentSession`, `isSeeded`, `origin`, `delegationDepth`,
-//     `agentPreset` (dsh-session/lib/types/types.d.ts:58-95) — and the child's
-//     `agentPreset` is the PARENT'S preset, copied verbatim
+//     `agentPreset` (dsh-session/lib/types/types.d.ts:58-95) — and on 0.2.0 the
+//     child's `agentPreset` was the PARENT'S preset, copied verbatim
 //     (dsh-subagent/lib/index.js:502-513 `childSessionMeta`), so all ten
-//     delegation children share it. The delegation TOOL NAME (roster row id) is
+//     delegation children shared it. ⚠️ T6-B1 CORRECTION per the Q-4 probe
+//     (`.omo/evidence/p65t1/q4-identity-probe.md` §a, GREEN `Q4a-header-preset-is-childPreset`):
+//     on 0.2.2-rc.2 the child header's `agentPreset` is the CHILD preset id,
+//     not the parent's — the parent-copy shape above is the 0.2.0 legacy fact.
+//     The delegation TOOL NAME (roster row id) is
 //     NOT persisted anywhere: the subagent descriptor's only free-form field is
 //     `label`, and that is the model-supplied `description`
 //     (dsh-subagent/lib/index.js:1656-1666; dsh-tool-subagent/lib/index.js:510).
@@ -183,6 +187,14 @@
 import { isAbsolute, relative, resolve } from 'node:path'
 import type { HookManifestEntry } from '../manifest.ts'
 import type { HookRegistrar } from '../index.ts'
+import {
+  deriveChildPresetIds,
+  narrowPresetProjections,
+  readChildIdentity,
+  scanDescriptorPersona,
+  type ChildIdentityDeps,
+} from './child-identity.ts'
+import { OMO_ROSTER_AGENT_IDS } from './keyword-detector/constants.ts'
 
 /** The manifest id this registrar implements (manifest.ts row H-26). */
 export const PROMETHEUS_MD_ONLY_ID = 'prometheus-md-only'
@@ -481,78 +493,98 @@ export interface SessionLike {
 }
 
 /**
- * One cached identity answer, keyed by the live session object. Exported
- * because the cache type is part of the public shape of
- * {@link isPrometheusSession} / {@link decidePrometheusMdOnlyDeny}, and a
- * consumer (the unit suite) must be able to name the map it hands in.
+ * One cached identity answer, keyed by the live session object. T6-B1 (plan
+ * §4.4 WP-3): the cached VALUE migrated from the persona text alone to the
+ * resolved identity — `{presetId?, legacyPersona?}` — because the identity has
+ * two durable sources now (effective child preset id / legacy descriptor
+ * persona). An EMPTY cached entry is the settled "not a child" answer (origin
+ * is durable session metadata). Exported because the cache type is part of the
+ * public shape of {@link isPrometheusSession} / {@link decidePrometheusMdOnlyDeny},
+ * and a consumer (the unit suite) must be able to name the map it hands in.
  */
-export interface CachedPersona {
-  readonly persona: string | undefined
+export interface CachedIdentity {
+  readonly presetId?: string
+  readonly legacyPersona?: string
+}
+
+/**
+ * The known child preset ids used by the identity gate — DERIVED from the
+ * roster snapshot (never a hand-copied second roster; the derived set is
+ * guard-asserted against the real roster's delegation presetIds in
+ * `tests/omo-hooks/child-identity.test.ts`).
+ */
+export const PROMETHEUS_KNOWN_CHILD_PRESET_IDS: ReadonlySet<string>
+  = new Set(deriveChildPresetIds(OMO_ROSTER_AGENT_IDS))
+
+/**
+ * The prometheus child preset id. Same literal as {@link PROMETHEUS_PERSONA_ANCHOR}
+ * by roster design (`omo-<seatId>`), but the two roles are distinct: this one
+ * matches the EFFECTIVE PRESET (new identity), the anchor matches LEGACY
+ * persona prose. Kept as separate names so neither role can be silently
+ * dropped when the other drifts.
+ */
+export const PROMETHEUS_CHILD_PRESET_ID = 'omo-prometheus'
+
+/** The default injected deps: known ids only, no projections face (0.2.0
+ * fallback shape — the child resolves through the legacy persona scan). */
+export const PROMETHEUS_DEFAULT_IDENTITY_DEPS: ChildIdentityDeps = {
+  knownChildPresetIds: PROMETHEUS_KNOWN_CHILD_PRESET_IDS,
 }
 
 /** The remote/disposed reset surface `ctx.on` gives us (structural). */
 export type SessionDisposedListener = (session: unknown) => void
 
 /**
- * Reads the child's own durable `subagent/descriptor` persona from the
- * session's IN-MEMORY log. The FIRST descriptor is authoritative
- * (dsh-subagent/lib/types/descriptor.d.ts: "The first `subagent/descriptor`
- * event is authoritative — the establishing provider appends exactly one"), so
- * the scan stops at the first one that is present.
- *
- * Returns `undefined` when the session has no descriptor (not a delegation
- * child), when the descriptor carries no persona, or when the session exposes
- * no in-memory log at all. Leaf reads only — no event is copied or serialized.
+ * T6-B1: the persona read delegates to the shared child-identity descriptor
+ * scan (same first-event-authoritative, in-memory-only semantics as before).
+ * Kept as this module's export for the audit surface and the unit suite.
  */
 export function readChildPersona(session: unknown): string | undefined {
-  return readDescriptorIdentity(session).persona
-}
-
-/**
- * One pass over the session's own in-memory log returning BOTH facts the
- * identity gate needs: whether a descriptor exists at all (cacheability) and
- * the persona it carries.
- */
-function readDescriptorIdentity(session: unknown): { found: boolean; persona: string | undefined } {
-  if (typeof session !== 'object' || session === null) return { found: false, persona: undefined }
-  const s = session as SessionLike
-  let events: readonly unknown[]
-  try {
-    if (typeof s.ownEvents === 'function') events = s.ownEvents()
-    else if (typeof s.snapshotEvents === 'function') events = s.snapshotEvents()
-    else return { found: false, persona: undefined }
-  } catch {
-    return { found: false, persona: undefined }
-  }
-  for (const event of events) {
-    if (typeof event !== 'object' || event === null) continue
-    if ((event as { readonly type?: unknown }).type !== 'subagent/descriptor') continue
-    const data = (event as { readonly data?: unknown }).data
-    if (typeof data !== 'object' || data === null) return { found: true, persona: undefined }
-    const persona = (data as { readonly persona?: unknown }).persona
-    return { found: true, persona: typeof persona === 'string' ? persona : undefined }
-  }
-  return { found: false, persona: undefined }
+  return scanDescriptorPersona(session).persona
 }
 
 /**
  * The identity predicate: is the executing session the prometheus roster child?
- * `undefined`/cached-miss semantics:
- *   * a descriptor WAS found → the answer is cached (the descriptor is durable),
- *     including "found, but no persona" (`persona: undefined`);
- *   * NO descriptor was found → NOT cached, so a descriptor that appears later
- *     is still observed.
+ * T6-B1 (plan §4.4 WP-3): the read moved from the descriptor-only
+ * `readDescriptorIdentity` to {@link readChildIdentity} — child 判定
+ * (`header.origin==='subagent'`) → effective preset (feature-detected face) →
+ * known child preset id → legacy descriptor persona fallback. Cache semantics:
+ *   * a RESOLVED verdict is cached (every arm carries only durable facts:
+ *     settled non-child `{}`, durable preset id, durable legacy persona);
+ *   * an UNDECIDABLE verdict is NOT cached — the legacy carrier may still
+ *     appear inside the child's creation window, so the miss re-reads and the
+ *     gate fails open in the meantime (discipline ②: never a throw, never a
+ *     deny on an unresolved identity).
  */
 export function isPrometheusSession(
   session: unknown,
-  cache: WeakMap<object, CachedPersona>,
+  cache: WeakMap<object, CachedIdentity>,
+  deps: ChildIdentityDeps = PROMETHEUS_DEFAULT_IDENTITY_DEPS,
 ): boolean {
   if (typeof session !== 'object' || session === null) return false
   const cached = cache.get(session)
-  if (cached !== undefined) return personaMatches(cached.persona)
-  const identity = readDescriptorIdentity(session)
-  if (identity.found) cache.set(session, { persona: identity.persona })
-  return personaMatches(identity.persona)
+  if (cached !== undefined) return prometheusHit(cached)
+  const verdict = readChildIdentity(session, deps)
+  if (!verdict.child) {
+    cache.set(session, {})
+    return false
+  }
+  if ('presetId' in verdict) {
+    cache.set(session, { presetId: verdict.presetId })
+    return verdict.presetId === PROMETHEUS_CHILD_PRESET_ID
+  }
+  if ('legacyPersona' in verdict) {
+    cache.set(session, { legacyPersona: verdict.legacyPersona })
+    return personaMatches(verdict.legacyPersona)
+  }
+  // undecidable: nothing durable to cache — re-read on the next call.
+  return false
+}
+
+/** The cached-hit test: preset identity OR legacy anchor in the persona. */
+function prometheusHit(cached: CachedIdentity): boolean {
+  if (cached.presetId === PROMETHEUS_CHILD_PRESET_ID) return true
+  return cached.legacyPersona !== undefined && cached.legacyPersona.includes(PROMETHEUS_PERSONA_ANCHOR)
 }
 
 /** True when the persona text carries the prometheus anchor. */
@@ -717,12 +749,13 @@ export function buildPrometheusDenyReason(filePath: string): string {
  */
 export function decidePrometheusMdOnlyDeny(
   exec: unknown,
-  cache: WeakMap<object, CachedPersona>,
+  cache: WeakMap<object, CachedIdentity>,
   cwd: string | undefined,
+  deps: ChildIdentityDeps = PROMETHEUS_DEFAULT_IDENTITY_DEPS,
 ): PrometheusDenyDecision | undefined {
   if (!isWriteClassExecution(exec)) return undefined
   const session = readExecutionSession(exec)
-  if (!isPrometheusSession(session, cache)) return undefined
+  if (!isPrometheusSession(session, cache, deps)) return undefined
   const filePath = readWriteTargetPath((exec as { readonly arguments?: unknown }).arguments)
   if (filePath === undefined) return undefined
   if (cwd === undefined) return undefined
@@ -775,12 +808,13 @@ export function readResultText(result: unknown): string | undefined {
 export function decidePrometheusWorkflowReminder(
   exec: unknown,
   result: unknown,
-  cache: WeakMap<object, CachedPersona>,
+  cache: WeakMap<object, CachedIdentity>,
   cwd: string | undefined,
+  deps: ChildIdentityDeps = PROMETHEUS_DEFAULT_IDENTITY_DEPS,
 ): PrometheusAppendDecision | undefined {
   if (!isWriteClassExecution(exec)) return undefined
   const session = readExecutionSession(exec)
-  if (!isPrometheusSession(session, cache)) return undefined
+  if (!isPrometheusSession(session, cache, deps)) return undefined
   const filePath = readWriteTargetPath((exec as { readonly arguments?: unknown }).arguments)
   if (filePath === undefined) return undefined
   if (cwd === undefined) return undefined
@@ -805,13 +839,14 @@ export function decidePrometheusWorkflowReminder(
 export async function handlePrometheusMdOnlyPreExecute(
   exec: unknown,
   next: unknown,
-  cache: WeakMap<object, CachedPersona>,
+  cache: WeakMap<object, CachedIdentity>,
   resolveCwd: () => Promise<string | undefined>,
+  deps: ChildIdentityDeps = PROMETHEUS_DEFAULT_IDENTITY_DEPS,
 ): Promise<unknown> {
   const delegate = next as PreExecuteNextLike
   let decision: PrometheusDenyDecision | undefined
   try {
-    decision = decidePrometheusMdOnlyDeny(exec, cache, await resolveCwd())
+    decision = decidePrometheusMdOnlyDeny(exec, cache, await resolveCwd(), deps)
   } catch {
     // Fail open: a throw on pre-execute is fail-CLOSED and skips post-execute
     // (dsh-tools prepareExecution's catch) — never the refusal channel here.
@@ -826,13 +861,14 @@ export async function handlePrometheusMdOnlyPostExecute(
   exec: unknown,
   result: unknown,
   next: unknown,
-  cache: WeakMap<object, CachedPersona>,
+  cache: WeakMap<object, CachedIdentity>,
   resolveCwd: () => Promise<string | undefined>,
+  deps: ChildIdentityDeps = PROMETHEUS_DEFAULT_IDENTITY_DEPS,
 ): Promise<unknown> {
   const delegate = next as PostExecuteNextLike
   let decision: PrometheusAppendDecision | undefined
   try {
-    decision = decidePrometheusWorkflowReminder(exec, result, cache, await resolveCwd())
+    decision = decidePrometheusWorkflowReminder(exec, result, cache, await resolveCwd(), deps)
   } catch {
     return delegate()
   }
@@ -873,11 +909,96 @@ export async function handlePrometheusMdOnlyPostExecute(
  */
 export const WORKING_DIRECTORY_MISSING_NOTE = `[${HOOK_NAME}] NOTE: workingDirectory service not observable at registration; cwd reads fall back to session.header.cwd unless a later inject callback observes it (this note is not re-emitted)`
 
+/**
+ * T6-B2 (the B1 leftover this round closes): the registration-time NOTE when
+ * NEITHER effective-preset read face became observable — `ctx.get` missed both names
+ * and no `ctx.inject` arm fired. Same family as {@link WORKING_DIRECTORY_MISSING_NOTE}
+ * (one line per registration, `console.warn`, never per read; "not observable at
+ * registration" is NOT a final absence verdict).
+ *
+ * Why it has to be loud: with no preset face the deny gate keeps only the legacy
+ * persona lane, and an rc.2 activation descriptor carries NO persona (Q-4 §a/F-5)
+ * ⇒ a prometheus child would skip every check **without leaving a trace**.
+ * Fail-open is allowed; a SILENT fail-open is not (discipline ②).
+ */
+export const PRESET_PROJECTIONS_MISSING_NOTE = `[${HOOK_NAME}] NOTE: effective-preset face (agentPresets/sessionProjections) not observable at registration; child identity falls back to the legacy descriptor-persona lane and cannot see rc.2 children unless a later inject callback observes it (this note is not re-emitted)`
+
 export const registerPrometheusMdOnly: HookRegistrar = (
   ctx,
   entry: HookManifestEntry,
 ) => {
-  const cache = new WeakMap<object, CachedPersona>()
+  const cache = new WeakMap<object, CachedIdentity>()
+
+  // T6-B1/B2: optional effective-preset read faces (feature-detect, NOT required
+  // dependencies — an absent service must not take this hook's registration down; the
+  // gate then degrades to the 0.2.0 legacy persona path, exactly the pre-T6 behavior).
+  // rc.2 registry face (`agentPresets`.presetForSession) BEFORE 0.2.0 projections
+  // (`sessionProjections`.stateOf) — the fixed dispatch order is pinned in
+  // child-identity.ts and Q-4 §e.2.
+  //
+  // ⚠️ **T6-B2 加固（B1 遗留收口）**：B1 这里是**注册期一次性** `ctx.get`，而
+  // `ctx.get` 是严格读（cordis 对尚未 ACTIVE 的 fiber 返回 undefined，index.ts:233-238
+  // 同段纪律）。若 `agentPresets` 在注入批次里晚于本 hook 才可见，一次性获面就意味着
+  // **整个进程生命周期只剩 legacy persona 腿**——而 rc.2 的 activation descriptor 不带
+  // persona（Q-4 §a/F-5）⇒ **prometheus child 的 deny 闸永久漏判**。现在改成
+  // `ctx.inject` 的 runtime-shape 消费者范式（同文件 `workingDirectory`、
+  // ulw-execute 的 `jobs`、index.ts 的 `omoRuntimeShape`）：注册期能拿到就用，拿不到
+  // 就武装两条延迟臂，晚到的面**刷新同一个变量**，消费点经 getter 现读 ⇒
+  // 「晚可见」不再等于「永不可见」。两臂分开武装是因为 inject 要求列出的依赖全部
+  // 在场，`['agentPresets','sessionProjections']` 合成一条在两个版本上都永不触发。
+  let identityProjections = narrowPresetProjections(
+    typeof ctx.get === 'function' ? ctx.get('agentPresets') : undefined,
+  ) ?? narrowPresetProjections(
+    typeof ctx.get === 'function' ? ctx.get('sessionProjections') : undefined,
+  )
+  // B1 的 noteOnce 家族同形态：一次注册恰好一行、`console.warn`、不 per-read。语义是
+  // "not observable at registration"，**不是缺席终判**；晚到的 inject 观测到面时改打
+  // `effective-preset face observed` 行，本 NOTE 不追发也不回收。fail-open 允许，
+  // **静默**的 fail-open 不允许（纪律②）。
+  let identityFaceNoted = false
+  const noteIdentityFaceMissing = (): void => {
+    if (identityFaceNoted || identityProjections !== undefined) return
+    identityFaceNoted = true
+    try {
+      console.warn(PRESET_PROJECTIONS_MISSING_NOTE)
+    } catch {
+      // Diagnostics never fail a registration (discipline ②).
+    }
+  }
+  if (identityProjections === undefined && typeof ctx.inject === 'function') {
+    for (const faceName of ['agentPresets', 'sessionProjections'] as const) {
+      try {
+        ctx.inject([faceName], (injected) => {
+          const discovered = narrowPresetProjections(injected[faceName])
+            ?? narrowPresetProjections(
+              typeof injected.get === 'function' ? injected.get(faceName) : undefined,
+            )
+          if (discovered === undefined) {
+            noteIdentityFaceMissing()
+            return
+          }
+          // registry 面优先（child-identity.ts 固定的分派序）：晚到的 `agentPresets`
+          // 接管，晚到的 `sessionProjections` 不覆盖已在的 registry 面。
+          if (faceName === 'agentPresets' || identityProjections === undefined) {
+            identityProjections = discovered
+          }
+          console.warn(`[${HOOK_NAME}] NOTE: effective-preset face observed via "${faceName}"; the preset lane is live`)
+        })
+      } catch (err) {
+        console.warn(`[${HOOK_NAME}] NOTE: ctx.inject("${faceName}") failed (${String(err)}); identity stays on the legacy persona lane`)
+      }
+    }
+  }
+  const identityDeps: ChildIdentityDeps = {
+    knownChildPresetIds: PROMETHEUS_KNOWN_CHILD_PRESET_IDS,
+    // A GETTER, not a value: an `inject` callback that fires AFTER registration must
+    // become visible to every later read without re-registering the hook (this is the
+    // whole point of the T6-B2 hardening — a captured value would freeze the
+    // registration-time miss into a permanent legacy-only verdict).
+    get projections() {
+      return identityProjections
+    },
+  }
 
   let workingDirectory = readWorkingDirectorySurface(
     typeof ctx.get === 'function' ? ctx.get('workingDirectory') : undefined,
@@ -932,6 +1053,7 @@ export const registerPrometheusMdOnly: HookRegistrar = (
     next,
     cache,
     () => resolveEffectiveCwd(exec, workingDirectory, disposal.signal, note),
+    identityDeps,
   ))
   ctx.on(
     PROMETHEUS_MD_ONLY_SECONDARY_EVENT,
@@ -941,6 +1063,7 @@ export const registerPrometheusMdOnly: HookRegistrar = (
       next,
       cache,
       () => resolveEffectiveCwd(exec, workingDirectory, disposal.signal, note),
+      identityDeps,
     ),
   )
   ctx.on('session/disposed', (session) => {
@@ -950,4 +1073,7 @@ export const registerPrometheusMdOnly: HookRegistrar = (
   // single NOTE (a service that showed up via `ctx.get` or an already-run inject
   // callback makes it a no-op); the flag keeps every shape at exactly one line.
   noteWorkingDirectoryMissing()
+  // T6-B2: same end-of-registration floor for the preset face (see the acquisition
+  // block above — an unobservable face is a degraded lane, not a silent one).
+  noteIdentityFaceMissing()
 }

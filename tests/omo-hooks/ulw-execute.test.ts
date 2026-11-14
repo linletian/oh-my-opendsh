@@ -63,6 +63,7 @@ import {
   type PreStepListener,
   type WorkingDirectorySurface,
   type UlwExecuteDeps,
+  IDENTITY_PRESET_PROJECTIONS_MISSING_NOTE,
 } from '../../patches/omo-dsh/omo-hooks/src/hooks/ulw-execute.ts'
 // The SHARED identity marker — imported, never reimplemented in this suite.
 import { dshRuntimeShape } from '../../patches/omo-dsh/omo-hooks/src/dsh-runtime-shape.ts'
@@ -89,9 +90,13 @@ import {
 import {
   ATLAS_PERSONA_ANCHOR,
   ATLAS_PERSONA_FILE,
+  isAtlasIdentity,
   isAtlasPersona,
+  readAtlasIdentity,
   readDescriptorIdentity,
+  ULW_KNOWN_CHILD_PRESET_IDS,
 } from '../../patches/omo-dsh/omo-hooks/src/hooks/ulw-execute/identity.ts'
+import type { PresetProjectionsLike } from '../../patches/omo-dsh/omo-hooks/src/hooks/child-identity.ts'
 import {
   EMPTY_PLAN_PROGRESS,
   buildAutoSelectedPlanContextInfoOnly,
@@ -156,6 +161,10 @@ function fakeContext(options: {
   /** When true, `ctx.get('jobs')` returns undefined (the P3-T13 concurrent-loader race). */
   hideJobsFromGet?: boolean
   withInject?: boolean
+  /** T6-B2: the effective-preset face served through `ctx.get` at registration. */
+  agentPresets?: unknown
+  /** T6-B2: serve `agentPresets` ONLY through a late (microtask) inject callback. */
+  deferAgentPresetsToInject?: boolean
 } = {}): { ctx: HooksRegistrationContext; onCalls: OnCall[]; logs: string[] } {
   const onCalls: OnCall[] = []
   const logs: string[] = []
@@ -164,7 +173,11 @@ function fakeContext(options: {
       onCalls.push({ event, listener })
       return () => {}
     },
-    get: (name) => (name === 'jobs' && options.hideJobsFromGet !== true ? options.jobs : undefined),
+    get: (name) => (name === 'jobs' && options.hideJobsFromGet !== true
+      ? options.jobs
+      // T6-B2: the strict read. `deferAgentPresetsToInject` models the loader race
+      // the hardening fixes: ACTIVE LATER, therefore invisible to `get` NOW.
+      : (name === 'agentPresets' && options.deferAgentPresetsToInject !== true ? options.agentPresets : undefined)),
     ...(options.withInject === true
       ? {
         inject: (_deps: readonly string[], callback: (injected: Record<string, unknown>) => unknown) => {
@@ -172,6 +185,10 @@ function fakeContext(options: {
           // available. This fake has no loader, so it invokes the callback with
           // the (possibly absent) jobs surface exactly once — that is the
           // "deferred acquisition resolved with nothing" branch.
+          if (options.deferAgentPresetsToInject === true && options.agentPresets !== undefined) {
+            queueMicrotask(() => { callback({ agentPresets: options.agentPresets }) })
+            return () => {}
+          }
           callback(options.jobs === undefined ? {} : { jobs: options.jobs })
           return () => {}
         },
@@ -199,6 +216,8 @@ function fakeSession(options: {
   persona?: string
   label?: string
   withDescriptor?: boolean
+  /** T6-B2: `false` = a TOP-LEVEL session (no `header.origin` ⇒ `child:false`). */
+  child?: boolean
   extraEvents?: readonly unknown[]
 } = {}): Record<string, unknown> {
   const events: unknown[] = [...(options.extraEvents ?? [])]
@@ -216,7 +235,17 @@ function fakeSession(options: {
   }
   events.push({ type: 'turn/start', data: {} })
   return {
-    header: { cwd: options.cwd ?? '/workspace', id: options.id ?? 'ses_atlas' },
+    header: {
+      cwd: options.cwd ?? '/workspace',
+      id: options.id ?? 'ses_atlas',
+      // T6-B2: every fake here is a DELEGATION CHILD (the fixture's own doc says
+      // "a top-level conductor session" is the `withDescriptor:false` case, which
+      // the suite spells out separately). After T6-B2 the child criterion is
+      // `header.origin === 'subagent'` — the fixture must carry the fact the real
+      // `childSessionMeta` writes at `agents.create()` (filters.ts:49-55), or the
+      // listener short-circuits on a fixture that lies about being a child.
+      ...(options.child === false ? {} : { origin: 'subagent' }),
+    },
     ownEvents: () => events,
   }
 }
@@ -2958,6 +2987,129 @@ describe('D-T2aB2-T1 ulw-execute — workingDirectory absent NOTE (exactly once)
       expect(hits()).toBe(1)
     } finally {
       console.warn = originalWarn
+    }
+  })
+})
+
+// ═══════════════════════════════════════════════════════════════════════════
+// ⑰ T6-B2 — atlas 身份迁移到 readChildIdentity（preset 正判 + legacy 回退 + 反例）
+// ═══════════════════════════════════════════════════════════════════════════
+
+describe('P6.5-T6-B2 ulw-execute — 身份源 = readChildIdentity（preset 优先，legacy persona 回退）', () => {
+  /** rc.2 registry 读面 fake：投影回答传入的 effective preset。 */
+  const registryFace = (presetFor: (session: unknown) => unknown): PresetProjectionsLike => ({
+    presetForSession: (session: unknown) => presetFor(session),
+  })
+  /** 0.2.0 projections 读面 fake：`stateOf(session, 'agentPreset')`。 */
+  const projectionsFace = (preset: string | undefined): PresetProjectionsLike => ({
+    stateOf: (_session: unknown, key: string) => (key === 'agentPreset' ? preset : undefined),
+  })
+  const read = (session: unknown, projections?: PresetProjectionsLike) => readAtlasIdentity(session, {
+    knownChildPresetIds: ULW_KNOWN_CHILD_PRESET_IDS,
+    projections,
+  })
+
+  it('⑰ 新形正例：rc.2 child（descriptor **无 persona**）经 preset 腿正判 atlas', () => {
+    // Q-4 §a/F-5 的真实形状：descriptor 只有 version/mode/provider/label。旧单腿
+    // （`isAtlasPersona(readDescriptorIdentity(...))`）在这里必然判不出——迁移的理由。
+    const session = fakeSession({ label: 'start work on the plan' })
+    const identity = read(session, registryFace(() => 'omo-atlas'))
+    expect(identity.found).toBe(true)
+    expect(identity.presetId).toBe(ATLAS_PERSONA_ANCHOR)
+    expect(identity.legacyPersona).toBeUndefined()
+    expect(isAtlasIdentity(identity)).toBe(true)
+    expect(readDescriptorIdentity(session).persona).toBeUndefined()
+    expect(isAtlasPersona(readDescriptorIdentity(session).persona)).toBe(false)
+  })
+
+  it('⑰ 反例：oracle / worker / concerto / omo-atlas-fork 的 preset 形**不是** atlas', () => {
+    const session = fakeSession({ label: 'review the plan' })
+    for (const preset of ['omo-oracle', 'omo-worker', 'concerto', 'omo-atlas-fork']) {
+      const identity = read(session, registryFace(() => preset))
+      expect(isAtlasIdentity(identity), preset).toBe(false)
+    }
+    // oracle 是 roster 席位（presetId 有值）但不是 atlas：正判另一席位不放宽本门。
+    const oracle = read(session, registryFace(() => 'omo-oracle'))
+    expect(oracle.presetId).toBe('omo-oracle')
+    expect(isAtlasIdentity(oracle)).toBe(false)
+  })
+
+  it('⑰ legacy 正例（真实形状）：header=父 concerto + descriptor.persona 含锚 ⇒ 仍正判', () => {
+    const session = fakeSession({
+      persona: `# Atlas: Master Orchestrator\nYou are **${ATLAS_PERSONA_ANCHOR}**, the master orchestrator.\n`,
+    })
+    const identity = read(session, projectionsFace('concerto'))
+    expect(identity.found).toBe(true)
+    expect(identity.presetId).toBeUndefined()
+    expect(isAtlasIdentity(identity)).toBe(true)
+  })
+
+  it('⑰ 顶层会话手选 atlas preset **不是** child（H-2 反例；静默早退语义保持）', () => {
+    const session = fakeSession({ child: false, label: 'start work on the plan' })
+    expect(read(session, registryFace(() => 'omo-atlas'))).toEqual({
+      found: false, persona: undefined, label: undefined, presetId: undefined, legacyPersona: undefined,
+    })
+  })
+
+  it('⑰ 读面缺席＝legacy only（fail-open）；晚到的面把新形捞回来（registrar NOTE 的动机）', () => {
+    const session = fakeSession({ label: 'start work on the plan' })
+    expect(read(session).found).toBe(false)
+    expect(read(session, registryFace(() => 'omo-atlas')).found).toBe(true)
+  })
+
+  it('⑰ 端到端：新形 atlas（无 persona）注入一次；同 registrar 下的 oracle 子会话零注入', async () => {
+    const directory = join(tmpdir(), `ulw-execute-t6b2-${randomUUID()}`)
+    mkdirSync(join(directory, '.omo', 'plans'), { recursive: true })
+    writeFileSync(join(directory, '.omo', 'plans', 'alpha.md'), '## TODOS\n- [x] 1. First\n- [ ] 2. Second\n')
+    const atlasNew = fakeSession({ cwd: directory, id: 'ses_atlas_new', label: 't6b2-atlas' })
+    const oracleNew = fakeSession({ cwd: directory, id: 'ses_oracle_new', label: 't6b2-oracle' })
+    const { ctx, onCalls } = fakeContext({
+      agentPresets: registryFace((s) => (s === oracleNew ? 'omo-oracle' : 'omo-atlas')),
+    })
+    registerUlwExecute(ctx, ulwExecuteRow())
+    const pre = onCalls.find((c) => c.event === 'agent/pre-step')
+    if (pre === undefined) throw new Error('registrar wiring incomplete')
+    const listener = pre.listener as PreStepListener
+    try {
+      const a = injectingPayload(atlasNew, ["ulw alpha"])
+      await listener(a.payload, nextDouble().next)
+      expect(a.injected).toHaveLength(1)
+      const b = injectingPayload(oracleNew, ["ulw alpha"])
+      await listener(b.payload, nextDouble().next)
+      expect(b.injected).toHaveLength(0)
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
+  it('⑰ registrar 加固：preset 面**晚到**（get 未命中 + inject 晚回调）仍能正判，且 NOTE 恰好一次', async () => {
+    const directory = join(tmpdir(), `ulw-execute-t6b2-late-${randomUUID()}`)
+    mkdirSync(join(directory, '.omo', 'plans'), { recursive: true })
+    writeFileSync(join(directory, '.omo', 'plans', 'alpha.md'), '## TODOS\n- [x] 1. First\n- [ ] 2. Second\n')
+    const atlasNew = fakeSession({ cwd: directory, label: 't6b2-late' })
+    const warns: string[] = []
+    const originalWarn = console.warn
+    console.warn = (line: unknown) => { warns.push(String(line)) }
+    try {
+      const { ctx, onCalls } = fakeContext({
+        withInject: true,
+        deferAgentPresetsToInject: true,
+        agentPresets: registryFace(() => 'omo-atlas'),
+      })
+      registerUlwExecute(ctx, ulwExecuteRow())
+      // 注册末尾：face 尚未可见 ⇒ 恰好一行具名 NOTE（不是静默降级）。
+      const noteHits = () => warns.filter((l) => l.includes(IDENTITY_PRESET_PROJECTIONS_MISSING_NOTE)).length
+      expect(noteHits()).toBe(1)
+      await Promise.resolve()  // 让晚到的 inject 回调落地
+      const pre = onCalls.find((c) => c.event === 'agent/pre-step')
+      if (pre === undefined) throw new Error('registrar wiring incomplete')
+      const { payload, injected } = injectingPayload(atlasNew, ["ulw alpha"])
+      await (pre.listener as PreStepListener)(payload, nextDouble().next)
+      expect(injected).toHaveLength(1)
+      expect(noteHits()).toBe(1)
+    } finally {
+      console.warn = originalWarn
+      rmSync(directory, { recursive: true, force: true })
     }
   })
 })

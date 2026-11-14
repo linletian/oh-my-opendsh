@@ -82,6 +82,11 @@ describe('P4-T16 the omo-hooks sources are loadable by Node strip-only type eras
       'hooks/ast-grep-sg-provision.ts',
       'hooks/background-notification.ts',
       'hooks/bash-file-read-guard.ts',
+      // P6.5-T6-B1 — the SHARED child-identity data layer (`src/hooks/child-identity.ts`).
+      // It is a support library inside src/hooks/, not a listener: it has no manifest
+      // id, so gate 6's c13 orphan scan cannot see it. Same invisibility as the two
+      // blocks above, same cover: this roster registers it (B2 收口 of the B1 leftover).
+      'hooks/child-identity.ts',
       'hooks/directory-readme-injector.ts',
       'hooks/edit-error-recovery.ts',
       'hooks/empty-task-response-detector.ts',

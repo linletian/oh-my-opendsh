@@ -41,6 +41,7 @@ import {
   PROMETHEUS_WORKFLOW_REMINDER,
   UPSTREAM_BLOCKED_TOOLS,
   WORKING_DIRECTORY_MISSING_NOTE,
+  PRESET_PROJECTIONS_MISSING_NOTE,
   buildPrometheusDenyReason,
   decidePrometheusMdOnlyDeny,
   decidePrometheusWorkflowReminder,
@@ -58,8 +59,14 @@ import {
   type WorkingDirectorySurface,
   readWriteTargetPath,
   registerPrometheusMdOnly,
-  type CachedPersona,
+  PROMETHEUS_CHILD_PRESET_ID,
+  PROMETHEUS_KNOWN_CHILD_PRESET_IDS,
+  type CachedIdentity,
 } from '../../patches/omo-dsh/omo-hooks/src/hooks/prometheus-md-only.ts'
+import type {
+  ChildIdentityDeps,
+  PresetProjectionsLike,
+} from '../../patches/omo-dsh/omo-hooks/src/hooks/child-identity.ts'
 
 /** One recorded `ctx.on` call — the registration observable. */
 interface OnCall {
@@ -118,10 +125,18 @@ function registerAndCapture(): { onCalls: OnCall[]; listenerFor: (event: string)
  * `Session` would, `header.cwd` is the workspace root. `persona === null` means
  * "a descriptor exists but carries no persona"; `persona === undefined` means
  * "no descriptor at all" (a top-level conductor session).
+ *
+ * T6-B1 (Q-4 real shapes): `origin` pins `header.origin`; the default follows
+ * the presence of a descriptor (delegation child ⇔ descriptor authored), and
+ * `origin: null` authors NO origin field (top-level session shape).
+ * `agentPreset` pins the creation-time `header.agentPreset`; `agentPreset:
+ * null` authors no field (the Q-4 §c "header 不写字段" shape).
  */
 function fakeSession(options: {
   cwd?: string
   persona?: string | null
+  origin?: string | null
+  agentPreset?: string | null
   extraEvents?: readonly unknown[]
 } = {}): Record<string, unknown> {
   const events: unknown[] = [...(options.extraEvents ?? [])]
@@ -138,10 +153,51 @@ function fakeSession(options: {
     })
   }
   events.push({ type: 'turn/start', data: {} })
+  const origin = options.origin === undefined
+    ? (options.persona !== undefined ? 'subagent' : undefined)
+    : (options.origin === null ? undefined : options.origin)
+  const header: Record<string, unknown> = { cwd: options.cwd ?? '/workspace', id: 'ses_child' }
+  if (origin !== undefined) header.origin = origin
+  if (options.agentPreset !== null && options.agentPreset !== undefined) {
+    header.agentPreset = options.agentPreset
+  }
   return {
-    header: { cwd: options.cwd ?? '/workspace', id: 'ses_child' },
+    header,
     ownEvents: () => events,
   }
+}
+
+/**
+ * A projections double pinned to the Q-4 semantics P = f(header, selected
+ * events) (registry `session.ts:40-42`): init from `headerAgentPreset`, then
+ * advance by each `agent-preset/selected` event; NO selected events → the
+ * header value stands (the inheritance-leg shape). `face` picks the version's
+ * read face: 'registry' = rc.2 `presetForSession`, 'stateOf' = 0.2.0
+ * `stateOf(session,'agentPreset')`, 'both' verifies the pinned dispatch order.
+ */
+function projectionsDouble(options: {
+  headerAgentPreset?: string
+  selected?: readonly string[]
+  face?: 'registry' | 'stateOf' | 'both'
+  throws?: boolean
+} = {}): PresetProjectionsLike {
+  const face = options.face ?? 'registry'
+  const effective = (options.selected ?? []).length > 0
+    ? (options.selected as readonly string[])[(options.selected as readonly string[]).length - 1]
+    : options.headerAgentPreset
+  const read = (): unknown => {
+    if (options.throws === true) throw new Error('fixture: projection unreadable')
+    return effective ?? null
+  }
+  const surface: {
+    presetForSession?: () => unknown
+    stateOf?: (_session: unknown, key: string) => unknown
+  } = {}
+  if (face === 'registry' || face === 'both') surface.presetForSession = () => read()
+  if (face === 'stateOf' || face === 'both') {
+    surface.stateOf = (_session: unknown, key: string) => (key === 'agentPreset' ? read() : null)
+  }
+  return surface
 }
 
 /** A prometheus child session whose persona text carries the anchor. */
@@ -193,8 +249,8 @@ function cwdResolver(exec: unknown): () => Promise<string | undefined> {
   return async () => cwdOf(exec)
 }
 
-function cache(): WeakMap<object, CachedPersona> {
-  return new WeakMap<object, CachedPersona>()
+function cache(): WeakMap<object, CachedIdentity> {
+  return new WeakMap<object, CachedIdentity>()
 }
 
 describe('P3-T16 prometheus-md-only — upstream constant fidelity (v4.19.4)', () => {
@@ -286,14 +342,16 @@ describe('P3-T16 prometheus-md-only — the identity surface', () => {
     expect(readChildPersona({ header: { cwd: '/w' } })).toBeUndefined()
   })
 
-  it('③ identifies ONLY the prometheus persona, caching a found descriptor', () => {
+  it('③ identifies ONLY the prometheus persona, caching a found legacy persona', () => {
     const identityCache = cache()
     const child = prometheusSession()
     expect(isPrometheusSession(child, identityCache)).toBe(true)
-    expect(identityCache.has(child)).toBe(true)
+    // T6-B1 cache shape: the durable legacy persona is cached (no preset face
+    // in the default deps → the legacy arm resolved the identity).
+    expect(identityCache.get(child)).toEqual({ legacyPersona: expect.stringContaining(PROMETHEUS_PERSONA_ANCHOR) })
     const sibling = siblingSession()
     expect(isPrometheusSession(sibling, identityCache)).toBe(false)
-    expect(identityCache.has(sibling)).toBe(true)
+    expect(identityCache.get(sibling)).toEqual({ legacyPersona: expect.stringContaining('omo-explore') })
     expect(isPrometheusSession(null, identityCache)).toBe(false)
   })
 
@@ -322,10 +380,14 @@ describe('P3-T16 prometheus-md-only — the identity surface', () => {
     )).toBeUndefined()
   })
 
-  it('③ does NOT negative-cache a session without a descriptor (it may gain one)', () => {
+  it('③ does NOT cache an UNDECIDABLE child (it may gain its legacy carrier)', () => {
+    // T6-B1: a `header.origin==='subagent'` session inside its creation
+    // window can legitimately have neither a known preset (no projections face
+    // here) nor a descriptor yet. The verdict is undecidable → fail-open AND
+    // not cached, so the descriptor that lands later is still observed.
     const identityCache = cache()
-    const late: { header: { cwd: string }; events: unknown[]; ownEvents?: () => readonly unknown[] } = {
-      header: { cwd: '/workspace' },
+    const late: { header: { cwd: string; origin: string }; events: unknown[]; ownEvents?: () => readonly unknown[] } = {
+      header: { cwd: '/workspace', origin: 'subagent' },
       events: [],
     }
     late.ownEvents = () => late.events
@@ -336,6 +398,106 @@ describe('P3-T16 prometheus-md-only — the identity surface', () => {
       data: { version: 3, mode: 'continuable', provider: 'spawn', label: 'x', persona: PROMETHEUS_PERSONA_ANCHOR },
     })
     expect(isPrometheusSession(late, identityCache)).toBe(true)
+    expect(identityCache.get(late)).toEqual({ legacyPersona: PROMETHEUS_PERSONA_ANCHOR })
+  })
+
+  it('③ caches the settled NOT-A-CHILD answer (origin is durable)', () => {
+    const identityCache = cache()
+    const conductor = fakeSession({ agentPreset: PROMETHEUS_CHILD_PRESET_ID }) // origin absent — top-level
+    expect(isPrometheusSession(conductor, identityCache)).toBe(false)
+    expect(identityCache.get(conductor)).toEqual({})
+    expect(isPrometheusSession(conductor, identityCache)).toBe(false) // cached hit stays false
+  })
+})
+
+describe('T6-B1 prometheus-md-only — new identity source canaries (plan §4.4, Q-4 shapes)', () => {
+  /** Q-4 §a verbatim shape: child header carries the CHILD preset id, the
+   * descriptor carries NO persona and NO toolFilter. */
+  const knownDeps = (projections?: PresetProjectionsLike): ChildIdentityDeps => ({
+    knownChildPresetIds: PROMETHEUS_KNOWN_CHILD_PRESET_IDS,
+    ...(projections === undefined ? {} : { projections }),
+  })
+
+  it('CANARY+ preset identity WITHOUT persona (rc.2 new child) → deny fires, {presetId} cached', () => {
+    const identityCache = cache()
+    const session = fakeSession({
+      origin: 'subagent',
+      agentPreset: PROMETHEUS_CHILD_PRESET_ID,
+      persona: null, // descriptor exists, NO persona (F-5 measured shape)
+    })
+    const projections = projectionsDouble({ headerAgentPreset: PROMETHEUS_CHILD_PRESET_ID, selected: ['omo-prometheus'] })
+    expect(isPrometheusSession(session, identityCache, knownDeps(projections))).toBe(true)
+    expect(identityCache.get(session)).toEqual({ presetId: PROMETHEUS_CHILD_PRESET_ID })
+    const exec = writeExec('write', { file_path: 'src/index.ts' }, session)
+    expect(decidePrometheusMdOnlyDeny(exec, identityCache, cwdOf(exec), knownDeps(projections))?.kind).toBe('deny')
+  })
+
+  it('CANARY+ legacy REAL shape header=concerto + descriptor persona → still fires (H-2)', () => {
+    const identityCache = cache()
+    // 0.2.0 REAL shape: header.agentPreset is the PARENT conductor preset.
+    const session = fakeSession({
+      origin: 'subagent',
+      agentPreset: 'concerto',
+      persona: `# Prometheus: Interview-Style Strategic Planner\nYou are **${PROMETHEUS_PERSONA_ANCHOR}**, a planning consultant.\n`,
+    })
+    const projections = projectionsDouble({ headerAgentPreset: 'concerto', face: 'stateOf' })
+    expect(isPrometheusSession(session, identityCache, knownDeps(projections))).toBe(true)
+    expect(identityCache.get(session)).toEqual({ legacyPersona: expect.stringContaining(PROMETHEUS_PERSONA_ANCHOR) })
+  })
+
+  it('CANARY− selected覆盖header: P wins over header, no header short-circuit', () => {
+    const identityCache = cache()
+    // header says prometheus at creation; a later `agent-preset/selected`
+    // advanced the projection to a sibling → P胜, the gate must go quiet.
+    const session = fakeSession({ origin: 'subagent', agentPreset: PROMETHEUS_CHILD_PRESET_ID, persona: null })
+    const projections = projectionsDouble({ headerAgentPreset: PROMETHEUS_CHILD_PRESET_ID, selected: ['omo-explore'] })
+    expect(isPrometheusSession(session, identityCache, knownDeps(projections))).toBe(false)
+    expect(identityCache.get(session)).toEqual({ presetId: 'omo-explore' })
+  })
+
+  it('CANARY− top-level session SELECTING an internal child preset is not a child (H-2)', () => {
+    const identityCache = cache()
+    // origin absent — a conductor that picked `omo-prometheus` by hand. The
+    // child verdict short-circuits BEFORE any preset read.
+    const session = fakeSession({ origin: null, agentPreset: PROMETHEUS_CHILD_PRESET_ID })
+    const projections = projectionsDouble({ headerAgentPreset: PROMETHEUS_CHILD_PRESET_ID })
+    expect(isPrometheusSession(session, identityCache, knownDeps(projections))).toBe(false)
+    expect(identityCache.get(session)).toEqual({})
+    const exec = writeExec('write', { file_path: 'src/index.ts' }, session)
+    expect(decidePrometheusMdOnlyDeny(exec, identityCache, cwdOf(exec), knownDeps(projections))).toBeUndefined()
+  })
+
+  it('CANARY undecidable: child + concerto projection + no persona → silent, uncached', () => {
+    const identityCache = cache()
+    const session = fakeSession({ origin: 'subagent', agentPreset: 'concerto', persona: null })
+    const projections = projectionsDouble({ headerAgentPreset: 'concerto' })
+    expect(isPrometheusSession(session, identityCache, knownDeps(projections))).toBe(false)
+    expect(identityCache.has(session)).toBe(false) // nothing durable → re-read next call
+  })
+
+  it('fail-open ②: an unreadable projections face never throws and never denies', () => {
+    const identityCache = cache()
+    const session = fakeSession({ origin: 'subagent', agentPreset: PROMETHEUS_CHILD_PRESET_ID, persona: null })
+    const throwing = projectionsDouble({ throws: true })
+    expect(isPrometheusSession(session, identityCache, knownDeps(throwing))).toBe(false)
+    expect(identityCache.has(session)).toBe(false)
+  })
+
+  it('warm AND cold (Q-4 §d): the same durable store shape re-asserts identically', () => {
+    // WARM: one live session object, two reads — the second is served by the
+    // cache and must carry the SAME answer.
+    const warmCache = cache()
+    const projections = projectionsDouble({ headerAgentPreset: PROMETHEUS_CHILD_PRESET_ID, selected: ['omo-prometheus'] })
+    const warm = fakeSession({ origin: 'subagent', agentPreset: PROMETHEUS_CHILD_PRESET_ID, persona: null })
+    expect(isPrometheusSession(warm, warmCache, knownDeps(projections))).toBe(true)
+    expect(isPrometheusSession(warm, warmCache, knownDeps(projections))).toBe(true) // cache hit, same answer
+    // COLD: a fresh session object rebuilt from the SAME durable header shape
+    // (Q-4 §d: origin/agentPreset/descriptor all readable after restart) with
+    // a fresh cache → the same assertion repeats.
+    const coldCache = cache()
+    const cold = fakeSession({ origin: 'subagent', agentPreset: PROMETHEUS_CHILD_PRESET_ID, persona: null })
+    expect(isPrometheusSession(cold, coldCache, knownDeps(projections))).toBe(true)
+    expect(coldCache.get(cold)).toEqual({ presetId: PROMETHEUS_CHILD_PRESET_ID })
   })
 
   it('③ reads the workspace root from the session header', () => {
@@ -820,6 +982,91 @@ describe('D-T2aB2-T1 prometheus-md-only — workingDirectory absent NOTE (exactl
       }
       expect(await pre.listener(exec, async () => NEXT_RESULT)).toBe(NEXT_RESULT)
       expect(hits()).toBe(1)
+    } finally {
+      console.warn = originalWarn
+    }
+  })
+})
+
+// ═══════════════════════════════════════════════════════════════════════════
+// T6-B2 — registrar 的 effective-preset 获面改延迟注入（B1 遗留收口）
+// 缺陷类：`ctx.get` 是严格读，`agentPresets` 晚于本 hook 变 ACTIVE 时注册期读到
+// undefined；一次性获面 ⇒ 整个生命周期只剩 legacy persona 腿 ⇒ rc.2 的 child
+// descriptor 不带 persona（Q-4 §a/F-5）⇒ **deny 闸永久漏判且静默**。
+// ═══════════════════════════════════════════════════════════════════════════
+
+describe('T6-B2 prometheus-md-only — preset 面晚可见仍不降级（deferred inject）', () => {
+  /** A ctx whose `get` MISSES both faces and whose `inject` records its arms. */
+  function lateFaceContext(face: PresetProjectionsLike): {
+    ctx: HooksRegistrationContext
+    onCalls: OnCall[]
+    arms: { deps: readonly string[]; callback: (injected: Record<string, unknown>) => unknown }[]
+    fire: (name: string) => void
+  } {
+    const onCalls: OnCall[] = []
+    const arms: { deps: readonly string[]; callback: (injected: Record<string, unknown>) => unknown }[] = []
+    const ctx: HooksRegistrationContext = {
+      on(event, listener) { onCalls.push({ event, listener }); return () => {} },
+      get: () => undefined, // the strict read MISSES: the face is not ACTIVE yet.
+      inject: (deps, callback) => {
+        arms.push({ deps, callback: callback as (injected: Record<string, unknown>) => unknown })
+        return () => {}
+      },
+    }
+    return {
+      ctx,
+      onCalls,
+      arms,
+      fire: (name: string) => {
+        const arm = arms.find((candidate) => candidate.deps.includes(name))
+        if (arm === undefined) throw new Error(`no inject armed for "${name}"`)
+        arm.callback({ [name]: face, get: () => face })
+      },
+    }
+  }
+
+  it('both faces armed as SEPARATE inject arms (a merged list would never fire)', () => {
+    const harness = lateFaceContext(projectionsDouble({ headerAgentPreset: PROMETHEUS_CHILD_PRESET_ID }))
+    registerPrometheusMdOnly(harness.ctx, prometheusRow())
+    // 身份面两条臂；`workingDirectory` 那条是 T2a 的，不算在这里。
+    const identityArms = harness.arms
+      .flatMap((arm) => arm.deps)
+      .filter((name) => name === 'agentPresets' || name === 'sessionProjections')
+      .sort()
+    expect(identityArms).toEqual(['agentPresets', 'sessionProjections'])
+    // **绝不能**是合成的一条 `agentPresets+sessionProjections`：inject 要求列出的
+    // 依赖全部在场，两版本各只有一个面 ⇒ 合成臂永不触发。
+    expect(harness.arms.some((arm) => arm.deps.includes('agentPresets') && arm.deps.includes('sessionProjections'))).toBe(false)
+  })
+
+  it('a face that arrives AFTER registration reaches the live gate: deny fires, NOTE stays at one', async () => {
+    const session = fakeSession({ origin: 'subagent', agentPreset: PROMETHEUS_CHILD_PRESET_ID, persona: null })
+    const exec = writeExec('write', { file_path: 'src/index.ts' }, session)
+    const harness = lateFaceContext(projectionsDouble({ headerAgentPreset: PROMETHEUS_CHILD_PRESET_ID }))
+    const warns: string[] = []
+    const originalWarn = console.warn
+    console.warn = (line: unknown) => { warns.push(String(line)) }
+    try {
+      registerPrometheusMdOnly(harness.ctx, prometheusRow())
+      // 注册末尾：面不可观测 ⇒ 恰好一行具名 NOTE（静默的 fail-open 不允许）。
+      const noteHits = () => warns.filter((line) => line.includes(PRESET_PROJECTIONS_MISSING_NOTE)).length
+      expect(noteHits()).toBe(1)
+      const pre = harness.onCalls.find((call) => call.event === PROMETHEUS_MD_ONLY_EVENT)
+      if (pre === undefined) throw new Error('registrar wiring incomplete')
+      const next = nextDouble()
+      // 面缺席时的降级形态：child 无 persona ⇒ undecidable ⇒ **不 deny**（fail-open）。
+      const before = await (pre.listener as (exec: unknown, next: unknown) => Promise<unknown>)(exec, next.next)
+      // 不 deny ⇒ 原样 `next()`，哨兵值 `accept` 就是「本步照常放行」的证据。
+      expect(before).toBe(NEXT_RESULT)
+      expect(next.calls()).toBe(1)
+      // 晚到的面落地（inject 回调刷新同一个 deps 对象——getter 的作用域）。
+      harness.fire('agentPresets')
+      const lateNext = nextDouble()
+      const after = await (pre.listener as (exec: unknown, next: unknown) => Promise<unknown>)(exec, lateNext.next)
+      expect((after as { kind?: string }).kind).toBe('deny')
+      expect(lateNext.calls()).toBe(0)
+      // NOTE 仍是恰好一行：晚到的面不追发、也不回收它。
+      expect(noteHits()).toBe(1)
     } finally {
       console.warn = originalWarn
     }

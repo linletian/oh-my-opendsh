@@ -318,6 +318,7 @@ import {
   isForeignAgentSession,
   isNonOmoAgent,
   isPlannerAgent,
+  isSeatIdentityUndecidable,
   isSubagentIdentityUndecidable,
   isSubagentSession,
   isSystemDirective,
@@ -325,10 +326,18 @@ import {
   readPreStepSession,
   readSessionDescriptor,
   readSessionOrigin,
+  readRosterSeatIdentity,
   removeSystemReminders,
   resolveRosterSeat,
+  resolveRosterSeatByIdentity,
+  ROSTER_CHILD_PRESET_IDS,
   type SessionDescriptor,
 } from './keyword-detector/filters.ts'
+import {
+  narrowPresetProjections,
+  type ChildIdentityVerdict,
+  type PresetProjectionsLike,
+} from './child-identity.ts'
 import {
   describeInstructionTexts,
   loadInstructionTexts,
@@ -553,6 +562,14 @@ export interface KeywordStepFacts {
   /** `session.header.origin`（S-13 ①：无时序窗的子会话判定面）。 */
   readonly sessionOrigin: 'subagent' | undefined
   readonly descriptor: SessionDescriptor
+  /**
+   * T6-B2：**席位身份 verdict**（`readChildIdentity` 的输出，见 filters.ts 的
+   * `readRosterSeatIdentity`）。新形 child 的席位住在 effective preset 上（rc.2 的
+   * descriptor 不带 persona，Q-4 §a/F-5），所以席位判定必须先问这里；
+   * `descriptor.persona` 退为 legacy 回退腿。缺席（消费点没读到 / 服务不可观测）
+   * ⇒ 判定退到 persona 反查＝T6 之前的行为（fail-open，见 registrar 的具名 NOTE）。
+   */
+  readonly seatIdentity?: ChildIdentityVerdict
   readonly config: KeywordDetectorConfig
   /**
    * **team 工具面是否在场**（P5-T16 评审 MAJOR-4 的缺席闸）。
@@ -637,13 +654,36 @@ export function decideKeywordInjection(facts: KeywordStepFacts): KeywordDecision
     return { kind: 'skip', reason: blocked }
   }
 
-  // S-13 ③：子会话但身份不可判定 → 整跳。这一闸排在 ④/⑤/⑥a **之前**，因为
-  // 它的输入（descriptor 是否落盘、mode）就是后三者判据的**前提**。
-  if (isSubagentIdentityUndecidable(facts.sessionOrigin, facts.descriptor)) {
+  // S-13 ③ + T6-B2：子会话但**席位身份不可判定** → 整跳。判据从「descriptor 可不可
+  // 得」升级成「两条身份腿（effective preset / legacy persona）都给不出席位」——
+  // rc.2 的新形 child descriptor 本来就没有 persona（Q-4 §a/F-5），沿用旧判据会把
+  // preset 腿明明认出的席位整跳掉，那正是本轮要修的漏判。
+  //
+  // 保守方向**不变**：`child` + 外来/未知 preset + 无 persona ⇒ 仍然整跳
+  // （`subagent-identity-undecidable` 这条具名 reason 与它的日志口径逐字保留）。
+  // `seatIdentity` 缺席时**退回旧判据**——T6 更正（仲裁 D4/R2-F-05，仅注释，删死代码归 T12b）：
+  // 这条"一条闸都不放宽"过去写得过强。生产形态下 `seatIdentity` 只在主会话缺席
+  // （:929-931 的 origin 短路：子会话恒取 verdict，`readSeatIdentityCached` 的
+  // fail-open/undecidable 都在 verdict **内部**表达，filters.ts:273-282；
+  // child-identity.ts:197-214），所以 :669 的旧判据在生产上只由**主会话路径**执行，
+  // 并在 `origin !== 'subagent'` 处恒返回 false（filters.ts:626）——旧判据的
+  // **true/skip 臂生产不可达**，随之其中 `mode === 'one-shot'` 子句（filters.ts:627）
+  // 已从实际生效判据面移除（one-shot 子会话若 preset 腿认得出席位即放行，这正是
+  // 本轮要修的漏判）。但**不能写成"整函数零调用"**：主会话每一步仍会在 :669 调用
+  // 旧函数并取回 false。真实旧形输入（origin=subagent 的 legacy 两态）新旧判据同
+  // 结果；不是所有构造输入零行为差（如 origin=subagent + mode=one-shot 旧整跳、
+  // 新放行）。本退回臂按防御层保留（若未来调用方以 `seatIdentity` 缺席 + 子会话
+  // 形态进入，旧判据重新上膛），本轮不顺手删，T12b 统一清理。
+  if (facts.seatIdentity !== undefined) {
+    if (isSeatIdentityUndecidable(facts.seatIdentity)) {
+      return { kind: 'skip', reason: 'subagent-identity-undecidable' }
+    }
+  } else if (isSubagentIdentityUndecidable(facts.sessionOrigin, facts.descriptor)) {
     return { kind: 'skip', reason: 'subagent-identity-undecidable' }
   }
 
-  const agentName = resolveRosterSeat(facts.descriptor.persona)
+  // T6-B2 席位判定：preset 腿优先，persona 反查为 legacy 回退（语义逐字保留）。
+  const agentName = resolveRosterSeatByIdentity(facts.seatIdentity, facts.descriptor.persona)
   // ④ 号闸的两个分支：外来 persona 优先，上游谓词次之（谓词逐字保留，见 S-4）。
   if (isForeignAgentSession(facts.descriptor.persona)) {
     return { kind: 'skip', reason: 'foreign-agent' }
@@ -764,8 +804,7 @@ export function decideKeywordInjection(facts: KeywordStepFacts): KeywordDecision
 // ── listener ───────────────────────────────────────────────────────────────
 
 /** listener 的依赖（全部可替换，便于单测与降级）。 */
-export interface KeywordDetectorDeps {
-  readonly texts: InstructionTexts | undefined
+export interface KeywordDetectorDeps {  readonly texts: InstructionTexts | undefined
   readonly config: KeywordDetectorConfig
   readonly log: (line: string) => void
   /** 读 `payload.agent`；默认取 `payload.agent`（与 ulw-execute 同名函数同构）。 */
@@ -779,6 +818,14 @@ export interface KeywordDetectorDeps {
    * 逐层挂载的），apply 期缓存会把「还没挂上」永久化。
    */
   readonly readTeamSurfacePresent?: () => boolean
+  /**
+   * T6-B2：**effective-preset 读面的提供者**（不是值——`agentPresets` registry 可能
+   * 与本插件同批创建，注册期 `ctx.get` 还是 undefined；晚到的 inject 回调必须能让
+   * 消费点看见，否则新形 child 永久走 legacy ⇒ rc.2 上 descriptor 无 persona ⇒
+   * **漏判且静默**）。缺席 ⇒ 席位判定只剩 legacy persona 腿＝T6 之前的行为，
+   * 由 registrar 打一次具名 NOTE（fail-open 必须 loud，纪律②）。
+   */
+  readonly readIdentityProjections?: () => PresetProjectionsLike | undefined
 }
 
 type PreStepNextLike = () => unknown
@@ -814,10 +861,25 @@ export function createKeywordDetectorListener(deps: KeywordDetectorDeps): PreSte
     if (descriptor.found) descriptorCache.set(session, descriptor)
     return descriptor
   }
+  const seatIdentityCache = new WeakMap<object, ChildIdentityVerdict>()
+  const readSeatIdentityCached = (session: unknown): ChildIdentityVerdict => {
+    const projections = deps.readIdentityProjections?.()
+    if (!isObject(session)) return readRosterSeatIdentity(session, projections)
+    const cached = seatIdentityCache.get(session)
+    if (cached !== undefined) return cached
+    const verdict = readRosterSeatIdentity(session, projections)
+    // **只缓存 resolved 两腿**（presetId / legacyPersona）：`undecidable` 可能是
+    // descriptor 还没 append 的时序窗（缓存它 = 把窗口冻成永久漏判，S-13 ② 同一条
+    // 纪律）。effective preset 的改选在首个 turn 之前就被 `agent-preset/locked` 锁住
+    // （Q-4 头部），故 resolved 缓存不会冻住改选；先例 = prometheus-md-only 的
+    // `CachedIdentity`（B1）。这条缓存同时把 T6-B2 新增的 legacy 扫描压回每会话一次。
+    if ('presetId' in verdict || 'legacyPersona' in verdict) seatIdentityCache.set(session, verdict)
+    return verdict
+  }
   return async (payload, next) => {
     const delegate = next as PreStepNextLike
     try {
-      runKeywordDetectorStep(deps, payload, readDescriptorCached)
+      runKeywordDetectorStep(deps, payload, readDescriptorCached, readSeatIdentityCached)
     } catch (err) {
       logSafely(deps, formatKeywordDetectorFailureLine('listener failed', err))
       return await delegate()
@@ -860,6 +922,7 @@ function runKeywordDetectorStep(
   deps: KeywordDetectorDeps,
   payload: unknown,
   readDescriptorCached: (session: unknown) => SessionDescriptor,
+  readSeatIdentityCached: (session: unknown) => ChildIdentityVerdict,
 ): void {
   const agent = (deps.readAgent ?? readPreStepAgent)(payload)
   // 载荷没有 agent —— 与 ① 号同为"绝大多数 pre-step 之前就没有可判别对象"的
@@ -869,7 +932,15 @@ function runKeywordDetectorStep(
   const session = isObject(agent.session) ? agent.session : undefined
   // S-13 ②：子会话判定走无时序窗的 header.origin；descriptor 只在子会话上读。
   const sessionOrigin = readSessionOrigin(session)
+  // S-13 ②：子会话判定走无时序窗的 header.origin；descriptor 只在子会话上读。
   const descriptor = sessionOrigin === 'subagent' ? readDescriptorCached(session) : NO_DESCRIPTOR
+  // T6-B2：席位身份也只在子会话上读（origin 短路，主会话零额外扫描）。**缓存策略与
+  // descriptor 缓存同纪律**：只缓存 resolved 两腿，`undecidable` 永不入缓存（它是
+  // descriptor 时序窗的正常首步形态，缓存=永久漏判）。effective preset 的改选在首个
+  // turn 前被 `agent-preset/locked` 锁死（Q-4 头部），故 resolved 缓存不冻改选。
+  const seatIdentity = sessionOrigin === 'subagent'
+    ? readSeatIdentityCached(session)
+    : undefined
   if (deps.texts === undefined) {
     // 降级态：无 vendor 正文时一条日志都不打（registrar 已在 apply 期打过
     // 具名 NOTE），每步再打一次只会刷屏。
@@ -884,6 +955,7 @@ function runKeywordDetectorStep(
       commandExpansionSkipped: current.commandExpansionSkipped,
       sessionOrigin,
       descriptor,
+      seatIdentity,
       config: deps.config,
       // P5-T16（评审 MAJOR-4）：team 槽的在场闸——载体不在场则不注入那段
       // 正文（vendored team.md 的尾部指向本部署不存在的配置开关与宿主重启）。
@@ -975,11 +1047,67 @@ function readPreStepAgent(payload: unknown): PreStepAgentLike | undefined {
  * `entry.event`（manifest 的 PRIMARY event = `agent/pre-step`）是唯一事件来源；
  * 本文件不写第二个事件字面量（纪律④）。
  */
+/**
+ * T6-B2：注册末尾 effective-preset 读面**仍不可观测**的具名 NOTE（与 ulw-execute 的
+ * `IDENTITY_PRESET_PROJECTIONS_MISSING_NOTE`、prometheus 的
+ * `WORKING_DIRECTORY_MISSING_NOTE` 同形态：一次注册恰好一行、`console.warn` 通道、
+ * 不 per-read）。语义是 **"not observable at registration"，不是缺席终判**：晚到的
+ * inject 回调观测到面时改打 `effective-preset face observed`，本行不追发也不回收。
+ *
+ * 为什么必须 loud：面缺席时席位只剩 legacy persona 腿，而 rc.2 的 activation descriptor
+ * **不带 persona**（Q-4 §a/F-5）⇒ 新形 child 一律 `undecidable` ⇒ 整跳且无痕迹。
+ * fail-open 允许，静默的 fail-open 不允许（纪律②）。
+ */
+export const IDENTITY_PRESET_PROJECTIONS_MISSING_NOTE
+  = '[omo-hooks] keyword-detector NOTE: effective-preset face (agentPresets/sessionProjections) not observable at registration; roster seats fall back to the legacy descriptor-persona lane and cannot see rc.2 children unless a later inject callback observes it (this note is not re-emitted)'
+
 export const registerKeywordDetector: HookRegistrar = (
   ctx: HooksRegistrationContext,
   entry: HookManifestEntry,
 ) => {
   const config = resolveConfig(readConfigOverride(ctx))
+  // ── T6-B2：effective-preset 读面的延迟获取（`jobs`/`workingDirectory` 消费者范式）──
+  // `ctx.get` 是**严格读**：晚于本 fiber 变 ACTIVE 的服务在这里是 undefined
+  // （index.ts:233-238）。注册期一次性获面 ⇒ 整个生命周期只剩 legacy persona 腿，
+  // 而 rc.2 的 activation descriptor 不带 persona（Q-4 §a/F-5）⇒ **preset 席位漏判且
+  // 静默**。两条臂各自武装（inject 要求列出的依赖全部在场，合成一条会永不触发）。
+  let identityProjections = narrowPresetProjections(
+    typeof ctx.get === 'function' ? ctx.get('agentPresets') : undefined,
+  ) ?? narrowPresetProjections(
+    typeof ctx.get === 'function' ? ctx.get('sessionProjections') : undefined,
+  )
+  let identityFaceNoted = false
+  const noteIdentityFaceMissing = (): void => {
+    if (identityFaceNoted || identityProjections !== undefined) return
+    identityFaceNoted = true
+    try {
+      console.warn(IDENTITY_PRESET_PROJECTIONS_MISSING_NOTE)
+    } catch {
+      // 诊断绝不让注册失败（纪律②）。
+    }
+  }
+  if (identityProjections === undefined && typeof ctx.inject === 'function') {
+    for (const name of ['agentPresets', 'sessionProjections'] as const) {
+      try {
+        ctx.inject([name], (injected) => {
+          const discovered = narrowPresetProjections(injected[name])
+            ?? narrowPresetProjections(typeof injected.get === 'function' ? injected.get(name) : undefined)
+          if (discovered === undefined) {
+            noteIdentityFaceMissing()
+            return
+          }
+          // registry 面优先（child-identity.ts 固定的分派序）：晚到的 `agentPresets`
+          // 接管，晚到的 `sessionProjections` 不覆盖已在的 registry 面。
+          if (name === 'agentPresets' || identityProjections === undefined) {
+            identityProjections = discovered
+          }
+          console.warn(formatKeywordDetectorLine(`effective-preset face observed via "${name}"`))
+        })
+      } catch (err) {
+        console.warn(formatKeywordDetectorFailureLine(`ctx.inject("${name}") failed`, err))
+      }
+    }
+  }
   const loaded = loadInstructionTexts()
   let texts: InstructionTexts | undefined
   if (loaded.ok) {
@@ -1004,8 +1132,13 @@ export const registerKeywordDetector: HookRegistrar = (
     // 注册成功**的 ①–⑪ 工具行齐备与否）。omo-team 未挂载（`noteam` profile）
     // ⇒ 服务缺席 ⇒ false ⇒ team 关键词命中**不注入**那段正文。
     readTeamSurfacePresent: () => readTeamSurfacePresence(ctx),
+    readIdentityProjections: () => identityProjections,
   })
   ctx.on(entry.event, (payload: unknown, next: unknown) => listener(payload, next))
+  // 注册末尾：面仍不可观测 ⇒ 恰好一行具名 NOTE（晚到的 inject 回调把它转成
+  // `effective-preset face observed`，本 NOTE 不追发也不回收）。没有这行，
+  // 「新形 child 判不出席位」就是一段无痕迹的降级。
+  noteIdentityFaceMissing()
 }
 
 /**

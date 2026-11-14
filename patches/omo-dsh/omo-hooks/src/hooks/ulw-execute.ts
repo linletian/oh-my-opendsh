@@ -224,7 +224,8 @@ import {
   WORK_INTENT_MARKERS,
 } from './ulw-execute/constants.ts'
 import { parseUserRequest, hasUserRequestTag, EMPTY_REQUEST, type ParsedUserRequest } from './ulw-execute/parse-request.ts'
-import { readDescriptorIdentity, isAtlasPersona, type SessionLike } from './ulw-execute/identity.ts'
+import { readDescriptorIdentity, readAtlasIdentity, isAtlasIdentity, isAtlasPersona, isAtlasChildPreset, ULW_KNOWN_CHILD_PRESET_IDS, type SessionLike } from './ulw-execute/identity.ts'
+import { narrowPresetProjections, type PresetProjectionsLike } from './child-identity.ts'
 import {
   EMPTY_BOULDER_VIEW,
   buildStaticTextBlocks,
@@ -348,8 +349,17 @@ export type ActivationDecision =
 
 /** {@link decideUlwExecuteActivation} 的输入：全部已是读出来的叶子值。 */
 export interface ActivationInput {
-  /** 子会话 descriptor.persona（本模块读出的锚点源）。 */
+  /**
+   * legacy 身份面：子会话 descriptor.persona 的锚点文本。**T6-B2 起它不再是唯一
+   * 身份门**——rc.2 的 activation descriptor 不带 persona（Q-4 §a/F-5），新形走
+   * `presetId`。保留此字段是为了 legacy 形（0.2.0 旧 child）继续正判。
+   */
   readonly persona: string | undefined
+  /**
+   * T6-B2 新形身份面：effective preset ∈ roster 派生集时的 child preset id
+   * （`'omo-atlas'`＝atlas 席位）。缺席＝不是新形 atlas。
+   */
+  readonly presetId?: string
   /** 该会话本趟收到的任务文本（已从 messages 里抽出并 join）。 */
   readonly taskText: string
   /** 该会话是否已经注入过一次（registrar 的会话内 `WeakMap` 或会话内 marker 审计，任一命中）。 */
@@ -438,8 +448,15 @@ export function hasCommandTemplateMarker(text: string): boolean {
  * 命令模板文本而二次注入，反之亦然。
  */
 export function decideUlwExecuteActivation(input: ActivationInput): ActivationDecision {
-  const { persona, taskText, alreadyInjected, contextText } = input
-  if (!isAtlasPersona(persona)) {
+  const { persona, presetId, taskText, alreadyInjected, contextText } = input
+  // T6-B2 身份门：两形并联，**preset 优先**。preset 命中即正判，不再看 persona
+  // ——这是 plan §4.4 判定序（effective preset 在 legacy persona 之前）在本模块的
+  // 落点，也意味着「preset=omo-atlas + persona 是别家席位」这种伪造组合按
+  // rc.2 的权威面（preset）判正，legacy persona 不再是否决位。
+  // rc.2 的 activation descriptor **不带 persona**（Q-4 §a/F-5），所以旧的
+  // `isAtlasPersona(persona)` 单腿对新形恒假——保留它是为了让 0.2.0 旧 child
+  // 继续正判（legacy 回退），删掉它就是 T6 要修的漏判。
+  if (!isAtlasChildPreset(presetId) && !isAtlasPersona(persona)) {
     return { kind: 'skip', reason: 'not-atlas' }
   }
   if (alreadyInjected) {
@@ -872,6 +889,13 @@ export interface UlwExecuteDeps {
    * 夹具不提供它也保持合法。
    */
   readonly readWorkingDirectory?: () => WorkingDirectorySurface | undefined
+  /**
+   * T6-B2：延迟获取的 **effective-preset 读面**（提供者而不是值——`agentPresets`
+   * registry 可能与本插件同批创建，注册期 `ctx.get` 还是 undefined；晚到的 inject
+   * 回调必须能让消费点看见，否则新形 child 会被永久判成 legacy 而漏判）。
+   * 缺席＝只走 legacy persona 回退＝T6 之前的行为（fail-open，见 identity.ts）。
+   */
+  readonly readIdentityProjections?: () => PresetProjectionsLike | undefined
   /** 载荷没有自带 `signal` 时给 `ensure` 用的注册期取消（见 {@link resolveEffectiveCwd}）。 */
   readonly fallbackSignal?: AbortSignal
   /** 本会话用过的 effective cwd 记账（T2a 缓存键失效的唯一来源；缺席＝不记账）。 */
@@ -1029,17 +1053,30 @@ async function runUlwExecuteStep(
   const agent = readPreStepAgent(payload)
   if (agent === undefined || typeof agent.inject !== 'function') return
   const session = readAgentSession(agent)
-  const identity = readDescriptorIdentity(session)
+  // T6-B2：身份判定改接 B1 的唯一数据层（经 `readAtlasIdentity` 包装，它顺手取
+  // label）。旧的 `readDescriptorIdentity` 单腿在 rc.2 上对新形恒不可判（activation
+  // descriptor 无 persona，Q-4 §a/F-5）；新源先判 child 再看 effective preset，
+  // legacy persona 只在 preset 不在已知子 preset 集内时回退。
+  const identity = readAtlasIdentity(session, {
+    knownChildPresetIds: ULW_KNOWN_CHILD_PRESET_IDS,
+    projections: deps.readIdentityProjections?.(),
+  })
   if (!identity.found) {
-    // 非委派子会话（没有 descriptor）：本 hook 不适用（上游的对应形态是
-    // 「没有命令 marker」）。不记日志——这是绝大多数 pre-step 的常态。
+    // 身份不可判定：绝大多数是**主会话**（`header.origin` 缺席 ⇒ `child:false`），
+    // 本 hook 不适用（上游的对应形态是「没有命令 marker」）。不记日志——这是绝大多数
+    // pre-step 的常态。
+    //
+    // ⚠️ 剩下的静默形态是 `undecidable` child（child 但投影面读不到 preset、descriptor
+    // 又不带 persona）——**这是 fail-open（纪律②），不是正确判定**：它降级为「不触发」，
+    // 绝不「对所有人触发」。已在 identity.ts 头部登记。
     return
   }
   const workLabel = identity.label
   const alreadyInjected = (isObject(session) && injected.has(session))
     || hasContextMarkerInSession(session)
   const taskText = readDelegationTaskText(payload)
-  const needsContext = !alreadyInjected && isAtlasPersona(identity.persona)
+  // 两形并联（preset 形 + legacy persona 形），见 `isAtlasIdentity`。
+  const needsContext = !alreadyInjected && isAtlasIdentity(identity)
   // T2a：目录解析提到构建上下文**之前**，解析结果作参传给 `buildContextTextFor`
   // （那个函数因此保持纯函数：它不再读 `session.header.cwd`，只接收目录）。
   // 只在真的需要构建上下文时才 ensure——非 atlas / 已注入的绝大多数 pre-step
@@ -1053,6 +1090,7 @@ async function runUlwExecuteStep(
     : { text: '', selection: undefined, directory: '' }
   const decision = decideUlwExecuteActivation({
     persona: identity.persona,
+    presetId: identity.presetId,
     taskText,
     alreadyInjected,
     contextText: built.text,
@@ -1259,6 +1297,21 @@ export const WORKING_DIRECTORY_MISSING_NOTE =
   `[omo-hooks] ${ULW_EXECUTE_ID} NOTE: workingDirectory service not observable at registration; `
   + 'effective cwd falls back to session.header.cwd unless a later inject callback observes it (this note is not re-emitted)'
 
+/**
+ * T6-B2：注册末尾 **effective-preset 读面仍不可观测** 的 NOTE 行（与
+ * `WORKING_DIRECTORY_MISSING_NOTE` / `JOBS_MISSING_NOTE` 同形态：一次注册恰好一行，
+ * `console.warn` 通道，永不 per-read）。语义同样是 **"not observable at registration"，
+ * 不是缺席终判**——晚到的 inject 回调若观测到 `agentPresets`/`sessionProjections`，
+ * 消费点切到 preset 腿并打 `effective-preset face observed` 行，本 NOTE 不追发也不回收。
+ *
+ * 为什么这条 NOTE 必须存在：面缺席时 atlas 判定只剩 legacy persona 回退，而 rc.2 的
+ * activation descriptor **不带 persona**（Q-4 §a/F-5）⇒ 新形 atlas child **漏判且静默**。
+ * 没有这行，那个降级就完全没有可观测痕迹（fail-open 必须 loud，纪律②）。
+ */
+export const IDENTITY_PRESET_PROJECTIONS_MISSING_NOTE =
+  `[omo-hooks] ${ULW_EXECUTE_ID} NOTE: effective-preset face (agentPresets/sessionProjections) not observable at registration; `
+  + 'atlas child detection degrades to the legacy descriptor-persona fallback and cannot see rc.2 children unless a later inject callback observes it (this note is not re-emitted)'
+
 export const registerUlwExecute: HookRegistrar = (
   ctx: HooksRegistrationContext,
   entry: HookManifestEntry,
@@ -1348,11 +1401,62 @@ export const registerUlwExecute: HookRegistrar = (
     console.log(JOBS_MISSING_NOTE)
   }
 
+  // ── T6-B2：effective-preset 读面的延迟获取（与上面 `jobs`/`workingDirectory` 同形）──
+  // 为什么必须延迟而不是注册期一次性 `ctx.get`：rc.2 的 `agentPresets` registry 可能
+  // 与本插件同批创建，注册期严格读为 undefined（cordis `get` 对未 ACTIVE 的 fiber 返回
+  // undefined）。一次性获面 ⇒ 整个进程生命周期只走 legacy persona 回退 ⇒ 而 rc.2 的
+  // activation descriptor **不带 persona**（Q-4 §a/F-5）⇒ **新形 atlas child 永久漏判**
+  // （静默 fail-open，正是 T6 要修的 P1）。晚到的 inject 回调刷新这个变量，消费点经
+  // 提供者闭包现读，于是「晚可见」不再等于「永不可见」。
+  let identityProjections = narrowPresetProjections(
+    typeof ctx.get === 'function' ? ctx.get('agentPresets') : undefined,
+  ) ?? narrowPresetProjections(
+    typeof ctx.get === 'function' ? ctx.get('sessionProjections') : undefined,
+  )
+  let identityFaceNoted = false
+  const noteIdentityFaceMissing = (): void => {
+    if (identityFaceNoted || identityProjections !== undefined) return
+    identityFaceNoted = true
+    try {
+      console.warn(IDENTITY_PRESET_PROJECTIONS_MISSING_NOTE)
+    } catch {
+      // 诊断绝不让注册失败（纪律②）。
+    }
+  }
+  if (identityProjections === undefined && typeof ctx.inject === 'function') {
+    // 两个面各自一条臂：rc.2 只有 `agentPresets`、0.2.0 只有 `sessionProjections`，
+    // 合成一条 inject 会在两版本上都永不触发（inject 要求列出的依赖全部在场）。
+    for (const name of ['agentPresets', 'sessionProjections'] as const) {
+      try {
+        ctx.inject([name], (injected) => {
+          const discovered = narrowPresetProjections(injected[name])
+            ?? narrowPresetProjections(typeof injected.get === 'function' ? injected.get(name) : undefined)
+          if (discovered === undefined) {
+            noteIdentityFaceMissing()
+            return
+          }
+          // **registry 面优先**（child-identity.ts 固定的分派序）：`sessionProjections`
+          // 先到时不被 registry 之外的面覆盖，registry 晚到则翻案接管。
+          if (name === 'agentPresets' || identityProjections === undefined) {
+            identityProjections = discovered
+          }
+          console.log(formatUlwExecuteLine(`effective-preset face observed via "${name}"; atlas identity reads the preset lane`))
+        })
+      } catch (err) {
+        console.warn(formatUlwExecuteFailureLine(`ctx.inject("${name}") failed`, err))
+      }
+    }
+  }
+  // 注册末尾：两个面都不可观测 ⇒ 恰好一行具名 NOTE（晚到的 inject 回调不追发也不
+  // 回收）。缺这行，「新形 atlas 判不出」就没有任何可观测痕迹（纪律②）。
+  noteIdentityFaceMissing()
+
   const listener = createUlwExecuteListener({
     blocks,
     inventoryFor: inventory.inventoryFor,
     readJobs: () => jobs,
     readWorkingDirectory: () => workingDirectory,
+    readIdentityProjections: () => identityProjections,
     fallbackSignal: disposal.signal,
     rememberCwd: (session, cwd) => {
       if (typeof session !== 'object' || session === null) return

@@ -144,10 +144,14 @@ import {
   isForeignAgentSession,
   isNonOmoAgent,
   isPlannerAgent,
+  isSeatIdentityUndecidable,
   isSubagentIdentityUndecidable,
   isSubagentSession,
   isUserAuthoredMessage,
   readCurrentUserTextsDetail,
+  readRosterSeatIdentity,
+  resolveRosterSeatByIdentity,
+  ROSTER_CHILD_PRESET_IDS,
   readSessionOrigin,
   isSystemDirective,
   readSessionDescriptor,
@@ -155,6 +159,7 @@ import {
   resolveRosterSeat,
   type SessionDescriptor,
 } from '../../patches/omo-dsh/omo-hooks/src/hooks/keyword-detector/filters.ts'
+import type { ChildIdentityVerdict, PresetProjectionsLike } from '../../patches/omo-dsh/omo-hooks/src/hooks/child-identity.ts'
 import {
   KEYWORD_DETECTOR_ID,
   KEYWORD_DETECTOR_PLUGIN,
@@ -725,13 +730,21 @@ describe('P4-T12 ③ the six input gates, one DSH mapping each', () => {
       const payload = { messages: [userMessage('hyperplan this')], agent: { session, inject: () => undefined } }
       await listener(payload, next)
       await listener(payload, next)
-      expect(ownEventsCalls).toBe(2)
+      // T6-B2 计数口径（如实登记，不是回归）：一条 child 会话每步现在**两次**
+      // `ownEvents()` —— 一次走 listener 的 descriptor 缓存，一次走 `readChildIdentity`
+      // 的 legacy persona 腿（`scanDescriptorPersona`）。合并这两次需要 B1 数据层接受
+      // 预读的 descriptor（本轮禁止改 `child-identity.ts`），故登记。**主会话仍是零次**
+      // （下面那条断言不许动，它守的是 MINOR-5 的热路径）。
+      expect(ownEventsCalls).toBe(4)
       // 除 ① 号外每个 skip 都记一行——这条正是「除 ① 号外每个 reason 一行」纪律
       // 的承担者：静默它等于把 30 KB 注入决策藏起来。
       expect(lines.filter((line) => line.includes('skipped: subagent-identity-undecidable'))).toHaveLength(2)
       landed = true
       await listener(payload, next)
-      expect(ownEventsCalls).toBe(3)
+      // descriptor 落地后：descriptor 缓存**不吃**这次的 found:false 记忆（约束 (a) 成立，
+      // 首次 found:true 才入缓存），故这一步 = 缓存 miss 的 descriptor 读 1 次
+      // + verdict 读 1 次 = +2。
+      expect(ownEventsCalls).toBe(6)
       expect(lines.filter((line) => line.includes('skipped: subagent-identity-undecidable'))).toHaveLength(3)
 
       // 主会话一次 descriptor 都不读。
@@ -1382,7 +1395,11 @@ describe('P4-T12 ⑥ the injected text is the vendored body, and the listener ne
     const next = () => 'next'
     const payload = { messages: [userMessage('ulw go')], agent: { session: countingSession, inject: () => undefined } }
     for (let step = 0; step < 5; step += 1) await listener(payload, next)
-    expect(ownEventsCalls).toBe(1)
+    // T6-B2 计数口径：第一步 2 次（descriptor 缓存 miss 的 1 次 + `readChildIdentity`
+    // 的 legacy persona 腿 1 次），两步之后**两条缓存都咬住** ⇒ 恒为 2。旧的 1 次是
+    // 只有 descriptor 一条读面时的口径；新增的身份腿每会话读一次，正是这条缓存
+    // （`seatIdentityCache`，只缓存 resolved）存在的理由——没有它这里是 1+5=6。
+    expect(ownEventsCalls).toBe(2)
     // A second session gets its own read (the cache is keyed, not global-once).
     let otherCalls = 0
     const other = subagentSession([{ type: 'subagent/descriptor', data: { mode: 'continuable', label: 'other-1' } }])
@@ -1393,7 +1410,10 @@ describe('P4-T12 ⑥ the injected text is the vendored body, and the listener ne
     for (let step = 0; step < 3; step += 1) {
       await listener({ messages: [userMessage('ulw go')], agent: { session: countingOther, inject: () => undefined } }, next)
     }
-    expect(otherCalls).toBe(1)
+    // 这条 descriptor **没有 persona** ⇒ verdict 恒 `undecidable` ⇒ **按纪律不缓存**
+    // 身份腿，每步重读一次（1 次 descriptor + 3 次身份腿）。这是**有意的**：
+    // `undecidable` 可能是时序窗，缓存它就是把窗口冻成永久漏判。
+    expect(otherCalls).toBe(4)
     // …and a payload with NO session object at all still works (main-session face).
     expect(await listener({ messages: [userMessage('ulw go')], agent: { inject: () => undefined } }, next)).toBe('next')
   })
@@ -1869,3 +1889,64 @@ function flat(text: string): string {
 function isInjectable(payload: unknown): boolean {
   return typeof (payload as { agent?: { inject?: unknown } } | null)?.agent?.inject === 'function'
 }
+
+// ═══════════════════════════════════════════════════════════════════════════
+// P6.5-T6-B2 — 席位判定迁移到 readChildIdentity（preset 正判 / legacy 回退 / 保守路）
+// ═══════════════════════════════════════════════════════════════════════════
+
+describe('P6.5-T6-B2 keyword-detector — 席位身份源 = readChildIdentity', () => {
+  const registryFace = (preset: unknown): PresetProjectionsLike => ({
+    presetForSession: () => preset,
+  })
+  const childOf = (preset: unknown, events: readonly unknown[] = []): ChildIdentityVerdict =>
+    readRosterSeatIdentity({ header: { origin: 'subagent' }, ownEvents: () => [...events] }, registryFace(preset))
+
+  it('⑰ effective-preset 席位正例：rc.2 child（**无 persona**）经 preset 腿拿到席位并注入', () => {
+    // Q-4 §a/F-5：rc.2 的 descriptor 不带 persona。旧的 `resolveRosterSeat(persona)`
+    // 在这里给不出席位 ⇒ 关键词面永远认不出这是 omo-explore 的会话（本轮修的漏判）。
+    const verdict = childOf('omo-explore')
+    expect(resolveRosterSeatByIdentity(verdict, undefined)).toBe('explore')
+    expect(decide(mainFacts('ulw go', {
+      sessionOrigin: 'subagent',
+      descriptor: { found: false, mode: undefined, persona: undefined, label: undefined },
+      seatIdentity: verdict,
+    })).kind).toBe('inject')
+  })
+
+  it('⑰ foreign-child-by-preset 反例：不在 roster 派生集的 preset ⇒ 无席位 ⇒ 保守整跳', () => {
+    const verdict = childOf('omo-forex-worker')
+    // 不在派生集 ⇒ readChildIdentity 分流去 legacy ⇒ 无 persona ⇒ `undecidable`；
+    // 也**不许**被剥前缀认成一家人（那正是 persona 侧长 id 纪律要防的方向）。
+    expect(resolveRosterSeatByIdentity(verdict, undefined)).toBeUndefined()
+    expect(isSeatIdentityUndecidable(verdict)).toBe(true)
+    expect(decide(mainFacts('ulw go', { sessionOrigin: 'subagent', seatIdentity: verdict })))
+      .toEqual({ kind: 'skip', reason: 'subagent-identity-undecidable' })
+    // 派生集本身不含外来名（守卫，防名单漂移把外来者纳进来）。
+    expect(ROSTER_CHILD_PRESET_IDS.has('omo-forex-worker')).toBe(false)
+  })
+
+  it('⑰ concerto 不是席位；顶层会话手选内部 child preset 也不是 child（H-2 两个反例）', () => {
+    expect(resolveRosterSeatByIdentity(childOf('concerto'), undefined)).toBeUndefined()
+    const top = readRosterSeatIdentity({ header: { id: 'ses_main' }, ownEvents: () => [] }, registryFace('omo-atlas'))
+    expect(top).toEqual({ child: false })
+    expect(resolveRosterSeatByIdentity(top, 'You are **omo-explore**.')).toBeUndefined()
+  })
+
+  it('⑰ legacy 真实形状仍识别：header=父 concerto + descriptor.persona 含席位自名', () => {
+    const legacy = {
+      header: { origin: 'subagent' },
+      ownEvents: () => [{ type: 'subagent/descriptor', data: { version: 3, mode: 'one-shot', label: 'l', persona: 'You are **omo-explore**.' } }],
+    }
+    const verdict = readRosterSeatIdentity(legacy, registryFace('concerto'))
+    expect(resolveRosterSeatByIdentity(verdict, undefined)).toBe('explore')
+    expect(isSeatIdentityUndecidable(verdict)).toBe(false)
+  })
+
+  it('⑰ 无 face 无 persona ⇒ undecidable 整跳（保守语义零放宽）；晚到的 face 才翻案', () => {
+    const session = { header: { origin: 'subagent' }, ownEvents: () => [{ type: 'subagent/descriptor', data: { version: 3, mode: 'one-shot', label: 'x' } }] }
+    expect(isSeatIdentityUndecidable(readRosterSeatIdentity(session, undefined))).toBe(true)
+    const withFace = readRosterSeatIdentity(session, registryFace('omo-oracle'))
+    expect(isSeatIdentityUndecidable(withFace)).toBe(false)
+    expect(resolveRosterSeatByIdentity(withFace, undefined)).toBe('oracle')
+  })
+})
