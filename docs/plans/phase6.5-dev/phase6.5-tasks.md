@@ -42,6 +42,8 @@
 
 > - **2026-11-15 T9 实现裁定（DoD-d 留痕）**——① **executor mount=绝对路径 import rc.2 树真 lib 面**（cordis 4.1.0 vs 宿主 0.2.0 分进程自洽、零 bare cordis import 亲查七文件；树靠 face 结构钉非版本字面，`OMO_RC2_NODE_MODULES` T12a pin 后改指安装树）——缺件即 ToolExecutorUnavailableError=T5-B3"dispatch 先于 depth gate"闭环。② **假绿两连修**（评审2号）：proofs 的清理/身份断言必须钉 rc.2 自身存活面（`listDescendants(activity:"running")`）与身份来源（`effectiveOf`+descriptor persona===undefined），banner 由断言生成——无条件 banner=证据不成立。③ **guardrail effective-preset 夹具=真 sessions.create(origin+agentPreset)** 零手写 persona（与 T6 child-identity 是消费/实现边界非双实现）。④ **门 8 红窗口**：cbb023f..4e7ea6a 9 commit（T6 origin 单源使 guardrail 夹具失武装；T6/T7/T8 终局回归未跑门 8——终局回归必须含全部 8 门）。⑤ json-error-recovery 词表归 T12b；rc.2 真 boot 全链门 8 归 T12a。证据：`.omo/evidence/p65t9/`。
 
+> - **2026-11-15 T10 实现裁定（DoD-d 留痕）**——① **team-create 双通道**：shape 终态判定 fail-loud 不挑默认；activation=扁平 startActivation 三前提+delivery:'parent'+name 契约+SubagentActivation 句柄存 team-state（activationName 落 sidecar 不上 state.json、寻址仍 Session id）+首败回滚（interrupt+dispose×1+drainDescendants+dispose fault 不退账——评审2号假绿腿 MU-1 补钉）。② **级联双形**（omo-hooks）：判据=durable activationName（冲突 durable 赢+NOTE、两臂皆不可用=开火前 fail-loud）；activation=逐成员 interrupt+精确 dispose（唯一清单 retainedActivationHandles）+整树兜底 drainDescendants([lead])；准入探测修复 rc.2 整面拒入洞；**F-1**（双评审收敛）：早退门第三把尺子 pendingDisposes===0（dispose 已发起须 join，"true=驻留已全部释放"契约）。③ **原生 Team 共存**：boot 断言=缺席（T4-B2b overlay 先例+N-T1）；team_task_* 无遮蔽经 team 场景 31/31 活体。④ **rc.2 三真 delta 钉测**：team_delete 即关 native 门（vs legacy keepInbox 相反）/claim 单 turn 完整 cycle/重启交回新 root 不重绑 durable lead。⑤ **标记机制教训**：场景 MOCKROLE 只暂存旧形 roster-seats 字节而新形 persona 由 child preset 承载（裁定③）——场景标记必须落**新形真载体**（buildAgentPersona 首行）。⑥ **pending 读竞速**（评审1号阻断 A）：过渡宿主共享 shape 未 settle 的 pending 读使判别漂移——显式 knob 修复；"0.2.0 双面对外"说伪亲证（startActivation 0 命中）。⑦ **并发事故**：两 builder 实例并写同树（§6）——合并产物经和解轮三轴审计+tester+双评审确认后提交，归属裁定=单实例串行纪律强化。⑧ **遗留**：rc.2 activation 全量门 3（49 场景）归 T12a；载波 helper 零调用点 F-1 追认（T12b 接线或删除）；dedup 叠加腿+原生 team_task 隔离断言零腿零登记（T12a/T12b 收口）；drive 场景计数=48（41→49→48 演化）。证据：`.omo/evidence/p65t10/`。
+
 ---
 
 ## 1. 进度总表
@@ -59,7 +61,7 @@
 | T7 | e2e 通用委派夹具与 AC-6a/6b/explore/parade + name/control-tool/global/bundle 断言 | WP-4 | T2a, T4, T5, T6 | 2.5–3.5 d | [x] |
 | T8 | hook 处置 + activation-name/control-tool 文案 + active skills/references 盘点与适配 | WP-4 | T1 Q-7/Q-14, T4, T7 | 2–2.5 d | [x] |
 | T9 | proofs（route logging / maxdepth / guardrail / run-proofs）迁移到 rc.2 扁平 activation | WP-4 | T2a, T4, T6, Q-12 | 1–2 d | [x] |
-| T10 | Team 双通道 + 精确 dispose/drainDescendants + stop-continuation 级联 + 原生 Team 隔离 + team e2e/L2 | WP-5 | Q-5/Q-6/Q-17, T2a, T4 | 3.5–4.5 d | [ ] |
+| T10 | Team 双通道 + 精确 dispose/drainDescendants + stop-continuation 级联 + 原生 Team 隔离 + team e2e/L2 | WP-5 | Q-5/Q-6/Q-17, T2a, T4 | 3.5–4.5 d | [x] |
 | T11 | 安装器 1+1 child preset + 上界/dev 覆盖 + 真实 fresh install 驱动 | WP-6 | Q-8, T2a, T5, T10 | 1.5–2 d | [ ] |
 | T12a | 同一 HEAD 的 0.2.0+0.2.2-rc.2 双完整 L1（session store 隔离）+ 0.2.2-rc.2 L2 + compat `tested` + pin 翻转 | WP-6 | T2b–T11 | 2–2.5 d | [ ] |
 | T12b | 删旧形 + 最终 HEAD 全链/L2 + 关项 | WP-6 | T12a | 0.5–1 d | [ ] |
