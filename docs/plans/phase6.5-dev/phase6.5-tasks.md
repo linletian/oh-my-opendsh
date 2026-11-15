@@ -38,6 +38,8 @@
 
 > - **2026-11-14/15 T7 实现裁定（DoD-d 留痕）**——① **shape 分派=OMO_E2E_SHAPE 显式**（缺省 legacy=CI 0.2.0；非法 loud 抛；T5-B3 裁定④延续），场景级双形分派+FACE GUARD 响亮弃权 legacy 语料。② **旧 id 字段语义分类落映射表**（T1-B1 实测）：childId(16)→name、childSessionId(10)→name+根树路径、sessionId(131)=会话域/agentId(26)=席位域保留具名、agent_id(2)=文案；**rc.2 `subagent/catalog` 实测同时带 childId+name（:935-942）**——catalog-childId 是真机忠实非漏钉。③ **rc.2 四项真 delta 钉测入库**：pi-ai 模型键 `chat:` 命名空间（比较面归一非改 pin）、read-face 无 `persona: |-`（双形化+禁回落）、`maxActiveSubagents` 默认 8（场景级 seedSandbox 追加+契约腿）、嵌套 wake=depth-1 存活期 mid-turn splice 唯一通道（notifySettlement 静默丢弃实测）。④ **activation settle 状态机**：teardown race（conductor 即返、child 零 request）→`awaitActivationChildSettle` 递归 parentSession+durable turn/end+name 化通知+4s 静默+120s 具名 gap。⑤ **census 按面门控**：legacy 无 `definitions()` 承载面的 5 断言门控为具名 boundary（q13OracleBoundary 先例），承载面出现自动退役；activation 零放宽。⑥ **新场景登基线纪律**：RED 场景不入默认链/基线（不造假），绿后才入链+manifest/coverage 同步。⑦ **门 3 rc.2 activation 全量（49 场景）归 T12a flip**——新形侧现只有 6 场景活体证据（R2-N1）。证据：`.omo/evidence/p65t7/`。
 
+> - **2026-11-15 T8 实现裁定（DoD-d 留痕）**——① **task-resume-info 退役**（R2-M-3：Q-7 钉测 rc.2 真模块对 `{kind:'activation'}` 走文本回退生成重复且参数名错误的 `send_message(agent_id=…)`、parent 委派工具 description 已自带续聊指引零增益；整文件删+基线行保留状态词翻退役词+NOTICES 15/26 审计不蒸发）。② **empty-task 保留**（委派空响应检测语义仍存在）+ACTIVATION ARM（rc.2 启动回执 `{kind:'activation',name}` 永不改写）；**rc.2 空 positive 结构上不存在**（activation 渲染 `started subagent <name>` 非空——帧 helper 逐字证），场景保持 legacy+ceiling 登记。③ **background-notification 双形分派**：child-preset=bash only（subagent 分支退役——Q-5 §51 parent 恰 1 条 name 化通知真机自足）、legacy 保留到 T12b、未定形 fail-towards-telling；`setRuntimeShapeReader` 闭包读活 stash 晚定形生效。④ **文案三路径**：a=skill content 注册侧 `toSkillRegistration(shape)`；b=**directory-readme-injector 既有 read 闸内叠加**（b-2 禁用；链序保持：有 decision 仍 return decision、无 decision 先 next() 后只改写自己认识的文本块）+`isReadExecution` 闸补齐；c=keyword 四注入面 `keywordActivationCopy`（三表同文）。⑤ **盘点 18 改写/4 豁免**（vendor 字节零变动=消费侧改写纪律 H-7/R2-M-5）；**F-1 教训**（评审2号抓出）：改写规则 `inCode` 回带捕获组 `$1` 使退役 `bg_`/`task_id` 进模型眼而套件 LEGACY_TOKENS 缺钉=假绿——修复=去 `$1`+五词枚举钉；改写套件的词表钉必须覆盖台账声称的枚举全集。⑥ **门 6 面扩展随消费面走**：c24 shapeZeroGuard（第二识别形态+三反滥用项+banner 具名零）；omo-agents-current 抄本手同步随源改（c09 双变异红）。⑦ verify-licenses 66→67 漂移=T7 新增 probes package.json（早于本轮）；rc.2 活体注入字节归 T12a。证据：`.omo/evidence/p65t8/`。
+
 ---
 
 ## 1. 进度总表
@@ -53,7 +55,7 @@
 | T5 | 静态门 / doctor-lite / probe 改读子 preset + global + restriction | WP-2 | T4 | 1.5–2.5 d | [x] |
 | T6 | 身份面迁移（3 个消费者 + 拆分金丝雀 + legacy/反例） | WP-3 | T4, Q-4 | 1–2 d | [x] |
 | T7 | e2e 通用委派夹具与 AC-6a/6b/explore/parade + name/control-tool/global/bundle 断言 | WP-4 | T2a, T4, T5, T6 | 2.5–3.5 d | [x] |
-| T8 | hook 处置 + activation-name/control-tool 文案 + active skills/references 盘点与适配 | WP-4 | T1 Q-7/Q-14, T4, T7 | 2–2.5 d | [ ] |
+| T8 | hook 处置 + activation-name/control-tool 文案 + active skills/references 盘点与适配 | WP-4 | T1 Q-7/Q-14, T4, T7 | 2–2.5 d | [x] |
 | T9 | proofs（route logging / maxdepth / guardrail / run-proofs）迁移到 rc.2 扁平 activation | WP-4 | T2a, T4, T6, Q-12 | 1–2 d | [ ] |
 | T10 | Team 双通道 + 精确 dispose/drainDescendants + stop-continuation 级联 + 原生 Team 隔离 + team e2e/L2 | WP-5 | Q-5/Q-6/Q-17, T2a, T4 | 3.5–4.5 d | [ ] |
 | T11 | 安装器 1+1 child preset + 上界/dev 覆盖 + 真实 fresh install 驱动 | WP-6 | Q-8, T2a, T5, T10 | 1.5–2 d | [ ] |
