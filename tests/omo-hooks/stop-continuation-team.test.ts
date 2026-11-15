@@ -34,6 +34,7 @@ import {
   createTeamMemberQueryService,
 } from '../../patches/omo-dsh/omo-team/src/team/team-stop-continuation.ts'
 import { TeamStateStore } from '../../patches/omo-dsh/omo-team/src/team/team-state.ts'
+import { readSubagentsService } from '../../patches/omo-dsh/omo-hooks/src/index.ts'
 import { cleanupEphemeralStores, makeStore } from '../omo-team/support/ephemeral-store.ts'
 
 afterEach(async () => {
@@ -458,5 +459,328 @@ describe('P5-T9 the read-only query surface over the real state skeleton', () =>
     // status stays 'creating' — no transition.
     const query = createTeamMemberQueryService({ store })
     expect(query.liveMembersOfLead(state.leadSessionId ?? '').map((row) => row.sessionId)).toEqual(['child-analyst'])
+  })
+})
+
+// ── P6.5-T10-B2 · 停摆级联双形（omo-hooks 侧）──────────────────────────────
+// 钉四件事：
+//   ① **准入双形**（index.ts `readSubagentsService`）：rc.2 face（interrupt +
+//      drainDescendants，**没有** drainContinuableChildren）必须准入——旧的
+//      `interrupt && drainContinuableChildren` 判据在这面上整面拒入，级联在
+//      真 rc.2 上静默失效，这就是本批要修的洞；两臂皆无 = 仍拒（不猜）。
+//   ② **新形级联精确性**：逐成员 interrupt → 逐成员 `dispose()` 恰一次/枚 →
+//      整树兜底 `drainDescendants([lead])` 恰一次；`drainContinuableChildren`
+//      一臂零调用；`teardownShape='activation'` 随 verdict 报出。
+//   ③ **OBS-1（B1 遗留验收条目）**：句柄账缺某人 = 精确覆盖不到 → 具名 GAP
+//      NOTE + 兜底照开（无条件的半），零孤儿由 store 面兜住。
+//   ④ **legacy 逐字节**：无 activationName 的 roster 走旧臂（上面的既有用例
+//      整体就是这条腿的回归网），新臂字段一个都不出现。
+describe('P6.5-T10-B2 admission — the rc.2 subagents face must enter', () => {
+  const interrupt = () => undefined
+  it('interrupt + drainDescendants (rc.2, NO drainContinuableChildren) is admitted', () => {
+    const face = { interrupt, drainDescendants: async () => undefined }
+    expect(readSubagentsService({ get: () => face } as never)).toBe(face)
+  })
+
+  it('interrupt + drainContinuableChildren (0.2.0) is still admitted; interrupt alone or neither arm is refused', () => {
+    const legacy = { interrupt, drainContinuableChildren: async () => undefined }
+    expect(readSubagentsService({ get: () => legacy } as never)).toBe(legacy)
+    expect(readSubagentsService({ get: () => ({ interrupt }) } as never)).toBeUndefined()
+    expect(readSubagentsService({ get: () => ({ drainDescendants: async () => undefined }) } as never)).toBeUndefined()
+    expect(readSubagentsService({ get: () => undefined } as never)).toBeUndefined()
+  })
+})
+
+interface Rc2Spy {
+  interrupts: string[]
+  disposeCalls: Map<string, number>
+  backstopCalls: unknown[][]
+  legacyDrainCalls: number
+  disposeFail: Set<string>
+  interruptFail: Set<string>
+}
+
+function makeRc2Fixture(opts: {
+  activationNames?: Record<string, string | undefined>
+  handles?: string[]
+  queryHandlesMethod?: boolean
+  faceDrainDescendants?: boolean
+  disposeFail?: string[]
+  /** F-1 探针形态：点名会话的 interrupt **抛错**（rc.2 真面会给未在册目标回
+   *  `Target session is not controllable …`——这里换成抛，钉"全员 interrupt 失败
+   *  + 句柄账非空"这条早退门误判的可达路径）。抛错**不影响记账**：attempt 先入
+   *  interrupts，失败桶归 guard。 */
+  interruptFail?: string[]
+  /** true = 整树兜底 `drainDescendants` 以 reject 落地（join 出口的兜底半）。 */
+  backstopFail?: boolean
+}): { guard: StopContinuationGuard; spy: Rc2Spy; logs: string[]; leadAgent: unknown } {
+  const spy: Rc2Spy = {
+    interrupts: [],
+    disposeCalls: new Map<string, number>(),
+    backstopCalls: [],
+    legacyDrainCalls: 0,
+    disposeFail: new Set<string>(opts.disposeFail ?? []),
+    interruptFail: new Set<string>(opts.interruptFail ?? []),
+  }
+  const leadAgent = { id: LEAD }
+  const roster = members.map((member) => ({
+    ...member,
+    ...(opts.activationNames?.[member.memberName] !== undefined
+      ? { activationName: opts.activationNames[member.memberName] as string }
+      : {}),
+  }))
+  const handleNames = opts.handles ?? members.map((member) => member.memberName)
+  const handles = new Map<string, { childId: string; name: string; dispose(): Promise<void> }>()
+  for (const name of handleNames) {
+    handles.set(name, {
+      childId: `child-${name}`,
+      name,
+      dispose: async () => {
+        spy.disposeCalls.set(name, (spy.disposeCalls.get(name) ?? 0) + 1)
+        if (spy.disposeFail.has(name)) throw new Error(`fake: dispose failed for '${name}'`)
+      },
+    })
+  }
+  const face: Record<string, unknown> = {
+    interrupt: (targetSessionId: string, authority: { kind: string; agent?: unknown }) => {
+      if (authority.kind !== 'ancestor') throw new Error('fake: only ancestor modeled')
+      spy.interrupts.push(targetSessionId)
+      if (spy.interruptFail.has(targetSessionId)) {
+        throw new Error(`fake: interrupt refused for '${targetSessionId}' (rc.2 shape: Target session is not controllable by this caller)`)
+      }
+    },
+    drainContinuableChildren: async () => {
+      spy.legacyDrainCalls += 1
+    },
+  }
+  if (opts.faceDrainDescendants !== false) {
+    face.drainDescendants = async (parents: readonly unknown[]) => {
+      spy.backstopCalls.push([...parents])
+      if (opts.backstopFail) throw new Error('fake: whole-tree drain failed (manager exploded)')
+    }
+  }
+  const query: Record<string, unknown> = {
+    liveMembersOfLead: (leadSessionId: string) => (leadSessionId === LEAD ? roster : []),
+  }
+  if (opts.queryHandlesMethod !== false) {
+    query.retainedActivationHandles = () => handles
+  }
+  const logs: string[] = []
+  const guard = createStopContinuationGuard({
+    readJobs: () => fakeJobs([]).jobs,
+    readTeamQuery: () => query as never,
+    readSubagents: () => face as never,
+    readAgents: () => ({ get: (sessionId: string) => (sessionId === LEAD ? leadAgent : undefined) }),
+    log: (line) => logs.push(line),
+  })
+  return { guard, spy, logs, leadAgent }
+}
+
+describe('P6.5-T10-B2 cascadeTeamMembers — the activation arm (0.2.2-rc.2)', () => {
+  it('per-member interrupt + dispose×1 per handle + drainDescendants([lead]) exactly once, legacy arm untouched', async () => {
+    const { guard, spy, logs, leadAgent: leadAgent_ref } = makeRc2Fixture({
+      activationNames: { analyst: 'analyst', builder: 'builder' },
+    })
+    const outcome = guard.stop(LEAD)
+    expect(outcome.team?.teardownShape).toBe('activation')
+    expect(spy.interrupts).toEqual(['child-analyst', 'child-builder'])
+    expect(outcome.team?.interruptedMemberSessionIds).toEqual(['child-analyst', 'child-builder'])
+    expect(outcome.team?.disposeInitiatedMemberNames).toEqual(['analyst', 'builder'])
+    expect(spy.backstopCalls).toHaveLength(1)
+    // 兜底入参 = 活体 lead 单例本身（同一引用，不是副本）。
+    expect(spy.backstopCalls[0]).toEqual([{ id: LEAD }])
+    expect(spy.backstopCalls[0]![0]).toBe(leadAgent_ref)
+    expect(spy.legacyDrainCalls).toBe(0)
+    expect(outcome.team?.drainInitiated).toBe(true)
+    await expect(outcome.team?.teamDrain).resolves.toBe(true)
+    expect(logs.filter((line) => line.includes('activation arm:'))).toHaveLength(1)
+    expect(logs.filter((line) => line.includes('NOTE'))).toHaveLength(0)
+    // join 之后才读异步桶（NOTES-7：同步 verdict 不冒充已落地的事实）。
+    await outcome.team?.teamDrain
+    expect([...(spy.disposeCalls.entries())]).toEqual([['analyst', 1], ['builder', 1]])
+    expect(outcome.team?.disposeFailedMemberNames).toEqual([])
+  })
+
+  it('OBS-1: a roster member whose handle never entered the ledger is named in a GAP NOTE and the backstop fires anyway', async () => {
+    const { guard, spy, logs } = makeRc2Fixture({
+      activationNames: { analyst: 'analyst', builder: 'builder' },
+      handles: ['builder'],
+    })
+    const outcome = guard.stop(LEAD)
+    expect(outcome.team?.activationLedgerGapMemberNames).toEqual(['analyst'])
+    expect([...spy.disposeCalls.keys()]).toEqual(['builder'])
+    expect(spy.backstopCalls).toHaveLength(1)
+    const gap = logs.filter((line) => line.includes('activation ledger GAP'))
+    expect(gap).toHaveLength(1)
+    expect(gap[0]).toContain('analyst')
+    await expect(outcome.team?.teamDrain).resolves.toBe(true)
+  })
+
+  it('a pre-T10 query face (no retainedActivationHandles) puts EVERY member in the GAP and still fires the backstop once', async () => {
+    const { guard, spy, logs } = makeRc2Fixture({
+      activationNames: { analyst: 'analyst', builder: 'builder' },
+      queryHandlesMethod: false,
+    })
+    const outcome = guard.stop(LEAD)
+    expect(outcome.team?.activationLedgerGapMemberNames).toEqual(['analyst', 'builder'])
+    expect(spy.disposeCalls.size).toBe(0)
+    expect(spy.backstopCalls).toHaveLength(1)
+    expect(logs.filter((line) => line.includes('activation ledger GAP'))).toHaveLength(1)
+    await expect(outcome.team?.teamDrain).resolves.toBe(true)
+  })
+
+  it('a dispose failure resolves teamDrain false, marks its own FAILED line, and never suppresses the backstop', async () => {
+    const { guard, spy, logs } = makeRc2Fixture({
+      activationNames: { analyst: 'analyst', builder: 'builder' },
+      disposeFail: ['analyst'],
+    })
+    const outcome = guard.stop(LEAD)
+    expect(outcome.team?.disposeInitiatedMemberNames).toEqual(['analyst', 'builder'])
+    expect(spy.backstopCalls).toHaveLength(1)
+    await expect(outcome.team?.teamDrain).resolves.toBe(false)
+    expect(outcome.team?.disposeFailedMemberNames).toEqual(['analyst'])
+    expect(logs.filter((line) => line.includes('team dispose FAILED'))).toHaveLength(1)
+  })
+
+  it('a child-preset roster on a face WITHOUT drainDescendants interrupts nothing and degrades by name', () => {
+    const { guard, spy, logs } = makeRc2Fixture({
+      activationNames: { analyst: 'analyst', builder: 'builder' },
+      faceDrainDescendants: false,
+    })
+    const outcome = guard.stop(LEAD)
+    expect(spy.interrupts).toHaveLength(0)
+    expect(spy.disposeCalls.size).toBe(0)
+    expect(spy.backstopCalls).toHaveLength(0)
+    expect(outcome.team?.drainInitiated).toBe(false)
+    expect(outcome.team?.teardownShape).toBe('activation')
+    expect(outcome.team?.note).toContain('drainDescendants arm absent')
+    expect(logs.filter((line) => line.includes('no drainDescendants arm'))).toHaveLength(1)
+  })
+
+  it('a legacy roster (no activationName) keeps the old arm: drainContinuableChildren once, zero dispose/backstop/teardownShape noise', async () => {
+    const { guard, spy, logs } = makeRc2Fixture({})
+    const outcome = guard.stop(LEAD)
+    expect(spy.legacyDrainCalls).toBe(1)
+    expect(spy.backstopCalls).toHaveLength(0)
+    expect(spy.disposeCalls.size).toBe(0)
+    expect(outcome.team?.teardownShape).toBeUndefined()
+    expect(outcome.team?.disposeInitiatedMemberNames).toBeUndefined()
+    expect(outcome.team?.drainInitiated).toBe(true)
+    expect(logs.filter((line) => line.includes('activation arm:'))).toHaveLength(0)
+    await Promise.resolve()
+  })
+
+  it('provider cross-pin: the published store-backed face exposes the handle ledger and the durable activationName on rows', async () => {
+    const store = makeStore()
+    const state = await store.create({
+      teamName: 'activation-cascade',
+      leadSessionId: LEAD,
+      members: [{ name: 'analyst', seat: 'sisyphus-junior', childId: 'child-analyst' }],
+    })
+    await store.transition(state.teamRunId, 'active')
+    const query = createTeamMemberQueryService({ store })
+    // 未记 activation：legacy 形状的行（无 activationName 键）+ 空句柄账。
+    expect(query.liveMembersOfLead(LEAD)).toEqual([{ teamRunId: state.teamRunId, memberName: 'analyst', sessionId: 'child-analyst' }])
+    expect(query.retainedActivationHandles(state.teamRunId).size).toBe(0)
+    let disposed = 0
+    await store.recordActivation(state.teamRunId, 'analyst', {
+      childId: 'child-analyst',
+      name: 'analyst',
+      dispose: async () => {
+        disposed += 1
+      },
+    })
+    const rows = query.liveMembersOfLead(LEAD)
+    expect(rows[0]).toMatchObject({ activationName: 'analyst' })
+    const ledger = query.retainedActivationHandles(state.teamRunId)
+    expect([...ledger.keys()]).toEqual(['analyst'])
+    await ledger.get('analyst')!.dispose()
+    expect(disposed).toBe(1)
+    // 只读性：查询面读句柄不销账（退账归 store 的拆除路径）。
+    expect(query.retainedActivationHandles(state.teamRunId).size).toBe(1)
+    store.forgetActivationHandles(state.teamRunId)
+    expect(query.retainedActivationHandles(state.teamRunId).size).toBe(0)
+  })
+})
+
+// ── P6.5-T10-B2 修复轮 · F-1（双评审 R1-F1 / R2-F1 同判）────────────────────
+// 早退门的旧形 `interrupted==0 && gap==0` 在**句柄账非空**时误判"没树可收"：
+// dispose 已发起却不 join、`Promise.resolve(同步读的异步桶)` 恒 true、兜底静默
+// 跳过、无汇总 marker。修复=门加第三把尺子 `pendingDisposes.length === 0`。
+// 本 describe 钉三条：
+//   ① 探针形态（R1/R2 指定）：全员 interrupt 抛错 + analyst dispose 抛错
+//      ⇒ **teamDrain 必须 false** + 兜底恰一次开火 + 汇总 marker 在场；
+//   ② 同门下的正态：全员 interrupt 抛错但 dispose 全成功 ⇒ 兜底照开、出口落
+//      true（收摊判据与 interrupt 成败解耦，与 team_delete 臂同构）；
+//   ③ 兜底自己 reject 时 join 出口同样落 false + 具名 FAILED marker。
+// 契约钉（三支共用）：`disposeInitiated > 0 ⇒ drainInitiated === true`——早退
+// 支在句柄账非空时不可达（第三把尺子），异步出口只能出自 join 全部尾巴的
+// 合成出口（NOTES-7：true = 驻留已全部释放，不许冒报）。
+describe('P6.5-T10-B2 F-1 fix — the activation arm never exits early while disposes are in flight', () => {
+  it('every interrupt fails + analyst dispose fails → teamDrain resolves FALSE, the backstop fires once, and the summary marker is present', async () => {
+    const { guard, spy, logs } = makeRc2Fixture({
+      activationNames: { analyst: 'analyst', builder: 'builder' },
+      interruptFail: ['child-analyst', 'child-builder'],
+      disposeFail: ['analyst'],
+    })
+    const outcome = guard.stop(LEAD)
+    // 两枚成员都**尝试**过 interrupt（尝试痕迹在 spy 上），成功集为空。
+    expect(spy.interrupts).toEqual(['child-analyst', 'child-builder'])
+    expect(outcome.team?.interruptedMemberSessionIds).toEqual([])
+    expect(outcome.team?.interruptFailedMemberSessionIds).toEqual(['child-analyst', 'child-builder'])
+    expect(outcome.team?.teardownShape).toBe('activation')
+    // **第三把尺子的正面**：句柄账非空 ⇒ dispose 必发起 ⇒ 早退支不可达 ⇒
+    // drainInitiated 必为 true、兜底必开火（旧码在这两处同时撒谎）。
+    expect(outcome.team?.disposeInitiatedMemberNames).toEqual(['analyst', 'builder'])
+    expect(outcome.team?.drainInitiated).toBe(true)
+    expect(spy.backstopCalls).toHaveLength(1)
+    expect(spy.backstopCalls[0]).toEqual([{ id: LEAD }])
+    expect(spy.legacyDrainCalls).toBe(0)
+    // NOTES-7 契约：dispose 稍后失败 ⇒ 异步出口必须落 false，不许恒 true。
+    await expect(outcome.team?.teamDrain).resolves.toBe(false)
+    // 异步桶只在 join 之后才是完整事实（口径不变）。
+    expect(outcome.team?.disposeFailedMemberNames).toEqual(['analyst'])
+    // 汇总 marker 补齐（R2-F1 缺口 ③）：这个形态下"兜底开火了/失败了"可 grep。
+    const summary = logs.filter((line) => line.includes('activation arm:'))
+    expect(summary).toHaveLength(1)
+    expect(summary[0]).toContain('interrupted 0 member session(s)')
+    expect(summary[0]).toContain('whole-tree backstop initiated')
+    expect(summary[0]).toContain('interrupt failed 2')
+    expect(summary[0]).toContain('2 precise dispose(s) initiated')
+    expect(logs.filter((line) => line.includes('team dispose FAILED'))).toHaveLength(1)
+    expect(logs.filter((line) => line.includes('NOTE'))).toHaveLength(0)
+  })
+
+  it('every interrupt fails but every dispose succeeds → the backstop still fires once and the joined exit resolves TRUE', async () => {
+    const { guard, spy, logs } = makeRc2Fixture({
+      activationNames: { analyst: 'analyst', builder: 'builder' },
+      interruptFail: ['child-analyst', 'child-builder'],
+    })
+    const outcome = guard.stop(LEAD)
+    // 收摊判据与 interrupt 成败**解耦**：dispose 一发起就开兜底（team_delete
+    // 同族：有驻留事实要收就开火）。
+    expect(outcome.team?.drainInitiated).toBe(true)
+    expect(spy.backstopCalls).toHaveLength(1)
+    expect(spy.disposeCalls.size).toBe(2)
+    await expect(outcome.team?.teamDrain).resolves.toBe(true)
+    expect(outcome.team?.disposeFailedMemberNames).toEqual([])
+    const summary = logs.filter((line) => line.includes('activation arm:'))
+    expect(summary).toHaveLength(1)
+    expect(summary[0]).toContain('dispose failed 0')
+    expect(summary[0]).toContain('interrupt failed 2')
+  })
+
+  it('the backstop itself rejecting resolves the joined exit FALSE with its own FAILED marker (interrupts failing does not mute it)', async () => {
+    const { guard, spy, logs } = makeRc2Fixture({
+      activationNames: { analyst: 'analyst', builder: 'builder' },
+      interruptFail: ['child-analyst', 'child-builder'],
+      backstopFail: true,
+    })
+    const outcome = guard.stop(LEAD)
+    expect(spy.backstopCalls).toHaveLength(1)
+    expect(outcome.team?.drainInitiated).toBe(true)
+    await expect(outcome.team?.teamDrain).resolves.toBe(false)
+    expect(logs.filter((line) => line.includes('team drain FAILED'))).toHaveLength(1)
+    expect(logs.filter((line) => line.includes('team dispose FAILED'))).toHaveLength(0)
   })
 })

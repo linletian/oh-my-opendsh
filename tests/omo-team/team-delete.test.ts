@@ -22,7 +22,9 @@ import {
   createTeamDeleteDefinition,
   executeTeamDelete,
   registerTeamDeleteSurface,
+  resolveTeamTeardownShape,
   type TeamDeleteDeps,
+  type TeamDeleteResult,
 } from '../../patches/omo-dsh/omo-team/src/tools/team-delete.ts'
 import { executeTeamSendMessage } from '../../patches/omo-dsh/omo-team/src/tools/team-message.ts'
 import type { TeamAgent, TeamMemberStartRequest } from '../../patches/omo-dsh/omo-team/src/tools/team-create.ts'
@@ -431,5 +433,316 @@ describe('P5-T7 team-delete vocabulary & surface', async () => {
     track(LEAD, false)
     track('child-analyst', true)
     expect(names).toEqual([TEAM_DELETE_TOOL_NAME]) // 只有 lead 面收到
+  })
+})
+
+// ── P6.5-T10-B2 · 拆除双形：activation 臂（0.2.2-rc.2）+ OBS-1 兜底 ─────────
+// 上面的整份文件是 legacy 臂的成品（0.2.0，逐字节保留到 T12b）；这一段钉新臂：
+//   * **精确性**：逐成员 interrupt（成功开火集）→ 逐成员 dispose **恰一次/枚**
+//     → 整树兜底 `drainDescendants([lead])` **恰一次**；`drainContinuable
+//     Children` 与 `startContinuable` 在本臂**一次都不许出现**（旧臂混进新形
+//     的每一次调用都是可测的谎）；
+//   * **OBS-1（B1 遗留验收条目：违约句柄不入账）**：账上有 activationName 却
+//     没有句柄的成员，兜底闸必须为他們开火并留下可 grep 的具名 GAP 行；
+//   * **fault 不退账（MU-1 同构）**：dispose 失败 ⇒ 句柄账留在账上、账停在
+//     'deleting'、兜底照开（不受 dispose 成败门约束）；
+//   * **零孤儿（Q-6）**：只经 store 面 + 多轮采样断言（句柄账 size、参与索引、
+//     run 态）——不依赖 agents.list/agents.get 任一枚（rc.2 activation 子不在
+//     ctx.agents 里，拿它当存活面就是 T9 评审 F-01 那种恒真断言）。
+
+interface ActivationHandleSpy {
+  readonly childId: string
+  readonly name: string
+  disposeCalls: number
+  dispose(): Promise<void>
+}
+
+interface ActivationChannel {
+  interrupts: Array<{ targetSessionId: string; authority: { kind: string; agent?: TeamAgent } }>
+  disposeOrder: string[]
+  legacyDrainCalls: number
+  backstopCalls: Array<{ parentId: string; sameAsLead: boolean }>
+  failInterruptOn: Set<string>
+  failDisposeOn: Set<string>
+  failBackstop: boolean
+  handles: Map<string, ActivationHandleSpy>
+  interrupt(targetSessionId: string, authority: { kind: string; agent?: TeamAgent }): unknown
+  drainDescendants?(parents: readonly TeamAgent[]): Promise<void>
+  drainContinuableChildren?(parent: TeamAgent, childIds: readonly string[]): Promise<void>
+}
+
+function makeActivationChannel(memberNames: ReadonlyMap<string, string>): ActivationChannel {
+  const channel: ActivationChannel = {
+    interrupts: [],
+    disposeOrder: [],
+    legacyDrainCalls: 0,
+    backstopCalls: [],
+    failInterruptOn: new Set<string>(),
+    failDisposeOn: new Set<string>(),
+    failBackstop: false,
+    handles: new Map<string, ActivationHandleSpy>(),
+    interrupt(targetSessionId, authority) {
+      this.interrupts.push({ targetSessionId, authority })
+      if (this.failInterruptOn.has(targetSessionId)) throw new Error(`mock: interrupt rejected for ${targetSessionId}`)
+    },
+    async drainDescendants(parents) {
+      this.backstopCalls.push({ parentId: parents[0]!.session.header.id, sameAsLead: parents.length === 1 && parents[0]!.session.header.id === LEAD })
+      if (this.failBackstop) throw new Error('mock: drainDescendants rejected (aggregate: one branch failed)')
+    },
+    drainContinuableChildren() {
+      this.legacyDrainCalls += 1
+      throw new Error('mock: drainContinuableChildren must NOT be reached on a child-preset run (T10-B2 dual-form)')
+    },
+  }
+  // 句柄 spy 闭包指回 channel（`this` 在句柄字面量里指的是句柄自己，
+  // 记账数组住在 channel 上——用错 `this` 就是假红，这里显式捕获）。
+  for (const [memberName, childId] of memberNames) {
+    const spy: ActivationHandleSpy = {
+      childId,
+      name: memberName,
+      disposeCalls: 0,
+      async dispose() {
+        spy.disposeCalls += 1
+        channel.disposeOrder.push(memberName)
+        if (channel.failDisposeOn.has(memberName)) throw new Error(`mock: dispose rejected for '${memberName}' (residency epoch still held)`)
+      },
+    }
+    channel.handles.set(memberName, spy)
+  }
+  return channel
+}
+
+/** child-preset 形态的同一支队伍：members 逐枚 recordActivation（durable
+ * activationName + 进程内句柄两本账同时入账——team-create 成功臂的真实写序）。 */
+async function makeActivationFixture(names: readonly string[] = ['analyst', 'builder']): Promise<{
+  deps: TeamDeleteDeps
+  teamRunId: string
+  store: TeamStateStore
+  channel: ActivationChannel
+  leadAgent: TeamAgent
+}> {
+  const store = makeStore()
+  const state = await store.create({
+    teamName: 'activation-teardown',
+    leadSessionId: LEAD,
+    members: names.map((name) => ({ name, seat: 'sisyphus-junior', childId: `child-${name}` })),
+  })
+  await store.transition(state.teamRunId, 'active')
+  // DELETABLE 门禁（TEAM_DELETABLE_MEMBER_PHASES = completed|shutdown_approved|
+  // errored）在拆除之前开火，非 force 路径必须先让成员进可删态——本 fixture 走
+  // 的是「自然完成的可删队」，force 旁路留给 legacy 臂的既有断言。
+  for (const name of names) await store.setMemberPhase(state.teamRunId, name, 'completed')
+  const memberNames = new Map(names.map((name) => [name, `child-${name}`]))
+  const channel = makeActivationChannel(memberNames)
+  for (const name of names) {
+    const handle = channel.handles.get(name)!
+    await store.recordActivation(state.teamRunId, name, handle)
+  }
+  const leadAgent = makeAgent(LEAD)
+  const deps: TeamDeleteDeps = {
+    subagents: channel as unknown as TeamDeleteDeps['subagents'],
+    agents: { get: (sessionId: string) => (sessionId === LEAD ? leadAgent : undefined) },
+    store,
+  }
+  return { deps, teamRunId: state.teamRunId, store, channel, leadAgent }
+}
+
+describe('P6.5-T10-B2 executeTeamDelete — activation arm precision (0.2.2-rc.2)', () => {
+  it('per-member interrupt + dispose×1 per handle + drainDescendants([lead]) exactly once; the legacy arm is never touched', async () => {
+    const { deps, teamRunId, store, channel, leadAgent } = await makeActivationFixture()
+    // 采样第 0 轮（拆除前）：句柄账满、参与账在。
+    expect(store.retainedActivationHandles(teamRunId).size).toBe(2)
+    expect(store.participationOfMember('child-analyst')?.teamRunId).toBe(teamRunId)
+
+    const result = await executeTeamDelete({ teamRunId }, { agent: leadAgent, signal: abortSignal }, deps)
+
+    expect(result.status).toBe('deleted')
+    // 逐成员 interrupt：两枚、authority ancestor、carrier = 精确活体 lead。
+    expect(channel.interrupts.map((row) => row.targetSessionId)).toEqual(['child-analyst', 'child-builder'])
+    expect(channel.interrupts[0]!.authority.agent).toBe(leadAgent)
+    // 精确 dispose：每枚句柄恰一次，且发生在 interrupt 之后（先停火再收柄）。
+    expect([...channel.handles.values()].map((handle) => handle.disposeCalls)).toEqual([1, 1])
+    expect(channel.disposeOrder).toEqual(['analyst', 'builder'])
+    // 整树兜底恰一次，入参就是活体 lead 单例。
+    expect(channel.backstopCalls).toEqual([{ parentId: LEAD, sameAsLead: true }])
+    // 旧臂零调用。
+    expect(channel.legacyDrainCalls).toBe(0)
+    // 采样第 1 轮（成功后）：句柄账退空、参与索引撤账、run 落在 deleted。
+    expect(store.retainedActivationHandles(teamRunId).size).toBe(0)
+    expect(store.participationOfMember('child-analyst')).toBeUndefined()
+    expect(store.get(teamRunId)!.status).toBe('deleted')
+  })
+
+  it('OBS-1 (违约句柄不入账): a roster member with an activationName but NO handle fires the whole-tree backstop and leaves a named GAP line', async () => {
+    const { deps, teamRunId, store, channel } = await makeActivationFixture()
+    const leadAgent = makeAgent(LEAD)
+    // 违约构造：analyst 的 activationName 是 durable 的（sidecar 持久），句柄
+    // 却没进账——recordActivation 之后 forgetActivationHandles 就是这个形状
+    // （dispose fault 后的账形、或跨 epoch 的漏记；两种成因同一个可测形状）。
+    store.forgetActivationHandles(teamRunId)
+    const logs: string[] = []
+    const realLog = console.log
+    console.log = (line?: unknown) => { logs.push(String(line)) }
+    let result: TeamDeleteResult | undefined
+    try {
+      result = await executeTeamDelete({ teamRunId }, { agent: leadAgent, signal: abortSignal }, deps)
+    } finally {
+      console.log = realLog
+    }
+    expect(result!.status).toBe('deleted')
+    // 兜底必须为没句柄的成员开火：dispose 覆盖为 0，兜底恰一次。
+    expect([...channel.handles.values()].every((handle) => handle.disposeCalls === 0)).toBe(true)
+    expect(channel.backstopCalls).toHaveLength(1)
+    const gapLines = logs.filter((line) => line.includes('activation ledger GAP'))
+    expect(gapLines).toHaveLength(1)
+    expect(gapLines[0]).toContain('analyst')
+    expect(gapLines[0]).toContain('builder')
+    // 采样两轮（成功收口后）：句柄账仍空、零孤儿、run 终态——不经 agents 面。
+    expect(store.retainedActivationHandles(teamRunId).size).toBe(0)
+    expect(store.get(teamRunId)!.status).toBe('deleted')
+  })
+
+  it('a dispose fault keeps the handle ledger open, fires the backstop anyway, and leaves the run in deleting', async () => {
+    const { deps, teamRunId, store, channel } = await makeActivationFixture()
+    const leadAgent = makeAgent(LEAD)
+    channel.failDisposeOn.add('analyst')
+    const err = await rejectionOf(executeTeamDelete({ teamRunId }, { agent: leadAgent, signal: abortSignal }, deps))
+    expect(err.code).toBe('TEARDOWN_FAULT')
+    expect(err.message).toContain('dispose: analyst')
+    // MU-1 纪律：有 fault ⇒ 不退账（builder 那枚已成功也留在账上，重试腿看得见）。
+    expect(store.retainedActivationHandles(teamRunId).size).toBe(2)
+    // 兜底不受 dispose 成败门约束（OBS-1 的无条件半）。
+    expect(channel.backstopCalls).toHaveLength(1)
+    expect(channel.legacyDrainCalls).toBe(0)
+    // 账不收口：停在 deleting（重删合法），tombstone 未立、参与索引未撤。
+    expect(store.get(teamRunId)!.status).toBe('deleting')
+    expect(store.participationOfMember('child-analyst')?.teamRunId).toBe(teamRunId)
+
+    // 重试腿：fault 清掉后同一 teamRunId 再删——dispose 幂等重放、兜底再开一次、
+    // 第二轮才退账（多轮采样把「第一次没退、第二次退了」钉成可测序列）。
+    channel.failDisposeOn.clear()
+    const retry = await executeTeamDelete({ teamRunId }, { agent: leadAgent, signal: abortSignal }, deps)
+    expect(retry.status).toBe('deleted')
+    expect([...channel.handles.values()].map((handle) => handle.disposeCalls)).toEqual([2, 2])
+    expect(channel.backstopCalls).toHaveLength(2)
+    expect(store.retainedActivationHandles(teamRunId).size).toBe(0)
+    expect(store.get(teamRunId)!.status).toBe('deleted')
+  })
+
+  it('an interrupt fault puts only the un-fired member out of the interrupted set (precise set), disposes the whole ledger, and stays in deleting', async () => {
+    const { deps, teamRunId, store, channel } = await makeActivationFixture()
+    const leadAgent = makeAgent(LEAD)
+    channel.failInterruptOn.add('child-analyst')
+    const err = await rejectionOf(executeTeamDelete({ teamRunId }, { agent: leadAgent, signal: abortSignal }, deps))
+    expect(err.code).toBe('TEARDOWN_FAULT')
+    expect(err.message).toContain('analyst')
+    // 成功开火集：analyst 不在清单（未签发的不冒报），builder 在。
+    expect(err.message).toContain('analyst:')
+    // 句柄账全体仍是 dispose 清单——interrupt 没停住的成员，驻留 epoch 更要收回。
+    expect([...channel.handles.values()].map((handle) => handle.disposeCalls)).toEqual([1, 1])
+    expect(channel.backstopCalls).toHaveLength(1)
+    expect(store.get(teamRunId)!.status).toBe('deleting')
+    expect(store.retainedActivationHandles(teamRunId).size).toBe(0)
+  })
+
+  it('a child-preset run on a face without drainDescendants is a named refusal BEFORE any fire (no interrupt, no dispose, no drain)', async () => {
+    const { deps, teamRunId, store, channel } = await makeActivationFixture()
+    const leadAgent = makeAgent(LEAD)
+    const faceless = { ...channel, drainDescendants: undefined }
+    const depsFaceless: TeamDeleteDeps = { ...deps, subagents: faceless as unknown as TeamDeleteDeps['subagents'] }
+    const err = await rejectionOf(executeTeamDelete({ teamRunId }, { agent: leadAgent, signal: abortSignal }, depsFaceless))
+    expect(err.code).toBe('TEARDOWN_SHAPE_UNRESOLVED')
+    expect(channel.interrupts).toHaveLength(0)
+    expect([...channel.handles.values()].every((handle) => handle.disposeCalls === 0)).toBe(true)
+    expect(channel.legacyDrainCalls).toBe(0)
+    // 未开火 ⇒ 未迁移（deleting 已入账是门禁段的既有事实，重删合法）。
+    expect(store.get(teamRunId)!.status).toBe('deleting')
+  })
+
+  it('a global verdict that contradicts the durable ledger loses to it, with a NOTE line', async () => {
+    const { deps, teamRunId, channel } = await makeActivationFixture()
+    const leadAgent = makeAgent(LEAD)
+    const logs: string[] = []
+    const realLog = console.log
+    console.log = (line?: unknown) => { logs.push(String(line)) }
+    let status: string | undefined
+    try {
+      const result = await executeTeamDelete(
+        { teamRunId },
+        { agent: leadAgent, signal: abortSignal },
+        { ...deps, runtimeShape: () => ({ shape: 'legacy', source: 'explicit' }) },
+      )
+      status = result.status
+    } finally {
+      console.log = realLog
+    }
+    expect(status).toBe('deleted')
+    expect(channel.legacyDrainCalls).toBe(0)
+    expect(channel.backstopCalls).toHaveLength(1)
+    expect(logs.filter((line) => line.includes('durable activationName ledger says child-preset'))).toHaveLength(1)
+  })
+
+  it('a legacy run (no activationName) keeps the byte-for-byte legacy arm even when the face also carries drainDescendants', async () => {
+    const { deps, teamRunId, channel } = await makeActivationFixture()
+    const leadAgent = makeAgent(LEAD)
+    // 同一支队伍的 legacy 镜像：把 durable 标记抹掉（= 这支队伍生在前 rc.2 世代）。
+    const legacyStore = makeStore()
+    const state = await legacyStore.create({
+      teamName: 'legacy-teardown',
+      leadSessionId: LEAD,
+      members: [
+        { name: 'analyst', seat: 'sisyphus-junior', childId: 'child-analyst' },
+        { name: 'builder', seat: 'hephaestus', childId: 'child-builder' },
+      ],
+    })
+    await legacyStore.transition(state.teamRunId, 'active')
+    await legacyStore.setMemberPhase(state.teamRunId, 'analyst', 'completed')
+    await legacyStore.setMemberPhase(state.teamRunId, 'builder', 'completed')
+    const legacyChannel = makeActivationChannel(new Map([['analyst', 'child-analyst'], ['builder', 'child-builder']]))
+    const legacyDeps: TeamDeleteDeps = {
+      subagents: {
+        interrupt: (target: string, authority: { kind: string; agent?: TeamAgent }) => legacyChannel.interrupt(target, authority),
+        drainContinuableChildren: async (_parent: TeamAgent, childIds: readonly string[]) => {
+          legacyChannel.legacyDrainCalls += 1
+          legacyChannel.disposeOrder.push(`drain:${childIds.join('|')}`)
+        },
+        drainDescendants: async () => {
+          legacyChannel.backstopCalls.push({ parentId: 'never', sameAsLead: false })
+        },
+      } as unknown as TeamDeleteDeps['subagents'],
+      agents: { get: (sessionId: string) => (sessionId === LEAD ? leadAgent : undefined) },
+      store: legacyStore,
+    }
+    const result = await executeTeamDelete({ teamRunId: state.teamRunId }, { agent: leadAgent, signal: abortSignal }, legacyDeps)
+    expect(result.status).toBe('deleted')
+    expect(legacyChannel.legacyDrainCalls).toBe(1)
+    expect(legacyChannel.backstopCalls).toHaveLength(0)
+    expect([...legacyChannel.handles.values()].every((handle) => handle.disposeCalls === 0)).toBe(true)
+    expect(legacyChannel.disposeOrder).toEqual(['drain:child-analyst|child-builder'])
+    void channel
+    void teamRunId
+    void deps
+  })
+})
+
+describe('P6.5-T10-B2 resolveTeamTeardownShape — the dispatch core (pure)', () => {
+  const legacyFace = { drainContinuableChildren: async () => undefined } as const
+  const activationFace = { drainDescendants: async () => undefined } as const
+  const bothFace = { ...legacyFace, ...activationFace } as const
+
+  it('durable activationName wins over a contradicting global reader; absence means legacy', () => {
+    expect(resolveTeamTeardownShape({ members: [{ sessionId: 'c1', activationName: 'analyst' }] }, bothFace, () => ({ shape: 'legacy', source: 'explicit' })))
+      .toMatchObject({ teardownShape: 'activation', conflictNote: expect.any(String) })
+    expect(resolveTeamTeardownShape({ members: [{ sessionId: 'c1' }] }, bothFace, () => ({ shape: 'child-preset', source: 'probe' })))
+      .toMatchObject({ teardownShape: 'legacy', conflictNote: expect.any(String) })
+    expect(resolveTeamTeardownShape({ members: [{ sessionId: 'c1', activationName: 'analyst' }] }, activationFace, undefined))
+      .toEqual({ teardownShape: 'activation' })
+  })
+
+  it('an unresolvable shape is a named throw on both directions (no guessing an arm)', () => {
+    expect(() => resolveTeamTeardownShape({ members: [{ activationName: 'analyst' }] }, legacyFace, undefined))
+      .toThrow(/TEARDOWN_SHAPE_UNRESOLVED|child-preset lineage/)
+    expect(() => resolveTeamTeardownShape({ members: [{ sessionId: 'c1' }] }, activationFace, undefined))
+      .toThrow(/legacy lineage/)
   })
 })

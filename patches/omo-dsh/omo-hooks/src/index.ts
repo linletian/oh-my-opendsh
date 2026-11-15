@@ -809,12 +809,32 @@ function readTeamQueryService(ctx: HooksRegistrationContext): StopContinuationTe
  * 形状校验同样只点到消费为止）。宿主核心服务，`ctx.get` 按名解析——与
  * `jobs` 同一扇门，不声明 inject（guard 的读取发生在 stop() 时刻，全部服务
  * 早已就位；apply 期抢依赖反而会把本纤 parked）。
+ *
+ * **T10-B2-③ 准入双形（改造点，tasks :356 点名）**：旧判据 `interrupt &&
+ * drainContinuableChildren` 在 0.2.2-rc.2 上**整面拒入**——rc.2 的 face 没有
+ * `drainContinuableChildren`（types/index.d.ts:224 是 `drainDescendants`），
+ * 于是 guard 的 team 分支只看见降级 NOTE，级联在真 rc.2 上静默失效。新准入
+ * 面按 shape 分派：**`interrupt` 必备**（两形同在），drain 半边只要**任一臂**
+ * 在场即可准入——
+ *   * `drainContinuableChildren` 在场 = legacy（0.2.0）准入面；
+ *   * `drainDescendants` 在场 = child-preset（rc.2）准入面（句柄账经
+ *     `omoTeamMemberQuery.retainedActivationHandles` 同扇门取，guard 现场核）。
+ * 两臂都不在场 = 这面 face 连一条收摊路都没有，维持原样 `undefined`（降级
+ * NOTE，不猜）。**臂的最终选择在 guard 里**（run 的 durable `activationName`
+ * 判据，stop-continuation-guard.ts T10-B2-③）；这里只保证「有臂就准入」。
+ *
+ * EXPORTED for the T10-B2 admission pin（`readJobsService` 的同类先例，
+ * tests/omo-hooks/background-notification.test.ts:181）；生产调用方只有
+ * `provideStopContinuationGuard` 一处。
  */
-function readSubagentsService(ctx: HooksRegistrationContext): StopContinuationSubagentsLike | undefined {
+export function readSubagentsService(ctx: HooksRegistrationContext): StopContinuationSubagentsLike | undefined {
   const subagents = ctx.get?.('subagents')
   if (typeof subagents !== 'object' || subagents === null) return undefined
   const candidate = subagents as Partial<StopContinuationSubagentsLike>
-  if (typeof candidate.interrupt !== 'function' || typeof candidate.drainContinuableChildren !== 'function') return undefined
+  if (typeof candidate.interrupt !== 'function') return undefined
+  const legacyArm = typeof candidate.drainContinuableChildren === 'function'
+  const activationArm = typeof candidate.drainDescendants === 'function'
+  if (!legacyArm && !activationArm) return undefined
   return candidate as StopContinuationSubagentsLike
 }
 

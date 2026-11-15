@@ -50,19 +50,45 @@ import type { TeamRegistrationContext } from '../index.ts'
  */
 export const OMO_TEAM_MEMBER_QUERY_SERVICE = 'omoTeamMemberQuery'
 
-/** 一行 = 一个可寻址的活成员会话（guard 只需要这三列）。 */
+/** 一行 = 一个可寻址的活成员会话（guard 消费这三列 + T10-B2 的形态标记）。 */
 export interface TeamMemberQueryRow {
   readonly teamRunId: string
   readonly memberName: string
   readonly sessionId: string
+  /**
+   * T10-B2：run 的 durable 形态标记（同 `TeamRuntimeStateMember.activationName`）。
+   * 在场 = 这支队伍生在 child-preset 上，guard 走 activation 臂（精确 dispose +
+   * drainDescendants 兜底）；缺席 = legacy 臂逐字节。OPTIONAL 是向后兼容的
+   * 刻意形状——pre-T10 的消费侧读不到这个键也不会少一件事。
+   */
+  readonly activationName?: string
+}
+
+/**
+ * T10-B2：guard 消费的 activation 句柄最小面（rc.2 `SubagentActivation` 的
+ * 结构子集，零 @deepseek-ai import；与 team-state.ts 的 `TeamRetainedActivation`
+ * 同一形状的两个本地声明）。guard 只调 `dispose()`——精确、幂等、只指本枚
+ * 驻留 epoch（Q-6）。
+ */
+export interface TeamMemberActivationHandle {
+  readonly childId: string
+  readonly name: string
+  dispose(): Promise<void>
 }
 
 /**
  * 只读查询面：`liveMembersOfLead(leadSessionId)` → 该 lead 此刻领着的
  * ACTIVE run 的成员行（无队/终态/无 sessionId ⇒ 空数组，从不抛）。
+ *
+ * T10-B2 新增只读臂 `retainedActivationHandles(teamRunId)`：store 进程内句柄账
+ * 的**透传**（guard 的逐成员精确 dispose 清单；返回 Map 是 store 内部 Map 的
+ * 只读视图，本文件不复制、不改写、不退账——退账归 store 的拆除路径）。
+ * 这是跨包纪律下 guard 拿到句柄的**唯一**通道：omo-hooks 不 import omo-team，
+ * 句柄经 cordis 服务面以结构子集跨门（同一进程、同一 epoch 身份，Q-6）。
  */
 export interface TeamMemberQueryService {
   liveMembersOfLead(leadSessionId: string): readonly TeamMemberQueryRow[]
+  retainedActivationHandles(teamRunId: string): ReadonlyMap<string, TeamMemberActivationHandle>
 }
 
 /**
@@ -94,11 +120,22 @@ export function createTeamMemberQueryService(deps: TeamMemberQueryDeps): TeamMem
     const rows: TeamMemberQueryRow[] = []
     for (const member of state.members) {
       if (member.sessionId === undefined) continue
-      rows.push({ teamRunId: state.teamRunId, memberName: member.name, sessionId: member.sessionId })
+      rows.push({
+        teamRunId: state.teamRunId,
+        memberName: member.name,
+        sessionId: member.sessionId,
+        // T10-B2：durable 形态标记随行走（guard 的分派判据；legacy 行天然
+        // 无此键——undefined 不落键，向后兼容的字节形状）。
+        ...(member.activationName !== undefined ? { activationName: member.activationName } : {}),
+      })
     }
     return rows
   }
-  return { liveMembersOfLead }
+  // T10-B2 只读透传：guard 的精确 dispose 清单。store 未记/已 forget ⇒ 空 Map
+  // （= 违约句柄不入账的 OBS-1 场景，guard 侧的兜底闸在那里落地）。
+  const retainedActivationHandles = (teamRunId: string): ReadonlyMap<string, TeamMemberActivationHandle> =>
+    deps.store.retainedActivationHandles(teamRunId)
+  return { liveMembersOfLead, retainedActivationHandles }
 }
 
 /**

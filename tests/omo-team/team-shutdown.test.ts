@@ -617,3 +617,65 @@ describe('P5-T7 shutdown surfaces — lead 全装，成员面只有 approve/reje
     expect(reject.parameters.required).toEqual(['teamRunId', 'memberName', 'reason'])
   })
 })
+
+// ── P6.5-T10-B2 · team-shutdown 的形态归类：shape-inert（裁定 T10-B2-②）────
+// 「同型双形」在关停握手这里的落地 = **不设分派**：approve 只翻账 + 投帧
+// （interrupt/drain/dispose 一臂都不碰，归属 team_delete 与 stop-continuation
+// guard）。这条断言把"没分派"钉成可证伪的事实：两形各跑一遍同一握手，通道上
+// 只出现 sendMessage，任何 drain*/dispose*/start* 调用即红。
+describe('P6.5-T10-B2 team-shutdown is shape-inert', () => {
+  const forbiddenCalls = ['drainContinuableChildren', 'drainDescendants', 'dispose', 'startContinuable', 'startActivation', 'interrupt']
+
+  function inertSpyChannel() {
+    const sends: Array<{ target: string }> = []
+    const channel = {
+      sends,
+      sendMessage: async (_sender: unknown, targetSessionId: string) => {
+        sends.push({ target: targetSessionId })
+        return 'msg-1'
+      },
+    }
+    for (const name of forbiddenCalls) {
+      Object.defineProperty(channel, name, {
+        get() {
+          throw new Error(`team-shutdown must be shape-inert: '${name}' was touched (teardown belongs to team_delete / stop-continuation guard)`)
+        },
+      })
+    }
+    return channel
+  }
+
+  async function runHandshake(activationShape: boolean): Promise<{ sends: Array<{ target: string }>; status: string }> {
+    const store = makeStore()
+    const state = await store.create({
+      teamName: activationShape ? 'rc2-handshake' : 'legacy-handshake',
+      leadSessionId: LEAD,
+      members: [{ name: 'analyst', seat: 'sisyphus-junior', childId: 'child-analyst' }],
+    })
+    await store.transition(state.teamRunId, 'active')
+    if (activationShape) {
+      await store.recordActivation(state.teamRunId, 'analyst', {
+        childId: 'child-analyst',
+        name: 'analyst',
+        dispose: async () => {
+          throw new Error('shape-inert: the shutdown handshake never disposes')
+        },
+      })
+    }
+    const channel = inertSpyChannel()
+    const deps = { subagents: channel as unknown as TeamShutdownDeps['subagents'], store }
+    await executeTeamShutdownRequest({ teamRunId: state.teamRunId, targetMemberName: 'analyst' }, { agent: makeAgent(LEAD), signal: abortSignal }, deps)
+    await executeTeamApproveShutdown({ teamRunId: state.teamRunId, memberName: 'analyst' }, { agent: makeAgent(LEAD), signal: abortSignal }, deps)
+    return { sends: channel.sends, status: (store.get(state.teamRunId) ?? { status: 'gone' }).status }
+  }
+
+  it('legacy run: request + approve touch sendMessage only', async () => {
+    const { sends } = await runHandshake(false)
+    expect(sends.length).toBeGreaterThan(0)
+  })
+
+  it('child-preset run (durable activationName on the roster): the identical sequence, still sendMessage only', async () => {
+    const { sends } = await runHandshake(true)
+    expect(sends.length).toBeGreaterThan(0)
+  })
+})

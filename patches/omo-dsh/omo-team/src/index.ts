@@ -375,7 +375,10 @@ export const TEAM_REGISTRARS: Record<string, TeamRegistrar> = {
   team_create: (ctx) => registerTeamCreateSurface(ctx, { subagents: ctx.subagents, store: teamStateStore, maxMembers: currentTeamRowConfig().maxMembers, runtimeShape: readTeamCreateRuntimeShape }),
   // P5-T7 · ② §1 行 2：拆除面——interrupt（保 inbox）+ drain 走 subagents
   // 的 T5 臂，lead 活体经 agents 注册表取，状态迁移/清账走同一骨架。
-  team_delete: (ctx) => registerTeamDeleteSurface(ctx, { subagents: ctx.subagents, agents: ctx.agents, store: teamStateStore }),
+  // T10-B2：拆除双形——分派权威是 run 自身的 durable `activationName` 账，
+  // `readTeamCreateRuntimeShape` 在此只做交叉核对（与 team_create 同一 reader，
+  // 缺席不改变语义——见 tools/team-delete.ts 头注 T10-B2-①b）。
+  team_delete: (ctx) => registerTeamDeleteSurface(ctx, { subagents: ctx.subagents, agents: ctx.agents, store: teamStateStore, runtimeShape: readTeamCreateRuntimeShape }),
   // P5-T7 · ③④⑤ §1 行 3/4/5：关停握手三件——询问/结果帧走 sendMessage
   // 臂（Q-8 B1 原生 kind），握手账走 team-state.ts 的三段账法。
   team_shutdown_request: (ctx) => registerTeamShutdownRequestSurface(ctx, { subagents: ctx.subagents, store: teamStateStore }),
