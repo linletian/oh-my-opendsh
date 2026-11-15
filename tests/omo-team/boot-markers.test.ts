@@ -21,7 +21,10 @@
 //
 // The `.ts` extension in the import paths is load-bearing (Node 24
 // type-stripping does no specifier resolution; see the plugin's index.ts).
-import { describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import {
   TEAM_MANIFEST,
   TEAM_MANIFEST_STATUSES,
@@ -571,5 +574,133 @@ describe('P5-T10 formatTeamBootResumeLine — the state-machine boot answer', ()
     const line = formatTeamBootResumeLine({ resumed: 0, marked_failed: 0, marked_orphaned: 0, cleaned: 0, errors: [] })
     expect(line).toMatch(/^\[omo-team\] boot resume: /)
     expect(line).not.toContain('FAILED')
+  })
+})
+
+// ── P6.5-T10-B6 · readTeamCreateRuntimeShape 的优先级链（tester OBS-B1T-3）────
+// WHY THIS BLOCK EXISTS (and why it lives HERE): `readTeamCreateRuntimeShape`
+// (index.ts) is the ONLY shape verdict the production registrars hand
+// `tools/team-create.ts`, and tester B1 registered it as having ZERO direct
+// test reference — the fail-loud path was pinned through INJECTED readers
+// (`resolveTeamCreateRuntimeShape`, tester M3 red), so the priority chain of
+// the REAL reader (explicit row Config > settled `omoRuntimeShape` stash >
+// undefined) was never read for itself. These legs read that reader directly.
+//
+// ZERO PRODUCTION TEST HOOK. `consumedRuntimeShape` has exactly one write point
+// (apply → reportConsumedRuntimeShape), so the stash legs settle it through
+// `apply()` with a host whose `omoRuntimeShape` service is already terminal —
+// the same face a real rc.2 boot uses. Each leg runs on a FRESH module graph
+// (`vi.resetModules()` + dynamic import) because the stash is module state with
+// no unset face: a fresh graph is the honest start line of every leg, and it
+// keeps the legs order-independent (the statically imported symbols above stay
+// untouched — the fresh copies own their own singletons).
+describe('P6.5-T10-B6 readTeamCreateRuntimeShape — explicit > stash > undefined', () => {
+  const dirs: string[] = []
+  const savedBaseDir = process.env.OMO_TEAM_BASE_DIR
+
+  /** Fresh plugin graph: pristine stash + default row config, temp base_dir. */
+  async function freshPlugin() {
+    const dir = mkdtempSync(join(tmpdir(), 'omo-team-shape-reader-'))
+    dirs.push(dir)
+    process.env.OMO_TEAM_BASE_DIR = dir
+    vi.resetModules()
+    const index = await import('../../patches/omo-dsh/omo-team/src/index.ts')
+    const rowConfig = await import('../../patches/omo-dsh/omo-team/src/team/team-row-config.ts')
+    const teamCreate = await import('../../patches/omo-dsh/omo-team/src/tools/team-create.ts')
+    return {
+      index,
+      rowConfig,
+      teamCreate,
+      lines,
+      // apply 的宿主脸：`inject` 同步回调（q15 的实测形），shape 已终态。
+      // config 原样交给 apply——apply 内 `reportConsumedRuntimeShape` 先落
+      // stash、`setTeamRowConfig(config)` 后落 explicit，两次写点各自独立，
+      // 于是同一枚 apply 就能造出「stash ≠ explicit」的对抗态。
+      settle: (shape: string, source: string, config: unknown = {}) => {
+        const from = lines.length
+        index.apply(ctx({ inject: (_deps, cb) => cb({ omoRuntimeShape: { shape, source } }) }), config)
+        return lines.slice(from).filter((l) => l.startsWith('[omo-team] runtime shape'))
+      },
+      dispose: () => {
+        if (savedBaseDir === undefined) delete process.env.OMO_TEAM_BASE_DIR
+        else process.env.OMO_TEAM_BASE_DIR = savedBaseDir
+      },
+    }
+  }
+
+  // apply() 的 boot resume pass 是 fire-and-forget：日志要在整块跑完之后再交还
+  // console，否则 marker 在 spy 之后落喷，往全量日志里喷六行噪声。
+  const lines: string[] = []
+  beforeAll(() => {
+    vi.spyOn(console, 'log').mockImplementation((...a: unknown[]) => { lines.push(a.map(String).join(' ')) })
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+  })
+  afterAll(() => {
+    vi.restoreAllMocks()
+    // base_dir 的清理推迟到这里：apply() 的 boot resume pass 是 fire-and-forget，
+    // 立刻删目录会让还在校验 run 的读者报 NO_SUCH_FILE——响亮不等于制造噪声。
+    for (const d of dirs) rmSync(d, { recursive: true, force: true })
+    dirs.length = 0
+  })
+
+  it('① explicit row Config wins, both tokens, verbatim source=explicit', async () => {
+    const p = await freshPlugin()
+    try {
+      // 前提自证：这是全新图——stash 与 explicit 皆缺（④ 的判据在此成立）。
+      expect(p.index.consumedRuntimeShape).toBeUndefined()
+      expect('runtimeShape' in p.rowConfig.currentTeamRowConfig()).toBe(false)
+      p.rowConfig.setTeamRowConfig({ runtimeShape: 'legacy' })
+      expect(p.index.readTeamCreateRuntimeShape()).toEqual({ shape: 'legacy', source: 'explicit' })
+      p.rowConfig.setTeamRowConfig({ runtimeShape: 'child-preset' })
+      expect(p.index.readTeamCreateRuntimeShape()).toEqual({ shape: 'child-preset', source: 'explicit' })
+    } finally { p.dispose() }
+  })
+
+  it('② the settled stash answers when the row Config says nothing (source verbatim)', async () => {
+    const p = await freshPlugin()
+    try {
+      // 生产唯一写点：apply() 消费 `omoRuntimeShape`；无 explicit 声明（config={}）。
+      expect(p.settle('child-preset', 'probe')).toEqual(['[omo-team] runtime shape=child-preset (source=probe)'])
+      expect(p.index.consumedRuntimeShape).toEqual({ shape: 'child-preset', source: 'probe' })
+      expect(p.index.readTeamCreateRuntimeShape()).toEqual({ shape: 'child-preset', source: 'probe' })
+      // 活绑定不是快照：stash 之后被更终的判定覆盖，reader 跟着翻。
+      p.settle('legacy', 'explicit')
+      expect(p.index.readTeamCreateRuntimeShape()).toEqual({ shape: 'legacy', source: 'explicit' })
+    } finally { p.dispose() }
+  })
+
+  it('③ explicit BEATS a settled stash (the whole point of the chain)', async () => {
+    const p = await freshPlugin()
+    try {
+      // 同一枚 apply 造对抗态：reportConsumedRuntimeShape 先落 stash=legacy/probe，
+      // setTeamRowConfig(config) 后落 explicit=child-preset——两个写点必须各自
+      // 落各自的值，reader 读的是 explicit（链颠倒/回落 stash 即红）。
+      expect(p.settle('legacy', 'probe', { runtimeShape: 'child-preset' }))
+        .toEqual(['[omo-team] runtime shape=legacy (source=probe)'])
+      expect(p.index.consumedRuntimeShape).toEqual({ shape: 'legacy', source: 'probe' })
+      expect(p.rowConfig.currentTeamRowConfig().runtimeShape).toBe('child-preset')
+      expect(p.index.readTeamCreateRuntimeShape()).toEqual({ shape: 'child-preset', source: 'explicit' })
+      // 反方向同判：explicit=legacy 压过 stash=child-preset/probe。
+      p.settle('child-preset', 'probe', { runtimeShape: 'legacy' })
+      expect(p.index.consumedRuntimeShape).toEqual({ shape: 'child-preset', source: 'probe' })
+      expect(p.index.readTeamCreateRuntimeShape()).toEqual({ shape: 'legacy', source: 'explicit' })
+    } finally { p.dispose() }
+  })
+
+  it('④ both absent → undefined, and the consumer fails loud ON THE REAL READER', async () => {
+    const p = await freshPlugin()
+    try {
+      expect(p.index.consumedRuntimeShape).toBeUndefined()
+      expect(p.index.readTeamCreateRuntimeShape()).toBeUndefined()
+      // 钉在真 reader 上的 fail-loud（不是注入的假 reader）：不默认、不静默选臂。
+      expect(() => p.teamCreate.resolveTeamCreateRuntimeShape(p.index.readTeamCreateRuntimeShape))
+        .toThrow(/runtime shape unresolved \(reader returned null\)/)
+      // 非终态的 stash 不落账 ⇒ reader 仍无判：pending/failed 永远不参与这条链。
+      p.index.apply(ctx({ inject: (_deps, cb) => cb({ omoRuntimeShape: { shape: 'pending', source: 'pending' } }) }), {})
+      expect(p.index.readTeamCreateRuntimeShape()).toBeUndefined()
+      // 但落定的终态判定必须能覆盖上一刻的缺位（活绑定的另一半）。
+      expect(p.settle('legacy', 'probe')).toEqual(['[omo-team] runtime shape=legacy (source=probe)'])
+      expect(p.index.readTeamCreateRuntimeShape()).toEqual({ shape: 'legacy', source: 'probe' })
+    } finally { p.dispose() }
   })
 })

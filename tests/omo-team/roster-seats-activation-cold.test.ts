@@ -170,7 +170,11 @@ describe('P6.5-T10-B3 新形席位 {agentPreset, agentOptions} — 第二读点�
 
   it('the new-form row carries NO persona and NO toolFilter (T10-B1 ruling ⑤)', () => {
     for (const seat of Object.keys(TEAM_ROSTER_SEAT_ACTIVATIONS)) {
-      const row = TEAM_ROSTER_SEAT_ACTIVATIONS[seat] as Record<string, unknown>
+      // FIX-1（DEFECT-B1T-1 / T10-B6）：原先的 `as Record<string, unknown>`
+      // 强转编译不过（TS2352：TeamSeatActivationRow 没有 index signature）。
+      // typed 行本身就走 `in` 与 `Object.keys`——**不经任何 cast 中转**，三张
+      // 断言读的还是同一张活表，语义零变化（persona/toolFilter 缺席、键集恰两枚）。
+      const row = TEAM_ROSTER_SEAT_ACTIVATIONS[seat]!
       expect('persona' in row).toBe(false)
       expect('toolFilter' in row).toBe(false)
       expect(Object.keys(row).sort()).toEqual(['agentOptions', 'agentPreset'])

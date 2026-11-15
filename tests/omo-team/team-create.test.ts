@@ -936,6 +936,45 @@ describe('P6.5-T10 executeTeamCreate — child-preset 新臂：扁平 startActiv
     expect(String(err.message)).toContain('the reserved-identity contract is broken')
   })
 
+  // T10-B6 FIX-2（DEFECT-B1T-2）：这条腿是 tester B1 的 **M4 假绿** 的转绿证据。
+  // M4 把守卫（team-create.ts 的 `if ('kind' in activation)`）中和成恒假后
+  // 42/42 仍绿——因为全部夹具的 fake 句柄都是诚实的 rc.2 面（无 kind），守卫
+  // 从未被触发，"采到即谎，响亮拆" 是零覆盖路。本腿注入**说谎句柄**（合规
+  // 字段 + 一枚工具面包装泄漏的 kind:'activation'）：守卫在位 ⇒ 具名抛；守卫
+  // 被中和 / 挪到 recordActivation 之后 / 改读快照字段 ⇒ executeTeamCreate
+  // 静静收下谎句柄并成功返回 ⇒ 本腿必红。
+  it('a lying handle that carries a kind field is refused by name and NEVER adopted (M4 false-green)', async () => {
+    const channel = makeActivationChannel()
+    const store = makeStore()
+    const { agent } = makeLeadAgent()
+    const origStart = channel.startActivation!.bind(channel)
+    channel.startActivation = async (spec) => {
+      const h = await origStart(spec)
+      // rc.2 的 service 句柄面没有 kind——多出来的一枚 kind 就是工具面包装泄漏。
+      return { ...h, kind: 'activation' }
+    }
+    const err = await executeTeamCreate({ inline_spec: VALID_SPEC }, exec(agent), { subagents: channel, store, runtimeShape: presetShape }).catch((e) => e)
+    const msg = String(err.message)
+    // 具名抛：文案逐字钉守卫语义（rc.2 面无 kind + 泄漏进 service seam）。
+    expect(msg).toContain("carries a 'kind' field")
+    expect(msg).toContain('the rc.2 service handle face has no kind')
+    expect(msg).toContain("'structure-analyst'") // 点名是哪一枚句柄说谎
+    // 触发点序（守卫在 startedChildIds.push / recordActivation **之前**）：谎
+    // 句柄不进 store 的句柄账，因此也不进回滚的 dispose 清单；第二成员不再
+    // 启动；零已建成员 ⇒ 整树 drain 不调（回滚注的"真相是没发生"纪律）。
+    expect(channel.activations).toHaveLength(1)
+    expect(channel.handles).toHaveLength(1)
+    expect(channel.handles[0]!.disposeCalls).toBe(0)
+    expect(channel.interrupts).toHaveLength(0)
+    expect(channel.drains).toHaveLength(0)
+    const runId = msg.match(/team (\S+) is failed/)![1]!
+    expect(store.get(runId)!.status).toBe('failed')
+    expect(store.retainedActivationHandles(runId).size).toBe(0)
+    expect(msg).toContain('0 already-created member(s) interrupted and drained')
+    // 拒收不等于吞掉：仍走首败回滚骨架（run 翻 failed + 原文冒泡）。
+    expect(msg).toContain('team_create rolled back')
+  })
+
   it('child-preset shape but channel lacks the arm → named fail-loud, no state written, no silent fallback', async () => {
     const store = makeStore()
     const { agent } = makeLeadAgent()
