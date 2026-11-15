@@ -3499,6 +3499,10 @@ async function run() {
       c24Problems.push('no scenario declares `augmentMaterialized` — either the fixtures were removed (then c24 is stale) or the key was renamed (then the call site is dead)')
     }
     const c24DriveClean = stripJs(c24Drive)
+    // FIX-C24-D2: which fixtures answered ZERO behind a recognised shape gate —
+    // named in the PASS banner, because "green" must never hide how many zeros it
+    // accepted and on which face.
+    const c24ShapeZeros = []
     for (const fixtureName of fixtureNames) {
       // stripJs FIRST: an apostrophe in a comment (`dsh's`) otherwise opens a
       // phantom string, the brace counter loses the function's real close, and
@@ -3540,6 +3544,30 @@ async function run() {
           out.push({
             at: k,
             falseGuard: /\b(?:if|while)\s*\(\s*(?:false|0|null|undefined|NaN)\s*\)\s*$/.test(prefix),
+            // FIX-C24-D2 (T8-B4, tester D2) — the SECOND recognised guard form: a
+            // SHAPE gate. `enableOneShotBackgroundExplore` answers ZERO on the
+            // activation face because it touches NOTHING there (no delegation dispatches
+            // on rc.2, so no `subagent` Job exists to re-point at the one-shot path —
+            // the T8-B2 ruling, recorded in the fixture's own comment). Declaring zero
+            // when nothing was edited IS the contract: declaredSandboxEdits states
+            // verbatim that "`[]` is a legal answer and means the scenario edits nothing
+            // on the face". c24 refused the answer, not the drift, so the arm now
+            // recognises ONE spelling: a guard comparing drive's SINGLE shape source
+            // `E2E_SHAPE` (:4942) against a constant of its own shape dispatch (:4932)
+            // — `=== E2E_SHAPE_ACTIVATION` or `!== E2E_SHAPE_LEGACY`, nothing else. An
+            // alias, a helper call, a reworded condition or a NON-empty array under the
+            // gate stays unrecognised and FAILs, so this is a narrowing of an existing
+            // honest site, not a new exit. Chosen over restructuring drive (option b):
+            // every honest zero-edit form still needs gate awareness — a named sentinel
+            // fails the `starts with '['` arm, a nested return fails the top-level arm,
+            // and a ternary at the scenario key is invisible to fixtureNames discovery
+            // while leaving the fixture's own edit undeclared on the other face; the
+            // only gate-free shape would be NOT attaching the fixture at all, which
+            // loses the fixture's loud anchor-drift throws on the legacy face. PRECEDENT
+            // for shape-awareness in this file: c30's green-by-shape / red-if-relabeled
+            // census and c10's gate-shaped censuses (census 门控), which take the shape
+            // as an explicit input instead of pretending one face serves both.
+            shapeZeroGuard: /\bif\s*\(\s*E2E_SHAPE\s*(?:===\s*E2E_SHAPE_ACTIVATION|!==\s*E2E_SHAPE_LEGACY)\s*\)\s*$/.test(prefix),
           })
           k += 'return'.length - 1
         }
@@ -3547,6 +3575,50 @@ async function run() {
       }
       const topReturns = topReturnSitesOf(body)
       const liveReturns = topReturns.filter((r) => !r.falseGuard)
+      // FIX-C24-D2 — split the live returns into SHAPE-GATED ZERO answers and the
+      // EDITING returns. A gated zero counts ONLY when (i) its expression is exactly
+      // `[]` (a non-empty array behind a "this face edits nothing" gate is a lie),
+      // (ii) the fixture STILL has an editing return, so the face that DOES edit
+      // declares (without this term the gate would be the fixture's only exit and the
+      // WP2 MAJOR-1 hole reopens on the other face), and (iii) EVERY write in the
+      // body sits AFTER the last gated zero, so a face that short-circuits here has
+      // written nothing by the time it returns (the attack this term closes: an
+      // unconditional `writeFileSync` above the gate, then `return []` under it —
+      // green on both faces, edit undeclared).
+      const zeroExpression = (r) => {
+        const tail = body.slice(r.at + 'return'.length).replace(/^[ \t]*/, '')
+        return /^\[\s*\](?=$|[;\n])/.test(tail) ? tail.slice(0, tail.indexOf(']') + 1) : null
+      }
+      const shapeZeros = []
+      const editingReturns = []
+      for (const r of liveReturns) {
+        if (r.shapeZeroGuard && zeroExpression(r) !== null) shapeZeros.push(r)
+        else editingReturns.push(r)
+      }
+      if (shapeZeros.length > 0) {
+        const guardTextOf = (r) => {
+          const i = body.lastIndexOf('if', r.at)
+          return i < 0 ? 'shape gate' : body.slice(i, r.at).trim()
+        }
+        c24ShapeZeros.push(`${fixtureName}: ${shapeZeros.map(guardTextOf).join(' + ')} → \`[]\``)
+        const lastGate = shapeZeros[shapeZeros.length - 1].at
+        const WRITE_RES = [
+          /\.splice\s*\(/g,
+          /(?:writeFileSync|appendFileSync|writeFile|appendFile|createWriteStream|openSync)\s*\(/g,
+          /lines\[[^\]]*\]\s*=[^=]/g,
+        ]
+        let firstWrite = -1
+        for (const re of WRITE_RES) {
+          const m = re.exec(body)
+          if (m !== null && (firstWrite === -1 || m.index < firstWrite)) firstWrite = m.index
+        }
+        if (firstWrite !== -1 && firstWrite < lastGate) {
+          c24Problems.push(`fixture \`${fixtureName}\` WRITES the face ${firstWrite} byte(s) BEFORE its shape gate at +${lastGate} and then returns \`[]\` under that gate — on the gated face the write happens and nothing is declared, which is the undeclared-edit coin toss this contract removed; move every write below the gate or declare the edit`)
+        }
+        if (editingReturns.length === 0) {
+          c24Problems.push(`fixture \`${fixtureName}\` returns \`[]\` behind a shape gate and has NO other top-level return — the face that does edit would declare nothing; return the \`[{ row, key, after }]\` triples at the body's top level`)
+        }
+      }
       if (liveReturns.length === 0) {
         if (topReturns.length > 0) {
           c24Problems.push(`fixture \`${fixtureName}\` returns its declared edits ONLY under a literal-false guard (\`if (false) return […]\`) — that statement never runs, so declaredSandboxEdits gets \`undefined\` and throws; gate 3 aborts`)
@@ -3557,7 +3629,8 @@ async function run() {
         }
         continue
       }
-      const returnAt = liveReturns[0].at
+      if (editingReturns.length === 0) continue
+      const returnAt = editingReturns[0].at
       const afterReturn = body.slice(returnAt + 'return'.length).replace(/^\s+/, '')
       if (!afterReturn.startsWith('[')) {
         c24Problems.push(`fixture \`${fixtureName}\` returns \`${afterReturn.slice(0, 24)}…\` instead of an array literal of \`{ row, key, after }\` triples`)
@@ -3721,7 +3794,7 @@ async function run() {
       c24Problems.length === 0,
       c24Problems.length > 0
         ? c24Problems.join('; ')
-        : `validator REQUIRES expectations.sandboxEdits over a parsed LEAF vocabulary [${(c24Vocab ?? []).join(', ')}] with no container key; drive captures \`def.augmentMaterialized(sandbox)\` and passes \`sandboxEdits: declaredEdits\`; ${fixtureNames.length} fixture(s) (${fixtureNames.join(', ')}) each parsed to a non-empty \`return [{ row, key, after }]\` AT THE TOP LEVEL of its body — no \`return\` under a literal-false guard, none nested in a block — whose keys sit inside that vocabulary AND whose \`after\` matches what the body writes, in both directions; the probe declares [] and of the ${touching.length} line(s) that touch the materialized face (aliases [${[...probeAlias].join(', ')}]) 0 match any write shape. RESIDUAL BOUNDARY, not claimed closed: c24 reads TEXT, it does not execute — a \`return\` guarded by a runtime condition that happens never to hold is not evaluated here (it fails closed at gate 3, where declaredSandboxEdits throws), and the write net is this fixed pattern set over the lines that name the face, so a write performed inside a helper the probe calls, or by a command whose name arrives through a variable, is not a shape matched here`))
+        : `validator REQUIRES expectations.sandboxEdits over a parsed LEAF vocabulary [${(c24Vocab ?? []).join(', ')}] with no container key; drive captures \`def.augmentMaterialized(sandbox)\` and passes \`sandboxEdits: declaredEdits\`; ${fixtureNames.length} fixture(s) (${fixtureNames.join(', ')}) each parsed to a non-empty \`return [{ row, key, after }]\` AT THE TOP LEVEL of its body — no \`return\` under a literal-false guard, none nested in a block — whose keys sit inside that vocabulary AND whose \`after\` matches what the body writes, in both directions; the probe declares [] and of the ${touching.length} line(s) that touch the materialized face (aliases [${[...probeAlias].join(', ')}]) 0 match any write shape. RESIDUAL BOUNDARY, not claimed closed: c24 reads TEXT, it does not execute — a \`return\` guarded by a runtime condition that happens never to hold is not evaluated here (it fails closed at gate 3, where declaredSandboxEdits throws), and the write net is this fixed pattern set over the lines that name the face, so a write performed inside a helper the probe calls, or by a command whose name arrives through a variable, is not a shape matched here${c24ShapeZeros.length === 0 ? '' : `. FIX-C24-D2 — the ${c24ShapeZeros.length} SHAPE-GATED ZERO accepted here, named so this banner never hides an accepted zero: ${c24ShapeZeros.join('; ')}; each was accepted only because its expression is exactly \`[]\`, the fixture STILL returns \`[{ row, key, after }]\` at its top level for the face that edits, and every write of its body sits BELOW the gate, so a face that short-circuits here has written nothing; the recognised guard is \`E2E_SHAPE===E2E_SHAPE_ACTIVATION\` / \`E2E_SHAPE!==E2E_SHAPE_LEGACY\` and nothing else — an alias, a helper, a reworded condition, a non-empty array behind the gate, or a write above it all FAIL here`}`))
   } catch (e) {
     results.push(check('c24', 'sandboxEdits declaration contract holds across validator, drive and probe', false,
       `the sandboxEdits contract check could not run: ${String(e.message ?? e)}`))
