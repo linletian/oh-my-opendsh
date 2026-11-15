@@ -752,7 +752,7 @@ export function teamAdaptationNoteFor(skillName: string): string | undefined {
  * absent for the same reason (the registry labels its own runtime provider);
  * `source` is present because nothing else fills it.
  */
-export function toSkillRegistration(entry: VendorSkillEntry): {
+export function toSkillRegistration(entry: VendorSkillEntry, shape?: string): {
   name: string
   description: string
   whenToUse?: string
@@ -770,9 +770,14 @@ export function toSkillRegistration(entry: VendorSkillEntry): {
     // P5-T16 (MAJOR-4): 前置该技能的 team 面适配注记（vendor 字节不动——
     // 注记在**注册给模型的那份正文**之外的前置位，与 ultrawork/hyperplan 的
     // 载体注记同体例）。
-    content: teamAdaptationNoteFor(document.name) === undefined
-      ? document.content
-      : `${teamAdaptationNoteFor(document.name)}\n\n---\n\n${document.content}`,
+    // T8-B3 (路径 a): the child-preset face serves the rewritten copy; legacy and
+    // an unresolved shape serve vendor verbatim (identity, not a re-encode).
+    content: (() => {
+      const body = rewriteActivationCopy(document.content, shape)
+      return teamAdaptationNoteFor(document.name) === undefined
+        ? body
+        : `${teamAdaptationNoteFor(document.name)}\n\n---\n\n${body}`
+    })(),
     // Absolute path of the SKILL.md itself, so the model can resolve a
     // relative reference (`references/…`) against its own directory.
     path: entry.path,
@@ -826,9 +831,15 @@ export function runSkillRegistrations(
   // count — a loss with no name attached to it. (A unit test caught it; the
   // two sources are now one counter.)
   let failed = 0
+  // T8-B3: ONE shape read per sweep (the shape is a host-wide fact, not a
+  // per-skill one); unresolved → the named NOTE, then the legacy serve.
+  // An UNRESOLVED shape is NOT annotated here on purpose: omo-commands/index.ts:440
+  // already prints the named `runtime shape degraded` marker for exactly that state,
+  // and a second line per sweep would only double-pin the same fact.
+  const shape = readRuntimeShapeFromContext(ctx)
   for (const entry of scan.entries) {
     try {
-      const disposer = ctx.skills.register(toSkillRegistration(entry))
+      const disposer = ctx.skills.register(toSkillRegistration(entry, shape))
       if (typeof disposer === 'function' && typeof ctx.effect === 'function') {
         ctx.effect(() => disposer as () => void)
       }
@@ -845,4 +856,228 @@ export function runSkillRegistrations(
   const total = scan.entries.length + scan.failures.length
   log(formatSkillsSummaryLine({ registered, total, failed }))
   return { registered, total, failed }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// T8-B3 (路径 a) — skill content **注册侧**的 activation 形改写。
+//
+// 落点 = `toSkillRegistration` 里 `content` 的重建点（与 P5-T16 的
+// `teamAdaptationNoteFor` 前缀同一个缝合点、同一体例：改的是注册给模型的那份
+// 正文，vendor 字节一个不动）。Q-14 §2(a) 点名的 13 个模型可见 vendor 文件全部
+// 经过这一处；`read` 读 references 那条腿归 (b)，keyword 直通那条腿归 (c)——
+// 三张表逐字同文，由 tests 的一致性腿钉。
+//
+// shape 来源 = `omoRuntimeShape` 服务面经注册循环本来就握着的 `ctx` 现读
+// （directory-readme-injector 的 `workingDirectory` 是同一先例）。缺席 / 非终值
+// （'pending'/'failed'）/ 抛错 → **legacy 原样** + 一行具名 NOTE：退化的服务要
+// 在日志里看得见，不能是静默少改写。
+// ─────────────────────────────────────────────────────────────────────────────
+// --- T8-B3 文案面：activation 形改写（已知旧 API 短语 → rc.2 新契约等价句）------
+// R2-M-5: ONLY the enumerated phrases below; no generic rewriting; vendor bytes
+// untouched (this runs on the text the model is about to see).
+// Shape: `child-preset` rewrites; `legacy` AND unresolved serve the SAME string
+// instance byte-for-byte (failing towards legacy is deliberate — an unresolved
+// shape on a 0.2.0 host must not receive a contract that host lacks).
+// Fence: inside a ``` block the knob is DELETED (rc.2 `subagent` has no background
+// parameter, dsh-tool-subagent/lib/index.js:355-396 — inventing one is worse).
+
+/** The only shape whose copies this rewrite owns. */
+export const ACTIVATION_COPY_SHAPE = 'child-preset'
+
+/** One known old-API phrase and what replaces it, per face (code vs prose). */
+export interface ActivationCopyRule {
+  readonly id: string
+  readonly pattern: RegExp
+  readonly inCode: string
+  readonly inProse: string
+  readonly why: string
+}
+
+/** ORDER IS LOAD-BEARING: specific phrases before the generic residue rules. */
+export const ACTIVATION_COPY_RULES: readonly ActivationCopyRule[] = Object.freeze([
+  {
+    id: 'sync-handoff',
+    pattern: /runs \*\*synchronously\*\* \(`run_in_background: false`\)/g,
+    inCode: 'runs as an **activation you wait on**',
+    inProse: 'runs as an **activation you wait on** (rc.2 has no background knob; the completion notice IS the handoff)',
+    why: 'hyperplan/SKILL.md:459',
+  },
+  {
+    id: 'foreground-handoff-phrase',
+    pattern: /as a foreground task \(you wait for the plan\)/g,
+    inCode: 'as an activation you wait on',
+    inProse: 'as an activation you wait on (its completion notice carries the plan)',
+    why: 'hyperplan/SKILL.md:392',
+  },
+  {
+    id: 'collect-background-results',
+    pattern: /collect background results/gi,
+    inCode: 'collect completion notices',
+    inProse: 'collect completion notices',
+    why: 'refactor/SKILL.md:187',
+  },
+  {
+    id: 'background-task-id-list',
+    pattern: /for each background task ID \(`bg_\.\.\.`\)/g,
+    inCode: 'for each activated child (by its name)',
+    inProse: 'for each activated child (by its name)',
+    why: 'init-deep/SKILL.md:137; rc.2 addresses children by name (T1 Q-17)',
+  },
+  {
+    id: 'poll-whole-line',
+    pattern: /^[ \t]*background_output[ \t]*\([^)\n]*\)[ \t]*$/gm,
+    inCode: "// rc.2: each child's result arrives automatically as its completion notice, addressed by name — nothing to poll",
+    inProse: "each child's result arrives automatically as its completion notice, addressed by name",
+    why: 'refactor:189-190, remove-ai-slops:172 — `background_output` is no tool on rc.2',
+  },
+  {
+    id: 'poll-call',
+    pattern: /background_output[ \t]*\(([^)\n]*)\)/g,
+    inCode: 'the completion notice (arrives automatically)',
+    inProse: 'the child\'s completion notice',
+    why: 'table rows + mid-line calls (ulw-research:17, review-work:16, ulw-execute:18, init-deep:137); inCode NEVER echoes a capture group — the captured args ARE the retired face (`task_id="bg_..."`) and must not reach the model (T8 micro-fix R2 F-1)',
+  },
+  {
+    id: 'background-knob-line',
+    pattern: /^[ \t]*run_in_background[ \t]*[:=][ \t]*(?:true|false)[ \t]*,?[ \t]*\r?\n/gm,
+    inCode: '',
+    inProse: '',
+    why: 'visual-qa:116/165/270, review-work:131-455, refactor:111-143, hyperplan:398, debugging refs',
+  },
+  {
+    id: 'background-knob-inline',
+    pattern: /[ \t]*run_in_background[ \t]*[:=][ \t]*(?:true|false)[ \t]*,?/g,
+    inCode: '',
+    inProse: 'activation (rc.2 has no background knob)',
+    why: 'init-deep:52-85, ulw-research:188/204/252/328, remove-ai-slops:170, hyperplan:27, insane-search:44',
+  },
+  {
+    id: 'to-the-background',
+    pattern: /to the background/g,
+    inCode: 'as activations',
+    inProse: 'as activations',
+    why: 'atlas-persona:72 + vendor prose parity',
+  },
+  {
+    id: 'in-the-background',
+    pattern: /in the background/g,
+    inCode: 'as an activation',
+    inProse: 'as an activation',
+    why: 'roster triggers + vendor prose',
+  },
+  {
+    id: 'bare-foreground-korean',
+    pattern: /foreground에서/g,
+    inCode: '이어서 (완료 알림을 받는다)',
+    inProse: '이어서 (완료 알림을 받는다)',
+    why: 'insane-search/README.md:45 — Korean prose; an English substitution mid-sentence would mangle it',
+  },
+  {
+    id: 'bare-foreground',
+    pattern: /\bforeground\b/g,
+    inCode: 'activation you wait on',
+    inProse: 'activation you wait on',
+    why: 'hyperplan:392 residue, insane-search:45',
+  },
+  {
+    id: 'bare-run-in-background',
+    pattern: /`run_in_background`/g,
+    inCode: '`activation` (rc.2 has no background knob)',
+    inProse: '`activation` (rc.2 has no background knob)',
+    why: 'backticked mention with no value',
+  },
+  {
+    id: 'bare-background-output',
+    pattern: /background_output/g,
+    inCode: 'the completion notice',
+    inProse: 'the completion notice',
+    why: 'residue in tables and headings',
+  },
+  {
+    id: 'agent-id-param',
+    pattern: /\bagent_id\b/g,
+    inCode: 'agent',
+    inProse: 'agent',
+    why: 'rc.2 renamed the control parameter (dsh-tool-subagent-control/lib/index.js:257 `args.agent`; T1 Q-17 THREW on the old name)',
+  },
+])
+
+/** One slice of a document: inside or outside a ``` fence. */
+export interface CopySegment {
+  readonly code: boolean
+  readonly text: string
+}
+
+/**
+ * Split a document into fenced / unfenced slices. An UNCLOSED fence runs to the
+ * end of the text (fail-towards-code: deletion only removes a parameter, so a
+ * bogus sentence can never reach the model).
+ */
+export function splitFencedSegments(text: string): readonly CopySegment[] {
+  const segments: CopySegment[] = []
+  const fence = /^[ \t]*```[^\n]*\r?\n?/gm
+  let cursor = 0
+  let inCode = false
+  let m: RegExpExecArray | null
+  while ((m = fence.exec(text)) !== null) {
+    segments.push({ code: inCode, text: text.slice(cursor, m.index) })
+    segments.push({ code: true, text: m[0] })
+    cursor = m.index + m[0].length
+    inCode = !inCode
+  }
+  segments.push({ code: inCode, text: text.slice(cursor) })
+  return segments.filter((s) => s.text.length > 0)
+}
+
+/** One slice through the table, with the face chosen ONCE for the whole slice. */
+function rewriteSegment(segment: CopySegment): string {
+  let out = segment.text
+  for (const rule of ACTIVATION_COPY_RULES) {
+    out = out.replace(rule.pattern, segment.code ? rule.inCode : rule.inProse)
+  }
+  return out
+}
+
+/**
+ * The text for one shape. `child-preset` runs the table slice by slice; every
+ * other verdict (legacy, unresolved, throwing caller) returns the SAME string it
+ * was given — identity, not just equality, so "legacy untouched" is pinned.
+ */
+export function rewriteActivationCopy(text: string, shape: string | undefined): string {
+  if (shape !== ACTIVATION_COPY_SHAPE) return text
+  return splitFencedSegments(text).map(rewriteSegment).join('')
+}
+/** The service that publishes the settled runtime shape (plan §4.3 / q15). */
+export const RUNTIME_SHAPE_SERVICE_NAME = 'omoRuntimeShape'
+
+/**
+ * The shape read out of the registration context; `undefined` = unresolved, and
+ * every caller treats that as legacy. `get` first (a service already reachable),
+ * then `inject` (the producer publishes a MUTABLE holder whose settled value is
+ * exactly {shape,source} — q15; a non-terminal token is NOT a verdict). Never
+ * throws: a hostile or minimal host reads unresolved.
+ */
+export function readRuntimeShapeFromContext(ctx: unknown): string | undefined {
+  try {
+    if (ctx === null || typeof ctx !== 'object') return undefined
+    const c = ctx as { readonly get?: unknown; readonly inject?: unknown }
+    if (typeof c.get === 'function') {
+      const direct = (c.get as (n: string) => unknown)(RUNTIME_SHAPE_SERVICE_NAME) as { shape?: unknown } | undefined
+      if (direct !== null && typeof direct === 'object' && typeof direct.shape === 'string') return direct.shape
+    }
+    if (typeof c.inject === 'function') {
+      let shape: string | undefined
+      ;(c.inject as (names: readonly string[], cb: (v: unknown) => void) => unknown)(
+        [RUNTIME_SHAPE_SERVICE_NAME],
+        (injected) => {
+          const value = (injected as { omoRuntimeShape?: { shape?: unknown } } | undefined)?.omoRuntimeShape
+          if (typeof value?.shape === 'string' && value.shape !== 'pending' && value.shape !== 'failed') shape = value.shape
+        },
+      )
+      return shape
+    }
+    return undefined
+  } catch {
+    return undefined
+  }
 }

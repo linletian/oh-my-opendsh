@@ -216,13 +216,19 @@ export function resolveE2eShape(env) {
  *
  * @param {Record<string, unknown>} args
  * @param {"legacy"|"activation"} shape
+ * @param {string} [toolName] the tool the args belong to. When GIVEN, the drop
+ *   applies ONLY to {@link ACTIVATION_DELEGATION_TOOL_NAMES}: `bash`'s own
+ *   `run_in_background` is a different tool's schema and SURVIVES on rc.2
+ *   (T8-B2, `dsh-tool-bash/lib/index.js:539`). When ABSENT the caller named no
+ *   tool, and the historical drop-everywhere behaviour stands unchanged.
  * @returns {Record<string, unknown>}
  */
-export function shapeDelegationToolArgs(args, shape = E2E_SHAPE_LEGACY) {
+export function shapeDelegationToolArgs(args, shape = E2E_SHAPE_LEGACY, toolName) {
   if (shape === E2E_SHAPE_LEGACY) return args;
   if (shape !== E2E_SHAPE_ACTIVATION) {
     throw new Error(`shapeDelegationToolArgs: unknown shape ${JSON.stringify(shape)}`);
   }
+  if (toolName !== undefined && !ACTIVATION_DELEGATION_TOOL_NAMES.includes(toolName)) return args;
   if (args === null || typeof args !== "object" || !("run_in_background" in args)) return args;
   const { run_in_background: _dropped, ...rest } = args;
   return rest;
@@ -682,18 +688,40 @@ function materializeStep(step, body) {
 }
 
 /**
+ * The tool NAMES whose `run_in_background` the activation face does not carry —
+ * the DELEGATION surface only (`dsh-tool-subagent/lib/index.js:408-423` fixes the
+ * child face; there is no foreground/background switch to send). `bash` is NOT a
+ * member and must never be reshaped: its OWN schema still carries the switch on
+ * rc.2 (`dsh-tool-bash/lib/index.js:539`, `enableRunInBackground:
+ * z.boolean().default(true)` at `:239`, `jobs.start({kind:'bash'})` at
+ * `:408-418`), and T8-B2's background-notification leg rides exactly that
+ * parameter. T7-B2's own comment already stated this boundary ("bash's OWN
+ * `run_in_background` parameter is a different tool's schema and is deliberately
+ * NOT part of this face"); T8-B2 is where the code catches up with it.
+ */
+export const ACTIVATION_DELEGATION_TOOL_NAMES = Object.freeze([
+  'explore', 'hephaestus', 'oracle', 'librarian', 'plan-consultant',
+  'plan-reviewer', 'atlas', 'multimodal-looker', 'sisyphus-junior', 'prometheus',
+  'subagent', 'subagent_fork',
+]);
+
+/**
  * T7-B1 activation reshaping of ONE replayed step (see `shapeDelegationToolArgs`
  * for the field-level rule and its citation). Delegation calls are identified by
- * carrying the legacy `run_in_background` switch — the only argument the two
- * faces disagree about — so every non-delegation step passes through by
- * reference. Never called on the legacy lane.
+ * their TOOL NAME against {@link ACTIVATION_DELEGATION_TOOL_NAMES} — the face
+ * disagreement is a property of the delegation tool, not of any step that happens
+ * to carry a boolean — so a `bash` call (and every other non-delegation tool)
+ * passes through by reference. Never called on the legacy lane.
  *
  * @param {object} step the materialized step
  * @returns {object} the step to replay on the activation face
  */
 function reshapeStepForActivationShape(step) {
   if (step.type !== "tool_call" && step.type !== "tool_calls") return step;
-  const shapeCall = (call) => ({ ...call, arguments: shapeDelegationToolArgs(call.arguments ?? {}, E2E_SHAPE_ACTIVATION) });
+  const shapeCall = (call) => ({
+    ...call,
+    arguments: shapeDelegationToolArgs(call.arguments ?? {}, E2E_SHAPE_ACTIVATION, call.name),
+  });
   if (step.type === "tool_calls") return { ...step, calls: step.calls.map(shapeCall) };
   return shapeCall(step);
 }

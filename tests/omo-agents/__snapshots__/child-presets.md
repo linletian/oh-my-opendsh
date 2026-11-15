@@ -95,7 +95,7 @@ Definitions: 10 · order base 20 (concerto is order 5)
 - maxDepth: 2
 - tool-fs: {"read":true,"write":true,"edit":true,"applyPatch":false}
 - restriction: null
-- persona bytes: 11290
+- persona bytes: 11548
 - rows (18): persona, tool-fs, agent-instructions, tool-bash, tool-pwsh, tool-fs-search, tool-jobs, skill-filesystem, tool-skill, command-goal, tool-goal, compaction, tool-subagent-control, tool-ask-user, tool-todo, tool-web, present, delegation
 - delegation rows: 10
   - tool-subagent-explore → agentPreset=omo-explore provider=spawn toolName=explore maxDepth=2 agentOptions={"provider":"deepseek","model":"deepseek-flash"}

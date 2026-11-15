@@ -4207,6 +4207,13 @@ function parentSessionLog(sandbox, sessionId) {
  * instead of silently turning the scenario vacuous.
  */
 function enableOneShotBackgroundExplore(sandbox) {
+  // T8-B2 SHAPE GATE: on the activation face this edit is MEANINGLESS and its
+  // absence is the point — no delegation dispatches here, so no `subagent` Job
+  // exists to be re-pointed at the one-shot path, and the row's `backgroundMode`
+  // is not the face a `bash` Job descends from (`dsh-tool-bash` registers its own
+  // `kind:'bash'` job at `lib/index.js:408-418`). Declaring ZERO edits keeps the
+  // read-face gate honest: nothing was touched, nothing is claimed.
+  if (E2E_SHAPE === E2E_SHAPE_ACTIVATION) return []
   const compositionPath = pluginTemplateCompositionPath(sandbox)
   const text = readFileSync(compositionPath, 'utf8')
   const lines = text.split('\n')
@@ -4250,14 +4257,96 @@ function enableOneShotBackgroundExplore(sandbox) {
   return [{ row: BACKGROUND_NOTIFICATION_EXPECTED_LABEL, key: 'backgroundMode', after: 'one-shot' }]
 }
 
+// ── T8-B2 — THE rc.2 (activation / child-preset) LEG OF THIS SCENARIO ───────
+// WHY THE LEG CHANGES THE TOOL AND NOT THE CLAIM (T8-B1 裁定; DoD "新形上会话
+// 日志无 subagent Job"): on the activation face the delegation tool carries NO
+// `run_in_background` switch and NO one-shot background path
+// (`dsh-tool-subagent/lib/index.js:408-423` fixes the args, `:466-473` returns
+// the `{kind:'activation', name}` receipt; `dsh-subagent/lib/types/
+// run-settlement.js` says only the one-shot background path uses Jobs), so a
+// `subagent` Job CANNOT be produced there — the P3-T13 construction is a
+// legacy-face fact. The branch of the listener that survives on child-preset is
+// `bash` (`shouldNotifyForJobInShape`: bash TRUE / subagent FALSE), and `bash`
+// really registers a Job on rc.2 — verbatim `dsh-tool-bash/lib/index.js:408-418`
+// (`jobs.start({kind:'bash', label: args.command, toolCall:{callId,rootCallId},
+// owner, …})`; `run_in_background` in the schema at `:539`;
+// `enableRunInBackground: z.boolean().default(true)` at `:239`). So the SAME
+// claim — one terminal settlement → exactly one port anchor, no false positive,
+// no swallowed dispatch failure — rides the ONE job kind this face produces, and
+// the retirement is asserted POSITIVELY: no subagent-kind job notice, no
+// name-ified subagent completion notice, no subagent session at all.
+/** The fixture the background bash job writes — the job's proof of real work. */
+const BACKGROUND_BASH_FIXTURE_NAME = 'background-bash-proof.txt'
+/** A byte-level marker inside that fixture, so the job's bytes are attributable. */
+const BACKGROUND_BASH_SENTINEL = 'OMO-E2E-BG-BASH-9f2c41'
+/** The parent's closing text on the activation leg. */
+const BACKGROUND_BASH_SUMMARY =
+  'MOCK-BACKGROUND-BASH-SUMMARY-6b3d08: the background bash job was launched and the turn completed'
+/** The activation prompt: it names the background bash job the script dispatches. */
+const BACKGROUND_BASH_PROMPT =
+  'e2e background-notification-log (activation shape): start a background bash job that writes a proof file and prints it back, then summarize that you launched it'
+/** The command the model dispatches — and, verbatim, the rc.2 job LABEL. */
+function backgroundBashCommand(sandbox) {
+  const fixturePath = join(sandbox.project, BACKGROUND_BASH_FIXTURE_NAME)
+  return `printf '%s\\n' ${BACKGROUND_BASH_SENTINEL} > ${fixturePath} && cat ${fixturePath}`
+}
 /**
- * background-notification-log script: the parent's step 1 fires ONE delegation
- * with `run_in_background: true`, step 2 closes the turn with a summary text.
- * The child role (`explore`) gets its own single text step. The `description`
- * IS the background job's label (`dsh-tool-subagent` passes `args.description`
- * to `jobs.start`), so it is pinned to the expected label rather than to prose.
+ * The native reporter's notice for THIS job (`dsh-tool-jobs/lib/index.js:172-176`
+ * `noticeDetail` → ` (<kind>: <label-first-line>) finished <statusLine>`, the
+ * label being `job.label.trimStart()` = the command). The kind is the live/
+ * retired split in ONE token: `bash:` is the live branch, `subagent:` retired.
  */
-function backgroundNotificationScript() {
+const BACKGROUND_BASH_NATIVE_NOTICE_RE = /background job \S+ \(bash: /
+/**
+ * The same reporter's terminal-status tail, kept as its own byte witness. The
+ * closing bracket is deliberately NOT required: rc.2 spells the tail
+ * `[status: completed, exit code 0]` (measured, sandbox `/tmp/omo-dsh-e2e-m6PG7I`
+ * seq 31), where the legacy render the sibling regex pins closes after the bare
+ * status.
+ */
+const BACKGROUND_NATIVE_TERMINAL_STATUS_RE = /\[status: (?:completed|killed|failed)/
+/** ANY subagent-kind job notice — on the activation face this must be ABSENT. */
+const ANY_SUBAGENT_JOB_NOTICE_RE = /background job \S+ \(subagent: /
+/** The rc.2 native subagent completion notice (`dsh-subagent/lib/index.js:434`). */
+const ANY_SUBAGENT_COMPLETION_NOTICE_RE = /\bBackground subagent \S+ finished\b/
+
+/** Whether any durable parent event carries the native notice for the BASH job. */
+function nativeBashJobsNoticeDelivered(events) {
+  return (events ?? []).some((event) => {
+    if (event.type !== 'user/message') return false
+    const text = messageContentText(event.data)
+    return BACKGROUND_BASH_NATIVE_NOTICE_RE.test(text)
+      && BACKGROUND_NATIVE_TERMINAL_STATUS_RE.test(text)
+  })
+}
+
+/**
+ * background-notification-log script. SHAPE DISPATCH (T8-B2): the LEGACY branch
+ * is byte-identical to P3-T13 (one `explore` delegation with
+ * `run_in_background: true` on the one-shot row — see the section header); the
+ * ACTIVATION branch fires ONE `bash` call with `run_in_background: true` and
+ * dispatches NO delegation at all, because on that face `run_in_background` is
+ * not a parameter of the delegation tool and no subagent Job can exist.
+ * `description` is part of the real bash parameter schema in both shapes
+ * (`dsh-tool-bash/lib/index.js:268` `required: true`).
+ */
+function backgroundNotificationScript(sandbox) {
+  if (E2E_SHAPE === E2E_SHAPE_ACTIVATION) {
+    return {
+      sisyphus: [
+        {
+          type: 'tool_call',
+          name: 'bash',
+          arguments: {
+            command: backgroundBashCommand(sandbox),
+            description: 'Write the background-job proof file and print it back',
+            run_in_background: true,
+          },
+        },
+        { type: 'text', text: BACKGROUND_BASH_SUMMARY },
+      ],
+    }
+  }
   return {
     sisyphus: [
       {
@@ -4282,18 +4371,23 @@ function backgroundNotificationScript() {
  *   * the port's anchor line (the listener's own delivery), and
  *   * the native reporter's settlement notice in the parent's durable log
  *     (proving the job really settled — the notice lands as its own event, so
- *     the anchor can legitimately precede it by a beat).
+ *     the anchor can legitimately precede it by a beat). The notice is read
+ *     through the SAME shape the script dispatched in (T8-B2): `subagent:` on
+ *     legacy, `bash:` on activation.
  * The return value is informational only: a timeout lets the analysis run and
  * report the honest FAIL (a missing anchor or a missing settlement), never a
  * driver crash.
  */
 async function awaitBackgroundNotificationSettlement(boot, sandbox, sessionId, timeoutMs = 20_000) {
   const deadline = Date.now() + timeoutMs
+  const noticeSeen = E2E_SHAPE === E2E_SHAPE_ACTIVATION
+    ? (events) => nativeBashJobsNoticeDelivered(events)
+    : (events) => nativeJobsNoticeDelivered(events)
   let anchorReady = false
   let noticeReady = false
   while (Date.now() < deadline) {
     anchorReady = notificationLinesOf(boot.log(), BACKGROUND_NOTIFICATION_LOG_PREFIX).length > 0
-    noticeReady = nativeJobsNoticeDelivered(parentSessionLog(sandbox, sessionId)?.events)
+    noticeReady = noticeSeen(parentSessionLog(sandbox, sessionId)?.events)
     if (anchorReady && noticeReady) return true
     await sleep(250)
   }
@@ -10281,18 +10375,38 @@ export function analyzeSessionNotificationLog(
  * are MUTATION-TESTED in the self-test, each failing on its own named check.
  */
 export function analyzeBackgroundNotificationLog(
-  { log, childLog, allLogs, requests, providersJson, bootLog },
+  { log, childLog, allLogs, requests, providersJson, bootLog, bashCommand, bashFixturePath },
   routes,
 ) {
   const events = log?.events ?? []
   const childEvents = childLog?.events ?? []
   const sisyphusRequests = requests.filter((request) => request.role === 'sisyphus')
+  // T8-B2 SHAPE DISPATCH over the TRIGGER: legacy looks for the ONE-SHOT
+  // delegation (`kind:'subagent'` job), activation for the background `bash` call
+  // (`kind:'bash'` job, label = the command). The `run_in_background: true` read
+  // is the same on both faces — it is the bash tool's OWN schema parameter
+  // (`dsh-tool-bash/lib/index.js:279`), a different tool's face than the
+  // delegation switch T7-B2 dropped.
+  const activationLeg = E2E_SHAPE === E2E_SHAPE_ACTIVATION
+  const expectedJobLabel = activationLeg ? (bashCommand ?? '') : BACKGROUND_NOTIFICATION_EXPECTED_LABEL
+  const expectedAnchorLine = activationLeg
+    ? `${BACKGROUND_NOTIFICATION_LOG_PREFIX}completed ${expectedJobLabel}`
+    : BACKGROUND_NOTIFICATION_EXPECTED_ANCHOR
   const delegatingCall = events.find((event) => {
     if (event.type !== 'tool/call') return false
     const args = toolCallArguments(event)
-    return args?.run_in_background === true
+    if (args?.run_in_background !== true) return false
+    return activationLeg ? event.data?.name === 'bash' : true
   })
   const delegatingArgs = delegatingCall === undefined ? undefined : toolCallArguments(delegatingCall)
+  // The activation face's RETIREMENT evidence (DoD: "新形上会话日志无 subagent
+  // Job"): durable parent events are the byte surface — a `subagent:` job notice
+  // (the native reporter's kind token, `dsh-tool-jobs/lib/index.js:176`) or a
+  // name-ified subagent completion notice (`dsh-subagent/lib/index.js:434`) would
+  // each be a job/notice this shape must not produce.
+  const allEventText = events
+    .map((event) => `${event.type ?? ''} ${messageContentText(event.data)}`)
+    .join('\n')
 
   // The anchor facts, each read from a fresh regex (the module-level one carries
   // /g and is shared): the PARSED status/label pairs, and the byte-for-byte
@@ -10305,7 +10419,7 @@ export function analyzeBackgroundNotificationLog(
   const anchorCount = anchorMatches.length
   const anchorLineCount = (bootLog ?? '')
     .split('\n')
-    .filter((line) => line.trim() === BACKGROUND_NOTIFICATION_EXPECTED_ANCHOR).length
+    .filter((line) => line.trim() === expectedAnchorLine).length
   const anchorLines = notificationLinesOf(bootLog, BACKGROUND_NOTIFICATION_LOG_PREFIX)
   // The swallowed-failure channel: the backend's own report that
   // `execFile(NOTIFY_SEND_COMMAND, …)` could not be run at all. `countMatches`
@@ -10351,20 +10465,31 @@ export function analyzeBackgroundNotificationLog(
       topLevelSession: false,
     }),
     // (a) a background job really was started: a `tool/call` whose parsed
-    // arguments asked for the background, with a real callId.
+    // arguments asked for the background, with a real callId. On the activation
+    // face the trigger is specifically the `bash` call (T8-B2).
     backgroundJobDelegationObserved:
       delegatingCall !== undefined
       && delegatingArgs?.run_in_background === true
       && typeof delegatingCall.data?.callId === 'string',
     // ... and the delegated child really ran (its own session log with the
-    // producer-written subagent header), so a settlement was a real event.
-    delegatedChildSessionRan:
-      childLog !== undefined
-      && childLog.header?.origin === 'subagent'
-      && childEvents.length > 0,
+    // producer-written subagent header), so a settlement was a real event. This
+    // half is LEGACY-FACE ONLY by construction: the activation leg dispatches no
+    // delegation, so its non-vacuity witness is the bash Job's own notice below
+    // plus the fixture the job wrote (`bashFixtureLandedOnDisk`).
+    ...(activationLeg
+      ? {}
+      : {
+        delegatedChildSessionRan:
+          childLog !== undefined
+          && childLog.header?.origin === 'subagent'
+          && childEvents.length > 0,
+      }),
     // ... and DSH's native reporter delivered the settlement to the parent, so
-    // the listener had a real settlement to observe.
-    nativeSettlementNoticeDelivered,
+    // the listener had a real settlement to observe. KIND-EXPLICIT per face
+    // (T8-B2): `subagent:` on legacy, `bash:` on activation.
+    ...(activationLeg
+      ? { nativeBashSettlementNoticeDelivered: nativeBashJobsNoticeDelivered(events) }
+      : { nativeSettlementNoticeDelivered }),
     // (d) the anchor line appeared EXACTLY ONCE, byte-for-byte. This is the
     // primary positive claim of the fix (P3-T13): the deferred
     // `ctx.inject(['jobs'])` subscription really reaches `onJobDone`.
@@ -10374,10 +10499,37 @@ export function analyzeBackgroundNotificationLog(
     backgroundNotificationAnchorTerminalStatus:
       anchorCount === 1
       && BACKGROUND_NOTIFICATION_TERMINAL_STATUSES.includes(anchorStatuses[0]),
-    // ... and with THIS job's label (the delegation's `description`, which the
-    // one-shot background path passes to `jobs.start` verbatim).
+    // ... and with THIS job's label: the delegation's `description` (which the
+    // legacy one-shot path passes to `jobs.start` verbatim), or — on the
+    // activation face — the `bash` command, which rc.2 uses AS the label
+    // (`dsh-tool-bash/lib/index.js:414` `label: args.command`).
     backgroundNotificationAnchorLabelExpected:
-      anchorCount === 1 && anchorLabels[0] === BACKGROUND_NOTIFICATION_EXPECTED_LABEL,
+      anchorCount === 1 && anchorLabels[0] === expectedJobLabel,
+    // ── T8-B2 ACTIVATION-ONLY: THE RETIRED BRANCH, ASSERTED BY ITS ABSENCE ──
+    // The DoD claim "新形上会话日志无 subagent Job" read on the byte surface, in
+    // three independent ways: no `subagent:` job notice from the native reporter,
+    // no name-ified subagent completion notice, and no subagent SESSION at all
+    // (a `subagent` Job is the only thing that would have one here). Silent on
+    // legacy, where the two surviving checks above own the positive half.
+    ...(activationLeg
+      ? {
+        activationNoSubagentJobNotice: !ANY_SUBAGENT_JOB_NOTICE_RE.test(allEventText),
+        activationNoSubagentCompletionNotice: !ANY_SUBAGENT_COMPLETION_NOTICE_RE.test(allEventText),
+        activationNoSubagentSession: (allLogs ?? [])
+          .every((candidate) => candidate.header?.origin !== 'subagent'),
+        activationNoDelegationToolCall: events.every(
+          (event) => event.type !== 'tool/call'
+            || !DELEGATION_TOOL_NAMES.includes(String(event.data?.name ?? '')),
+        ),
+        bashFixtureLandedOnDisk: (() => {
+          try {
+            return (readFileSync(bashFixturePath ?? '', 'utf8')).includes(BACKGROUND_BASH_SENTINEL)
+          } catch {
+            return false
+          }
+        })(),
+      }
+      : {}),
     // (e) no false positive: exactly ONE NON-FAILURE line on the notification
     // channel, and it is the well-formed anchor the listener really owns (the
     // regex-parsed count is 1). A second anchor (the double-notification failure
@@ -10416,7 +10568,7 @@ export function analyzeBackgroundNotificationLog(
   const failed = Object.entries(checks).filter(([, value]) => value !== true).map(([name]) => name)
   const bonus = {
     anchorCarrier: 'boot-log (dsh process stdout/stderr via console.log in the registrar)',
-    expectedAnchorLine: BACKGROUND_NOTIFICATION_EXPECTED_ANCHOR,
+    expectedAnchorLine,
     notificationLines: anchorLines,
     notificationAnchorCount: anchorCount,
     notificationAnchorLineCount: anchorLineCount,
@@ -10445,9 +10597,15 @@ export function analyzeBackgroundNotificationLog(
     delegatingArguments: delegatingArgs ?? null,
     // P3-T13: recorded so a reader can tell WHY this scenario edits its own
     // sandbox preset (the shipped row is continuable; only the one-shot
-    // background path registers a ctx.jobs entry).
-    delegationBackgroundMode: 'one-shot (scenario-local preset edit)',
-    jobLabelSource: "the delegation `description` (dsh-tool-subagent jobs.start label)",
+    // background path registers a ctx.jobs entry). T8-B2: on the activation face
+    // NO row edit happens and NO delegation runs — the job is the bash tool's own
+    // (`dsh-tool-bash/lib/index.js:408-418`), so both fields say so.
+    delegationBackgroundMode: activationLeg
+      ? 'bash run_in_background (native rc.2 background job; no row edit, no delegation)'
+      : 'one-shot (scenario-local preset edit)',
+    jobLabelSource: activationLeg
+      ? 'the bash command (dsh-tool-bash jobs.start label, lib/index.js:414)'
+      : "the delegation `description` (dsh-tool-subagent jobs.start label)",
     delegatedChildSessions: (allLogs ?? [])
       .filter((candidate) => candidate.header?.origin === 'subagent')
       .map((candidate) => candidate.path),
@@ -29236,24 +29394,44 @@ const SCENARIOS = [
   {
     // P3-T13 (plan §4.2 pattern F; task book WP-5): the background-notification
     // listener's chain, driven through the ONE observable `ctx.jobs`
-    // construction this harness has — a `run_in_background: true` delegation
-    // from the conductor, on a ONE-SHOT background row (the shipped concerto
-    // rows are `continuable`, and a continuable child has no background job at
-    // all; see the scenario section's fact 2 and
-    // `enableOneShotBackgroundExplore`). The parent turn closes immediately, the
-    // child settles later, and the port's deferred `ctx.inject(['jobs'])`
-    // subscription turns that settlement into the anchor line
-    // `[omo-hooks] background-notification: <terminal status> explore` —
-    // EXACTLY ONCE. The job is deliberately never read or waited for: a read
-    // marks `reported` and the port would correctly stay silent, which is a
+    // construction THIS shape has (T8-B2 made the second half real):
+    //   * LEGACY — a `run_in_background: true` delegation from the conductor on a
+    //     ONE-SHOT background row (the shipped concerto rows are `continuable`,
+    //     and a continuable child has no background job at all; see the scenario
+    //     section's fact 2 and `enableOneShotBackgroundExplore`) → `kind:'subagent'`;
+    //   * ACTIVATION (rc.2 / child-preset) — ONE `bash` call with
+    //     `run_in_background: true`, the job kind this face really produces
+    //     (`dsh-tool-bash/lib/index.js:408-418`), and NO delegation at all: the
+    //     delegation face has no background switch, so a `subagent` Job is
+    //     structurally absent and the hook's retired branch is asserted by its
+    //     absence (see the T8-B2 block above the script).
+    // The parent turn closes immediately, the job settles later, and the port's
+    // deferred `ctx.inject(['jobs'])` subscription turns that settlement into the
+    // anchor line `[omo-hooks] background-notification: <terminal status> <label>`
+    // — EXACTLY ONCE (label = the delegation `description` on legacy, the command
+    // verbatim on activation). The job is deliberately never read or waited for: a
+    // read marks `reported` and the port would correctly stay silent, which is a
     // DIFFERENT path (the sibling suite covers the reported gate in unit tests).
     name: 'background-notification-log',
-    prompt: BACKGROUND_NOTIFICATION_PROMPT,
-    roles: ['sisyphus', BACKGROUND_NOTIFICATION_EXPECTED_LABEL],
+    prompt: E2E_SHAPE === E2E_SHAPE_ACTIVATION ? BACKGROUND_BASH_PROMPT : BACKGROUND_NOTIFICATION_PROMPT,
+    // The activation leg dispatches no delegation, so it registers no child lane:
+    // an unrequested MOCKROLE lane would be a lane that must never be called.
+    roles: E2E_SHAPE === E2E_SHAPE_ACTIVATION
+      ? ['sisyphus']
+      : ['sisyphus', BACKGROUND_NOTIFICATION_EXPECTED_LABEL],
     script: backgroundNotificationScript,
     // The scenario-local preset edit that makes a real JobRegistry entry
-    // possible (runs after boot, before the session composes its tools).
+    // possible (runs after boot, before the session composes its tools); on the
+    // activation face it declares ZERO edits — the bash Job needs no row flip.
     augmentMaterialized: enableOneShotBackgroundExplore,
+    analysisInput: (sandbox) => (
+      E2E_SHAPE === E2E_SHAPE_ACTIVATION
+        ? {
+          bashCommand: backgroundBashCommand(sandbox),
+          bashFixturePath: join(sandbox.project, BACKGROUND_BASH_FIXTURE_NAME),
+        }
+        : {}
+    ),
     settle: (boot, sandbox, sessionId) => awaitBackgroundNotificationSettlement(boot, sandbox, sessionId),
     analyze: analyzeBackgroundNotificationLog,
   },
@@ -29338,6 +29516,18 @@ const SCENARIOS = [
     // whitespace-only completion is upstream's `.trim() === ""` empty case, and
     // the parent's result must BE the corrective text verbatim; the oracle
     // child's real answer must come through untouched.
+    //
+    // T8-B2 VERDICT ON THE rc.2 LEG (marker ↔ cluster check, `.omo/evidence/
+    // p65t8/b2`): this row stays LEGACY, matching `T7_T8_OWNED_CLUSTERS` (one
+    // member, pinned at `t8-cluster-registry` in the self-test) and the
+    // T8-OWNED CLUSTER block at the fixture. The bash alternative was EVALUATED
+    // and REFUSED on the hook's own face gate, not on convenience:
+    // `isDelegationExecution` accepts ONLY `DELEGATION_TOOL_NAMES`
+    // (`hooks/empty-task-response-detector.ts:252-256`) — `bash` is not a member,
+    // so an empty bash result never reaches `decideEmptyTaskResponse` and could
+    // not be corrected there; a "green" rc.2 leg built on bash would assert a
+    // surface this hook does not own. Ceiling unchanged (B1 登记): the rc.2 half
+    // of the coverage stays the unit-level ACTIVATION ARM negative.
     name: 'empty-task-response-corrected',
     prompt: EMPTY_TASK_PROMPT,
     roles: ['sisyphus', 'explore', 'oracle'],

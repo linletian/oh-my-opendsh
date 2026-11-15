@@ -219,6 +219,7 @@ import {
   type RemainingTokenReader,
   type TruncatorAcceptDecision,
 } from './tool-output-truncator.ts'
+import { readRuntimeShapeVerdict } from './background-notification.ts'
 
 /** The manifest id this registrar implements (manifest.ts row H-21). */
 export const DIRECTORY_README_INJECTOR_ID = 'directory-readme-injector'
@@ -593,9 +594,15 @@ export function createDirectoryReadmeInjector(deps: ReadmeInjectorDeps): Directo
     }
 
     if (injected === '') return undefined
+    // T8-B3 (b-1): OUR content face only — the text the read tool produced goes
+    // through the activation table; the README block appended below stays verbatim
+    // (a project file is not a vendor skill, and this gate does not own it).
     return {
       kind: 'accept',
-      content: [{ type: 'text', text: `${readRenderedText(result)}${injected}` }],
+      content: [{
+        type: 'text',
+        text: `${rewriteVendorReadTextForShape(readReadPath(exec), readRenderedText(result))}${injected}`,
+      }],
     }
   }
 
@@ -647,7 +654,27 @@ async function handleDirectoryReadmeInjection(
   } catch {
     return delegate()
   }
-  if (decision === undefined) return delegate()
+  if (decision === undefined) {
+    // T8-B3 (b-1): chain order untouched — delegate FIRST, then look at what the
+    // downstream chain returned. A vendor `read` whose text the chain accepted gets
+    // the same table; anything unrecognised is handed back byte-for-byte, because
+    // this gate rewrites its OWN copy face only.
+    // T8-B4 (D3, tester overstatement closed): `decide()` returns `undefined` for
+    // TWO different reasons — "not a `read`" (`isReadExecution`, :553) and "a
+    // `read` this gate has nothing to say about". This arm only ever claimed the
+    // second, so the tool name is re-checked HERE before any rewrite: a non-`read`
+    // execution (a `bash` stdout, a `grep` hit) is handed back untouched instead of
+    // being scanned for vendor-copy phrases. Narrowing only — every `read` that
+    // reached this line before still does, and the `next()`-first order is intact
+    // (`grep` still delegates exactly once, `directory-readme-injector.test.ts` ⑮).
+    if (!isReadExecution(exec)) return delegate()
+    const downstream = await delegate()
+    const text = acceptDecisionText(downstream)
+    if (text === undefined) return downstream
+    const rewritten = rewriteVendorReadTextForShape(readReadPath(exec), text)
+    if (rewritten === text) return downstream
+    return { kind: 'accept', content: [{ type: 'text', text: rewritten }] }
+  }
   return decision
 }
 
@@ -745,4 +772,230 @@ export const registerDirectoryReadmeInjector: HookRegistrar = (
   // single NOTE (a service already reachable via `ctx.get` or an inject callback
   // that ran makes it a no-op); the flag keeps every shape at exactly one line.
   noteWorkingDirectoryMissing()
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// T8-B3 (路径 b / b-1 叠加) — vendor skills·references 读取结果的 activation 形改写。
+//
+// 主线程裁定：b-2（并行新增一条闸 `read` 的 post-execute 行）**禁用**；本改写
+// **叠加**在既有 `directory-readme-injector` 的 read 闸内，链序原样保持：
+//   · 本闸**有 decision 时依旧 `return decision`、不 `next()`**（原 :535-549 语义
+//     一字不动），只在重建 content 时把**属于自己读到的那段正文**过一遍表；
+//   · 本闸**无 decision 时依旧先 `await next()`**（链序不变），再只看下游返回的
+//     accept decision 里那段文本；形态不认识（`value` 替换 / 非纯文本 / 多块）就
+//     **原样交回**——本闸不重铸别人的内容面。
+// 路径闸：只有落在 vendor skills / prompts-team 前缀下的读取才被改写；README 注入块
+// 是项目自有文件，本表不碰（负例套件逐条钉）。
+// ─────────────────────────────────────────────────────────────────────────────
+// --- T8-B3 文案面：activation 形改写（已知旧 API 短语 → rc.2 新契约等价句）------
+// R2-M-5: ONLY the enumerated phrases below; no generic rewriting; vendor bytes
+// untouched (this runs on the text the model is about to see).
+// Shape: `child-preset` rewrites; `legacy` AND unresolved serve the SAME string
+// instance byte-for-byte (failing towards legacy is deliberate — an unresolved
+// shape on a 0.2.0 host must not receive a contract that host lacks).
+// Fence: inside a ``` block the knob is DELETED (rc.2 `subagent` has no background
+// parameter, dsh-tool-subagent/lib/index.js:355-396 — inventing one is worse).
+
+/** The only shape whose copies this rewrite owns. */
+export const ACTIVATION_COPY_SHAPE = 'child-preset'
+
+/** One known old-API phrase and what replaces it, per face (code vs prose). */
+export interface ActivationCopyRule {
+  readonly id: string
+  readonly pattern: RegExp
+  readonly inCode: string
+  readonly inProse: string
+  readonly why: string
+}
+
+/** ORDER IS LOAD-BEARING: specific phrases before the generic residue rules. */
+export const ACTIVATION_COPY_RULES: readonly ActivationCopyRule[] = Object.freeze([
+  {
+    id: 'sync-handoff',
+    pattern: /runs \*\*synchronously\*\* \(`run_in_background: false`\)/g,
+    inCode: 'runs as an **activation you wait on**',
+    inProse: 'runs as an **activation you wait on** (rc.2 has no background knob; the completion notice IS the handoff)',
+    why: 'hyperplan/SKILL.md:459',
+  },
+  {
+    id: 'foreground-handoff-phrase',
+    pattern: /as a foreground task \(you wait for the plan\)/g,
+    inCode: 'as an activation you wait on',
+    inProse: 'as an activation you wait on (its completion notice carries the plan)',
+    why: 'hyperplan/SKILL.md:392',
+  },
+  {
+    id: 'collect-background-results',
+    pattern: /collect background results/gi,
+    inCode: 'collect completion notices',
+    inProse: 'collect completion notices',
+    why: 'refactor/SKILL.md:187',
+  },
+  {
+    id: 'background-task-id-list',
+    pattern: /for each background task ID \(`bg_\.\.\.`\)/g,
+    inCode: 'for each activated child (by its name)',
+    inProse: 'for each activated child (by its name)',
+    why: 'init-deep/SKILL.md:137; rc.2 addresses children by name (T1 Q-17)',
+  },
+  {
+    id: 'poll-whole-line',
+    pattern: /^[ \t]*background_output[ \t]*\([^)\n]*\)[ \t]*$/gm,
+    inCode: "// rc.2: each child's result arrives automatically as its completion notice, addressed by name — nothing to poll",
+    inProse: "each child's result arrives automatically as its completion notice, addressed by name",
+    why: 'refactor:189-190, remove-ai-slops:172 — `background_output` is no tool on rc.2',
+  },
+  {
+    id: 'poll-call',
+    pattern: /background_output[ \t]*\(([^)\n]*)\)/g,
+    inCode: 'the completion notice (arrives automatically)',
+    inProse: 'the child\'s completion notice',
+    why: 'table rows + mid-line calls (ulw-research:17, review-work:16, ulw-execute:18, init-deep:137); inCode NEVER echoes a capture group — the captured args ARE the retired face (`task_id="bg_..."`) and must not reach the model (T8 micro-fix R2 F-1)',
+  },
+  {
+    id: 'background-knob-line',
+    pattern: /^[ \t]*run_in_background[ \t]*[:=][ \t]*(?:true|false)[ \t]*,?[ \t]*\r?\n/gm,
+    inCode: '',
+    inProse: '',
+    why: 'visual-qa:116/165/270, review-work:131-455, refactor:111-143, hyperplan:398, debugging refs',
+  },
+  {
+    id: 'background-knob-inline',
+    pattern: /[ \t]*run_in_background[ \t]*[:=][ \t]*(?:true|false)[ \t]*,?/g,
+    inCode: '',
+    inProse: 'activation (rc.2 has no background knob)',
+    why: 'init-deep:52-85, ulw-research:188/204/252/328, remove-ai-slops:170, hyperplan:27, insane-search:44',
+  },
+  {
+    id: 'to-the-background',
+    pattern: /to the background/g,
+    inCode: 'as activations',
+    inProse: 'as activations',
+    why: 'atlas-persona:72 + vendor prose parity',
+  },
+  {
+    id: 'in-the-background',
+    pattern: /in the background/g,
+    inCode: 'as an activation',
+    inProse: 'as an activation',
+    why: 'roster triggers + vendor prose',
+  },
+  {
+    id: 'bare-foreground-korean',
+    pattern: /foreground에서/g,
+    inCode: '이어서 (완료 알림을 받는다)',
+    inProse: '이어서 (완료 알림을 받는다)',
+    why: 'insane-search/README.md:45 — Korean prose; an English substitution mid-sentence would mangle it',
+  },
+  {
+    id: 'bare-foreground',
+    pattern: /\bforeground\b/g,
+    inCode: 'activation you wait on',
+    inProse: 'activation you wait on',
+    why: 'hyperplan:392 residue, insane-search:45',
+  },
+  {
+    id: 'bare-run-in-background',
+    pattern: /`run_in_background`/g,
+    inCode: '`activation` (rc.2 has no background knob)',
+    inProse: '`activation` (rc.2 has no background knob)',
+    why: 'backticked mention with no value',
+  },
+  {
+    id: 'bare-background-output',
+    pattern: /background_output/g,
+    inCode: 'the completion notice',
+    inProse: 'the completion notice',
+    why: 'residue in tables and headings',
+  },
+  {
+    id: 'agent-id-param',
+    pattern: /\bagent_id\b/g,
+    inCode: 'agent',
+    inProse: 'agent',
+    why: 'rc.2 renamed the control parameter (dsh-tool-subagent-control/lib/index.js:257 `args.agent`; T1 Q-17 THREW on the old name)',
+  },
+])
+
+/** One slice of a document: inside or outside a ``` fence. */
+export interface CopySegment {
+  readonly code: boolean
+  readonly text: string
+}
+
+/**
+ * Split a document into fenced / unfenced slices. An UNCLOSED fence runs to the
+ * end of the text (fail-towards-code: deletion only removes a parameter, so a
+ * bogus sentence can never reach the model).
+ */
+export function splitFencedSegments(text: string): readonly CopySegment[] {
+  const segments: CopySegment[] = []
+  const fence = /^[ \t]*```[^\n]*\r?\n?/gm
+  let cursor = 0
+  let inCode = false
+  let m: RegExpExecArray | null
+  while ((m = fence.exec(text)) !== null) {
+    segments.push({ code: inCode, text: text.slice(cursor, m.index) })
+    segments.push({ code: true, text: m[0] })
+    cursor = m.index + m[0].length
+    inCode = !inCode
+  }
+  segments.push({ code: inCode, text: text.slice(cursor) })
+  return segments.filter((s) => s.text.length > 0)
+}
+
+/** One slice through the table, with the face chosen ONCE for the whole slice. */
+function rewriteSegment(segment: CopySegment): string {
+  let out = segment.text
+  for (const rule of ACTIVATION_COPY_RULES) {
+    out = out.replace(rule.pattern, segment.code ? rule.inCode : rule.inProse)
+  }
+  return out
+}
+
+/**
+ * The text for one shape. `child-preset` runs the table slice by slice; every
+ * other verdict (legacy, unresolved, throwing caller) returns the SAME string it
+ * was given — identity, not just equality, so "legacy untouched" is pinned.
+ */
+export function rewriteActivationCopy(text: string, shape: string | undefined): string {
+  if (shape !== ACTIVATION_COPY_SHAPE) return text
+  return splitFencedSegments(text).map(rewriteSegment).join('')
+}
+/** The vendor prefixes whose READ copies this gate owns (T8-B3 path b). */
+export const VENDOR_READ_COPY_PREFIXES: readonly string[] = Object.freeze([
+  'vendor/shared-skills/skills/',
+  'vendor/prompts-team/',
+])
+
+/**
+ * Whether one read path points into the vendor skill/reference corpus. Total and
+ * conservative: a missing or non-string path is NOT ours; backslashes fold so a
+ * Windows-style read still matches.
+ */
+export function isVendorSkillOrReferencePath(readPath: string | undefined): boolean {
+  if (typeof readPath !== 'string' || readPath.length === 0) return false
+  const p = readPath.replace(/\\/g, '/')
+  return VENDOR_READ_COPY_PREFIXES.some((prefix) => p.includes(prefix))
+}
+
+/** The single text block of an accept decision, when that is what it is. */
+function acceptDecisionText(decision: unknown): string | undefined {
+  if (!isObject(decision)) return undefined
+  const content = (decision as { readonly content?: unknown }).content
+  if (!Array.isArray(content) || content.length !== 1) return undefined
+  const block = content[0]
+  if (!isObject(block)) return undefined
+  const b = block as { readonly type?: unknown; readonly text?: unknown }
+  if (b.type !== 'text' || typeof b.text !== 'string') return undefined
+  return b.text
+}
+
+/**
+ * Path b entry: the text a `read` is about to show the model, rewritten for the
+ * shape. BOTH gates live in here (path + shape) so no caller can forget one.
+ */
+export function rewriteVendorReadTextForShape(readPath: string | undefined, text: string): string {
+  if (!isVendorSkillOrReferencePath(readPath)) return text
+  return rewriteActivationCopy(text, readRuntimeShapeVerdict())
 }
