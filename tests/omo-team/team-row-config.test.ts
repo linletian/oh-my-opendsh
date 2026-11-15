@@ -124,3 +124,38 @@ describe('P5-T14 row Config — the live consumption chain', () => {
     if (!nine.ok) expect(nine.message).toContain('exceeds max 8 members.')
   })
 })
+
+// ── P6.5-T10-B1 · runtimeShape（显式 shape 声明词汇）─────────────────────────
+describe('P6.5-T10 team row Config runtimeShape — 双形显式声明', () => {
+  it('accepts the two terminal tokens verbatim and keeps the key ABSENT when unset (缺省=不声明)', () => {
+    expect(validateTeamRowConfig({ runtimeShape: 'legacy' })).toEqual({ ok: true, value: { maxMembers: MAX_TEAM_MEMBERS, runtimeShape: 'legacy' } })
+    expect(validateTeamRowConfig({ runtimeShape: 'child-preset' })).toEqual({ ok: true, value: { maxMembers: MAX_TEAM_MEMBERS, runtimeShape: 'child-preset' } })
+    const unset = validateTeamRowConfig({})
+    expect(unset.ok).toBe(true)
+    if (unset.ok) expect('runtimeShape' in unset.value).toBe(false)
+    const viaNew = new Config({ runtimeShape: 'child-preset', maxMembers: 3 })
+    expect(viaNew.runtimeShape).toBe('child-preset')
+    expect(viaNew.maxMembers).toBe(3)
+    expect(new Config({}).runtimeShape).toBeUndefined()
+  })
+
+  it('rejects every non-terminal token with a named issue (unknown-token laundering is the anti-pattern)', () => {
+    for (const bad of ['auto', 'pending', 'failed', 'LEGACY', 'Child-Preset', '', 1, null, true, {}]) {
+      const out = validateTeamRowConfig({ runtimeShape: bad })
+      expect(out.ok, `token ${JSON.stringify(bad)} must be rejected`).toBe(false)
+      if (!out.ok) expect(out.issues[0]!.message).toContain("must be 'legacy' | 'child-preset'")
+    }
+    // 构造面同判（doctor-lite 臂）：非法 token 构造即 TypeError。
+    expect(() => new Config({ runtimeShape: 'auto' })).toThrow(TypeError)
+    // ~standard 面同判（cordis 宿主臂）：三臂一个判定核。
+    const std = Config['~standard'].validate({ runtimeShape: 'auto' })
+    expect('issues' in std).toBe(true)
+  })
+
+  it('setTeamRowConfig/currentTeamRowConfig round-trip the explicit shape through the singleton', () => {
+    setTeamRowConfig({ runtimeShape: 'legacy' })
+    expect(currentTeamRowConfig().runtimeShape).toBe('legacy')
+    setTeamRowConfig({})
+    expect('runtimeShape' in currentTeamRowConfig()).toBe(false)
+  })
+})

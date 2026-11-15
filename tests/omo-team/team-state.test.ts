@@ -1096,3 +1096,62 @@ describe('P5-T8b persistence — 落盘在场、双账跨实例、resume 经适�
     }
   })
 })
+
+// ── P6.5-T10-B1 · activation 面双账（name 持久 sidecar + 句柄进程内）────────
+describe('P6.5-T10 activation 面 — name 持久化 / 句柄进程内 / B2 读面', () => {
+  it('recordActivation persists the host-returned name to sidecar + mirror, verbatim', async () => {
+    const store = makeStore()
+    const state = await store.create(provisioningInput())
+    expect(state.members[0]!.activationName).toBeUndefined() // 未启动不伪造
+    await store.recordActivation(state.teamRunId, 'structure-analyst', {
+      childId: 'child-a',
+      name: 'lead/structure-analyst', // 树路径形逐字承载，不重造不剥前缀
+      dispose: async () => {},
+    })
+    expect(store.get(state.teamRunId)!.members[0]!.activationName).toBe('lead/structure-analyst')
+    expect(store.activationNameOfMember(state.teamRunId, 'structure-analyst')).toBe('lead/structure-analyst')
+    // 句柄进程内在册（B2 清单）：逐成员、childId 对位。
+    const handles = store.retainedActivationHandles(state.teamRunId)
+    expect(handles.size).toBe(1)
+    expect(handles.get('structure-analyst')!.childId).toBe('child-a')
+    // forget 只撤句柄，**不动**持久 name（诊断跨 epoch 仍有意义）。
+    store.forgetActivationHandles(state.teamRunId)
+    expect(store.retainedActivationHandles(state.teamRunId).size).toBe(0)
+    expect(store.activationNameOfMember(state.teamRunId, 'structure-analyst')).toBe('lead/structure-analyst')
+  })
+
+  it('name survives a fresh-store rebuild from disk (sidecar round-trip; handle does NOT — it is an in-process lease)', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'omo-team-state-test-'))
+    tempDirs.push(dir)
+    const config = buildTeamModeConfig({ OMO_TEAM_BASE_DIR: dir })
+    const store = new TeamStateStore(config)
+    const state = await store.create(provisioningInput())
+    await store.recordActivation(state.teamRunId, 'deep-builder', { childId: 'child-b', name: 'lead/deep-builder', dispose: async () => {} })
+    const store2 = new TeamStateStore(config)
+    await store2.rebuildIndexes()
+    expect(store2.get(state.teamRunId)!.members[1]!.activationName).toBe('lead/deep-builder')
+    expect(store2.retainedActivationHandles(state.teamRunId).size).toBe(0) // 句柄不落盘（Q-6 epoch 语义）
+  })
+
+  it('record-then-record same member overwrites the name and the handle (new epoch replaces; loud warn on childId change)', async () => {
+    const store = makeStore()
+    const state = await store.create(provisioningInput())
+    await store.recordActivation(state.teamRunId, 'deep-builder', { childId: 'child-b', name: 'lead/deep-builder', dispose: async () => {} })
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    try {
+      await store.recordActivation(state.teamRunId, 'deep-builder', { childId: 'child-b2', name: 'lead/deep-builder-2', dispose: async () => {} })
+      expect(warnSpy.mock.calls.map((c) => String(c[0])).join('\n')).toContain('OVERWRITTEN')
+      expect(store.retainedActivationHandles(state.teamRunId).get('deep-builder')!.childId).toBe('child-b2')
+    } finally {
+      warnSpy.mockRestore()
+    }
+    expect(store.activationNameOfMember(state.teamRunId, 'deep-builder')).toBe('lead/deep-builder-2')
+  })
+
+  it('unknown run on recordActivation is loud (no ghost rows)', async () => {
+    const store = makeStore()
+    await store.create(provisioningInput())
+    await expect(store.recordActivation('no-such-run', 'x', { childId: 'c', name: 'lead/x', dispose: async () => {} }))
+      .rejects.toThrowError()
+  })
+})

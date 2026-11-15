@@ -95,6 +95,7 @@ import {
 } from './team/team-registration-outcome.ts'
 import {
   registerTeamCreateSurface,
+  type ResolvedTeamRuntimeShape,
   type TeamAgent,
   type TeamContinuableChannel,
 } from './tools/team-create.ts'
@@ -343,9 +344,35 @@ export type TeamRegistrar = (
  * in MANIFEST ROSTER ORDER (manifest.ts's row order is the coverage baseline's
  * read order); the order is pinned by tests/omo-team/boot-markers.test.ts.
  */
+
+/**
+ * T10-B1 · team_create 的 shape reader（双形通道的 shape 组装点，钉死裁定
+ * T10-B1-①）：**显式优先**——row Config `runtimeShape`（team-row-config.ts，
+ * apply 期定值，source='explicit'）盖过 T4-B1b 的 `omoRuntimeShape` stash
+ * （consumedRuntimeShape，probe 在 boot ~3s settle，source 随 stash 原词）；
+ * 两者皆无终态判定 = 返回 `undefined`，由 tools/team-create.ts 的
+ * resolveTeamCreateRuntimeShape 具名 fail-loud（T4 契约：缺席不静默选臂）。
+ * 闭包读**活绑定**（不快照——T4 的 stash 在 apply 之后才落定，早绑 = 永远
+ * degraded，参考 omo-hooks 侧 T8 的 shape reader 同型）。
+ */
+export function readTeamCreateRuntimeShape(): ResolvedTeamRuntimeShape | undefined {
+  const explicit = currentTeamRowConfig().runtimeShape
+  if (explicit === 'legacy' || explicit === 'child-preset') {
+    return { shape: explicit, source: 'explicit' }
+  }
+  const stashed = consumedRuntimeShape
+  if ((stashed?.shape === 'legacy' || stashed?.shape === 'child-preset')
+    && (stashed.source === 'explicit' || stashed.source === 'probe')) {
+    return { shape: stashed.shape, source: stashed.source }
+  }
+  return undefined
+}
+
 export const TEAM_REGISTRARS: Record<string, TeamRegistrar> = {
   // P5-T5 · ① §1 行 1（manifest.ts 行序 = 本表读序，boot-markers.test.ts 钉）。
-  team_create: (ctx) => registerTeamCreateSurface(ctx, { subagents: ctx.subagents, store: teamStateStore, maxMembers: currentTeamRowConfig().maxMembers }),
+  // T10-B1：双形通道 + shape reader——ctx.subagents 原样喂入（双形接口，
+  // 分派在 executeTeamCreate），shape 由 readTeamCreateRuntimeShape 现场判定。
+  team_create: (ctx) => registerTeamCreateSurface(ctx, { subagents: ctx.subagents, store: teamStateStore, maxMembers: currentTeamRowConfig().maxMembers, runtimeShape: readTeamCreateRuntimeShape }),
   // P5-T7 · ② §1 行 2：拆除面——interrupt（保 inbox）+ drain 走 subagents
   // 的 T5 臂，lead 活体经 agents 注册表取，状态迁移/清账走同一骨架。
   team_delete: (ctx) => registerTeamDeleteSurface(ctx, { subagents: ctx.subagents, agents: ctx.agents, store: teamStateStore }),

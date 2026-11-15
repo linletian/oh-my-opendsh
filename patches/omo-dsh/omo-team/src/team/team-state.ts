@@ -305,6 +305,16 @@ export interface TeamRuntimeStateMember {
   readonly name: string
   readonly seat: string
   readonly sessionId?: string
+  /**
+   * T10-B1（tasks :359 / plan §4.6 :266）：**模型面 name**——rc.2 activation 句柄
+   * 回报的 `activation.name`（`list_agents` 所示树路径名的本仓承载）。
+   * *只作模型面/诊断*，内部寻址仍用 `sessionId`（Session id），两路径不混用
+   * （T1-B5a/Q-17：service `sendMessage` 按 id、模型面按 name）。
+   * legacy 形态（0.2.0 `startContinuable`）无此面 ⇒ 键缺席（不落盘、不伪造空串）。
+   * 落盘位 = sidecar 的 `memberActivationNames`，**不在** state.json（上游成员
+   * schema `.strict()`，多余键即拒——与 `seat` 同一待遇）。
+   */
+  readonly activationName?: string
   readonly phase: TeamMemberPhase
   readonly agentType: 'leader' | 'general-purpose'
   readonly subagent_type?: string
@@ -316,6 +326,20 @@ export interface TeamRuntimeStateMember {
   readonly worktreePath?: string
   readonly lastInjectedTurnMarker?: string
   readonly pendingInjectedMessageIds: readonly string[]
+}
+
+/**
+ * T10-B1：在册的 activation 句柄（rc.2 `SubagentActivation` 的**最小结构子集**，
+ * 零 @deepseek-ai import——本文件的 duck-typed ctx 纪律）。
+ *
+ * *为什么不写全*：状态机只需要「谁在场 + 怎么精确收摊」；`result` 的投递语义归
+ * 通道（T1 Q-5 的 delivery 双态），name 的模型面语义归 T1-B5a 契约，本层不
+ * 承载也不复刻。句柄**不持久化**（见 `TeamStateStore.activationHandles` 注）。
+ */
+export interface TeamRetainedActivation {
+  readonly childId: string
+  readonly name: string
+  dispose(): Promise<void>
 }
 
 /** 关停请求行：上游 ShutdownRequestSchema 全形状镜像。 */
@@ -495,6 +519,13 @@ export interface OmoTeamRunLedger {
    *  NOTES：category 的落盘位是 sidecar，不是 state.json 的成员行）。 */
   readonly memberCategories: Readonly<Record<string, string>>
   /**
+   * T10-B1（tasks :359）：memberName → **模型面 activation name**。新形（rc.2
+   * `startActivation`）由通道句柄回报写入；legacy 形永不写入 ⇒ 空表。
+   * sidecar 承载的理由与 `memberSeats` 同一：上游 state.json 成员 schema
+   * `.strict()`，多余键即拒。诊断面（team_status）读它，寻址面不读它。
+   */
+  readonly memberActivationNames: Readonly<Record<string, string>>
+  /**
    * **已送达**的 correlationId（去重账的权威集）。P5-T19（第三轮评审 MAJOR-1）：
    * 这张账的回答是「这条消息**投递成功过**吗」——不是「有人正在投它吗」。
    * 预约态住在下面的 `inFlightMessages`，与它分开。
@@ -606,11 +637,13 @@ export function formatCorruptLedgerWarning(
 const LOG_PREFIX = '[omo-team team-state]'
 
 /** vendored 成员行 → omo 成员行（seat 从 sidecar 补；缺位 = 空串 + 调用方 warn）。 */
-function toOmoMember(row: RuntimeState['members'][number], seat: string, category?: string): TeamRuntimeStateMember {
+function toOmoMember(row: RuntimeState['members'][number], seat: string, category?: string, activationName?: string): TeamRuntimeStateMember {
   return {
     name: row.name,
     seat,
     ...(row.sessionId !== undefined ? { sessionId: row.sessionId } : {}),
+    // T10-B1：模型面 name（sidecar 补；legacy 形 / 未落账 ⇒ 键缺席，不伪造空串）。
+    ...(typeof activationName === 'string' && activationName.length > 0 ? { activationName } : {}),
     phase: row.status,
     agentType: row.agentType,
     ...(row.subagent_type !== undefined ? { subagent_type: row.subagent_type } : {}),
@@ -640,7 +673,7 @@ function assembleState(vendored: RuntimeState, ledger: OmoTeamRunLedger): TeamRu
     status: vendored.status,
     ...(vendored.leadSessionId !== undefined ? { leadSessionId: vendored.leadSessionId } : {}),
     ...(vendored.tmuxLayout !== undefined ? { tmuxLayout: vendored.tmuxLayout } : {}),
-    members: vendored.members.map((row) => toOmoMember(row, ledger.memberSeats[row.name] ?? '', ledger.memberCategories[row.name])),
+    members: vendored.members.map((row) => toOmoMember(row, ledger.memberSeats[row.name] ?? '', ledger.memberCategories[row.name], ledger.memberActivationNames[row.name])),
     shutdownRequests: vendored.shutdownRequests.map((row) => ({ ...row })),
     bounds: { ...vendored.bounds },
     processedMessageIds: [...ledger.processedMessageIds],
@@ -673,6 +706,14 @@ export class TeamStateStore {
   private readonly mirror = new Map<string, TeamRuntimeState>()
   private readonly teamRunIdByLeadSession = new Map<string, string>()
   private readonly participationByMemberSession = new Map<string, TeamMemberParticipation>()
+  /**
+   * T10-B1：进程内的 activation 句柄表（键 = `${teamRunId}\0${memberName}`）。
+   * **不落盘**——`SubagentActivation` 是一次驻留 epoch 的身份（Q-6：`dispose()`
+   * 只指向这一次 activation，绝不指向后续 resume），把带闭包的死句柄跨进程
+   * replay = 假精确。boot 后本表空；新形 boot 的整树清理归 B2 的
+   * `drainDescendants([lead])`。
+   */
+  private readonly activationHandles = new Map<string, TeamRetainedActivation>()
 
   constructor(config: TeamModeConfig | (() => TeamModeConfig)) {
     if (typeof config === 'function') {
@@ -719,7 +760,7 @@ export class TeamStateStore {
     seats: Readonly<Record<string, string>> = {},
     categories: Readonly<Record<string, string>> = {},
   ): OmoTeamRunLedger {
-    return { version: 1, teamRunId, memberSeats: seats, memberCategories: categories, processedMessageIds: [], inFlightMessages: [], briefingInjectedMembers: [] }
+    return { version: 1, teamRunId, memberSeats: seats, memberCategories: categories, memberActivationNames: {}, processedMessageIds: [], inFlightMessages: [], briefingInjectedMembers: [] }
   }
 
   /** sidecar 读（锁内）：缺失 → 空账（成员 seat 从 state.json 行名兜底为空）；损坏 → 空账 + 响亮 warn。 */
@@ -742,6 +783,8 @@ export class TeamStateStore {
         teamRunId,
         memberSeats: parsed.memberSeats ?? {},
         memberCategories: parsed.memberCategories ?? {},
+        // T10-B1：模型面 name 账（旧 sidecar 无此键 ⇒ 空表，形状不变）。
+        memberActivationNames: (parsed.memberActivationNames ?? {}) as Readonly<Record<string, string>>,
         processedMessageIds: Array.isArray(parsed.processedMessageIds) ? parsed.processedMessageIds.filter((x): x is string => typeof x === 'string') : [],
         // 在途行：解析合法的 {id, at, token}。**不剔除过期行**（P5-T21 起）——
         // 过期只改变该 id 的报告态（`quarantined`），行本身保留到原 owner settle。
@@ -821,6 +864,9 @@ export class TeamStateStore {
     this.mirror.clear()
     this.teamRunIdByLeadSession.clear()
     this.participationByMemberSession.clear()
+    // T10-B1：boot 重建 = 新进程，旧进程的 activation 句柄全部失效（epoch 身份
+    // 不跨进程）；整树清理由 B2 的 drainDescendants([lead]) 承担。
+    this.activationHandles.clear()
     const runtimeRoot = path.join(resolveBaseDir(this.config), 'runtime')
     let entries: Dirent[]
     try {
@@ -1338,6 +1384,81 @@ export class TeamStateStore {
     return this.requireState(teamRunId).briefingInjectedMembers.includes(memberName)
   }
 
+  // ── T10-B1 · activation 面账（模型面 name + 精确 dispose 句柄）───────────────
+  //
+  // 两张账，两个生命周期，**故意不同居**：
+  //   * `memberActivationNames`（**持久**，sidecar）：rc.2 句柄回报的模型面 name。
+  //     它是诊断/模型面词汇（tasks :359「name 只作模型面/诊断」），跨 boot 有意义
+  //     （冷恢复后成员仍可按名被模型面寻址——Q-17 的 name 契约；本仓寻址仍用 id）。
+  //   * `activationHandles`（**进程内**，不落盘）：rc.2 `SubagentActivation` 句柄。
+  //     句柄是**驻留epoch**身份（Q-6 头注：dispose 只指向这一次 activation，
+  //     绝不指向后续 resume），把带 `dispose()` 闭包的活对象写进 JSON 再于另一
+  //     进程 replay = 指向一个不存在的 epoch，语义假。⇒ 内存承载；boot 后本表
+  //     为空，新形 boot 的整树清理走 `drainDescendants([lead])`（B2 消费面）。
+  //
+  // 消费者（B2）：`retainedActivationHandles()` = 逐成员精确 dispose 的唯一清单。
+
+  /**
+   * 记一笔 activation 账：模型面 name 入 sidecar + 句柄入进程内表。
+   * 同一成员重复记 = 覆盖（同成员的新句柄来自新的 activation epoch；旧句柄
+   * 若未 dispose 即被覆盖 = 调用方欠一次 dispose，本层响亮 warn 不静默丢）。
+   */
+  async recordActivation(teamRunId: string, memberName: string, activation: TeamRetainedActivation): Promise<void> {
+    this.requireState(teamRunId)
+    const previous = this.activationHandles.get(this.activationKey(teamRunId, memberName))
+    if (previous !== undefined && previous.childId !== activation.childId) {
+      console.warn(
+        `${LOG_PREFIX} activation handle OVERWRITTEN for member '${memberName}' of team ${teamRunId} (${previous.childId} -> ${activation.childId}) — the replaced handle was never disposed through this face; dispose it explicitly before it leaks a residency epoch`,
+      )
+    }
+    this.activationHandles.set(this.activationKey(teamRunId, memberName), activation)
+    await withLock(this.ledgerLockPath(teamRunId), async () => {
+      const ledger = await this.readLedgerUnlocked(teamRunId)
+      if (ledger.memberActivationNames[memberName] === activation.name) return
+      const next = { ...ledger.memberActivationNames, [memberName]: activation.name }
+      await this.writeLedgerUnlocked(teamRunId, { ...ledger, memberActivationNames: next })
+      const state = this.mirror.get(teamRunId)
+      if (state !== undefined) {
+        this.mirror.set(teamRunId, {
+          ...state,
+          members: state.members.map((member) => (member.name === memberName ? { ...member, activationName: activation.name } : member)),
+        })
+      }
+    }, { ownerTag: 'omo-team-ledger' })
+  }
+
+  /** 成员 activation 句柄（进程内；未记/已 forget = undefined）。 */
+  retainedActivationHandle(teamRunId: string, memberName: string): TeamRetainedActivation | undefined {
+    return this.activationHandles.get(this.activationKey(teamRunId, memberName))
+  }
+
+  /** 本 run 全部在册 activation 句柄（B2 逐成员 dispose 的清单；未记的成员缺席）。 */
+  retainedActivationHandles(teamRunId: string): ReadonlyMap<string, TeamRetainedActivation> {
+    const prefix = `${teamRunId}\u0000`
+    const out = new Map<string, TeamRetainedActivation>()
+    for (const [key, activation] of this.activationHandles) {
+      if (key.startsWith(prefix)) out.set(key.slice(prefix.length), activation)
+    }
+    return out
+  }
+
+  /** 撤账（成员 dispose 过后 / run 终态）：只撤进程内句柄，**不动**持久 name。 */
+  forgetActivationHandles(teamRunId: string): void {
+    const prefix = `${teamRunId}\u0000`
+    for (const key of [...this.activationHandles.keys()]) {
+      if (key.startsWith(prefix)) this.activationHandles.delete(key)
+    }
+  }
+
+  private activationKey(teamRunId: string, memberName: string): string {
+    return `${teamRunId}\u0000${memberName}`
+  }
+
+  /** 模型面 name（诊断/展示；寻址不用它——T1-B5a 契约）。 */
+  activationNameOfMember(teamRunId: string, memberName: string): string | undefined {
+    return this.requireState(teamRunId).members.find((member) => member.name === memberName)?.activationName
+  }
+
   /** 镜像的账本投影更新（sidecar 写成功后的同步镜像维护）。 */
   private applyLedgerToMirror(
     teamRunId: string,
@@ -1610,6 +1731,9 @@ export class TeamStateStore {
   retireRunIndexes(teamRunId: string): void {
     const state = this.mirror.get(teamRunId)
     if (state === undefined) return
+    // T10-B1：拆除即撤句柄账——run 走到 deleted 后这些 activation 都已不存在，
+    // 留着会让后续的清理臂去 dispose 死 epoch（Q-6：句柄只指向自己那一次驻留）。
+    this.forgetActivationHandles(teamRunId)
     if (state.leadSessionId !== undefined && this.teamRunIdByLeadSession.get(state.leadSessionId) === teamRunId) {
       this.teamRunIdByLeadSession.delete(state.leadSessionId)
     }
@@ -1680,6 +1804,7 @@ export class TeamStateStore {
     }, { ownerTag: 'omo-team-state' })
     if (state === undefined) return
     this.mirror.delete(teamRunId)
+    this.forgetActivationHandles(teamRunId)
     if (state.leadSessionId !== undefined) this.teamRunIdByLeadSession.delete(state.leadSessionId)
     for (const member of state.members) {
       if (member.sessionId !== undefined) this.participationByMemberSession.delete(member.sessionId)

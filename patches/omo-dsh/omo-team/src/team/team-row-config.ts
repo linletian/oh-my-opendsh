@@ -38,12 +38,24 @@
 // `maxMembers`：可选；给了就必须是 1..MAX_TEAM_MEMBERS 的整数（收紧臂）。
 // 0 / 负数 / 非整数 / >8 / 非 number / config 不是 plain object——全部具名
 // issue，不静默回落默认值（回落 = 把坏配置洗成好挂载）。
+// `runtimeShape`（T10-B1）：可选；给了就必须是 'legacy' | 'child-preset'——
+// 这是双形通道的**显式 shape 声明**（钉死裁定 T10-B1-① 的 explicit 来源，
+// 优先于 omoRuntimeShape 探测 stash；index.ts 的 team_create shape reader 消
+// 费）。缺省 = 不显式声明（reader 回落 consumedRuntimeShape stash；两者皆缺
+// = executeTeamCreate fail-loud，T4 契约）。'auto'/'pending'/大小写变体/非
+// 字符串 = 具名 issue（unknown token 放行 = 把坏配置洗成好挂载，同一纪律）。
 
 import { MAX_TEAM_MEMBERS } from './team-spec.ts'
+
+/** T10-B1 双形词汇（与 tools/team-create.ts 的 TeamRuntimeShape 交叉等值；
+ *  本文件不 import 工具层——row 层是更底盘的声明，等值由单测钉）。 */
+export type TeamRowRuntimeShape = 'legacy' | 'child-preset'
 
 /** row Config 的校验后形状（apply 之后全进程唯一）。 */
 export interface TeamRowConfig {
   readonly maxMembers: number
+  /** 缺省 = undefined（不显式声明 shape；见头注合法域段）。 */
+  readonly runtimeShape?: TeamRowRuntimeShape
 }
 
 /** 缺省值 = vendored 硬顶指针（8），零复述数字。 */
@@ -65,8 +77,8 @@ export function validateTeamRowConfig(config: unknown): ValidateOutcome {
   const record = raw as Record<string, unknown>
   const issues: { message: string }[] = []
   for (const key of Object.keys(record)) {
-    if (key !== 'maxMembers') {
-      issues.push({ message: `unknown team row config field '${key}' (v1 knows only 'maxMembers')` })
+    if (key !== 'maxMembers' && key !== 'runtimeShape') {
+      issues.push({ message: `unknown team row config field '${key}' (v1 knows only 'maxMembers' and 'runtimeShape')` })
     }
   }
   const maxMembers = record.maxMembers
@@ -77,11 +89,20 @@ export function validateTeamRowConfig(config: unknown): ValidateOutcome {
       })
     }
   }
+  // T10-B1：显式 shape 声明只认两个终态 token；'auto'/占位/大小写变体全部
+  // 具名拒——把坏配置洗成好挂载是这类 schema 的第一反模式。
+  const runtimeShape = record.runtimeShape
+  if (runtimeShape !== undefined && runtimeShape !== 'legacy' && runtimeShape !== 'child-preset') {
+    issues.push({
+      message: `team row config field 'runtimeShape' must be 'legacy' | 'child-preset'; got ${JSON.stringify(runtimeShape)}`,
+    })
+  }
   if (issues.length > 0) return { ok: false, issues }
   return {
     ok: true,
     value: {
       maxMembers: maxMembers === undefined ? TEAM_ROW_CONFIG_DEFAULTS.maxMembers : (maxMembers as number),
+      ...(runtimeShape !== undefined ? { runtimeShape: runtimeShape as TeamRowRuntimeShape } : {}),
     },
   }
 }
@@ -94,6 +115,14 @@ export function validateTeamRowConfig(config: unknown): ValidateOutcome {
  */
 export class Config {
   readonly maxMembers: number
+  /**
+   * T10-B1：显式 shape 声明（缺省 = 键缺席，回落 omoRuntimeShape stash）。
+   * **`declare` 是承重墙**：普通可选字段声明在 Node 原生 type-stripping 下
+   * 仍会在运行时把键定义成 undefined（`'runtimeShape' in cfg` 恒真，
+   * 2026-11-15 亲验），把「未声明」洗成「声明为 undefined」——declare 字段
+   * 整体消失，键的在场/缺席才诚实反映构造期的真实声明。
+   */
+  declare readonly runtimeShape?: TeamRowRuntimeShape
 
   constructor(config: unknown = {}) {
     const result = validateTeamRowConfig(config)
@@ -101,6 +130,7 @@ export class Config {
       throw new TypeError(`invalid team row config:\n${result.issues.map((issue) => `  - ${issue.message}`).join('\n')}`)
     }
     this.maxMembers = result.value.maxMembers
+    if (result.value.runtimeShape !== undefined) this.runtimeShape = result.value.runtimeShape
   }
 
   static readonly ['~standard'] = {

@@ -1,6 +1,10 @@
 // roster-seats.ts — P5-T5 · 名册席三件套声明表（hephaestus / sisyphus-junior 两席；
 // 纯声明 + 纯函数，零 ctx / 零副作用 / 运行时零 io——persona 文本内嵌，boot/组建
 // 期不读盘）。
+// P6.5-T10-B1：本文件自此承载**双形席位**——legacy 三件套（上句所述，保留到
+// T12b，legacy 分派臂实际调用）+ 新形席位行 TEAM_ROSTER_SEAT_ACTIVATIONS /
+// resolveTeamSeatActivation（{agentPreset, agentOptions}，见文件尾裁定段；
+// persona/deny 在新形的去向也在该段成文）。
 // 署名（c25）：**无上游对应物——DSH 原生面**。上游没有「名册席」概念（席值的
 // 事实源在 omo-agents 名册，另一棵 DSH 树）；本表是声明式复制，不是移植。
 //
@@ -296,4 +300,77 @@ export function resolveTeamSeat(seatId: string): TeamSeatResolution {
 export function teamSeatClass(seatId: string): TeamAgentClass | undefined {
   const verdict = validateMemberSeat(seatId)
   return verdict.ok ? verdict.seatClass : undefined
+}
+
+// ── T10-B1 · 新形席位（child-preset 形）：{agentPreset, agentOptions} ──────
+// 双形裁定 T10-B1-⑤（plan §4.6 WP-5）：
+//   * 新形席位 = `{agentPreset, agentOptions}`——`agentPreset` 引用 T3/T4 已
+//     注册的 child preset id（事实源 = omo-agents roster.ts 各行 presetId 的
+//     **现有 roster 数据字面**：hephaestus→'omo-hephaestus' roster.ts:169、
+//     sisyphus-junior→'omo-sisyphus-junior' roster.ts:294；**引用 id，零
+//     resolve、不新建 preset**——引用等值由 tests/omo-team/roster-seats 族
+//     与 team-channel-shape.test.ts 交叉对账钉死）；
+//   * **persona 文本**：child preset 面已含（omo-agents child-presets.ts 的
+//     personaRow/`buildAgentPersona(id)` 逐字节承载同款 roster persona），
+//     故新形席位只**删除 persona 字段**——文本已在它该在的地方，不复制；
+//   * **toolFilter.deny**：新形删除——委派工具在 child preset 的工具面**结构
+//     缺席**（T3 restrict 层），deny 列表由"工具不在场"替代（plan §4.6）；
+//   * 旧形三件套（TEAM_ROSTER_SEATS + resolveTeamSeat）**原样保留到 T12b**，
+//     由 team-create.ts 的 legacy 分派臂实际调用——结构可达，非死代码。
+// agentOptions 逐字同 trio（同一 roster defaultRoute 事实的第二读点；漂移由
+// 单测逐字段钉）。
+
+/** 新形席位行：child-preset 引用 + host-Agent 路由覆盖（rc.2 扁平形消费）。 */
+export interface TeamSeatActivationRow {
+  /** T3/T4 已注册 child preset id（引用，不新建）。 */
+  readonly agentPreset: string
+  readonly agentOptions: { readonly provider: string; readonly model: string }
+}
+
+/**
+ * 新形席位总表——key 与 TEAM_ROSTER_SEATS 同集合（可入队席两张表防漂移，
+ * 单测逐位对账）。
+ */
+export const TEAM_ROSTER_SEAT_ACTIVATIONS: Readonly<Record<string, TeamSeatActivationRow>> = {
+  hephaestus: {
+    // 引用 roster.ts:169 presetId 'omo-hephaestus'；agentOptions = roster.ts:152
+    // defaultRoute 逐字（与 trio 同一事实）。
+    agentPreset: 'omo-hephaestus',
+    agentOptions: { provider: 'deepseek-official', model: 'deepseek-v4-pro' },
+  },
+  'sisyphus-junior': {
+    // 引用 roster.ts:294 presetId 'omo-sisyphus-junior'；agentOptions =
+    // roster.ts:264 defaultRoute 逐字（与 trio 同一事实）。
+    agentPreset: 'omo-sisyphus-junior',
+    agentOptions: { provider: 'deepseek', model: 'deepseek-flash' },
+  },
+}
+
+/** 新形席位解析的失败形状（判别联合；不 throw，与 TeamSeatResolution 同款纪律）。 */
+export type TeamSeatActivationResolution =
+  | { readonly ok: true; readonly seat: string; readonly activation: TeamSeatActivationRow }
+  | { readonly ok: false; readonly seat: string; readonly reason: string }
+
+/**
+ * 席 id → 新形席位行。先资格（与 resolveTeamSeat 同一 T4 判定核）后查表；
+ * 两表（eligibility / activation）漂移具名拒绝——ONE-WAY SYNC 的第二个读点，
+ * 拒绝文案与 trio 臂同构，调用方（team-create.ts child-preset 分派臂）原文
+ * 冒泡。
+ */
+export function resolveTeamSeatActivation(seatId: string): TeamSeatActivationResolution {
+  const verdict = validateMemberSeat(seatId)
+  if (!verdict.ok) {
+    return { ok: false, seat: seatId, reason: verdict.reason }
+  }
+  const activation: TeamSeatActivationRow | undefined = TEAM_ROSTER_SEAT_ACTIVATIONS[seatId]
+  if (activation === undefined) {
+    return {
+      ok: false,
+      seat: seatId,
+      reason: `seat '${seatId}' passes eligibility but has no activation row in roster-seats.ts — the `
+        + 'eligible-seat table and the child-preset activation table have drifted; fix in the same commit '
+        + '(ONE-WAY SYNC: agentPreset must reference an existing T3/T4 child preset id, no new preset here)',
+    }
+  }
+  return { ok: true, seat: seatId, activation }
 }

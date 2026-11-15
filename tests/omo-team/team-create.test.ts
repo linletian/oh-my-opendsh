@@ -30,21 +30,95 @@ import {
   TEAM_BRIEFING_SOURCE_PLUGIN,
   TEAM_CREATE_TOOL_NAME,
   TEAM_MEMBER_DEFAULT_INITIAL_PROMPT,
+  assertTeamActivationSpec,
   buildTeamBriefingText,
   sanitizeTeamNameFragment,
   buildTeamMemberLabel,
   createTeamCreateDefinition,
   executeTeamCreate,
   registerTeamCreateSurface,
+  resolveTeamCreateRuntimeShape,
+  type ResolvedTeamRuntimeShape,
+  type TeamActivationSpec,
   type TeamAgent,
   type TeamContinuableChannel,
+  type TeamMemberActivation,
   type TeamMemberStartRequest,
 } from '../../patches/omo-dsh/omo-team/src/tools/team-create.ts'
 import {
   TEAM_ROSTER_SEATS,
+  TEAM_ROSTER_SEAT_ACTIVATIONS,
+  resolveTeamSeatActivation,
   OMO_TEAM_DELEGATION_TOOL_NAMES,
 } from '../../patches/omo-dsh/omo-team/src/team/roster-seats.ts'
 import { TeamStateStore } from '../../patches/omo-dsh/omo-team/src/team/team-state.ts'
+
+/** T10：既有测试全走 legacy 臂（显式声明 source='explicit'，不留 guess）。 */
+const legacyShape = (): ResolvedTeamRuntimeShape => ({ shape: 'legacy', source: 'explicit' })
+const presetShape = (): ResolvedTeamRuntimeShape => ({ shape: 'child-preset', source: 'probe' })
+
+/**
+ * T10 新形通道 mock：记录扁平 startActivation 的**每一格实参**（顶层字段，
+ * 非 request 包裹），回声预留 childId，句柄形 = rc.2 自有面
+ * {childId,name,messageId,result,dispose}（**无 kind**——T10 直调警告的钉点）；
+ * `namePrefix` 让 mock 回报树路径形 name（'lead/analyst'），钉"持久化回显宿主
+ * 返回值、不重造"。failOn/duplicateOn = 首败回滚与 DUPLICATE_AGENT_NAME 腿。
+ */
+interface ActivationHandleSpy extends TeamMemberActivation {
+  disposeCalls: number
+}
+interface MockActivationChannel extends TeamContinuableChannel {
+  activations: TeamActivationSpec[]
+  handles: ActivationHandleSpy[]
+  drains: Array<{ parents: readonly TeamAgent[] }>
+  interrupts: Array<{ targetSessionId: string; authorityKind: string }>
+  failOn: Set<string>
+  duplicateOn: Set<string>
+}
+function makeActivationChannel(namePrefix = 'lead/'): MockActivationChannel {
+  return {
+    activations: [],
+    handles: [],
+    drains: [],
+    interrupts: [],
+    failOn: new Set<string>(),
+    duplicateOn: new Set<string>(),
+    // legacy 臂在场但**不该被调用**（child-preset 形调了 = 分派谎）：调用即抛。
+    async startContinuable() {
+      throw new Error('mock: startContinuable must NOT be reached under child-preset shape')
+    },
+    async drainContinuableChildren() {
+      throw new Error('mock: drainContinuableChildren must NOT be reached under child-preset shape')
+    },
+    async startActivation(spec) {
+      this.activations.push(spec)
+      if (spec.childId !== undefined && this.failOn.has(spec.childId)) {
+        throw new Error(`mock: startActivation rejected for child ${spec.childId}`)
+      }
+      if (this.duplicateOn.has(spec.name)) {
+        throw new Error(`DUPLICATE_AGENT_NAME: name '${spec.name}' already registered`)
+      }
+      const handle: ActivationHandleSpy = {
+        childId: spec.childId ?? 'host-allocated',
+        name: `${namePrefix}${spec.name}`,
+        messageId: `msg-${this.activations.length}`,
+        result: Promise.resolve({ output: [], stopReason: 'completed' }),
+        disposeCalls: 0,
+        async dispose() {
+          handle.disposeCalls += 1
+        },
+      }
+      this.handles.push(handle)
+      return handle
+    },
+    interrupt(targetSessionId, authority) {
+      this.interrupts.push({ targetSessionId, authorityKind: authority.kind })
+    },
+    async drainDescendants(parents) {
+      this.drains.push({ parents })
+    },
+  }
+}
 
 interface RecordedStart {
   provider: string
@@ -120,7 +194,7 @@ describe('P5-T5 executeTeamCreate — happy path: per-member routing field-by-fi
     const store = makeStore()
     const { agent } = makeLeadAgent()
 
-    const result = await executeTeamCreate({ inline_spec: VALID_SPEC }, exec(agent), { subagents: channel, store })
+    const result = await executeTeamCreate({ inline_spec: VALID_SPEC }, exec(agent), { subagents: channel, store, runtimeShape: legacyShape })
 
     expect(result.status).toBe('active')
     expect(result.teamName).toBe('analysis-team')
@@ -168,7 +242,7 @@ describe('P5-T5 executeTeamCreate — happy path: per-member routing field-by-fi
     const channel = makeChannel()
     const store = makeStore()
     const { agent } = makeLeadAgent()
-    const result = await executeTeamCreate({ inline_spec: JSON.stringify(VALID_SPEC) }, exec(agent), { subagents: channel, store })
+    const result = await executeTeamCreate({ inline_spec: JSON.stringify(VALID_SPEC) }, exec(agent), { subagents: channel, store, runtimeShape: legacyShape })
     expect(result.status).toBe('active')
     expect(channel.starts).toHaveLength(2)
   })
@@ -180,7 +254,7 @@ describe('P5-T5 executeTeamCreate — happy path: per-member routing field-by-fi
     await executeTeamCreate(
       { inline_spec: { name: 't', members: [{ name: 'solo', seat: 'hephaestus' }] } },
       exec(agent),
-      { subagents: channel, store },
+      { subagents: channel, store, runtimeShape: legacyShape },
     )
     expect(channel.starts[0]!.request.prompt).toEqual([{ type: 'text', text: TEAM_MEMBER_DEFAULT_INITIAL_PROMPT }])
     // The default prompt carries none of the briefing's discipline sentences.
@@ -192,7 +266,7 @@ describe('P5-T5 executeTeamCreate — happy path: per-member routing field-by-fi
     const channel = makeChannel()
     const store = makeStore()
     const { agent } = makeLeadAgent()
-    const result = await executeTeamCreate({ inline_spec: VALID_SPEC }, exec(agent), { subagents: channel, store })
+    const result = await executeTeamCreate({ inline_spec: VALID_SPEC }, exec(agent), { subagents: channel, store, runtimeShape: legacyShape })
     const ids = channel.starts.map((s) => s.childId)
     expect(new Set(ids).size).toBe(2)
     expect(new Set(result.members.map((m) => m.sessionId)).size).toBe(2)
@@ -204,7 +278,7 @@ describe('P5-T5 executeTeamCreate — named rejections bubble verbatim', async (
     const channel = makeChannel()
     const store = makeStore()
     const { agent } = makeLeadAgent()
-    await expect(executeTeamCreate({ inline_spec: { name: 't' } }, exec(agent), { subagents: channel, store }))
+    await expect(executeTeamCreate({ inline_spec: { name: 't' } }, exec(agent), { subagents: channel, store, runtimeShape: legacyShape }))
       .rejects.toThrow(/team_create: .*members/)
     expect(channel.starts).toHaveLength(0)
   })
@@ -214,14 +288,14 @@ describe('P5-T5 executeTeamCreate — named rejections bubble verbatim', async (
     const store = makeStore()
     const { agent } = makeLeadAgent('shared-lead')
     // First team succeeds and makes the lead a participant.
-    const first = await executeTeamCreate({ inline_spec: VALID_SPEC }, exec(agent), { subagents: channel, store })
+    const first = await executeTeamCreate({ inline_spec: VALID_SPEC }, exec(agent), { subagents: channel, store, runtimeShape: legacyShape })
     expect(first.status).toBe('active')
     // Second team from the SAME lead session → named refusal, no new spawns.
     const startsBefore = channel.starts.length
     await expect(executeTeamCreate(
       { inline_spec: { name: 'second-team', members: [{ name: 'x', seat: 'hephaestus' }] } },
       exec(agent),
-      { subagents: channel, store },
+      { subagents: channel, store, runtimeShape: legacyShape },
     )).rejects.toThrow('team_create denied: session is already a participant of team')
     expect(channel.starts).toHaveLength(startsBefore)
   })
@@ -238,7 +312,7 @@ describe('P5-T5 executeTeamCreate — named rejections bubble verbatim', async (
     const err = await executeTeamCreate(
       { inline_spec: { name: 't', members: [{ name: 'reader', seat: 'explore' }] } },
       exec(agent),
-      { subagents: channel, store },
+      { subagents: channel, store, runtimeShape: legacyShape },
     ).catch((e) => e)
     expect((err as Error).message).toContain("member 'reader'")
     expect((err as Error).message).toContain('ineligible seat')
@@ -254,7 +328,7 @@ describe('P5-T5 executeTeamCreate — named rejections bubble verbatim', async (
     const first = await executeTeamCreate(
       { inline_spec: { name: 'first', members: [{ name: 'helper', category: 'quick' }] } },
       exec(owner.agent),
-      { subagents: channel, store },
+      { subagents: channel, store, runtimeShape: legacyShape },
     )
     // The member's REAL session id == the reserved childId the host echoed.
     const memberSessionId = channel.starts[0]!.childId!
@@ -270,7 +344,7 @@ describe('P5-T5 executeTeamCreate — named rejections bubble verbatim', async (
     await expect(executeTeamCreate(
       { inline_spec: { name: 'second', members: [{ name: 'x', seat: 'hephaestus' }] } },
       exec(memberAsLead.agent),
-      { subagents: channel, store },
+      { subagents: channel, store, runtimeShape: legacyShape },
     )).rejects.toThrow(`team_create denied: session is already a participant of team ${first.teamRunId}`)
     // Refused BEFORE any spawn — the gate did not half-build the second team.
     expect(channel.starts).toHaveLength(startsBefore)
@@ -296,7 +370,7 @@ describe('P5-T5 executeTeamCreate — first-failure rollback', async () => {
       return { childId: spec.childId!, messageId: 'm' }
     }
 
-    const err = await executeTeamCreate({ inline_spec: VALID_SPEC }, exec(agent), { subagents: channel, store }).catch((e) => e)
+    const err = await executeTeamCreate({ inline_spec: VALID_SPEC }, exec(agent), { subagents: channel, store, runtimeShape: legacyShape }).catch((e) => e)
     expect(err).toBeInstanceOf(Error)
     const message = (err as Error).message
     expect(message).toContain('team_create rolled back')
@@ -343,7 +417,7 @@ describe('P5-T5 executeTeamCreate — first-failure rollback', async () => {
       return { childId: spec.childId!, messageId: 'm' }
     }
 
-    const err = await executeTeamCreate({ inline_spec: VALID_SPEC }, exec(agent), { subagents: channel, store })
+    const err = await executeTeamCreate({ inline_spec: VALID_SPEC }, exec(agent), { subagents: channel, store, runtimeShape: legacyShape })
       .then(() => undefined, (e) => e)
     expect(err).toBeInstanceOf(Error)
     const message = (err as Error).message
@@ -379,7 +453,7 @@ describe('P5-T5 executeTeamCreate — first-failure rollback', async () => {
     channel.interrupt = () => {
       throw new Error('mock: interrupt refused')
     }
-    const err = await executeTeamCreate({ inline_spec: VALID_SPEC }, exec(agent), { subagents: channel, store }).catch((e) => e)
+    const err = await executeTeamCreate({ inline_spec: VALID_SPEC }, exec(agent), { subagents: channel, store, runtimeShape: legacyShape }).catch((e) => e)
     expect((err as Error).message).toContain('rollback faults')
     expect((err as Error).message).toContain('interrupt refused')
   })
@@ -392,7 +466,7 @@ describe('P5-T5 executeTeamCreate — first-failure rollback', async () => {
       this.starts.push({ provider: spec.provider, label: spec.label, childId: spec.childId, request: spec.request })
       throw new Error('mock: first member rejected')
     }
-    const err = await executeTeamCreate({ inline_spec: VALID_SPEC }, exec(agent), { subagents: channel, store }).catch((e) => e)
+    const err = await executeTeamCreate({ inline_spec: VALID_SPEC }, exec(agent), { subagents: channel, store, runtimeShape: legacyShape }).catch((e) => e)
     expect(err).toBeInstanceOf(Error)
     expect((err as Error).message).toContain('0 already-created member(s)')
     expect(channel.interrupts).toEqual([])
@@ -432,7 +506,7 @@ describe('P5-T5 registerTeamCreateSurface — role-scoped dispatch on agent/crea
     const channel = makeChannel()
     const store = makeStore()
     const { ctx, fire } = makeCtx()
-    registerTeamCreateSurface(ctx, { subagents: channel, store })
+    registerTeamCreateSurface(ctx, { subagents: channel, store, runtimeShape: legacyShape })
     const { agent, registered } = makeLeadAgent('root-1')
     await fire(agent)
     expect(registered).toHaveLength(1)
@@ -444,14 +518,14 @@ describe('P5-T5 registerTeamCreateSurface — role-scoped dispatch on agent/crea
     const channel = makeChannel()
     const store = makeStore()
     const { ctx, fire } = makeCtx()
-    registerTeamCreateSurface(ctx, { subagents: channel, store })
+    registerTeamCreateSurface(ctx, { subagents: channel, store, runtimeShape: legacyShape })
 
     // Create a run so the member index carries 'worker-1'.
     const { agent: lead } = makeLeadAgent('lead-1')
     // Fire the lead so future member children dispatch correctly.
     await fire(lead)
     // The run: reserve childId via the tool so the index is populated.
-    return executeTeamCreate({ inline_spec: VALID_SPEC }, exec(lead), { subagents: channel, store }).then(async (result) => {
+    return executeTeamCreate({ inline_spec: VALID_SPEC }, exec(lead), { subagents: channel, store, runtimeShape: legacyShape }).then(async (result) => {
       const memberSessionId = channel.starts[0]!.childId!
       const member = childAgent(memberSessionId, 'lead-1')
       await fire(member.agent)
@@ -486,10 +560,10 @@ describe('P5-T5 registerTeamCreateSurface — role-scoped dispatch on agent/crea
     const channel = makeChannel()
     const store = makeStore()
     const { ctx, fire } = makeCtx()
-    registerTeamCreateSurface(ctx, { subagents: channel, store })
+    registerTeamCreateSurface(ctx, { subagents: channel, store, runtimeShape: legacyShape })
     const { agent: lead } = makeLeadAgent('lead-1')
     await fire(lead)
-    return executeTeamCreate({ inline_spec: VALID_SPEC }, exec(lead), { subagents: channel, store }).then(async (result) => {
+    return executeTeamCreate({ inline_spec: VALID_SPEC }, exec(lead), { subagents: channel, store, runtimeShape: legacyShape }).then(async (result) => {
       const memberSessionId = channel.starts[0]!.childId!
       const member = childAgent(memberSessionId, 'lead-1')
       await fire(member.agent)
@@ -521,10 +595,10 @@ describe('P5-T5 registerTeamCreateSurface — role-scoped dispatch on agent/crea
     const channel = makeChannel()
     const store = makeStore()
     const { ctx, fire } = makeCtx()
-    registerTeamCreateSurface(ctx, { subagents: channel, store })
+    registerTeamCreateSurface(ctx, { subagents: channel, store, runtimeShape: legacyShape })
     const { agent: lead } = makeLeadAgent('lead-1')
     await fire(lead)
-    return executeTeamCreate({ inline_spec: VALID_SPEC }, exec(lead), { subagents: channel, store }).then(async (result) => {
+    return executeTeamCreate({ inline_spec: VALID_SPEC }, exec(lead), { subagents: channel, store, runtimeShape: legacyShape }).then(async (result) => {
       const memberSessionId = channel.starts[0]!.childId!
       const injected: InjectedFrame[] = []
       let failNextInject = true
@@ -572,10 +646,10 @@ describe('P5-T5 registerTeamCreateSurface — role-scoped dispatch on agent/crea
     const channel = makeChannel()
     const store = makeStore()
     const { ctx, fire } = makeCtx()
-    registerTeamCreateSurface(ctx, { subagents: channel, store })
+    registerTeamCreateSurface(ctx, { subagents: channel, store, runtimeShape: legacyShape })
     const { agent: lead } = makeLeadAgent('lead-1')
     await fire(lead)
-    const result = await executeTeamCreate({ inline_spec: VALID_SPEC }, exec(lead), { subagents: channel, store })
+    const result = await executeTeamCreate({ inline_spec: VALID_SPEC }, exec(lead), { subagents: channel, store, runtimeShape: legacyShape })
     const memberSessionId = channel.starts[0]!.childId!
 
     // 让 claim 抛（模拟一次 fs/锁错误）。
@@ -617,7 +691,7 @@ describe('P5-T5 registerTeamCreateSurface — role-scoped dispatch on agent/crea
     const channel = makeChannel()
     const store = makeStore()
     const { ctx, fire } = makeCtx()
-    registerTeamCreateSurface(ctx, { subagents: channel, store })
+    registerTeamCreateSurface(ctx, { subagents: channel, store, runtimeShape: legacyShape })
 
     // A run that reached a terminal status keeps its member ledger for
     // diagnostics (participationOfMember deliberately does NOT status-filter)
@@ -646,7 +720,7 @@ describe('P5-T5 registerTeamCreateSurface — role-scoped dispatch on agent/crea
     const channel = makeChannel()
     const store = new StateBlindStore(ephemeralConfig())
     const { ctx, fire } = makeCtx()
-    registerTeamCreateSurface(ctx, { subagents: channel, store })
+    registerTeamCreateSurface(ctx, { subagents: channel, store, runtimeShape: legacyShape })
 
     const provisioned = await store.create({
       teamName: 'ghost',
@@ -671,7 +745,7 @@ describe('P5-T5 registerTeamCreateSurface — role-scoped dispatch on agent/crea
     const channel = makeChannel()
     const store = makeStore()
     const { ctx, listeners, fire } = makeCtx()
-    const dispose = registerTeamCreateSurface(ctx, { subagents: channel, store })
+    const dispose = registerTeamCreateSurface(ctx, { subagents: channel, store, runtimeShape: legacyShape })
     expect(listeners).toHaveLength(1)
     dispose()
     expect(listeners).toHaveLength(0)
@@ -708,7 +782,7 @@ describe('P5-T5 briefing text discipline (Q-8 canary, unit half)', async () => {
   it('createTeamCreateDefinition exposes the dsh-tools contract {name, parameters, output{schema,render}}', async () => {
     const channel = makeChannel()
     const store = makeStore()
-    const definition = createTeamCreateDefinition({ subagents: channel, store }) as {
+    const definition = createTeamCreateDefinition({ subagents: channel, store, runtimeShape: legacyShape }) as {
       name: string
       parameters: { type: string; required: string[]; properties: Record<string, { oneOf: unknown[] }> }
       output: { schema: { properties: Record<string, unknown> }; render: (a: unknown, v: unknown) => unknown[] }
@@ -727,5 +801,286 @@ describe('P5-T5 briefing text discipline (Q-8 canary, unit half)', async () => {
 
   it('buildTeamMemberLabel is the senpi team:<runId>:<name> namespace', async () => {
     expect(buildTeamMemberLabel('abc-123', 'analyst')).toBe('team:abc-123:analyst')
+  })
+})
+
+// ── P6.5-T10-B1 · 双形通道：child-preset 新臂 + shape fail-loud + 断言核 ───
+describe('P6.5-T10 executeTeamCreate — child-preset 新臂：扁平 startActivation 逐字段', () => {
+  it('dispatches the flat spec verbatim (top-level prompt/parent/agentOptions/agentPreset, delivery=parent, name=leaf, no persona/toolFilter) and records name+handles', async () => {
+    const channel = makeActivationChannel()
+    const store = makeStore()
+    const { agent } = makeLeadAgent()
+    const result = await executeTeamCreate({ inline_spec: VALID_SPEC }, exec(agent), { subagents: channel, store, runtimeShape: presetShape })
+
+    expect(channel.activations).toHaveLength(2)
+    const [a0, a1] = channel.activations as [TeamActivationSpec, TeamActivationSpec]
+    // 顶层字段逐格（扁平：request/persona/toolFilter 三键结构性缺席）。
+    expect(a0.provider).toBe('spawn')
+    expect(a0.label).toBe(buildTeamMemberLabel(result.teamRunId, 'structure-analyst'))
+    expect(a0.name).toBe('structure-analyst') // 裁定③：成员 leaf name
+    expect(a0.delivery).toBe('parent')          // 裁定②：parent，不另建公告
+    expect(a0.prompt).toEqual([{ type: 'text', text: 'Map the module graph.' }]) // content-block 数组
+    expect(a0.parent).toBe(agent)
+    expect(a0.agentPreset).toBe(TEAM_ROSTER_SEAT_ACTIVATIONS['sisyphus-junior']!.agentPreset) // quick→sisyphus-junior 席
+    expect(a0.agentOptions).toEqual({ provider: 'deepseek', model: 'deepseek-flash' })
+    expect('request' in a0).toBe(false)
+    expect('persona' in a0).toBe(false)
+    expect('toolFilter' in a0).toBe(false)
+    expect(a1.name).toBe('deep-builder')
+    expect(a1.agentPreset).toBe('omo-hephaestus')
+    expect(a1.agentOptions).toEqual({ provider: 'deepseek-official', model: 'deepseek-v4-pro' })
+
+    // childId 预留契约：宿主回声必须等于预留值，且回执 sessionId 即预留值。
+    expect(a0.childId).toBe(result.members[0]!.sessionId)
+    expect(a1.childId).toBe(result.members[1]!.sessionId)
+
+    // 持久化+展示 name：存的是宿主**返回值**（树路径形，逐字不重造）。
+    expect(result.members[0]!.activationName).toBe('lead/structure-analyst')
+    const state = store.get(result.teamRunId)!
+    expect(state.members[0]!.activationName).toBe('lead/structure-analyst')
+    expect(state.members[1]!.activationName).toBe('lead/deep-builder')
+    expect(state.members[0]!.sessionId).toBe(result.members[0]!.sessionId) // 寻址仍 sessionId
+
+    // 句柄账（B2 拆除面）：逐成员在册、childId 对位、无 kind 泄漏。
+    const handles = store.retainedActivationHandles(result.teamRunId)
+    expect(handles.size).toBe(2)
+    expect(handles.get('structure-analyst')!.childId).toBe(result.members[0]!.sessionId)
+    expect('kind' in handles.get('structure-analyst')!).toBe(false)
+    // 旧臂牙齿：legacy 通道方法一次都没被调（mock 调即抛，绿=没碰）。
+    expect(channel.drains).toHaveLength(0)
+  })
+
+  it('rollback on second member: interrupts + precisely disposes the created member, forgets handles, then whole-tree drainsDescendants([lead])', async () => {
+    const channel = makeActivationChannel()
+    const store = makeStore()
+    const { agent } = makeLeadAgent()
+    // 先跑一次拿不到 member 的 childId——在通道上按名字失败第二成员。
+    const origStart = channel.startActivation!.bind(channel)
+    channel.startActivation = async (spec) => {
+      if (spec.name === 'deep-builder') throw new Error('mock: second member rejected')
+      return origStart(spec)
+    }
+    const err = await executeTeamCreate({ inline_spec: VALID_SPEC }, exec(agent), { subagents: channel, store, runtimeShape: presetShape }).catch((e) => e)
+    expect(String(err.message)).toContain("team_create rolled back: member 'deep-builder' failed to start")
+    // 首成员：interrupt(ancestor) + dispose 恰一次 + 退账 + 整树兜底 drain。
+    expect(channel.interrupts).toEqual([{ targetSessionId: channel.activations[0]!.childId, authorityKind: 'ancestor' }])
+    expect(channel.handles[0]!.disposeCalls).toBe(1)
+    const runId = err.message.match(/team (\S+) is failed/)![1]!
+    expect(store.get(runId)!.status).toBe('failed')
+    expect(store.retainedActivationHandles(runId).size).toBe(0) // dispose 全成功 → 退账
+    expect(channel.drains).toHaveLength(1)
+    expect(channel.drains[0]!.parents[0]).toBe(agent) // drainDescendants([lead])
+  })
+
+  // T10 微修腿（评审2号 B1-MAJOR / 变异 MU-1）：既有回滚腿只钉「dispose 全成功 →
+  // 退账 size=0」，所以「无条件退账」这个缺陷（MU-1）能在 413/413 下**假绿**。
+  // 本腿钉反面纪律：回滚期 dispose 抛 ⇒ fault 进错误文本 **且句柄留在账上（size=1）**，
+  // 让 B2 的 team_delete 重试腿仍看得见未收摊的 epoch（响亮优于静默丢，team-create.ts 回滚注）。
+  it('dispose fault during rollback keeps the epoch on the ledger (NO refund) and surfaces the fault', async () => {
+    const channel = makeActivationChannel()
+    const store = makeStore()
+    const { agent } = makeLeadAgent()
+    // 回滚触发 = 第二成员启动失败；首成员（唯一在册句柄）的 dispose 抛。
+    const origStart = channel.startActivation!.bind(channel)
+    channel.startActivation = async (spec) => {
+      if (spec.name === 'deep-builder') throw new Error('mock: second member rejected')
+      const handle = (await origStart(spec)) as ActivationHandleSpy
+      handle.dispose = async () => {
+        handle.disposeCalls += 1 // 记账仍在——钉「恰一次尝试」而非「成功一次」
+        throw new Error(`mock: dispose refused for ${spec.name}`)
+      }
+      return handle
+    }
+    const err = await executeTeamCreate({ inline_spec: VALID_SPEC }, exec(agent), { subagents: channel, store, runtimeShape: presetShape }).catch((e) => e)
+    const msg = String(err.message)
+    // 文本面：dispose 的 fault 响亮进错误文本，不吞。
+    expect(msg).toContain('team_create rolled back')
+    expect(msg).toContain('rollback faults')
+    expect(msg).toContain('dispose refused for structure-analyst')
+    const runId = msg.match(/team (\S+) is failed/)![1]!
+    expect(store.get(runId)!.status).toBe('failed')
+    // 账本面（本腿的钉子）：有 fault ⇒ 不退账，epoch 留在册上等 B2。
+    const handles = store.retainedActivationHandles(runId)
+    expect(handles.size).toBe(1)
+    expect(handles.get('structure-analyst')!.childId).toBe(channel.activations[0]!.childId)
+    // dispose 恰一次尝试（不重放）；整树兜底 drain 照跑，不因 dispose 失败跳过。
+    expect(channel.handles[0]!.disposeCalls).toBe(1)
+    expect(channel.drains).toHaveLength(1)
+  })
+
+  it('DUPLICATE_AGENT_NAME → fail-loud with actionable text, run failed, first member rolled back', async () => {
+    const channel = makeActivationChannel()
+    const store = makeStore()
+    const { agent } = makeLeadAgent()
+    channel.duplicateOn.add('deep-builder')
+    const err = await executeTeamCreate({ inline_spec: VALID_SPEC }, exec(agent), { subagents: channel, store, runtimeShape: presetShape }).catch((e) => e)
+    const msg = String(err.message)
+    expect(msg).toContain('DUPLICATE_AGENT_NAME')
+    expect(msg).toContain("'deep-builder'")
+    expect(msg).toContain('ACTION:')            // 可行动错误（裁定③）
+    expect(msg).toContain('team_create rolled back')
+    expect(channel.handles[0]!.disposeCalls).toBe(1)
+    expect(channel.drains).toHaveLength(1)
+  })
+
+  it('host violating the reserved childId breaks loudly (same contract text as legacy)', async () => {
+    const channel = makeActivationChannel()
+    const store = makeStore()
+    const { agent } = makeLeadAgent()
+    const origStart = channel.startActivation!.bind(channel)
+    channel.startActivation = async (spec) => {
+      const h = await origStart(spec)
+      return { ...h, childId: 'not-the-reserved-id' }
+    }
+    const err = await executeTeamCreate({ inline_spec: VALID_SPEC }, exec(agent), { subagents: channel, store, runtimeShape: presetShape }).catch((e) => e)
+    expect(String(err.message)).toContain('the reserved-identity contract is broken')
+  })
+
+  it('child-preset shape but channel lacks the arm → named fail-loud, no state written, no silent fallback', async () => {
+    const store = makeStore()
+    const { agent } = makeLeadAgent()
+    const legacyChannel = makeChannel() // 无 startActivation/drainDescendants
+    await expect(executeTeamCreate({ inline_spec: VALID_SPEC }, exec(agent), { subagents: legacyChannel, store, runtimeShape: presetShape }))
+      .rejects.toThrow(/no startActivation/)
+    // shape 判定在落账之前：嵌套闸没被占、没有 creating run 残账。
+    expect(store.participantOf(agent.session.header.id)).toBeUndefined()
+    const noDrain = makeActivationChannel()
+    delete (noDrain as { drainDescendants?: unknown }).drainDescendants
+    await expect(executeTeamCreate({ inline_spec: VALID_SPEC }, exec(agent), { subagents: noDrain, store, runtimeShape: presetShape }))
+      .rejects.toThrow(/drainDescendants/)
+  })
+})
+
+describe('P6.5-T10 shape 缺席 fail-loud（T4 契约）+ resolveTeamCreateRuntimeShape 判定核', () => {
+  it('reader absent (undefined) → named actionable failure before any spawn', async () => {
+    const channel = makeActivationChannel()
+    const store = makeStore()
+    const { agent } = makeLeadAgent()
+    await expect(executeTeamCreate({ inline_spec: VALID_SPEC }, exec(agent), { subagents: channel, store, runtimeShape: undefined as never }))
+      .rejects.toThrow(/no runtimeShape reader/)
+    expect(channel.activations).toHaveLength(0)
+  })
+
+  it('non-terminal verdict never picks an arm', async () => {
+    expect(() => resolveTeamCreateRuntimeShape(undefined)).toThrow(/no runtimeShape reader/)
+    expect(() => resolveTeamCreateRuntimeShape(() => undefined)).toThrow(/runtime shape unresolved/)
+    expect(() => resolveTeamCreateRuntimeShape(() => ({ shape: 'pending', source: 'pending' } as never))).toThrow(/runtime shape unresolved/)
+    expect(resolveTeamCreateRuntimeShape(() => ({ shape: 'legacy', source: 'explicit' }))).toEqual({ shape: 'legacy', source: 'explicit' })
+    expect(resolveTeamCreateRuntimeShape(() => ({ shape: 'child-preset', source: 'probe' }))).toEqual({ shape: 'child-preset', source: 'probe' })
+  })
+})
+
+describe('P6.5-T10 assertTeamActivationSpec — 直调三前提正/负例（T1-B3a）', () => {
+  const lead = (makeLeadAgent().agent)
+  const base = {
+    provider: 'spawn',
+    label: 'team:r1:analyst',
+    name: 'analyst',
+    prompt: [{ type: 'text' as const, text: 'go' }],
+    parent: lead,
+    delivery: 'parent' as const,
+    signal: new AbortController().signal,
+  }
+  it('accepts the canonical flat spec', () => {
+    expect(() => assertTeamActivationSpec({ ...base }, 'analyst')).not.toThrow()
+    expect(() => assertTeamActivationSpec({ ...base, agentPreset: 'omo-sisyphus-junior' }, 'analyst')).not.toThrow()
+  })
+  it('rejects a string prompt (the silent char-split hazard, Q-5)', () => {
+    expect(() => assertTeamActivationSpec({ ...base, prompt: 'go' as never }, 'analyst'))
+      .toThrow(/must be a content-block ARRAY/)
+  })
+  it('rejects missing label and missing signal (direct-call contract)', () => {
+    const { label: _label, ...noLabel } = base
+    expect(() => assertTeamActivationSpec(noLabel, 'analyst')).toThrow(/label is REQUIRED/)
+    const { signal: _signal, ...noSignal } = base
+    expect(() => assertTeamActivationSpec(noSignal, 'analyst')).toThrow(/signal is REQUIRED/)
+  })
+  it('rejects caller delivery, legacy-field ghosts, bad names and non-text blocks', () => {
+    expect(() => assertTeamActivationSpec({ ...base, delivery: 'caller' as never }, 'analyst')).toThrow(/delivery must be 'parent'/)
+    expect(() => assertTeamActivationSpec({ ...base, persona: 'x' } as never, 'analyst')).toThrow(/legacy-shape field/)
+    expect(() => assertTeamActivationSpec({ ...base, toolFilter: {} } as never, 'analyst')).toThrow(/legacy-shape field/)
+    expect(() => assertTeamActivationSpec({ ...base, request: base } as never, 'analyst')).toThrow(/legacy-shape field/)
+    expect(() => assertTeamActivationSpec({ ...base, name: 'lead' }, 'analyst')).toThrow(/reserved/)
+    expect(() => assertTeamActivationSpec({ ...base, name: 'Analyst' }, 'analyst')).toThrow(/rc.2 child-name constraint/)
+    expect(() => assertTeamActivationSpec({ ...base, name: 'n'.repeat(33) }, 'analyst')).toThrow(/rc.2 child-name constraint/)
+    expect(() => assertTeamActivationSpec({ ...base, prompt: [{ type: 'image' } as never] }, 'analyst')).toThrow(/prompt block\[0\]/)
+    expect(() => assertTeamActivationSpec({ ...base, prompt: [] }, 'analyst')).toThrow(/non-empty content-block array/)
+  })
+})
+
+describe('P6.5-T10 roster-seats 新形席位', () => {
+  it('activation rows reference EXISTING T3 child preset ids and mirror the trio routes', () => {
+    expect(Object.keys(TEAM_ROSTER_SEAT_ACTIVATIONS).sort()).toEqual(['hephaestus', 'sisyphus-junior'])
+    expect(TEAM_ROSTER_SEAT_ACTIVATIONS['hephaestus']!.agentPreset).toBe('omo-hephaestus')
+    expect(TEAM_ROSTER_SEAT_ACTIVATIONS['sisyphus-junior']!.agentPreset).toBe('omo-sisyphus-junior')
+    for (const seatId of Object.keys(TEAM_ROSTER_SEAT_ACTIVATIONS)) {
+      expect(TEAM_ROSTER_SEAT_ACTIVATIONS[seatId]!.agentOptions)
+        .toEqual(TEAM_ROSTER_SEATS[seatId]!.agentOptions) // 同一 roster defaultRoute 事实
+      const row = TEAM_ROSTER_SEAT_ACTIVATIONS[seatId] as unknown as Record<string, unknown>
+      expect('persona' in row).toBe(false)  // persona 迁 child preset（child-presets.ts personaRow）
+      expect('toolFilter' in row).toBe(false) // deny 由 preset 工具面缺席替代
+    }
+  })
+  it('resolveTeamSeatActivation: eligibility first, drift loud, legacy resolver still works (both arms live)', () => {
+    const ok = resolveTeamSeatActivation('hephaestus')
+    expect(ok.ok).toBe(true)
+    const nope = resolveTeamSeatActivation('qixi-bot')
+    expect(nope.ok).toBe(false)
+    // 旧解析器结构可达（非死代码）：legacy 分派臂的调用面逐字节还在。
+    const legacy = resolveTeamSeatActivation('sisyphus-junior')
+    expect(legacy.ok && legacy.activation.agentOptions.model).toBe('deepseek-flash')
+  })
+})
+
+// ── P6.5-T10-B1 · 容量按需（row Config `maxMembers` = 双形共用的唯一容量门）──
+// 和解轮补齐腿：容量不是通道的自治决定，是**挂载行**的决定——`deps.maxMembers`
+// （team-row-config.ts apply 期的值）是 executeTeamCreate 第一条腿（parseTeamSpec
+// 第二参数）的唯一容量源，缺省才回落 MAX_TEAM_MEMBERS=8 硬顶。执法点必须在
+// **任何通道调用之前**：新形下只有先发起才会占用 catalog name（Q-5：DUPLICATE_
+// AGENT_NAME 永久占位），所以超容量的正解是「一个名字都没烧掉、一条账都没落」。
+// 两形共用同一判定核（同一个 parseTeamSpec 调用点，不分臂——分臂=两套容量真相）。
+describe('P6.5-T10 容量按需 — row maxMembers 是双形共用的唯一容量门', () => {
+  it('legacy arm: row cap 1 refuses the two-member spec before any spawn (cap 逐字进文案，零残账)', async () => {
+    const channel = makeChannel()
+    const store = makeStore()
+    const { agent } = makeLeadAgent()
+    const err = await executeTeamCreate(
+      { inline_spec: VALID_SPEC },
+      exec(agent),
+      { subagents: channel, store, runtimeShape: legacyShape, maxMembers: 1 },
+    ).catch((e) => e)
+    expect(String(err.message)).toContain('exceeds max 1 members.')
+    expect(channel.starts).toHaveLength(0)
+    expect(store.participantOf(agent.session.header.id)).toBeUndefined()
+  })
+
+  it('child-preset arm: the same cap bites before startActivation — no catalog name burned, no handle retained, no run ledger', async () => {
+    const channel = makeActivationChannel()
+    const store = makeStore()
+    const { agent } = makeLeadAgent()
+    const err = await executeTeamCreate(
+      { inline_spec: VALID_SPEC },
+      exec(agent),
+      { subagents: channel, store, runtimeShape: presetShape, maxMembers: 1 },
+    ).catch((e) => e)
+    expect(String(err.message)).toContain('exceeds max 1 members.')
+    expect(channel.activations).toHaveLength(0) // 名字未被占用（占用只在发起后）
+    expect(channel.handles).toHaveLength(0)
+    expect(store.participantOf(agent.session.header.id)).toBeUndefined()
+  })
+
+  it('capacity on demand: a row cap of 2 admits exactly 2 (行声明 governs；8 只是缺省硬顶)', async () => {
+    const channel = makeActivationChannel()
+    const store = makeStore()
+    const { agent } = makeLeadAgent()
+    const result = await executeTeamCreate(
+      { inline_spec: VALID_SPEC },
+      exec(agent),
+      { subagents: channel, store, runtimeShape: presetShape, maxMembers: 2 },
+    )
+    expect(result.members).toHaveLength(2)
+    expect(channel.activations).toHaveLength(2)
+    expect(store.retainedActivationHandles(result.teamRunId).size).toBe(2)
+    expect(result.members.every((m) => typeof m.activationName === 'string')).toBe(true)
   })
 })
