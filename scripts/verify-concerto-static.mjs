@@ -138,9 +138,9 @@
 // Exit: 1 iff any check FAILs (a check that could not run is also a FAIL,
 // with the reason — same honesty rule as doctor-lite).
 
-import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync, chmodSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { join, relative, basename } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { REPO_ROOT, loadYamlDialect, resolveDshNodeModules } from './doctor-lite.mjs'
@@ -1288,6 +1288,175 @@ async function run() {
   results.push(check('c08', 'preset identity', Boolean(presetDoc && presetDoc.name && presetDoc.description
     && String(presetDoc.name).length > 0 && String(presetDoc.description).length > 0),
     presetDoc ? `name="${presetDoc.name}"` : 'preset.yml unavailable (see c01)'))
+
+  // ── c41/c42 — INSTALLER DUAL-SHAPE RENDER + NEGATIVE LEGS (P6.5-T11-B1;
+  // plan §4.7 rulings 1–7). OFFLINE by construction: OMO_INSTALL_FROM_LOCAL=1
+  // (no network), stub `dsh --version` on PATH, throwaway DSH_HOME under the
+  // system tmp, removed in the finally. Four arms:
+  //   legacy (0.2.0-rc.2): byte-preserving old form — suffix/persona/toolFilter
+  //     IN, child preset row + overlay rows ABSENT (ruling 2);
+  //   new-shape (0.2.2-rc.2 + OMO_ALLOW_UNTESTED_DSH=1): child row FIRST,
+  //     concerto second; delegation row = exactly the five new keys; tool-fs
+  //     applyPatch:false (F-10); MANAGED native-team overlay disabled:true ×2
+  //     (ruling 3, T4-B2b precedent); zero prompt-variable bytes; the boundary
+  //     clauses on stdout (rulings 1/5);
+  //   refuse arms (0.2.9-rc.1 ±override): named refusals, zero file written
+  //     (完成判定「越界版本被具名拒绝」, ruling 4).
+  // c42 then MUTATES the rendered new-shape text IN MEMORY and proves the SAME
+  // checker goes red on every mutation — 负例腿必须能红, no installer byte moved.
+  {
+    const TMP = mkdtempSync(join(tmpdir(), 'p65t11-c41-'))
+    let newShapeText = ''
+    try {
+      const runInstaller = (ver, label, allowUntested) => {
+        const d = join(TMP, `stub-${label}`)
+        mkdirSync(d, { recursive: true })
+        writeFileSync(join(d, 'dsh'), '#!/bin/sh\necho "dsh ' + ver + '"\n')
+        chmodSync(join(d, 'dsh'), 0o755)
+        const home = join(TMP, `home-${label}`)
+        const env = { ...process.env, HOME: home, DSH_HOME: join(home, '.dsh'),
+          PATH: `${d}:${process.env.PATH}`, OMO_INSTALL_FROM_LOCAL: '1' }
+        if (allowUntested) env.OMO_ALLOW_UNTESTED_DSH = '1'
+        else delete env.OMO_ALLOW_UNTESTED_DSH
+        const r = spawnSync('sh', [INSTALL_SH], { env, encoding: 'utf8', timeout: 120_000 })
+        return { r, patchPath: join(home, '.dsh', 'profiles', 'web', 'cordis.patch.yml'),
+          out: `${r.stdout ?? ''}${r.stderr ?? ''}` }
+      }
+      // The single checker — c41 runs it on the real file, c42 on mutations.
+      const newShapeProblems = (text) => {
+        const problems = []
+        const iChild = text.indexOf('- id: preset-omo-explore')
+        const iConcerto = text.indexOf('- id: preset-concerto')
+        if (iChild < 0) problems.push('child preset row preset-omo-explore absent')
+        if (iConcerto < 0) problems.push('preset-concerto row absent')
+        if (iChild >= 0 && iConcerto >= 0 && iChild > iConcerto) problems.push('ROW ORDER: child preset must come BEFORE concerto')
+        if (text.includes('{{')) problems.push('prompt-variable bytes {{ survive the new shape')
+        if (/^[ \t]*toolFilter:/m.test(text)) problems.push('toolFilter key survives the new shape')
+        if (/^[ \t]*backgroundMode:/m.test(text)) problems.push('backgroundMode key survives the new shape')
+        if (/^[ \t]*suffix:/m.test(text)) problems.push('persona suffix key survives the new shape')
+        // ZERO `persona:` KEYS anywhere — the persona lives in the child preset's
+        // `prefix:` (its row is `id: persona`), and the delegation row must never
+        // carry one back (ruling 1 / T4-B2b registration red). A re-injection is
+        // named here at the static face.
+        const personaKeys = text.match(/^[ \t]*persona:[ \t]*/gm) || []
+        if (personaKeys.length !== 0) problems.push(`persona keys must number ZERO (persona rides the child preset's prefix), found ${personaKeys.length}`)
+        if (!/^[ \t]*agentPreset:[ \t]*omo-explore[ \t]*$/m.test(text)) problems.push('agentPreset: omo-explore missing')
+        if (!/^[ \t]*applyPatch:[ \t]*false[ \t]*$/m.test(text)) problems.push('tool-fs applyPatch:false missing (F-10)')
+        if (!/^- id: agent-team\n {2}name: '@deepseek-ai\/dsh-agent-team'\n {2}disabled: true/m.test(text)) problems.push('MANAGED overlay agent-team disabled:true missing')
+        if (!/^- id: tool-agent-team\n {2}name: '@deepseek-ai\/dsh-tool-agent-team'\n {2}disabled: true/m.test(text)) problems.push('MANAGED overlay tool-agent-team disabled:true missing')
+        if ((text.match(/# OMO-INSTALLER:MANAGED native-team-disable/g) || []).length !== 2) problems.push('MANAGED overlay markers must number exactly 2')
+        return problems
+      }
+      const aLegacy = runInstaller('0.2.0-rc.2', 'legacy', false)
+      const aNew = runInstaller('0.2.2-rc.2', 'new', true)
+      const aGuard = runInstaller('0.2.9-rc.1', 'refuse-guard', false)
+      const aShape = runInstaller('0.2.9-rc.1', 'override-unpinned', true)
+      // c41.1 arm (D-P65T11-B1-01): SAME triple as the pin, one rc BELOW it
+      // (0.2.2-rc.1), carried by OMO_ALLOW_UNTESTED_DSH=1. The pin is an EXACT
+      // string (Q-8), so the correct discriminator files it LEGACY; the M2 mutation
+      // relaxes the case to a '0.2.2-rc*' PREFIX and files it NEW-shape — a violation
+      // no other c41 arm catches (0.2.0-rc.2 sits on the tested triple, 0.2.9-rc.1
+      // is a different triple; both fall to legacy under the prefix too). This is the
+      // install-level leg the four-arm census was missing.
+      const aOverrideRc1 = runInstaller('0.2.2-rc.1', 'override-rc1', true)
+      const armProblems = []
+      if (aLegacy.r.status !== 0) armProblems.push(`legacy arm exited ${aLegacy.r.status}: ${aLegacy.out.slice(-300)}`)
+      if (aNew.r.status !== 0) armProblems.push(`new-shape arm exited ${aNew.r.status}: ${aNew.out.slice(-300)}`)
+      if (aGuard.r.status === 0) armProblems.push('refuse-guard arm INSTALLS but must REFUSE')
+      // T13's pinned contract: OMO_ALLOW_UNTESTED_DSH=1 INSTALLS ANYWAY — the
+      // override lifts the GUARD, it never picks a shape. An unpinned version
+      // therefore lands on the byte-preserved legacy shape, with the LEGACY-shape
+      // WARNING naming the mismatch (T11-B1 ruling 4, aligned to the pinned test).
+      if (aShape.r.status !== 0) armProblems.push(`override-unpinned arm exited ${aShape.r.status} but T13 pins the override to install-anyway (on the legacy shape): ${aShape.out.slice(-300)}`)
+      if (!/above TESTED_MAX=0\.2\.0-rc\.2/.test(aGuard.out)) armProblems.push('refuse-guard: named refusal (above TESTED_MAX) not printed')
+      if (!/on the LEGACY shape/.test(aShape.out)) armProblems.push('override-unpinned: the LEGACY-shape WARNING is missing — the override lifts the guard, it never picks the new shape for an unpinned version')
+      if (existsSync(join(TMP, 'home-refuse-guard', '.dsh', 'profiles', 'web', 'cordis.patch.yml'))) armProblems.push('refuse-guard wrote cordis.patch.yml — refusal must write nothing')
+      if (existsSync(join(TMP, 'home-override-unpinned', '.dsh', 'profiles', 'web', 'cordis.patch.yml'))) {
+        const overText = readFileSync(join(TMP, 'home-override-unpinned', '.dsh', 'profiles', 'web', 'cordis.patch.yml'), 'utf8')
+        if (overText.includes('preset-omo-explore')) armProblems.push('override-unpinned emitted the NEW shape for an unpinned version — the new form is pinned to 0.2.2-rc.2 EXACTLY')
+        if (!overText.includes('suffix: Your working directory is {{cwd}}.')) armProblems.push('override-unpinned did not fall back to the byte-preserved legacy shape (T13 install-anyway = legacy)')
+      } else if (aShape.r.status === 0) armProblems.push('override-unpinned installed successfully (T13) but wrote no cordis.patch.yml')
+      if (existsSync(aLegacy.patchPath)) {
+        const legacyText = readFileSync(aLegacy.patchPath, 'utf8')
+        if (!legacyText.includes('suffix: Your working directory is {{cwd}}.')) armProblems.push('legacy arm lost the {{cwd}} suffix (ruling 2 byte-preservation)')
+        if (!/^[ \t]*toolFilter:/m.test(legacyText)) armProblems.push('legacy arm lost the toolFilter trio (ruling 2 byte-preservation)')
+        if (legacyText.includes('preset-omo-explore')) armProblems.push('legacy arm wrote a child preset row — old shape stays single-row until T12b')
+        if (/^- id: agent-team\b/m.test(legacyText)) armProblems.push('legacy arm wrote native-team overlay rows — the overlay belongs to the new shape only')
+      } else armProblems.push('legacy arm produced no cordis.patch.yml')
+      if (existsSync(aNew.patchPath)) {
+        newShapeText = readFileSync(aNew.patchPath, 'utf8')
+        armProblems.push(...newShapeProblems(newShapeText).map((p) => `new-shape: ${p}`))
+        for (const clause of ['NO restriction owner', 'apply_patch ABSENT', 'agent-team / tool-agent-team NOT adopted', 'bundle OPEN = NOT SUPPORTED']) {
+          if (!aNew.out.includes(clause)) armProblems.push(`boundary clause missing from installer output: "${clause}"`)
+        }
+      } else armProblems.push('new-shape arm produced no cordis.patch.yml')
+      results.push(check('c41', 'installer dual-shape render', armProblems.length === 0,
+        armProblems.length === 0
+          ? '4 arms green: legacy byte-preserved / child-before-concerto + applyPatch:false + overlay disabled ×2 + boundary clauses / guard refusal by name / shape-undetermined refusal by name'
+          : armProblems.join('; ').slice(0, 800)))
+
+      // c41.1 — the EXACT-PIN negative leg at the install level (D-P65T11-B1-01).
+      // 0.2.2-rc.1 shares the pin's triple but is NOT the pin; carried by the
+      // override it must land on the byte-preserved LEGACY form (rc=0). The whole
+      // point of Q-8 is that the shape pin is an EXACT string, so relaxing it to an
+      // '0.2.2-rc*' prefix match (tester M2) makes this arm install the NEW shape.
+      // c42 is a pure IN-MEMORY leg over the already-rendered new-shape text — it
+      // mutates bytes of a block that already picked a shape, so it cannot observe
+      // WHICH version the installer routed to which shape; it stays silent on the M2
+      // discriminator relaxation. Hence c42 does not extend; this install-level arm
+      // carries the discriminator-relaxation mutation face.
+      // 旧形字节 = {{cwd}} suffix IN · preset-omo-explore ABSENT · MANAGED overlay = 0
+      // rows · the dev-override LEGACY-shape WARNING printed BY NAME (version + face).
+      const rc1Problems = []
+      if (aOverrideRc1.r.status !== 0) rc1Problems.push(`override-rc1 arm exited ${aOverrideRc1.r.status} but the override installs anyway (legacy): ${aOverrideRc1.out.slice(-300)}`)
+      if (/above TESTED_MAX/.test(aOverrideRc1.out)) rc1Problems.push('override-rc1 hit the TESTED_MAX refusal — OMO_ALLOW_UNTESTED_DSH=1 must lift the guard, not refuse')
+      if (!/0\.2\.2-rc\.1' on the LEGACY shape/.test(aOverrideRc1.out)) rc1Problems.push("override-rc1: the LEGACY-shape WARNING naming 0.2.2-rc.1 is missing — the override lifts the guard, it never picks the new shape for a version that is not the exact pin")
+      if (existsSync(aOverrideRc1.patchPath)) {
+        const rc1Text = readFileSync(aOverrideRc1.patchPath, 'utf8')
+        if (!rc1Text.includes('suffix: Your working directory is {{cwd}}.')) rc1Problems.push('override-rc1 lost the {{cwd}} suffix — an unpinned same-triple version must be byte-preserved legacy')
+        if (rc1Text.includes('preset-omo-explore')) rc1Problems.push('override-rc1 emitted the NEW shape for 0.2.2-rc.1 — the pin is EXACT (0.2.2-rc.2); a same-triple rc-prefix is NOT the pin (Q-8 violation via a relaxed discriminator)')
+        if (/^- id: agent-team\b/m.test(rc1Text)) rc1Problems.push('override-rc1 wrote native-team overlay rows — the overlay belongs to the new shape only')
+        const rc1Managed = (rc1Text.match(/# OMO-INSTALLER:MANAGED native-team-disable/g) || []).length
+        if (rc1Managed !== 0) rc1Problems.push(`override-rc1 MANAGED overlay rows = ${rc1Managed}, must be 0 (legacy shape carries no overlay)`)
+      } else if (aOverrideRc1.r.status === 0) rc1Problems.push('override-rc1 installed (rc=0) but wrote no cordis.patch.yml')
+      results.push(check('c41.1', 'installer override same-triple stays legacy (exact-pin)', rc1Problems.length === 0,
+        rc1Problems.length === 0
+          ? '0.2.2-rc.1 + OMO_ALLOW_UNTESTED_DSH=1 -> rc=0 + byte-preserved legacy ({{cwd}} IN, preset-omo-explore ABSENT, MANAGED overlay = 0) + LEGACY-shape WARNING named by version — pins the exact-pin discriminator against a relaxed 0.2.2-rc* prefix match'
+          : rc1Problems.join('; ').slice(0, 800)))
+
+      // c42 — negative legs IN MEMORY (ruling 5). Each mutation must light the
+      // SAME checker red; a mutation the checker sleeps through = toothless = RED.
+      if (newShapeText === '') {
+        results.push(check('c42', 'installer new-shape negative legs', false, 'c41 produced no new-shape text to mutate — legs cannot self-prove'))
+      } else {
+        const mutations = [
+          ['persona re-injected into the delegation row',
+            (t) => t.replace(/([ \t]*)agentPreset: omo-explore/, '$1persona: x\n$1agentPreset: omo-explore')],
+          ['row order swapped (concerto child id renamed ahead)',
+            (t) => t.replace('- id: preset-omo-explore', '- id: preset-concerto-SWAPPED')],
+          ['applyPatch knob removed from child tool-fs',
+            (t) => t.replace(/^ {14}applyPatch: false\r?\n/m, '')],
+          ['overlay agent-team re-enabled',
+            (t) => t.replace("- id: agent-team\n  name: '@deepseek-ai/dsh-agent-team'\n  disabled: true", "- id: agent-team\n  name: '@deepseek-ai/dsh-agent-team'")],
+          ['prompt variable re-injected as a comment',
+            (t) => t.replace('- insert:', '# {{cwd}}\n- insert:')],
+        ]
+        const toothless = []
+        for (const [name, mut] of mutations) {
+          const t = mut(newShapeText)
+          if (t === newShapeText) { toothless.push(`${name}: mutation was a NO-OP (checker not exercised)`); continue }
+          if (newShapeProblems(t).length === 0) toothless.push(`${name}: checker stayed GREEN on a mutated block`)
+        }
+        results.push(check('c42', 'installer new-shape negative legs', toothless.length === 0,
+          toothless.length === 0 ? `${mutations.length} in-memory mutations all caught by the c41 checker` : toothless.join('; ')))
+      }
+    } catch (e) {
+      results.push(check('c41', 'installer dual-shape render', false, `c41 crashed: ${e.message ?? e}`))
+      results.push(check('c42', 'installer new-shape negative legs', false, 'c41 crashed — legs not exercised'))
+    } finally {
+      try { rmSync(TMP, { recursive: true, force: true }) } catch { /* tmp hygiene is best-effort */ }
+    }
+  }
 
   // c10 — LIVE path roster integrity (P2-T15; per-class records by P2-T20;
   // origin: PR #1 review F1 hardening, 2026-09-04): the template under
@@ -4629,13 +4798,17 @@ async function run() {
   // assertion above emits its record, but nothing counted them — deleting a
   // `results.push` (measured: dropping the c31.6 emit) shrank the tally and the
   // gate printed n/n PASS anyway. The census is the count钉: the total emitted
-  // record count is pinned per shape (39 legacy — byte-unchanged until T12b —
-  // 46 child-preset = the 39 + c31.1…c31.6 + c32), ids must be unique, and on
-  // the new shape every c31.N name of C31_ASSERTIONS must appear EXACTLY once.
+  // record count is pinned per shape (42 legacy = the 39 + c41 + c41.1 + c42 of
+  // T11-B1, which run in BOTH shapes on purpose — the legacy arm of c41 IS the
+  // byte-preservation guard of ruling 2, and c41.1 is the exact-pin override leg
+  // that pins 'the override lifts the GUARD, never picks a SHAPE' for a same-triple
+  // rc-prefix version (D-P65T11-B1-01); 49 child-preset = the 42 + c31.1…c31.6
+  // + c32), ids must be unique, and on the new shape every c31.N name of
+  // C31_ASSERTIONS must appear EXACTLY once.
   // A missing record fails here BEFORE the report, exit 1, by name.
   {
     const census = []
-    const expectedTotal = RUNTIME_SHAPE === 'child-preset' ? 46 : 39
+    const expectedTotal = RUNTIME_SHAPE === 'child-preset' ? 49 : 42
     if (results.length !== expectedTotal) {
       census.push(`emitted ${results.length} record(s), census pins ${expectedTotal} for shape ${JSON.stringify(RUNTIME_SHAPE)} — a results.push was deleted or duplicated`)
     }

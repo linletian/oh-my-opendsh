@@ -339,11 +339,26 @@ describe('T5-B3 R2-F-02/NG01: census + non-emptiness are non-vacuous', () => {
     // mutable 1-tuple that TypeScript could not feed from a readonly pair — TS2345.
     const ids = gate.C31_ASSERTIONS.map(([id]) => id)
     expect(ids).toEqual(['c31.1', 'c31.2', 'c31.3', 'c31.4', 'c31.5', 'c31.6'])
-    // The gate census钉 (T5-B3): totals 39 legacy / 46 child-preset are written
+    // The gate census钉 (T5-B3; totals moved by T11-B1 +2: c41 + c42 ride BOTH
+    // shapes — the legacy arm of c41 IS ruling 2's byte-preservation guard):
+    // totals 42 legacy / 49 child-preset are written
     // into verify-concerto-static.mjs; deleting any push prints CENSUS FAIL.
+    // D-P65T11-B1-01 (B1 fix): +1 on both shapes = c41.1, the exact-pin override
+    // leg (0.2.2-rc.1 + OMO_ALLOW_UNTESTED_DSH=1 stays byte-preserved legacy).
+    // c42 is NOT extended — it mutates the already-rendered new-shape text IN
+    // MEMORY, so it cannot observe WHICH version the installer routed to WHICH
+    // shape and stays silent on the discriminator-relaxation mutation; c41.1 owns
+    // that install-level face. The census total is therefore 42/49, not 41/48.
     const src = readFileSync(join(REPO_ROOT, 'scripts/verify-concerto-static.mjs'), 'utf8')
     expect(src).toContain('census pins ${expectedTotal}')
-    expect(src.match(/expectedTotal = RUNTIME_SHAPE === 'child-preset' \? 46 : 39/)).not.toBeNull()
+    expect(src.match(/expectedTotal = RUNTIME_SHAPE === 'child-preset' \? 49 : 42/)).not.toBeNull()
+    // Companion pin (registered reason above): the c41.1 exact-pin leg must exist
+    // in the gate source, run the same-triple override installer, and bite on the
+    // Q-8 violation. If someone deletes the arm the census (42/49) already reddens
+    // the gate; this names WHY, so a future 'fix' cannot silently drop it.
+    expect(src).toContain("runInstaller('0.2.2-rc.1', 'override-rc1', true)")
+    expect(src).toContain("check('c41.1'")
+    expect(src).toContain('a relaxed 0.2.2-rc* prefix match')
   })
   it('NG01-class non-emptiness: the roster binds more than zero child presets (tracked, not evidence-dir)', () => {
     // The probe's 新形 child fetch refuses an EMPTY child-id list; the static
