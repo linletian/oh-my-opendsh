@@ -40,6 +40,8 @@
 
 > - **2026-11-15 T8 实现裁定（DoD-d 留痕）**——① **task-resume-info 退役**（R2-M-3：Q-7 钉测 rc.2 真模块对 `{kind:'activation'}` 走文本回退生成重复且参数名错误的 `send_message(agent_id=…)`、parent 委派工具 description 已自带续聊指引零增益；整文件删+基线行保留状态词翻退役词+NOTICES 15/26 审计不蒸发）。② **empty-task 保留**（委派空响应检测语义仍存在）+ACTIVATION ARM（rc.2 启动回执 `{kind:'activation',name}` 永不改写）；**rc.2 空 positive 结构上不存在**（activation 渲染 `started subagent <name>` 非空——帧 helper 逐字证），场景保持 legacy+ceiling 登记。③ **background-notification 双形分派**：child-preset=bash only（subagent 分支退役——Q-5 §51 parent 恰 1 条 name 化通知真机自足）、legacy 保留到 T12b、未定形 fail-towards-telling；`setRuntimeShapeReader` 闭包读活 stash 晚定形生效。④ **文案三路径**：a=skill content 注册侧 `toSkillRegistration(shape)`；b=**directory-readme-injector 既有 read 闸内叠加**（b-2 禁用；链序保持：有 decision 仍 return decision、无 decision 先 next() 后只改写自己认识的文本块）+`isReadExecution` 闸补齐；c=keyword 四注入面 `keywordActivationCopy`（三表同文）。⑤ **盘点 18 改写/4 豁免**（vendor 字节零变动=消费侧改写纪律 H-7/R2-M-5）；**F-1 教训**（评审2号抓出）：改写规则 `inCode` 回带捕获组 `$1` 使退役 `bg_`/`task_id` 进模型眼而套件 LEGACY_TOKENS 缺钉=假绿——修复=去 `$1`+五词枚举钉；改写套件的词表钉必须覆盖台账声称的枚举全集。⑥ **门 6 面扩展随消费面走**：c24 shapeZeroGuard（第二识别形态+三反滥用项+banner 具名零）；omo-agents-current 抄本手同步随源改（c09 双变异红）。⑦ verify-licenses 66→67 漂移=T7 新增 probes package.json（早于本轮）；rc.2 活体注入字节归 T12a。证据：`.omo/evidence/p65t8/`。
 
+> - **2026-11-15 T9 实现裁定（DoD-d 留痕）**——① **executor mount=绝对路径 import rc.2 树真 lib 面**（cordis 4.1.0 vs 宿主 0.2.0 分进程自洽、零 bare cordis import 亲查七文件；树靠 face 结构钉非版本字面，`OMO_RC2_NODE_MODULES` T12a pin 后改指安装树）——缺件即 ToolExecutorUnavailableError=T5-B3"dispatch 先于 depth gate"闭环。② **假绿两连修**（评审2号）：proofs 的清理/身份断言必须钉 rc.2 自身存活面（`listDescendants(activity:"running")`）与身份来源（`effectiveOf`+descriptor persona===undefined），banner 由断言生成——无条件 banner=证据不成立。③ **guardrail effective-preset 夹具=真 sessions.create(origin+agentPreset)** 零手写 persona（与 T6 child-identity 是消费/实现边界非双实现）。④ **门 8 红窗口**：cbb023f..4e7ea6a 9 commit（T6 origin 单源使 guardrail 夹具失武装；T6/T7/T8 终局回归未跑门 8——终局回归必须含全部 8 门）。⑤ json-error-recovery 词表归 T12b；rc.2 真 boot 全链门 8 归 T12a。证据：`.omo/evidence/p65t9/`。
+
 ---
 
 ## 1. 进度总表
@@ -56,7 +58,7 @@
 | T6 | 身份面迁移（3 个消费者 + 拆分金丝雀 + legacy/反例） | WP-3 | T4, Q-4 | 1–2 d | [x] |
 | T7 | e2e 通用委派夹具与 AC-6a/6b/explore/parade + name/control-tool/global/bundle 断言 | WP-4 | T2a, T4, T5, T6 | 2.5–3.5 d | [x] |
 | T8 | hook 处置 + activation-name/control-tool 文案 + active skills/references 盘点与适配 | WP-4 | T1 Q-7/Q-14, T4, T7 | 2–2.5 d | [x] |
-| T9 | proofs（route logging / maxdepth / guardrail / run-proofs）迁移到 rc.2 扁平 activation | WP-4 | T2a, T4, T6, Q-12 | 1–2 d | [ ] |
+| T9 | proofs（route logging / maxdepth / guardrail / run-proofs）迁移到 rc.2 扁平 activation | WP-4 | T2a, T4, T6, Q-12 | 1–2 d | [x] |
 | T10 | Team 双通道 + 精确 dispose/drainDescendants + stop-continuation 级联 + 原生 Team 隔离 + team e2e/L2 | WP-5 | Q-5/Q-6/Q-17, T2a, T4 | 3.5–4.5 d | [ ] |
 | T11 | 安装器 1+1 child preset + 上界/dev 覆盖 + 真实 fresh install 驱动 | WP-6 | Q-8, T2a, T5, T10 | 1.5–2 d | [ ] |
 | T12a | 同一 HEAD 的 0.2.0+0.2.2-rc.2 双完整 L1（session store 隔离）+ 0.2.2-rc.2 L2 + compat `tested` + pin 翻转 | WP-6 | T2b–T11 | 2–2.5 d | [ ] |
@@ -337,7 +339,12 @@
 - 门 8 在 0.2.0 与 0.2.2-rc.2 上都绿；新形 proof 覆盖扁平 activation、name 返回与精确 dispose；
 - 新形下旧 API 调用零残留（`rg startContinuable|subagents.start` 除 legacy 分派与历史文档外为空）。
 
-**证据栏**：待填。
+**证据栏**：`.omo/evidence/p65t9/`（b1 gate-fix+raw、b2 ledger+mutations、b3 fix+raw、tester REPORT、r1/r2/r2-delta 评审 raw）。
+- ① 门 8 修红（B1）：**guardrail-deny-path 夹具缺 origin 的红窗口 cbb023f..4e7ea6a（9 commit）**——T6 origin 单源使守卫失武装、T6/T7/T8 终局回归未跑门 8（责任事实 gate-fix.md）；夹具补真实 legacy 形状（origin+'omo-prometheus' descriptor persona）守卫本体零字节改动，8/8 恢复。
+- ② 四 proof 双形迁移（B2）：route-logging activation 分支（扁平 startActivation 三前提+句柄钉无 kind+`dispose()`×N+`drainDescendants([lead])`）；maxdepth activation 单路径（**executor 绝对路径 import rc.2 树真 lib 面**——缺件即 ToolExecutorUnavailableError=dispatch 先于 depth gate 的 T5-B3 事实闭环、深度拒逐字）；toolfilter 组合树+`restrictionFor` 真 restrict（deny 13 名/UNKNOWN_TOOL/父面不泄漏）；guardrail effective-preset 夹具（sessions.create origin+agentPreset→presetForSession 真投影零手写 persona）；run-proofs 双 shape 分派（`OMO_RC2_NODE_MODULES` 缺→exit 2 具名）。门 8 **legacy 8/8+child-preset 8/8**。
+- ③ 假绿修复（评审2号 F-01/F-02，B3）：route-logging 残留断言恒真（rc.2 activation 子不在 ctx.agents）→改 rc.2 自身存活面 `listDescendants(activity:"running")`+LIVE PIN+精确 dispose/backstop 双 probe+banner 由断言生成（M-1/M-1b 重放转绿）；guardrail child-preset 臂加 `effectiveOf==='omo-prometheus'`+descriptor persona===undefined 断言（M-2b 重放转绿）；maxdepth TDZ 修复。
+- ④ DoD：`startContinuable|subagents.start` 非注释调用点仅 route-logging legacy 闸内（亲查）；门 8 双 runtime 绿（legacy 本地 0.2.0 全局+child-preset 本地栈挂 rc.2 树真 lib 面）。
+- ⑤ 收尾遗留登记：**rc.2 真 boot 全链门 8 归 T12a**（双 cordis 树靠 face 结构钉非版本字面、guardrail-modes C/E 真 boot、活体注册 17 行 never started 待真 boot、`OMO_RC2_NODE_MODULES` T12a pin 后改指安装树）；json-error-recovery.ts 词表复核归 T12b；DEF-1 已修。
 
 ---
 
