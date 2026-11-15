@@ -23,7 +23,11 @@ import type { HooksRegistrationContext } from '../../patches/omo-dsh/omo-hooks/s
 import { DELEGATION_TOOL_NAMES as ROSTER_TOOL_NAMES_FROM_ROSTER } from '../../patches/omo-dsh/omo-agents/src/roster.ts'
 import {
   BASE_SUBAGENT_TOOL_NAMES,
+  DSH_ACTIVATION_KIND,
+  DELEGATION_RESULT_KINDS,
   DELEGATION_TOOL_NAMES,
+  isRecognizedDelegationResultFrame,
+  readActivationChildName,
   EMPTY_RESPONSE_WARNING,
   EMPTY_TASK_RESPONSE_DETECTOR_EVENT,
   EMPTY_TASK_RESPONSE_DETECTOR_ID,
@@ -296,5 +300,99 @@ describe('P3-T7 registrar — wiring to the manifest row', () => {
     expect(registerEmptyTaskResponseDetector(ctx, row)).toBeUndefined()
     expect(onCalls).toHaveLength(1)
     expect(onCalls[0].event).toBe('tools/post-execute')
+  })
+})
+
+// ══ T8-B1 — THE ACTIVATION FACE (rc.2), RECOGNIZED EXPLICITLY ═════════════════
+// The frames below are the two faces the T7-B1 helper lays
+// (`tests/e2e/mock-llm-server.mjs:249-268`, quoting rc.2
+// `dsh-tool-subagent/lib/index.js:466-473`): legacy `{kind:'continuable',
+// subagentId}` / `{kind:'foreground'}` carrying the CHILD's bytes, rc.2
+// `{kind:'activation', name}` carrying the LAUNCH RECEIPT `started subagent <name>`
+// and never the child's answer. The suite pins the recognition, the retired
+// positive (a receipt is never rewritten), and the fact that the LEGACY branch is
+// untouched — the ceiling (a real rc.2 run cannot produce a blank receipt) is
+// registered in the module header and in `.omo/evidence/p65t8/b1/`, not hidden.
+// DSH_ACTIVATION_KIND is the kind the module's arm names; imported above so the
+// literal cannot drift from rc.2's.
+
+describe('T8-B1 empty-task-response-detector — the activation face is recognized, not guessed', () => {
+  const ACTIVATION_NAME = 'b3b-alpha'
+  /** rc.2's verbatim receipt, straight off the frame helper's activation arm. */
+  function activationFrame(name = ACTIVATION_NAME, text = `started subagent ${name}`) {
+    return { value: { kind: 'activation', name }, content: [{ type: 'text', text }] }
+  }
+  /** legacy 0.2.0 continuable receipt / foreground answer. */
+  function legacyFrame(childId = 'ses_legacy', text = `started subagent ${childId}`) {
+    return { value: { kind: 'continuable', childId }, content: [{ type: 'text', text }] }
+  }
+
+  it('① readActivationChildName reads rc.2 by NAME and refuses everything else', () => {
+    expect(readActivationChildName(activationFrame())).toBe(ACTIVATION_NAME)
+    // A blank name is NOT a recognized child — "absent" must not read as "seen".
+    expect(readActivationChildName(activationFrame('   '))).toBeUndefined()
+    expect(readActivationChildName({ value: { kind: 'activation' } })).toBeUndefined()
+    expect(readActivationChildName(legacyFrame())).toBeUndefined()
+    expect(readActivationChildName({ value: 'activation' })).toBeUndefined()
+    expect(readActivationChildName({})).toBeUndefined()
+    expect(readActivationChildName(undefined)).toBeUndefined()
+    // The recognized-kind set names BOTH faces, so a rename on either side bites.
+    expect(DELEGATION_RESULT_KINDS).toContain('activation')
+    expect(DELEGATION_RESULT_KINDS).toContain('continuable')
+    expect(DELEGATION_RESULT_KINDS).toContain('foreground')
+    expect(isRecognizedDelegationResultFrame(activationFrame())).toBe(true)
+    expect(isRecognizedDelegationResultFrame(legacyFrame())).toBe(true)
+    expect(isRecognizedDelegationResultFrame({ value: { kind: 'nope' } })).toBe(false)
+    expect(isRecognizedDelegationResultFrame({})).toBe(false)
+  })
+
+  it('② the rc.2 receipt is NEVER rewritten — not even when its render comes back blank', () => {
+    // The new-face NEGATIVE that gives the retired branch its teeth: removing the
+    // activation arm from `decideEmptyTaskResponse` flips BOTH of these to a
+    // warning, because the blank-text case below is otherwise identical to the
+    // legacy empty case the suite already pins.
+    const exec = { name: 'subagent' }
+    expect(decideEmptyTaskResponse(exec, activationFrame())).toBeUndefined()
+    expect(decideEmptyTaskResponse(exec, activationFrame(ACTIVATION_NAME, ''))).toBeUndefined()
+    expect(decideEmptyTaskResponse(exec, activationFrame(ACTIVATION_NAME, '   \n\t '))).toBeUndefined()
+    // Same on a roster seat name, since the gate is the tool-name set too.
+    expect(decideEmptyTaskResponse({ name: 'explore' }, activationFrame('root/explore-1'))).toBeUndefined()
+  })
+
+  it('③ the legacy branch is byte-stable: an empty continuable/foreground result still gets the warning', () => {
+    // The positive half — without these the ② short-circuit could be a blanket
+    // "never rewrite" and the suite would still be green.
+    expect(decideEmptyTaskResponse({ name: 'subagent' }, legacyFrame('ses_legacy', '   ')))
+      .toEqual({ kind: 'accept', content: [{ type: 'text', text: EMPTY_RESPONSE_WARNING }] })
+    expect(decideEmptyTaskResponse({ name: 'oracle' }, { value: { kind: 'foreground' }, content: [{ type: 'text', text: '' }] }))
+      .toEqual({ kind: 'accept', content: [{ type: 'text', text: EMPTY_RESPONSE_WARNING }] })
+    // Non-empty legacy answers stay untouched, byte-for-byte (no rewrite at all).
+    expect(decideEmptyTaskResponse({ name: 'oracle' }, { content: [{ type: 'text', text: 'note' }] })).toBeUndefined()
+    expect(decideEmptyTaskResponse({ name: 'oracle' }, legacyFrame('ses_x', 'started subagent ses_x'))).toBeUndefined()
+  })
+
+  it('④ the listener returns the legacy correction and delegates the rc.2 receipt', async () => {
+    const { ctx, onCalls } = fakeContext()
+    registerEmptyTaskResponseDetector(ctx, {
+      id: EMPTY_TASK_RESPONSE_DETECTOR_ID,
+      event: EMPTY_TASK_RESPONSE_DETECTOR_EVENT,
+    } as HookManifestEntry)
+    expect(onCalls).toHaveLength(1)
+    const listener = onCalls[0]!.listener
+    const next = vi.fn(async () => ({ kind: 'next' }))
+    await expect(listener({ name: 'subagent' }, activationFrame(), next)).resolves.toEqual({ kind: 'next' })
+    expect(next).toHaveBeenCalledTimes(1)
+    const corrected = await listener({ name: 'subagent' }, legacyFrame('ses_legacy', '  '), next)
+    expect((corrected as Decision).kind).toBe('accept')
+    expect((corrected as Decision).content?.[0]?.text).toBe(EMPTY_RESPONSE_WARNING)
+    // ONE delegation in total: the receipt delegated, the correction did NOT (the
+    // waterfall ends at the listener, upstream's in-place rewrite made literal).
+    expect(next).toHaveBeenCalledTimes(1)
+  })
+
+  it('⑤ the warning text names no child (文案归 B3), so the activation name cannot leak into it', () => {
+    expect(EMPTY_RESPONSE_WARNING).not.toContain(ACTIVATION_NAME)
+    expect(EMPTY_RESPONSE_WARNING).not.toContain('agent_id')
+    expect(EMPTY_RESPONSE_WARNING).not.toContain('send_message')
   })
 })

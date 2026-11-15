@@ -152,7 +152,7 @@ tag `v4.19.4` (commit `b072d279110bdda2c6ac2525d0d24dc54d16148a`, under
 naming the same sources — those headers and `patches/omo-dsh/omo-hooks/src/manifest.ts`
 (per-file machine-readable lists), not this table, are the per-file authority.
 
-#### Phase 3 additions (16 hook ids — all 16 ported since P6-T7 flipped `ast-grep-sg-provision`, whose e2e scenarios `ast-grep-sg-via-bash` and `ast-grep-sg-absent-named-failure` landed there; the 15th, `keyword-detector`, landed in Phase 4; the 16th, `ast-grep-sg-provision`, landed in Phase 6 and was flipped to ported in the P6-T7 e2e commit)
+#### Phase 3 additions (15 hook ids retained — 16 were ported through P6-T7, of which `task-resume-info` was retired in P6.5-T8 per R2-M-3; the 15th, `keyword-detector`, landed in Phase 4; the 16th, `ast-grep-sg-provision`, landed in Phase 6 and was flipped to ported in the P6-T7 e2e commit)
 
 | Hook (manifest id) | Derived file(s) under `patches/omo-dsh/omo-hooks/` | Upstream source file(s) at `v4.19.4` | Disposition |
 |---|---|---|---|
@@ -166,7 +166,7 @@ naming the same sources — those headers and `patches/omo-dsh/omo-hooks/src/man
 | tool-output-truncator | src/hooks/tool-output-truncator.ts | tool-output-truncator.ts（+ 1 上游测试文件作移植种子）；另吸收 `packages/omo-opencode/src/shared/` 的 dynamic-truncator 族支撑语义（dynamic-truncator.ts, dynamic-truncator-types.ts, token-limit-truncator.ts, context-window-usage.ts, context-limit-resolver.ts, logger.ts, normalize-sdk-response.ts, plugin-identity.ts——import 闭包 8 实现文件，语义吸收非逐字） | semantic port only |
 | directory-readme-injector | src/hooks/directory-readme-injector.ts | directory-readme-injector/constants.ts, finder.ts, hook.ts, index.ts, injector.ts, storage.ts（+ 2 上游测试文件作移植种子） | semantic port only（磁盘持久化未移植，注记于文件头） |
 | agent-usage-reminder | src/hooks/agent-usage-reminder.ts | agent-usage-reminder/constants.ts, hook.ts, index.ts, storage.ts, types.ts（+ 2 上游测试文件作移植种子） | semantic port only |
-| task-resume-info | src/hooks/task-resume-info.ts | task-resume-info/hook.ts, index.ts（+ 1 上游测试文件作移植种子） | semantic port only |
+| task-resume-info | src/hooks/task-resume-info.ts | task-resume-info/hook.ts, index.ts（+ 1 上游测试文件作移植种子） | **retired P6.5-T8（R2-M-3）**：上游文件不再移植入仓（Q-7 钉测——rc.2 真模块对 `{kind:'activation'}` 走文本回退生成重复且参数名错误的 `send_message(agent_id=…)` 提示、parent 委派工具 description 已自带续聊指引零增益）；源文件/单测/manifest 行已删，基线行保留作审计 |
 | webfetch-redirect-guard | src/hooks/webfetch-redirect-guard.ts | webfetch-redirect-guard/constants.ts, hook.ts, index.ts, redirect-resolution.ts（+ 1 上游测试文件作移植种子） | semantic port only |
 | prometheus-md-only | src/hooks/prometheus-md-only.ts | prometheus-md-only/agent-matcher.ts, agent-resolution.ts, constants.ts, hook.ts, index.ts, path-policy.ts（+ 1 上游测试文件作移植种子） | semantic port only |
 | ulw-execute（上游名 start-work，按 v5 命名锚点） | src/hooks/ulw-execute.ts + src/hooks/ulw-execute/（constants.ts, context-builder.ts, identity.ts, live-state.ts, parse-request.ts, plan-discovery.ts, worktree.ts） | start-work/context-info-builder.ts, context-info-formatters.ts, explicit-plan-context.ts, index.ts, notepad-scaffold.ts, parse-user-request.ts, plan-discovery-context.ts, plan-selection.ts, session-plan-affinity.ts, start-work-hook.ts, work-initializer.ts, worktree-block.ts, worktree-detector.ts（+ 7 上游测试文件作移植种子；命令面在 hooks/ 之外，属 Phase 4；boulder-state 依赖段跳过，逐条注记） | semantic port only |
@@ -178,8 +178,8 @@ naming the same sources — those headers and `patches/omo-dsh/omo-hooks/src/man
 > later-phase ownership, upstream-dead) — the per-module reasons are the coverage
 > authority: `docs/plans/phase3-dev/phase3-hooks.md` §2.
 
-**Counts:** Phase 3 derived listener files listed = **16 hook ids / 27 derived files**
-(16 top-level `src/hooks/*.ts` + 11 files in the `keyword-detector/` and
+**Counts:** Phase 3 derived listener files listed = **15 hook ids / 26 derived files**
+(15 top-level `src/hooks/*.ts` + 11 files in the `keyword-detector/` and
 `ulw-execute/` submodule directories). P4-T16: these two numbers were `14 / 21`
 and had been stale since P4-T12 added `keyword-detector/` (P4-T8 added the
 `stop-continuation-guard` service, which is NOT in this count — it lives in
@@ -199,7 +199,7 @@ shared child-identity data layer landed as a 17th top-level file,
 `src/hooks/child-identity.ts`. That file is a support library, **not** a listener,
 and it has **no manifest row** — by precedent (`src/dsh-runtime-shape.ts` at `src/`
 root; `src/services/stop-continuation-guard.ts`, whose row below says 「无 manifest
-条目 … 不入 c13 文件集核对」) a non-listener does not join the 16 ids, and it could
+条目 … 不入 c13 文件集核对」) a non-listener does not join the 15 ids, and it could
 not take a row even if it wanted one: `validateManifest` requires a non-empty
 `upstreamFiles` AND a registration `event` per row, and this module registers nothing.
 What the precedent does NOT license is its **directory**: c13 enumerates
@@ -218,7 +218,7 @@ No existing entry above this section was modified (additions only).
 
 | Derived file under `patches/omo-dsh/omo-hooks/` | Upstream source file(s) at `v4.19.4` | Disposition |
 |---|---|---|
-| `src/services/stop-continuation-guard.ts`（**无 manifest 条目** —— 它是 cordis **服务提供方**，发布 `omoStopContinuation` 供 `omo-commands` 的 `/stop-continuation` 消费，H-03 在同一插件内经 `ctx.get` 读取） | hooks/stop-continuation-guard/hook.ts, index.ts, index.test.ts（12 its 作移植种子）, plugin/stop-continuation.ts（命令侧四机制调用序列） | semantic port only（continuation marker 文件不移植：本仓无该读写面；后台级联改为 `ctx.jobs.list(caller)` + 同步 `kill(id, caller, reason)`—— **caller 必须传**：`list` 对无 caller 只回无主 job，而真实生产者一律带 owner（实测 dsh-jobs-local:178-180、dsh-tool-bash:416-417），不传会真机静默空转；再按 `ownerSession === sessionId` 收窄到本会话，对齐上游 `getAllDescendantTasks`；状态词表 `running｜stopping` —— DSH 无上游的 `pending`；`session.deleted` → `session/disposed`；**不入 c13 文件集核对**（`src/services/` 不在 `src/hooks/`），故 16 ids / 27 files 的计数不含它） |
+| `src/services/stop-continuation-guard.ts`（**无 manifest 条目** —— 它是 cordis **服务提供方**，发布 `omoStopContinuation` 供 `omo-commands` 的 `/stop-continuation` 消费，H-03 在同一插件内经 `ctx.get` 读取） | hooks/stop-continuation-guard/hook.ts, index.ts, index.test.ts（12 its 作移植种子）, plugin/stop-continuation.ts（命令侧四机制调用序列） | semantic port only（continuation marker 文件不移植：本仓无该读写面；后台级联改为 `ctx.jobs.list(caller)` + 同步 `kill(id, caller, reason)`—— **caller 必须传**：`list` 对无 caller 只回无主 job，而真实生产者一律带 owner（实测 dsh-jobs-local:178-180、dsh-tool-bash:416-417），不传会真机静默空转；再按 `ownerSession === sessionId` 收窄到本会话，对齐上游 `getAllDescendantTasks`；状态词表 `running｜stopping` —— DSH 无上游的 `pending`；`session.deleted` → `session/disposed`；**不入 c13 文件集核对**（`src/services/` 不在 `src/hooks/`），故 15 ids / 26 files 的计数不含它） |
 
 **P6.5-T6-B1 addition (add-only, and deliberately NOT one of the 16 manifest rows):**
 
@@ -286,7 +286,7 @@ the self-test and by the scenario belts, not by this prose). The vendored skill'
 ruling: the hook layer is authoritative; the shared `OMO_AST_GREP_BIN_DIR` →
 `astGrepRuntimeDir` targetDir convention is pinned by tests, not by prose).
 
-**不入 c13 文件集核对**（`src/ast-grep/` 不在 `src/hooks/`，非 listener），故 16 ids / 27 files 的计数不含它；此供给层由 `scripts/verify-concerto-static.mjs` record **c29** 逐文件核对（文件集双向、署名头、barrel 接线、manifest 行、本段的 `src/ast-grep/ 供给层 = 6 files` 计数镜像，以及下表与磁盘 / manifest 的逐文件双向对账）。
+**不入 c13 文件集核对**（`src/ast-grep/` 不在 `src/hooks/`，非 listener），故 15 ids / 26 files 的计数不含它；此供给层由 `scripts/verify-concerto-static.mjs` record **c29** 逐文件核对（文件集双向、署名头、barrel 接线、manifest 行、本段的 `src/ast-grep/ 供给层 = 6 files` 计数镜像，以及下表与磁盘 / manifest 的逐文件双向对账）。
 
 | Derived file under `patches/omo-dsh/omo-hooks/` | Upstream source file(s) at `v4.19.4` | Disposition |
 |---|---|---|

@@ -101,7 +101,6 @@ describe('P4-T16 the omo-hooks sources are loadable by Node strip-only type eras
       'hooks/keyword-detector/messages.ts',
       'hooks/prometheus-md-only.ts',
       'hooks/session-notification.ts',
-      'hooks/task-resume-info.ts',
       'hooks/todo-continuation-enforcer.ts',
       'hooks/tool-output-truncator.ts',
       'hooks/ulw-execute.ts',

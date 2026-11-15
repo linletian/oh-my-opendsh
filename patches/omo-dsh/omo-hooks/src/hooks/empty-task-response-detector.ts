@@ -137,6 +137,78 @@ export const DELEGATION_TOOL_NAMES: readonly string[] = [
   ...BASE_SUBAGENT_TOOL_NAMES,
 ]
 
+// ═══════════ T8-B1 — THE ACTIVATION FACE (rc.2), RECOGNIZED EXPLICITLY ═══════════
+// The 双形迁移 ruling for this row (T8-B1, Q-7 §d sibling): the recognition
+// surface moves to the `{kind:'activation', name}` contract while the LEGACY
+// arms ride on untouched. What the two faces actually are, with the citations the
+// T7-B1 frame helper carries (tests/e2e/mock-llm-server.mjs:249-268) and the pins
+// it inherited (Q-5 §48, Q-7 §a.3):
+//
+//   * legacy (0.2.0): the model face returns `{kind:'continuable', subagentId}` /
+//     `{kind:'foreground'}` + the child's own bytes, and the caller keeps an id to
+//     name later (`send_message(agent_id=…)`);
+//   * activation (0.2.2-rc.2): `execute()` returns the PAIR only
+//     (`dsh-tool-subagent/lib/index.js:466-473`, read verbatim by the frame
+//     helper) — `{kind:'activation', name}` with the render `started subagent
+//     <name>`. There is NO foreground result and NO id on the model face, so the
+//     child's bytes NEVER ride the delegation tool result on this face.
+//
+// TWO consequences, both stated rather than implied:
+//   1. The empty-text judgment is UNTOUCHED and identical on both faces — this is
+//      an additive recognition arm, not a narrowing: a result with no readable text
+//      is corrected whatever its `kind` says, because the disease upstream named is
+//      the empty text, not the label on the frame.
+//   2. ⚠️ On a REAL rc.2 run the activation arm can therefore never fire POSITIVELY:
+//      the rc.2 render carries the child's NAME, so a delegation result on that face
+//      is non-empty by construction. The rc.2 positive is a FABRICATED frame (the
+//      unit suite's), and the real-machine consequence — the child's answer arriving
+//      as a name-ified parent notice whose closing message may itself be blank —
+//      lives OUTSIDE `tools/post-execute` and is registered as B2's with the
+//      scenario's activation lane (`.omo/evidence/p65t8/b1/`). Stating the ceiling
+//      of this arm is the honest half of "保留迁移"; silently keeping a green
+//      rc.2-shaped test that a real host cannot produce would be the fiction this
+//      repo exists to refuse.
+// The warning text is NOT part of this migration: 文案 is B3's three-path scope, so
+// `EMPTY_RESPONSE_WARNING` stays byte-identical and names no child.
+
+/** rc.2's delegation-result kind on the model face (frame helper :264). */
+export const DSH_ACTIVATION_KIND = 'activation'
+
+/** The delegation-result kinds BOTH faces produce — the recognized set. */
+export const DELEGATION_RESULT_KINDS: readonly string[] = [
+  'continuable',
+  'background',
+  'foreground',
+  DSH_ACTIVATION_KIND,
+]
+
+/**
+ * The rc.2 activation child name: `result.value.name` when — and only when — the
+ * frame really is the activation pair. `undefined` on every legacy frame, on a
+ * non-object value, and on a blank name, so the caller cannot mistake "absent" for
+ * "recognized". Reads a LEAF only (discipline ①: no live object is retained).
+ */
+export function readActivationChildName(result: unknown): string | undefined {
+  if (!isObject(result)) return undefined
+  const value = (result as { readonly value?: unknown }).value
+  if (!isObject(value)) return undefined
+  const record = value as Record<string, unknown>
+  if (record.kind !== DSH_ACTIVATION_KIND) return undefined
+  const name = record.name
+  if (typeof name !== 'string') return undefined
+  const trimmed = name.trim()
+  return trimmed === '' ? undefined : trimmed
+}
+
+/** Whether a result frame carries one of {@link DELEGATION_RESULT_KINDS}. */
+export function isRecognizedDelegationResultFrame(result: unknown): boolean {
+  if (!isObject(result)) return false
+  const value = (result as { readonly value?: unknown }).value
+  if (!isObject(value)) return false
+  const kind = (value as { readonly kind?: unknown }).kind
+  return typeof kind === 'string' && DELEGATION_RESULT_KINDS.includes(kind)
+}
+
 /**
  * 纠正文案 — the semantic port of upstream's `EMPTY_RESPONSE_WARNING`
  * (`:3-10`). Verbatim except for two adaptations the header records in full:
@@ -212,6 +284,16 @@ export function readRenderedText(result: unknown): string {
  *
  * `isError` results are skipped BY DESIGN (header U-7(a)): DSH already attached
  * the child's diagnostic there, and upstream's warning would erase it.
+ *
+ * T8-B1 ACTIVATION ARM (rc.2, same reasoning as U-7(a) one step over): a
+ * recognized `{kind:'activation', name}` frame is a LAUNCH RECEIPT, not the
+ * child's answer — rc.2 hands the caller the pair and the child's bytes travel
+ * separately as the parent notice (header 双形迁移 point 2). So the arm
+ * short-circuits BEFORE the empty check: correcting a receipt whose render came back
+ * blank would erase the one piece of evidence that a child named `<name>` was
+ * launched at all. Legacy frames (`continuable` / `foreground`, and a frame with
+ * no recognized `kind`) keep upstream's judgment untouched — that branch is the
+ * T12b legacy branch, deleted there, not here.
  */
 export function decideEmptyTaskResponse(
   exec: unknown,
@@ -220,6 +302,7 @@ export function decideEmptyTaskResponse(
   if (!isDelegationExecution(exec)) return undefined
   if (!isObject(result)) return undefined
   if ((result as { readonly isError?: unknown }).isError === true) return undefined
+  if (readActivationChildName(result) !== undefined) return undefined
   if (readRenderedText(result).trim() !== '') return undefined
   return { kind: 'accept', content: [{ type: 'text', text: EMPTY_RESPONSE_WARNING }] }
 }

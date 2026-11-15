@@ -28,7 +28,8 @@
 //
 // The `.ts` extension in the import paths is load-bearing (Node 24
 // type-stripping does no specifier resolution; see the plugin's index.ts).
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { HOOK_MANIFEST, type HookManifestEntry } from '../../patches/omo-dsh/omo-hooks/src/manifest.ts'
 import type { HooksRegistrationContext } from '../../patches/omo-dsh/omo-hooks/src/index.ts'
 import { dshRuntimeShape } from '../../patches/omo-dsh/omo-hooks/src/dsh-runtime-shape.ts'
@@ -55,6 +56,12 @@ import {
   readJobsService,
   registerBackgroundNotification,
   shouldNotifyForJob,
+  shouldNotifyForJobInShape,
+  CHILD_PRESET_SHAPE,
+  LEGACY_SHAPE,
+  BACKGROUND_NOTE_SHAPE_SUPPRESSED,
+  readRuntimeShapeVerdict,
+  setRuntimeShapeReader,
   toJobSnapshot,
   type JobsSurface,
 } from '../../patches/omo-dsh/omo-hooks/src/hooks/background-notification.ts'
@@ -1638,5 +1645,134 @@ describe('P4.5-T2 background-notification — the 0.2.x registrar: NOTE tristate
     await drainMicrotasks()
     // Push still owns the surface: the pull path never re-scanned list().
     expect(listB).not.toHaveBeenCalled()
+  })
+})
+
+// ══ T8-B1 — THE SHAPE DISPATCH OVER `consumedRuntimeShape` ════════════════════
+// The 双形裁定 for H-11: `child-preset` (rc.2) notifies for **bash jobs only**;
+// its `subagent` branch is RETIRED because the parent receives the native
+// name-ified completion notice automatically (Q-5 §51: exactly ONE under
+// `delivery:'parent'`; Q-7 §a.1 quotes its bytes — the host's own sentence
+// already tells that receiver to `send it more`). `legacy` keeps the full
+// pre-T12b surface, and an UNRESOLVED verdict falls to legacy on purpose
+// (fail towards telling the user — the same direction `awaited` takes in
+// `onJobEvent` step 3).
+//
+// Every case here is a hook-unit case: the scenario's rc.2 lane (`background-
+// notification-log` with a real rc.2 boot) is B2's, not this batch's.
+describe('T8-B1 background-notification — the shape dispatch (child-preset retires the subagent branch)', () => {
+  /** Unwire the reader after every case: the reader is module state. */
+  afterEach(() => {
+    setRuntimeShapeReader(undefined)
+  })
+
+  it('① shouldNotifyForJobInShape: child-pret sets subagent, keeps bash; legacy keeps both', () => {
+    const bash = toJobSnapshot(job({ id: 'bash-1', kind: 'bash' }))!
+    const subagent = toJobSnapshot(job({ id: 'sa-1', kind: 'subagent' }))!
+    // child-preset: bash true / subagent false — the retired branch.
+    expect(shouldNotifyForJobInShape(bash, CHILD_PRESET_SHAPE)).toBe(true)
+    expect(shouldNotifyForJobInShape(subagent, CHILD_PRESET_SHAPE)).toBe(false)
+    // legacy AND unresolved: both kinds notify (the pre-T8 behaviour, byte-stable).
+    expect(shouldNotifyForJobInShape(bash, LEGACY_SHAPE)).toBe(true)
+    expect(shouldNotifyForJobInShape(subagent, LEGACY_SHAPE)).toBe(true)
+    expect(shouldNotifyForJobInShape(subagent, undefined)).toBe(true)
+    // The base gate still dominates: a reported or non-terminal job is never
+    // notified on ANY shape, so the shape arm cannot widen the surface.
+    expect(shouldNotifyForJobInShape(toJobSnapshot(job({ kind: 'bash', reported: true }))!, LEGACY_SHAPE)).toBe(false)
+    expect(shouldNotifyForJobInShape(toJobSnapshot(job({ kind: 'subagent', status: 'running' }))!, CHILD_PRESET_SHAPE)).toBe(false)
+    // Any other kind is bash-like on both shapes (the arm names ONE kind).
+    expect(shouldNotifyForJobInShape(toJobSnapshot(job({ kind: 'team' }))!, CHILD_PRESET_SHAPE)).toBe(true)
+  })
+
+  it('② the reader is the stash, not a copy: unset reads unresolved, a throw reads unresolved', () => {
+    expect(readRuntimeShapeVerdict()).toBeUndefined()
+    setRuntimeShapeReader(() => ({ shape: CHILD_PRESET_SHAPE, source: 'explicit' }))
+    expect(readRuntimeShapeVerdict()).toBe(CHILD_PRESET_SHAPE)
+    // A non-string shape is the same `undefined` — no silent child-preset.
+    setRuntimeShapeReader(() => ({ shape: 7 }))
+    expect(readRuntimeShapeVerdict()).toBeUndefined()
+    setRuntimeShapeReader(() => undefined)
+    expect(readRuntimeShapeVerdict()).toBeUndefined()
+    // A throwing stash reader must not escape into a settlement (discipline ②).
+    setRuntimeShapeReader(() => {
+      throw new Error('stash exploded')
+    })
+    expect(readRuntimeShapeVerdict()).toBeUndefined()
+  })
+
+  it('③ child-preset: a settled subagent job is NOT notified, says its NOTE once, and leaves bash working', async () => {
+    setRuntimeShapeReader(() => ({ shape: CHILD_PRESET_SHAPE, source: 'probe' }))
+    const h = harness()
+    h.listener.onJobDone(job({ id: 'sa-1', kind: 'subagent', label: 'explore' }), undefined)
+    await drainMicrotasks()
+    expect(h.sent).toEqual([])
+    expect(h.lines.filter((l) => l.includes(BACKGROUND_LOG_PREFIX))).toEqual([])
+    const notes = h.lines.filter((l) => l.includes(BACKGROUND_NOTE_SHAPE_SUPPRESSED))
+    expect(notes).toHaveLength(1)
+    expect(notes[0]).toBe(formatBackgroundNotificationNoteLine(BACKGROUND_NOTE_SHAPE_SUPPRESSED))
+    // The suppression is once-per-id, not once-per-process…
+    h.listener.onJobDone(job({ id: 'sa-1', kind: 'subagent', label: 'explore' }), undefined)
+    await drainMicrotasks()
+    expect(h.lines.filter((l) => l.includes(BACKGROUND_NOTE_SHAPE_SUPPRESSED))).toHaveLength(1)
+    // …and bash rides on, unchanged, on the same shape.
+    h.listener.onJobDone(job({ id: 'bash-9', kind: 'bash', label: 'pnpm test' }), undefined)
+    await drainMicrotasks()
+    expect(h.sent).toHaveLength(1)
+    expect(h.sent[0]?.body).toContain('bash-9')
+    expect(h.lines.filter((l) => l.includes(BACKGROUND_LOG_PREFIX))).toHaveLength(1)
+  })
+
+  it('④ legacy and unresolved: the subagent branch still notifies (the T12b branch is live)', async () => {
+    for (const wire of [
+      () => setRuntimeShapeReader(() => ({ shape: LEGACY_SHAPE, source: 'explicit' })),
+      () => setRuntimeShapeReader(undefined),
+    ] as const) {
+      wire()
+      const h = harness()
+      h.listener.onJobDone(job({ id: 'sa-2', kind: 'subagent', label: 'oracle' }), undefined)
+      await drainMicrotasks()
+      expect(h.sent).toHaveLength(1)
+      expect(h.sent[0]?.body).toContain('subagent job sa-2')
+      expect(h.lines.filter((l) => l.includes(BACKGROUND_NOTE_SHAPE_SUPPRESSED))).toEqual([])
+    }
+  })
+
+  it('⑤ the 0.2.x push path takes the same fork (settled + kind, not the transport)', async () => {
+    setRuntimeShapeReader(() => ({ shape: CHILD_PRESET_SHAPE, source: 'probe' }))
+    const h = harness()
+    h.listener.onJobEvent(settledEvent(jobView({ id: 'sa-3', kind: 'subagent' }), false))
+    h.listener.onJobEvent(settledEvent(jobView({ id: 'bash-3', kind: 'bash' }), false))
+    await drainMicrotasks()
+    expect(h.sent.map((s) => s.body)).toEqual([expect.stringContaining('bash-3')])
+    // An `awaited` subagent settlement was already delivered natively twice over;
+    // the base gate must still answer false on legacy too (no behaviour drift).
+    setRuntimeShapeReader(() => ({ shape: LEGACY_SHAPE, source: 'explicit' }))
+    h.listener.onJobEvent(settledEvent(jobView({ id: 'sa-4', kind: 'subagent' }), true))
+    await drainMicrotasks()
+    expect(h.sent).toHaveLength(1)
+  })
+
+  it('⑥ the stash may settle AFTER the listener was built and still take effect', async () => {
+    const h = harness()
+    setRuntimeShapeReader(undefined)
+    h.listener.onJobDone(job({ id: 'sa-5', kind: 'subagent' }), undefined)
+    await drainMicrotasks()
+    expect(h.sent).toHaveLength(1) // unresolved ⇒ legacy, notified
+    setRuntimeShapeReader(() => ({ shape: CHILD_PRESET_SHAPE, source: 'probe' }))
+    h.listener.onJobDone(job({ id: 'sa-6', kind: 'subagent' }), undefined)
+    await drainMicrotasks()
+    expect(h.sent).toHaveLength(1) // retired now, so sa-6 never notified
+    expect(h.timeline.some((entry) => entry.startsWith('notify:'))).toBe(true)
+  })
+
+  it('⑦ index.ts wires the reader to its own stash (no copy of the verdict)', () => {
+    const src = readFileSync(
+      new URL('../../patches/omo-dsh/omo-hooks/src/index.ts', import.meta.url), 'utf8')
+    expect(src).toContain('setRuntimeShapeReader(() => consumedRuntimeShape)')
+    // And the stash stays the single writer: no second shape source in the hook.
+    const hook = readFileSync(
+      new URL('../../patches/omo-dsh/omo-hooks/src/hooks/background-notification.ts', import.meta.url), 'utf8')
+    expect(hook).not.toContain('OMO_RUNTIME_SHAPE')
+    expect(hook).toContain('export const CHILD_PRESET_SHAPE')
   })
 })

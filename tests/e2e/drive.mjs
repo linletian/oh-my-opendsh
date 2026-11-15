@@ -538,9 +538,9 @@
 //                                          empty-task correction and 批 A's
 //                                          three error/truncation listeners +
 //                                          the P3-T15 批 B injection/reminder
-//                                          trio: H-21's directory README
-//                                          injector, H-22's agent-usage
-//                                          reminder and H-23's task-resume tip),
+//                                          pair: H-21's directory README
+//                                          injector and H-22's agent-usage
+//                                          reminder (H-23's task-resume tip RETIRED at T8-B1)),
 //                                          print verdict JSON
 //   node tests/e2e/drive.mjs --self-test   run the analysis logic against
 //                                          fabricated logs only (no spawn)
@@ -867,8 +867,8 @@ const {
 // P3-T15: the 批 B listener texts and lists, read from the SHIPPED modules — the
 // same single-source discipline as the T14 block above. `TARGET_TOOLS` is read so
 // the read control below is proven a NON-target by lookup rather than by hand,
-// and `buildTaskResumeHint` so the task-resume assertion compares against the
-// shipped formatter instead of a second hand-copied literal.
+// (T8-B1: the task-resume text/list is gone with the hook — this block reads
+// the two SURVIVING 批 B modules only).
 const {
   REMINDER_MESSAGE,
   REMINDER_MESSAGE_MARKER,
@@ -882,14 +882,6 @@ const {
 } = await import(
   new URL('../../patches/omo-dsh/omo-hooks/src/hooks/directory-readme-injector.ts', import.meta.url).href
 )
-const {
-  DSH_CONTINUABLE_TEXT_PREFIX,
-  TASK_RESUME_CONTINUATION_MARKER,
-  buildTaskResumeHint,
-} = await import(
-  new URL('../../patches/omo-dsh/omo-hooks/src/hooks/task-resume-info.ts', import.meta.url).href
-)
-
 const INSTALL_TIMEOUT_MS = Number(process.env.DSH_E2E_INSTALL_TIMEOUT_MS ?? 300_000)
 const BOOT_TIMEOUT_MS = Number(process.env.DSH_E2E_BOOT_TIMEOUT_MS ?? 90_000)
 const SCENARIO_TIMEOUT_MS = Number(process.env.DSH_E2E_SCENARIO_TIMEOUT_MS ?? 120_000)
@@ -4619,12 +4611,24 @@ function toolOutputTruncatedScript(sandbox) {
 }
 
 // ── T8-OWNED CLUSTER — DO NOT SHAPE-MIGRATE (T7-B1 marker, R3-M-1) ────────
-// `empty-task-response-corrected` is one of the two clusters named in
-// T7_T8_OWNED_CLUSTERS: T8 first decides keep-or-retire for the
-// `empty-task-response-detector` hook, THEN migrates this fixture and re-runs
-// the affected gate-3 rows. The T7 shape dispatch deliberately does not reach
-// this script — no new-face reshaping, no name migration, no foreground
-// forgery here. Editing this cluster from a T7 batch is out of spec.
+// `empty-task-response-corrected` is the cluster T7_T8_OWNED_CLUSTERS names
+// (ONE since T8-B1 retired `task-resume-info`): T8 decides keep-or-retire, THEN
+// migrates this fixture and re-runs the affected gate-3 rows.
+// T8-B1 VERDICT: KEEP. The detector's disease is real on DSH and un-covered
+// natively (U-7: an empty foreground result renders an EMPTY text with no
+// warning), and the rc.2 recognition arm landed with it
+// (`hooks/empty-task-response-detector.ts` ACTIVATION ARM + the T8-B1 unit
+// block). ⚠️ THE CEILING, REGISTERED RATHER THAN PAPERED OVER: on the activation
+// face this scenario has NO POSITIVE to migrate. rc.2's delegation tool result is
+// the LAUNCH RECEIPT `started subagent <name>` (dsh-tool-subagent/lib/index.js
+// :466-473, read verbatim by mock-llm-server.mjs:249-268) and the child's bytes
+// arrive separately as the parent notice, so an empty DELEGATION RESULT cannot
+// occur on that face — the positive half of this fixture is a legacy-face fact and
+// stays legacy until T12b. The rc.2 half of the coverage is therefore the
+// NEGATIVE (a receipt is never rewritten; pinned at unit level) plus, if the main
+// thread wants a live rc.2 leg, the NOTICE-side empty closing message — a
+// different surface than `tools/post-execute`, and B2's with the scenario's real
+// rc.2 boot. The T7 shape dispatch still does not reach this script.
 const EMPTY_TASK_PROMPT =
   'e2e empty-task-response-corrected: delegate twice — once to explore and once to oracle — then report what each returned'
 // The control child's answer (the oracle row). Asserted verbatim in the parent's
@@ -4703,19 +4707,6 @@ function emptyTaskResponseCorrectedScript() {
 //      orchestrator gate is exercised on a REAL restricted child scope: a session
 //      that cannot see any delegation tool must not be told to delegate.
 //
-//   3. `task-resume-info-appended` (H-23). Step 1 carries TWO delegations on
-//      DIFFERENT roles, so each child consumes its own mock step cursor:
-//        (a) `explore` with `run_in_background: true` — a CONTINUABLE child, whose
-//            render is `started subagent <id>`; the listener must append the DSH
-//            continuation tip naming THAT id through `send_message(agent_id=…)`;
-//        (b) `oracle` with `run_in_background: false` — a FOREGROUND child whose
-//            render is the child's own answer and carries no id → the 对照: it
-//            must come through byte-identical.
-//      Step 2 is the summary text. Both children answer in ONE text step, so the
-//      continuable child settles while the parent's step 2 is in flight.
-//      DEGRADATION (recorded): the `background`/one-shot JOB kind is NOT reachable
-//      on the shipped composition — every concerto row is `continuable`, P3-T13's
-//      fact 2 — so that kind is covered by the unit suite only.
 const README_INJECTOR_PROMPT =
   'e2e directory-readme-injected: read both fixture files, then read a second file under the nested directory, then summarize what came back'
 const README_INJECTOR_DIR = 'readme-injector'
@@ -4815,57 +4806,6 @@ function agentUsageReminderScript(sandbox) {
   }
 }
 
-// ── T8-OWNED CLUSTER — DO NOT SHAPE-MIGRATE (T7-B1 marker, R3-M-1) ────────
-// `task-resume-info-appended` is the second member of
-// T7_T8_OWNED_CLUSTERS. Its `run_in_background: true` continuable leg and its
-// foreground 对照 are exactly the pair the plan retires at T12b, but the
-// keep-or-retire verdict on the `task-resume-info` hook belongs to T8, and the
-// shape seam deliberately stops here: no new-face form, no `name` migration, no
-// `send_message(agent=…)` rewrite inside this script. T7-B1 marks it, B2 does
-// not touch it, T8 re-runs the affected gate-3 rows.
-const TASK_RESUME_PROMPT =
-  'e2e task-resume-info-appended: delegate to explore in the background and to oracle in the foreground, then summarize what each returned'
-const TASK_RESUME_EXPLORE_CHILD_NOTE = 'MOCK-EXPLORE-TASK-RESUME-NOTE-1f6d84'
-const TASK_RESUME_ORACLE_NOTE =
-  'MOCK-ORACLE-TASK-RESUME-NOTE-7c2e15: the foreground delegation answered with real content'
-const TASK_RESUME_SUMMARY =
-  'MOCK-TASK-RESUME-SUMMARY-9a3b62: the background delegation came back with a continuation tip and the foreground one did not'
-
-/**
- * task-resume-info-appended script. ONE batch with the continuable trigger and
- * the foreground 对照 on two DIFFERENT roles (per-role cursors), then the summary.
- */
-function taskResumeInfoScript() {
-  return {
-    sisyphus: [
-      {
-        type: 'tool_calls',
-        calls: [
-          {
-            name: 'explore',
-            arguments: {
-              description: 'Background exploration of the workspace',
-              prompt: 'Inspect the workspace and report what you find.',
-              run_in_background: true,
-            },
-          },
-          {
-            name: 'oracle',
-            arguments: {
-              description: 'Foreground design question',
-              prompt: 'Answer the design question in one sentence.',
-              run_in_background: false,
-            },
-          },
-        ],
-      },
-      { type: 'text', text: TASK_RESUME_SUMMARY },
-    ],
-    explore: [{ type: 'text', text: TASK_RESUME_EXPLORE_CHILD_NOTE }],
-    oracle: [{ type: 'text', text: TASK_RESUME_ORACLE_NOTE }],
-  }
-}
-
 // §14.5: path-based volatile allowlist (see header). Symlinks are skipped by
 // the walk (Dirent.isFile() is false for them).
 const VOLATILE_PREFIXES = ['sessions/', 'storages/']
@@ -4946,13 +4886,17 @@ export const DELEGATION_ID_MIGRATION = Object.freeze({
 })
 
 /**
- * The two clusters T7 must NOT touch (R3-M-1): `task-resume-info` and
- * `empty-task-response-detector` fixtures are T8's to keep-or-retire, so the
- * shape dispatch deliberately stops short of them. Named here, and marked at
- * their definitions, so a B2+ batch that reaches into them trips a wire rather
- * than a promise.
+ * The clusters T7 must NOT touch (R3-M-1): the `empty-task-response-detector`
+ * fixture is T8's to keep-or-retire, so the shape dispatch deliberately stops
+ * short of it. Named here, and marked at its definition, so a batch that reaches
+ * into it trips a wire rather than a promise.
+ * SHRUNK AT T8-B1: `task-resume-info` left this list WITH the hook — prompt,
+ * script, scenario, analyzer and fabricated legs are all GONE under the Q-7 §d
+ * verdict (rc.2 covers the continuation guidance natively twice over, and the
+ * tip's `agent_id` argument does not exist on that face). ONE cluster survives:
+ * the empty-task one, whose activation lane is the sibling batch's.
  */
-export const T7_T8_OWNED_CLUSTERS = Object.freeze(['task-resume-info', 'empty-task-response-corrected'])
+export const T7_T8_OWNED_CLUSTERS = Object.freeze(['empty-task-response-corrected'])
 
 /**
  * NEGATIVE-INJECTION CHANNEL (T7-B1 item 4) — the generic wrapper over
@@ -10095,94 +10039,6 @@ export function analyzeAgentUsageReminderAppended(
   }
 }
 
-/**
- * The `task-resume-info-appended` assertions (H-23). The trigger's own truth is
- * the rendered `started subagent <id>` prefix: the asserted id is the one the
- * runtime really put there, so "the tip names the right child" cannot be a
- * synthetic artifact.
- */
-export function analyzeTaskResumeInfoAppended(
-  { log, requests, providersJson, bootLog },
-  routes,
-) {
-  const events = log?.events ?? []
-  const results = toolResultParts(events)
-  const sisyphusRequests = requests.filter((request) => request.role === 'sisyphus')
-  const exploreCall = findToolCall(events, 'explore')
-  const oracleCall = findToolCall(events, 'oracle')
-  const exploreResult = toolResultForCall(results, exploreCall)
-  const oracleResult = toolResultForCall(results, oracleCall)
-  const exploreText = exploreResult?.text ?? ''
-  const continuedId = exploreText.startsWith(DSH_CONTINUABLE_TEXT_PREFIX)
-    ? exploreText.slice(DSH_CONTINUABLE_TEXT_PREFIX.length).split('\n')[0].trim()
-    : undefined
-  const hintResults = results.filter((part) => part.text.includes(TASK_RESUME_CONTINUATION_MARKER))
-  // The ONE batch must really be one assistant message carrying BOTH delegations
-  // (the mock's `tool_calls` primitive), so "the 对照 rode the same step" is
-  // provable rather than assumed.
-  const delegationsRanInOneBatch = events.some((event) => {
-    if (event.type !== 'assistant/message') return false
-    const blocks = (event.data?.message?.content ?? []).filter((block) => block?.type === 'tool-call')
-    const names = blocks.map((block) => block.name)
-    return blocks.length === 2 && names.includes('explore') && names.includes('oracle')
-  })
-  const checks = {
-    ...dModeGivens({ log, providersJson, bootLog }, routes),
-    // The trigger's own precondition: the runtime really rendered a CONTINUABLE
-    // delegation (the id below is read OUT of those bytes).
-    continuableRenderObserved:
-      exploreResult !== undefined
-      && exploreResult.isError !== true
-      && continuedId !== undefined
-      && continuedId.length > 0,
-    // (a) TRIGGER: the tip is the TAIL and names THAT id through the DSH call.
-    continuableResultCarriesResumeHint:
-      exploreResult !== undefined
-      && continuedId !== undefined
-      && exploreText.endsWith(buildTaskResumeHint(continuedId)),
-    // No OMO signature survives in the durable bytes.
-    hintCarriesNoOmoSignature:
-      exploreText.includes('send_message(agent_id="')
-      && !exploreText.includes('task_id=')
-      && !exploreText.includes('load_skills')
-      && !exploreText.includes('task('),
-    // (b) 对照: the FOREGROUND sibling's result is the child's own answer, verbatim.
-    foregroundControlUnchanged:
-      oracleResult !== undefined
-      && oracleResult.isError !== true
-      && oracleResult.text === TASK_RESUME_ORACLE_NOTE,
-    delegationsRanInOneBatch,
-    hintAppendedExactlyOnce: hintResults.length === 1,
-    // MEASURED (kept sandbox): the conductor's request count here is a RUNTIME
-    // SCHEDULING RACE, not a fixed number. The P3-T15 evidence pass recorded THREE
-    // — steps 1-2 are the delegation batch and the summary; the third is the extra
-    // step the runtime opens when the CONTINUABLE child settles and its notice
-    // reaches the parent (dsh-tool-subagent's "the runtime sends the parent a
-    // notice containing its outcome"), all inside the SAME `completed` turn —
-    // while the review's independent pass measured TWO. The earlier wording read as
-    // a fixed measured value ("THREE, not two") that the review could not
-    // reproduce; it is corrected to the race here. The assertion therefore stays a
-    // FLOOR over the batch+summary pair: an exact count would pin the race, not
-    // this hook. The lost-step shape a floor cannot see is covered by the mutation
-    // QA rather than by a number — see the 'the conductor ran only the batch'
-    // defect in the self-test below, which drives this very name red.
-    mockSawTheDelegationAndTheSummary: sisyphusRequests.length >= 2,
-    turnCompleted: turnCompleted(events),
-  }
-  const failed = Object.entries(checks).filter(([, value]) => value !== true).map(([name]) => name)
-  return {
-    result: failed.length === 0 ? 'PASS' : 'FAIL',
-    failed,
-    checks,
-    bonus: {
-      continuedId: continuedId ?? null,
-      exploreText,
-      oracleText: oracleResult?.text ?? null,
-      hintCount: hintResults.length,
-      mockRequestCount: sisyphusRequests.length,
-    },
-  }
-}
 
 // ── P3-T12 notification-delivery analysis (模式 F) ────────────────────────────
 //
@@ -11818,70 +11674,6 @@ function fabricatedAgentUsageReminderInput(routes) {
   }
 }
 
-const FABRICATED_TASK_RESUME_CHILD_ID = 'subagent-fabricated-task-resume'
-
-function fabricatedTaskResumeInfoInput(routes) {
-  const exploreText = `${DSH_CONTINUABLE_TEXT_PREFIX}${FABRICATED_TASK_RESUME_CHILD_ID}`
-  const parentLog = {
-    path: '/fabricated/task-resume/session.jsonl',
-    header: { type: 'session', id: FABRICATED_PARENT_ID },
-    events: [
-      { seq: 1, type: 'user/message', data: { content: [{ type: 'text', text: TASK_RESUME_PROMPT }] } },
-      // The ONE assistant message carrying both delegation calls (the real log's
-      // batch shape), which `delegationsRanInOneBatch` reads.
-      {
-        seq: 2,
-        type: 'assistant/message',
-        data: {
-          turn: 1,
-          step: 1,
-          message: {
-            content: [
-              { type: 'tool-call', id: 'mock-llm-tool-1-0', name: 'explore', arguments: '{}' },
-              { type: 'tool-call', id: 'mock-llm-tool-1-1', name: 'oracle', arguments: '{}' },
-            ],
-          },
-        },
-      },
-      fabricatedToolCallEvent(3, 'mock-llm-tool-1-0', 'explore', {
-        description: 'Background exploration of the workspace',
-        run_in_background: true,
-      }),
-      fabricatedToolCallEvent(4, 'mock-llm-tool-1-1', 'oracle', {
-        description: 'Foreground design question',
-        run_in_background: false,
-      }),
-      fabricatedToolResultEvent(
-        5,
-        'mock-llm-tool-1-0',
-        `${exploreText}${buildTaskResumeHint(FABRICATED_TASK_RESUME_CHILD_ID)}`,
-      ),
-      fabricatedToolResultEvent(6, 'mock-llm-tool-1-1', TASK_RESUME_ORACLE_NOTE),
-      { seq: 7, type: 'assistant/message', data: { turn: 1, step: 2, message: { content: [{ type: 'text', text: TASK_RESUME_SUMMARY }] } } },
-      { seq: 8, type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } },
-    ],
-  }
-  return {
-    log: parentLog,
-    allLogs: [parentLog],
-    requests: fabricatedSisyphusRequests(routes).concat([
-      // The runtime's conductor count is a SCHEDULING RACE (the kept-sandbox pass
-      // measured three requests — the settled continuable child's notice opens one
-      // more step — the review's independent pass measured two); the GOOD fixture
-      // records the reproducible TWO that satisfy the "≥ 2" floor, and the extra
-      // step stays a runtime detail (the analysis comment above).
-      { role: 'sisyphus', body: { model: routes.sisyphus.model }, receivedAt: 20 },
-      // The two children are separate mock ROLES, recorded so the timeline stays
-      // complete without inflating the sisyphus count.
-      { role: 'explore', body: { model: routes.sisyphus.model }, receivedAt: 25 },
-      { role: 'oracle', body: { model: routes.sisyphus.model }, receivedAt: 26 },
-    ]),
-    providersJson: fabricatedProvidersJson(routes),
-    bootLog: FABRICATED_BOOT_LOG,
-  }
-}
-
-// ── fabricated P3-T9 todo-continuation-enforced input (模式 E，must earn its PASS) ─
 // The fabricated log mirrors the REAL runtime layout the scenario was pinned
 // against (observed in a kept sandbox; see the header's T9 section): per step
 // the order is assistant/message → tool/call → todo/write → tool/result →
@@ -13250,34 +13042,20 @@ async function runAnalysisSelfTest(routes) {
   // Anchored by PROXIMITY: each cluster's `const` must sit directly under its own
   // marker. A raw count of the marker string would drift with every legitimate
   // citation — this very check names it — and a drifting count is a false red.
-  for (const clusterConst of ['const EMPTY_TASK_PROMPT', 'const TASK_RESUME_PROMPT']) {
+  for (const clusterConst of ['const EMPTY_TASK_PROMPT']) {
     const constAt = t8SourceText.indexOf(clusterConst)
     const markerAt = t8SourceText.lastIndexOf('T8-OWNED CLUSTER — DO NOT SHAPE-MIGRATE', constAt === -1 ? t8SourceText.length : constAt)
     if (constAt === -1 || markerAt === -1 || constAt - markerAt > 1500) {
       problems.push(`T7-B1 t8-cluster-marker: ${clusterConst} is not sitting under its own T8-OWNED marker — the shape dispatch has no boundary there`)
     }
   }
-  if (!T7_T8_OWNED_CLUSTERS.includes('task-resume-info') || !T7_T8_OWNED_CLUSTERS.includes('empty-task-response-corrected')) {
-    problems.push(`T7-B1 t8-cluster-registry: T7_T8_OWNED_CLUSTERS must name both clusters, got ${JSON.stringify(T7_T8_OWNED_CLUSTERS)}`)
+  if (T7_T8_OWNED_CLUSTERS.length !== 1 || !T7_T8_OWNED_CLUSTERS.includes('empty-task-response-corrected')) {
+    problems.push(`T8-B1 t8-cluster-registry: T7_T8_OWNED_CLUSTERS must name exactly the surviving empty-task cluster, got ${JSON.stringify(T7_T8_OWNED_CLUSTERS)}`)
   }
   // The slice is anchored FORWARD from the start marker: `// §14.5` also sits at
   // byte 95 of this file's header, and an unanchored `indexOf` returns an END
   // before the START — an empty slice would make this whole leg vacuous, which is
   // the exact green this repo refuses. The non-empty guard says so by name.
-  const taskResumeStart = t8SourceText.indexOf('const TASK_RESUME_PROMPT')
-  const taskResumeBody = t8SourceText.slice(taskResumeStart, t8SourceText.indexOf('// §14.5', taskResumeStart))
-  if (taskResumeBody.length < 100) {
-    problems.push(`T7-B1 t8-cluster-slice: the task-resume script body sliced to ${taskResumeBody.length} bytes — the isolation check read nothing`)
-  }
-  if (taskResumeBody.includes(E2E_SHAPE_ACTIVATION) || taskResumeBody.includes('shapeDelegationToolArgs')) {
-    problems.push('T7-B1 t8-cluster-contamination: the task-resume script body absorbed activation-shape machinery — T8 owns that cluster (R3-M-1)')
-  }
-  // R1-F2 (this round): the SAME two guards for the EMPTY-TASK cluster. Until now
-  // only task-resume had a non-empty/contamination slice, so a shape leak into the
-  // empty-task script would have been read by nobody while this leg still printed
-  // green. Symmetric with delegation-shape-infra.test.ts:349-358, and each slice
-  // gets its OWN length guard: an empty slice is the vacuous green this repo refuses,
-  // and a shared guard would let one cluster's vanished anchor hide the other's.
   const emptyTaskStart = t8SourceText.indexOf('const EMPTY_TASK_PROMPT')
   const emptyTaskBody = t8SourceText.slice(emptyTaskStart, t8SourceText.indexOf('// ── P3-T15', emptyTaskStart))
   if (emptyTaskBody.length < 100) {
@@ -14462,67 +14240,6 @@ async function runAnalysisSelfTest(routes) {
     const verdict = analyzeAgentUsageReminderAppended(input, routes)
     if (verdict.result !== 'FAIL' || !verdict.failed.includes(expectedCheck)) {
       problems.push(`fabricated agent-usage-reminder-appended defect "${label}" must FAIL with ${expectedCheck}, got ${verdict.result} (${verdict.failed.join(', ')})`)
-    }
-  }
-
-  const goodTaskResume = analyzeTaskResumeInfoAppended(fabricatedTaskResumeInfoInput(routes), routes)
-  if (goodTaskResume.result !== 'PASS') {
-    problems.push(`fabricated GOOD task-resume-info-appended must PASS, got FAIL on: ${goodTaskResume.failed.join(', ')}`)
-  }
-  const taskResumeDefectCases = [
-    ['the continuable result got no continuation tip', (input) => {
-      input.log.events = input.log.events.map((event) =>
-        event.type === 'tool/result'
-          && event.data?.message?.content?.some((part) => part.toolCallId === 'mock-llm-tool-1-0')
-          ? fabricatedToolResultEvent(
-            event.seq,
-            'mock-llm-tool-1-0',
-            `${DSH_CONTINUABLE_TEXT_PREFIX}${FABRICATED_TASK_RESUME_CHILD_ID}`,
-          )
-          : event)
-    }, 'continuableResultCarriesResumeHint'],
-    ['the tip names a DIFFERENT child id than the render', (input) => {
-      input.log.events = input.log.events.map((event) =>
-        event.type === 'tool/result'
-          && event.data?.message?.content?.some((part) => part.toolCallId === 'mock-llm-tool-1-0')
-          ? fabricatedToolResultEvent(
-            event.seq,
-            'mock-llm-tool-1-0',
-            `${DSH_CONTINUABLE_TEXT_PREFIX}${FABRICATED_TASK_RESUME_CHILD_ID}`
-              + buildTaskResumeHint('subagent-somewhere-else'),
-          )
-          : event)
-    }, 'continuableResultCarriesResumeHint'],
-    ['the tip was appended to the FOREGROUND control too', (input) => {
-      input.log.events = input.log.events.map((event) =>
-        event.type === 'tool/result'
-          && event.data?.message?.content?.some((part) => part.toolCallId === 'mock-llm-tool-1-1')
-          ? fabricatedToolResultEvent(
-            event.seq,
-            'mock-llm-tool-1-1',
-            `${TASK_RESUME_ORACLE_NOTE}${buildTaskResumeHint('subagent-somewhere-else')}`,
-          )
-          : event)
-    }, 'foregroundControlUnchanged'],
-    ['the conductor ran only the batch — the summary step vanished below the floor', (input) => {
-      // P3-T15 review MINOR-1/2 (assertion precision): `>= 2` is a deliberate
-      // floor over a racing runtime count, so the mutation QA must prove the
-      // floor is LIVE — dropping back to the single batch step has to go red on
-      // this name instead of hiding under a count nobody exercises.
-      let kept = 0
-      input.requests = input.requests.filter((request) => {
-        if (request.role !== 'sisyphus') return true
-        kept += 1
-        return kept <= 1
-      })
-    }, 'mockSawTheDelegationAndTheSummary'],
-  ]
-  for (const [label, mutate, expectedCheck] of taskResumeDefectCases) {
-    const input = fabricatedTaskResumeInfoInput(routes)
-    mutate(input)
-    const verdict = analyzeTaskResumeInfoAppended(input, routes)
-    if (verdict.result !== 'FAIL' || !verdict.failed.includes(expectedCheck)) {
-      problems.push(`fabricated task-resume-info-appended defect "${label}" must FAIL with ${expectedCheck}, got ${verdict.result} (${verdict.failed.join(', ')})`)
     }
   }
 
@@ -29670,16 +29387,6 @@ const SCENARIOS = [
     analyze: analyzeAgentUsageReminderAppended,
   },
   {
-    // P3-T15 (H-23; plan §4.2 模式 D): the continuation tip. The 对照 is the
-    // FOREGROUND sibling in the SAME batch — same tool family, no id in its
-    // render, so the result must come through byte-identical.
-    name: 'task-resume-info-appended',
-    prompt: TASK_RESUME_PROMPT,
-    roles: ['sisyphus', 'explore', 'oracle'],
-    script: taskResumeInfoScript,
-    analyze: analyzeTaskResumeInfoAppended,
-  },
-  {
     // P3-T16 (H-24; plan §4.2 模式 B pilot + D; RE-SCOPED by PR #9 review F1):
     // the SSRF boundary. ONE batch holds the TRIGGER (a loopback 302 →
     // `/final`) and the 对照 (a 200 `/plain`); the guard must probe NEITHER, both
@@ -33597,7 +33304,7 @@ if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.a
     if (E2E_SHAPE === E2E_SHAPE_ACTIVATION) {
       console.log('SELF-TEST OK (shape legs only / legacy corpus skipped) — OMO_E2E_SHAPE=activation ran the T7 SHAPE legs: the merge-layer behaviour leg (scenarioShapeChecks on a forged boolean run_in_background, both key sets), the scenario lane registry + body pins, the foreground negative-injection channel, the dual-shape frame/notice truth (rc.2 name subject, 0.2.0 id subject) and the rc.2 literal census. NO claim is made that any legacy fabricated-corpus scenario PASSed — the face guard in runAnalysisSelfTest skipped that corpus on purpose (it is 0.2.0-shaped bytes). Live activation evidence is the OMO_E2E_SHAPE=activation DSH_E2E_ONLY run over REAL mock-frame captures, and its rc.2 green belongs to B4.')
     } else {
-    console.log(`SELF-TEST OK: [${TOOL_RESULT_SHAPE_SELF_TEST_BANNER}] hello + demo + write-denied + nested-delegation + roster-parade + plan-reviewer-write-denied + atlas-nested-delegation + bash-read-guard-warned + todo-continuation-enforced + session-notification-log + background-notification-log + edit-error-recovery-reminder + json-error-recovery-reminder + tool-output-truncated + empty-task-response-corrected + directory-readme-injected + agent-usage-reminder-appended + task-resume-info-appended + webfetch-private-target-unprobed + prometheus-md-only-denied + ulw-execute-activated + ulw-execute-no-intent + skills-catalog-visible + ultrawork-keyword-injected + keyword-negative-controls + hyperplan-keyword-injected + combo-keyword-injected + handoff-summary-driven + remove-ai-slops-driven + stop-continuation-halts-todo + ulw-execute-command-activates-atlas + hyperplan-team-mode-full-ring + ulw-plan-loads-prometheus-skill + team-teardown-no-orphans + stop-continuation-team + team-keyword-mode fabricated good logs PASS; every fabricated defect (hello: missing turn/end, wrong route, mock-never-called, no session log; demo: explore-step-removed, no tool_call, no result return, no summary, out-of-order, wrong child route; AC-5: routes swapped, routes collapsed-to-equal; AC-6a: write-not-rejected, write-advertised, target-on-disk, no parent return; AC-6b: depth-not-rejected, grandchild-exists, delegation-tool-hidden, no parent return; P2-T18 parade: marker-landed-in-wrong-row, child-never-ran, child-wrong-route, batch-split-across-messages, note-never-returned, provider-inactive; P2-T19 plan-reviewer: write-not-rejected, write-advertised, delegation-tool-advertised, target-on-disk, child-wrong-seat, no parent return; P2-T19 atlas: depth-rejected-no-grandchild, grandchild-wrong-route, atlas-wrong-seat, atlas-lost-delegation-tools, read-only-grandchild-advertised-delegation-tools, findings-never-reached-atlas, report-never-returned, out-of-order; P3-T6 bash-read-guard: no-advisory-injection, advisory-injected-twice, trigger-result-isError; P3-T9 todo-continuation: no-steer, non-verbatim-steer-text, steer-without-todo-advance-order-break, control-turn-steered, control-turn-never-ran, control-list-empty, double-steer-claim-drift (double splice, claim untouched), double-steer-id-mismatch (claim id not the splice id); P3-T12 session-notification: no-anchor, anchor-emitted-twice, no-tool-result-bytes, proof-file-absent, no-completed-turn-end, anchor-line-drifted, session-is-a-delegated-child, unexpected-step-count; P3-T12 background-notification: no-anchor (the P3-T13 defect), anchor-emitted-twice, non-terminal-anchor-status, wrong-anchor-label, anchor-line-drifted, delegation-not-background, child-session-never-ran, no-native-settlement-notice, session-listener-double-announced, second-non-failure-anchor-line (the false-positive count), stray-unparsed-anchor-prefix-line (the same count, invisible to the anchor count), dispatch-failure-swallowed-twice; and the GOOD input plus the CI shape (one swallowed notify-send ENOENT) both PASS; P3-T14 edit-recovery: no-reminder-on-the-failed-edit, reminder-on-the-successful-sibling; P3-T14 json-recovery: no-reminder-on-the-non-blacklisted-tool, reminder-on-the-blacklisted-tool; P3-T14 truncator: oversized-result-untruncated, control-result-truncated; P3-T14 empty-task: uncorrected-empty-result, corrective-text-on-the-non-empty-result; P3-T15 directory-readme: no-readme-on-the-trigger, readme-on-the-readme-less-control, readme-on-the-deduplicated-read; P3-T15 agent-usage: no-reminder-on-the-first-target, reminder-on-the-non-target-control, fourth-reminder-past-the-cap, reminder-on-the-delegation-target-child; P3-T15 task-resume: no-tip-on-the-continuable-result, tip-with-a-wrong-child-id, tip-on-the-foreground-control, conductor-ran-only-the-batch; P3-T16 webfetch-guard: guard-probed-the-private-fixture, trigger-never-reached-the-native-policy, guard-marker-on-the-trigger, control-never-reached-the-native-policy, guard-marker-on-the-control, guard-spoke-elsewhere, conductor-ran-only-the-batch; P3-T16 prometheus-md-only: allowed-non-md-write, refused-file-landed-on-disk, no-workflow-reminder-on-the-plan-write, reminder-on-the-non-plans-write, conductor-write-gated-too, child-descriptor-without-the-prometheus-persona, plan-bytes-never-landed, gate-spoke-twice; P3-T17 ulw-execute: no-injection-reached-the-atlas-child, atlas-persona-not-observable, injection-source-contract-broken, injection-never-reached-the-model, atlas-control-injected, sibling-injected, notepad-not-scaffolded, notepad-footer-not-rewritten, conductor-injected, batch-never-dispatched; P4-T5 skills-catalog-visible: catalog-dropped-one-vendored-skill, catalog-exposed-a-shared-prefix, catalog-exposed-start-work, malformed-catalog-in-a-later-request, skills-marker-never-landed, skill-tool-errored-instead-of-body, skill-tool-returned-a-placeholder-body, unvendored-name-not-refused, turn-never-ended; ${KEYWORD_SELF_TEST_BANNER}; P4-T7 command channel (run against BOTH the argument-bearing and the no-argument spec): ${COMMAND_CHANNEL_SELF_TEST_BANNER}; ${STOP_SELF_TEST_BANNER}; ${ULW_COMMAND_SELF_TEST_BANNER}; ${HYPERPLAN_SELF_TEST_BANNER}; ${ULW_PLAN_SELF_TEST_BANNER}; ${TEAM_T9_SELF_TEST_BANNER} (run against BOTH T9 team analyzes — the five legs stated once, applied twice); ${TEAM_T10_SELF_TEST_BANNER} (the T10 surface legs — 10 on team-create-and-message (9 T10 checks + the T15 settle-pin leg), 5 on team-shutdown-handshake (4 T10 checks + the T15 settle-pin leg), each one red ONLY on its own named check across the axes missing-frame / doubled-frame / wrong-kind / out-of-order / catalog-member-missing / settle-hook-vanished) FAILs on its own named check; ${TEAM_T15_SETTLE_SELF_TEST_BANNER} (the P5-T15 nested settle leg — settleReached undefined, the weak form's hole, red ONLY on settleReachedChildren) FAILs on its own named check; ${TEAM_T14_SELF_TEST_BANNER} (the P5-T14 relay/broadcast legs on team-create-and-message — relay-result-flipped / relay-frame-dropped / annotation-stripped / body-stripped / durable-source-forged / relay-frame-at-lead / broadcast-fan-out-missing-one / broadcast-annotation-forged / broadcast-at-lead-self / denial-dropped / denial-landed-frames) FAIL on their own named checks; ${TEAM_KEYWORD_SELF_TEST_BANNER} (the P5-T12 team slot legs — verbatim body, new kind, member-side never released, idempotent paste, vacuous-child guard) FAILs on its own named check; ${LSP_SELF_TEST_BANNER} (the P6-T5/P6-T6 LSP legs on BOTH lsp-* scenarios — every fabricated defect of the forward round-trip and of the reverse canary, the marker-derivation THROW leg, and P6-T6 MAJOR-1's hermetic sg pre-seal leg, which spawns the committed fixture for real and refuses a pre-seed that is missing, relative, empty, non-executable or pinned to a different version) FAILs on its own named check; ${AST_GREP_SELF_TEST_BANNER} (the P6-T7 ast-grep legs on BOTH ast-grep-* scenarios — the forward leg's 17 fabricated defects and the canary's 16, each red ONLY on its own named checks, and the split between them is the substance: mutate the TOOL's bytes and TRANSPORT+SPECIFICATION redden while CONTENT stands, mutate the DRIVER's scan and TRANSPORT+CONTENT redden while SPECIFICATION stands, so no single-reader design could tell a lying tool from a moved fixture; plus the refusal of a transcript whose fake sg never logged its invocation, which is the shape of a scenario that would pass on a hallucinated tool result) FAILs on its own named check; plus the hermetic MOCKROLE landing check (real template + real renderers, 11/11 markers under their own rows, idempotent, unknown role throws); plus the hermetic MOCKROLE copy-stamp + read-face gate (staged system-sections copy of the real package, marker at line 1 per role, a second pass reports reStamped:true with unchanged bytes, unknown role throws, no staged copy throws, an ambiguous conductor carrier throws, and the read-face gate refuses a sibling-prefix / duplicated / unmarked / stray-role / unreadable face); plus ${a1PrimeSelfTestBanner()}; plus ${seatSelfTestBanner()} — the ${SEAT_SELF_TEST_TOTAL} legs — seventeen on FABRICATED catalogs, four reading the live catalog or skipping when none was read, so they prove the selection RULE (present id never moves; an absent id moves ONLY when the catalog leaves exactly one capable id; TWO OR MORE capable ids are REFUSED until a human writes the choice down in TEST_ONLY_SEAT_PINS, and a stale such name still throws; there is NO similarity term left to pretend the fixture ranks ids by meaning; the declared modalities are checked on KEPT, BOUND and SUBSTITUTED ids alike; a BINDING pin never substitutes; zero-or-two catalogs refused; the no-boot shipped-default audit names every roster row its catalog cannot serve and agrees seat-for-seat with what the resolver did) and nothing about what any generation serves. CI SCOPE, CORRECTED after Review A overturned round-1 finding ③: these legs DO run in CI, because main() calls runAnalysisSelfTest before the expensive spawn and exits 1 on any problem and pnpm test:e2e is exactly that path — proven by mutant M1 exiting 1 on the flagless path naming 'many-capable-ids-refused-without-written-choice' — what CI no longer runs is the RETIRED 0.1.x generation: since the D17 cutover (P4.5-T12b) ci.yml:97 pins DSH_VERSION 0.2.0-rc.2, where the shipped defaults ALL resolve since the T12b seat re-pin landed in the same commit — the live audit reads 0/11 broken, 0 moved, and the substitution legs stand as the drift guard for future catalog movement (this line once claimed the opposite; PR #12 round 4, kimi); the retired generation's absence is ruling D17, not a coverage hole, and .github/ is outside this file's scope; ${WEB_SELF_TEST_BANNER} (the P6-T8 web legs on ALL THREE web-search-* scenarios plus the fixture double itself — every fabricated defect of the round-trip and of both honesty shapes, the named-404 and canned-200 arms of the double, and the renderer differential that pins the driver's derivation to the installed dsh-tool-web)`)
+    console.log(`SELF-TEST OK: [${TOOL_RESULT_SHAPE_SELF_TEST_BANNER}] hello + demo + write-denied + nested-delegation + roster-parade + plan-reviewer-write-denied + atlas-nested-delegation + bash-read-guard-warned + todo-continuation-enforced + session-notification-log + background-notification-log + edit-error-recovery-reminder + json-error-recovery-reminder + tool-output-truncated + empty-task-response-corrected + directory-readme-injected + agent-usage-reminder-appended + webfetch-private-target-unprobed + prometheus-md-only-denied + ulw-execute-activated + ulw-execute-no-intent + skills-catalog-visible + ultrawork-keyword-injected + keyword-negative-controls + hyperplan-keyword-injected + combo-keyword-injected + handoff-summary-driven + remove-ai-slops-driven + stop-continuation-halts-todo + ulw-execute-command-activates-atlas + hyperplan-team-mode-full-ring + ulw-plan-loads-prometheus-skill + team-teardown-no-orphans + stop-continuation-team + team-keyword-mode fabricated good logs PASS; every fabricated defect (hello: missing turn/end, wrong route, mock-never-called, no session log; demo: explore-step-removed, no tool_call, no result return, no summary, out-of-order, wrong child route; AC-5: routes swapped, routes collapsed-to-equal; AC-6a: write-not-rejected, write-advertised, target-on-disk, no parent return; AC-6b: depth-not-rejected, grandchild-exists, delegation-tool-hidden, no parent return; P2-T18 parade: marker-landed-in-wrong-row, child-never-ran, child-wrong-route, batch-split-across-messages, note-never-returned, provider-inactive; P2-T19 plan-reviewer: write-not-rejected, write-advertised, delegation-tool-advertised, target-on-disk, child-wrong-seat, no parent return; P2-T19 atlas: depth-rejected-no-grandchild, grandchild-wrong-route, atlas-wrong-seat, atlas-lost-delegation-tools, read-only-grandchild-advertised-delegation-tools, findings-never-reached-atlas, report-never-returned, out-of-order; P3-T6 bash-read-guard: no-advisory-injection, advisory-injected-twice, trigger-result-isError; P3-T9 todo-continuation: no-steer, non-verbatim-steer-text, steer-without-todo-advance-order-break, control-turn-steered, control-turn-never-ran, control-list-empty, double-steer-claim-drift (double splice, claim untouched), double-steer-id-mismatch (claim id not the splice id); P3-T12 session-notification: no-anchor, anchor-emitted-twice, no-tool-result-bytes, proof-file-absent, no-completed-turn-end, anchor-line-drifted, session-is-a-delegated-child, unexpected-step-count; P3-T12 background-notification: no-anchor (the P3-T13 defect), anchor-emitted-twice, non-terminal-anchor-status, wrong-anchor-label, anchor-line-drifted, delegation-not-background, child-session-never-ran, no-native-settlement-notice, session-listener-double-announced, second-non-failure-anchor-line (the false-positive count), stray-unparsed-anchor-prefix-line (the same count, invisible to the anchor count), dispatch-failure-swallowed-twice; and the GOOD input plus the CI shape (one swallowed notify-send ENOENT) both PASS; P3-T14 edit-recovery: no-reminder-on-the-failed-edit, reminder-on-the-successful-sibling; P3-T14 json-recovery: no-reminder-on-the-non-blacklisted-tool, reminder-on-the-blacklisted-tool; P3-T14 truncator: oversized-result-untruncated, control-result-truncated; P3-T14 empty-task: uncorrected-empty-result, corrective-text-on-the-non-empty-result; P3-T15 directory-readme: no-readme-on-the-trigger, readme-on-the-readme-less-control, readme-on-the-deduplicated-read; P3-T15 agent-usage: no-reminder-on-the-first-target, reminder-on-the-non-target-control, fourth-reminder-past-the-cap, reminder-on-the-delegation-target-child; P3-T16 webfetch-guard: guard-probed-the-private-fixture, trigger-never-reached-the-native-policy, guard-marker-on-the-trigger, control-never-reached-the-native-policy, guard-marker-on-the-control, guard-spoke-elsewhere, conductor-ran-only-the-batch; P3-T16 prometheus-md-only: allowed-non-md-write, refused-file-landed-on-disk, no-workflow-reminder-on-the-plan-write, reminder-on-the-non-plans-write, conductor-write-gated-too, child-descriptor-without-the-prometheus-persona, plan-bytes-never-landed, gate-spoke-twice; P3-T17 ulw-execute: no-injection-reached-the-atlas-child, atlas-persona-not-observable, injection-source-contract-broken, injection-never-reached-the-model, atlas-control-injected, sibling-injected, notepad-not-scaffolded, notepad-footer-not-rewritten, conductor-injected, batch-never-dispatched; P4-T5 skills-catalog-visible: catalog-dropped-one-vendored-skill, catalog-exposed-a-shared-prefix, catalog-exposed-start-work, malformed-catalog-in-a-later-request, skills-marker-never-landed, skill-tool-errored-instead-of-body, skill-tool-returned-a-placeholder-body, unvendored-name-not-refused, turn-never-ended; ${KEYWORD_SELF_TEST_BANNER}; P4-T7 command channel (run against BOTH the argument-bearing and the no-argument spec): ${COMMAND_CHANNEL_SELF_TEST_BANNER}; ${STOP_SELF_TEST_BANNER}; ${ULW_COMMAND_SELF_TEST_BANNER}; ${HYPERPLAN_SELF_TEST_BANNER}; ${ULW_PLAN_SELF_TEST_BANNER}; ${TEAM_T9_SELF_TEST_BANNER} (run against BOTH T9 team analyzes — the five legs stated once, applied twice); ${TEAM_T10_SELF_TEST_BANNER} (the T10 surface legs — 10 on team-create-and-message (9 T10 checks + the T15 settle-pin leg), 5 on team-shutdown-handshake (4 T10 checks + the T15 settle-pin leg), each one red ONLY on its own named check across the axes missing-frame / doubled-frame / wrong-kind / out-of-order / catalog-member-missing / settle-hook-vanished) FAILs on its own named check; ${TEAM_T15_SETTLE_SELF_TEST_BANNER} (the P5-T15 nested settle leg — settleReached undefined, the weak form's hole, red ONLY on settleReachedChildren) FAILs on its own named check; ${TEAM_T14_SELF_TEST_BANNER} (the P5-T14 relay/broadcast legs on team-create-and-message — relay-result-flipped / relay-frame-dropped / annotation-stripped / body-stripped / durable-source-forged / relay-frame-at-lead / broadcast-fan-out-missing-one / broadcast-annotation-forged / broadcast-at-lead-self / denial-dropped / denial-landed-frames) FAIL on their own named checks; ${TEAM_KEYWORD_SELF_TEST_BANNER} (the P5-T12 team slot legs — verbatim body, new kind, member-side never released, idempotent paste, vacuous-child guard) FAILs on its own named check; ${LSP_SELF_TEST_BANNER} (the P6-T5/P6-T6 LSP legs on BOTH lsp-* scenarios — every fabricated defect of the forward round-trip and of the reverse canary, the marker-derivation THROW leg, and P6-T6 MAJOR-1's hermetic sg pre-seal leg, which spawns the committed fixture for real and refuses a pre-seed that is missing, relative, empty, non-executable or pinned to a different version) FAILs on its own named check; ${AST_GREP_SELF_TEST_BANNER} (the P6-T7 ast-grep legs on BOTH ast-grep-* scenarios — the forward leg's 17 fabricated defects and the canary's 16, each red ONLY on its own named checks, and the split between them is the substance: mutate the TOOL's bytes and TRANSPORT+SPECIFICATION redden while CONTENT stands, mutate the DRIVER's scan and TRANSPORT+CONTENT redden while SPECIFICATION stands, so no single-reader design could tell a lying tool from a moved fixture; plus the refusal of a transcript whose fake sg never logged its invocation, which is the shape of a scenario that would pass on a hallucinated tool result) FAILs on its own named check; plus the hermetic MOCKROLE landing check (real template + real renderers, 11/11 markers under their own rows, idempotent, unknown role throws); plus the hermetic MOCKROLE copy-stamp + read-face gate (staged system-sections copy of the real package, marker at line 1 per role, a second pass reports reStamped:true with unchanged bytes, unknown role throws, no staged copy throws, an ambiguous conductor carrier throws, and the read-face gate refuses a sibling-prefix / duplicated / unmarked / stray-role / unreadable face); plus ${a1PrimeSelfTestBanner()}; plus ${seatSelfTestBanner()} — the ${SEAT_SELF_TEST_TOTAL} legs — seventeen on FABRICATED catalogs, four reading the live catalog or skipping when none was read, so they prove the selection RULE (present id never moves; an absent id moves ONLY when the catalog leaves exactly one capable id; TWO OR MORE capable ids are REFUSED until a human writes the choice down in TEST_ONLY_SEAT_PINS, and a stale such name still throws; there is NO similarity term left to pretend the fixture ranks ids by meaning; the declared modalities are checked on KEPT, BOUND and SUBSTITUTED ids alike; a BINDING pin never substitutes; zero-or-two catalogs refused; the no-boot shipped-default audit names every roster row its catalog cannot serve and agrees seat-for-seat with what the resolver did) and nothing about what any generation serves. CI SCOPE, CORRECTED after Review A overturned round-1 finding ③: these legs DO run in CI, because main() calls runAnalysisSelfTest before the expensive spawn and exits 1 on any problem and pnpm test:e2e is exactly that path — proven by mutant M1 exiting 1 on the flagless path naming 'many-capable-ids-refused-without-written-choice' — what CI no longer runs is the RETIRED 0.1.x generation: since the D17 cutover (P4.5-T12b) ci.yml:97 pins DSH_VERSION 0.2.0-rc.2, where the shipped defaults ALL resolve since the T12b seat re-pin landed in the same commit — the live audit reads 0/11 broken, 0 moved, and the substitution legs stand as the drift guard for future catalog movement (this line once claimed the opposite; PR #12 round 4, kimi); the retired generation's absence is ruling D17, not a coverage hole, and .github/ is outside this file's scope; ${WEB_SELF_TEST_BANNER} (the P6-T8 web legs on ALL THREE web-search-* scenarios plus the fixture double itself — every fabricated defect of the round-trip and of both honesty shapes, the named-404 and canned-200 arms of the double, and the renderer differential that pins the driver's derivation to the installed dsh-tool-web)`)
     }
   } else {
     main().catch((error) => {

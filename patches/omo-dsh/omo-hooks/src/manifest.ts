@@ -35,7 +35,7 @@
 // (baseline anchor commit b072d279110bdda2c6ac2525d0d24dc54d16148a; PRE-1).
 // `*.test.ts` files go to `upstreamTestFiles` — they are the R-3 unit-test
 // seeds — and `AGENTS.md` is excluded from both lists (N-03: that file
-// disagrees with the code in several places). Among the port group's 16 rows
+// disagrees with the code in several places). Among the port group's 15 rows (16 between P6-T6 and the T8-B1 retirement of H-23)
 // (16 'ported' + 0 'pending' since P6-T7 flipped the last open row — the authority paragraph on MANIFEST_ROWS' count
 // lineage), TWO upstream directories ship an `AGENTS.md` — H-03's
 // `todo-continuation-enforcer/` (34 ls-tree entries = 17 实现 + 16 测试 +
@@ -73,7 +73,7 @@
 //
 // ONE-WAY SYNC DISCIPLINE. phase3-hooks.md §1 is the human-readable coverage
 // baseline and this file is the machine-readable one; they carry the SAME
-// facts. The 14 Phase-3 rows (16 rows now: all 16 'ported') are 1:1
+// facts. The 14 Phase-3 rows (15 rows now: all 'ported'; H-23 left the roster at T8-B1) are 1:1
 // with the coverage baseline's H-02…H-32 port group
 // (each row's comment names its baseline line), and the consistency test
 // (P3-T20, phase3-plan.md §4.7 L1(③)) asserts the two agree. When a port
@@ -228,7 +228,7 @@ export interface HookManifestEntry {
  * concerto-mode-probe.sh **不在网内**——它 readdir src/hooks 派生全部计数与
  * registered 行（:493-527），派生自动跟随，手写数字反而是事故（R-11 在册）。
  */
-export const EXPECTED_HOOK_COUNT = 16
+export const EXPECTED_HOOK_COUNT = 15
 
 // P6.5-T6-B3 (gate-6 fix round), CLOSED by the T6 micro-fix round — what this 16
 // deliberately does NOT count, and why it cannot: `src/child-identity.ts` is the
@@ -253,18 +253,23 @@ export const EXPECTED_HOOK_COUNT = 16
 // moves: the 16 ids never included it.
 
 /**
- * The 16-row port roster, in ROADMAP priority order (P0 文件护栏 → P1 todo/goal
+ * The 15-row port roster, in ROADMAP priority order (P0 文件护栏 → P1 todo/goal
  * 执行器 → P3 会话通知 → P4 其余 → P5 ulw-execute → **P4 keyword-detector** →
  * **P6 ast-grep-sg-provision**) — the same order as
  * phase3-hooks.md §1, so the T3 boot-marker log is deterministic and the
  * coverage-list diff is a line-by-line read.
  *
- * 16, and the count has a history worth keeping (A-MINOR-T6-1: this line said
+ * 15, and the count has a history worth keeping (A-MINOR-T6-1: this line said
  * "15-row" while EXPECTED_HOOK_COUNT above said 16 — a stale hand-count, the same
  * failure NOTICES' counts had): 14 through Phase 3 → 15 at P4-T12
  * (`keyword-detector`) → 16 at P6-T6 (`ast-grep-sg-provision`, opened as
- * 'pending' with its e2e scenario promised to P6-T7). All 16 rows are 'ported'
- * since P6-T7 delivered that scenario and flipped this row in the same commit.
+ * 'pending' with its e2e scenario promised to P6-T7) → **back to 15 at T8-B1**,
+ * where `task-resume-info` (H-23) was RETIRED: the row, the listener file, the
+ * unit suite, the `task-resume-info-appended` e2e scenario and the §1 status cell
+ * all moved in ONE commit (Q-7 §d; the coverage baseline keeps H-23 as a
+ * non-ported row so the audit trail survives, and c13's two-way file↔id arm is
+ * what forces the file to leave with the row — a stub would be an `extra`). All 15
+ * remaining rows are 'ported'.
  * **This paragraph is the authority**: every other count comment in this file
  * (header line 1, the AGENTS.md audit, the H-01 removal note, the one-way-sync
  * note, the status note, validateManifest's step 5) belongs to the same lineage
@@ -686,32 +691,16 @@ const MANIFEST_ROWS = [
     //    测试钉死）；磁盘半未移植（记降级）。
     status: 'ported',
   },
-  // H-23 — phase3-hooks.md §1 P4 行（批 B）。前置（实施期答）：是否依赖 OMO
-  // task 工具族语义，若是则按 DoD-d 改判跳过并记录（覆盖基线 H-23）。
-  {
-    id: 'task-resume-info',
-    upstreamFiles: [
-      'packages/omo-opencode/src/hooks/task-resume-info/hook.ts',
-      'packages/omo-opencode/src/hooks/task-resume-info/index.ts',
-    ],
-    upstreamTestFiles: ['packages/omo-opencode/src/hooks/task-resume-info/index.test.ts'],
-    event: 'tools/post-execute',
-    mode: 'D',
-    summary:
-      '工具结果追加任务恢复信息；前置：是否依赖 OMO task 工具族语义，若是则改判跳过（DoD-d）',
-    e2eScenario: 'task-resume-info-appended',
-    // P3-T15 前置**已闭合，结论：独立成立 → 移植**（不改判跳过）。逐字证据记在
-    // listener 头部：上游 3 文件全部依赖面 = hook.ts:1 的唯一 import
-    // `extractTaskLink`（纯解析器，task-metadata-contract.ts:115-143，不调用任何
-    // task 工具/存储）+ hook.ts:3 的工具**名**列表 + hook.ts:19-21 的提示串。
-    // 即依赖的是「(a) 返回可续作子会话的工具名 + (b) 如何续作」，DSH 两者皆有：
-    // subagent 值 `{kind:'continuable', subagentId}`（dsh-tool-subagent:440-486）
-    // → `send_message(agent_id=…, message=…)`（dsh-tool-subagent-control:23）。
-    // 另证：上游 `link.backgroundTaskId` 解析后**从未使用**（hook.ts:16
-    // `taskId ?? sessionId`），故 background/foreground 两种 kind 不产提示 = 上游
-    // 自身判断的等价物，非静默收窄。
-    status: 'ported',
-  },
+  // H-23 `task-resume-info` — RETIRED at T8-B1 (the row left the roster in the
+  // SAME commit as src/hooks/task-resume-info.ts, its unit suite, its e2e scenario
+  // and phase3-hooks.md §1's H-23 status cell). 裁决理由（Q-7 §d + R2-M-3 登记）：
+  // rc.2 上 parent 侧续聊指引已被**两处原生覆盖**——委派工具 description
+  // （`Use \`send_message\` to steer it … or continue its conversation after it
+  // finishes.`，dsh-tool-subagent/lib/index.js:208-216 逐字）与自动投递完成通知
+  // （`… unless you send it more.`，Q-7 §a.1 live 实测恰 1 条 name 化）——本 hook
+  // 只剩第三条**且参数名在 rc.2 已失效**（本模块产 `send_message(agent_id=…)`，
+  // rc.2 以 name 指子）。零增益 + 错 API ⇒ 退役；上游 OMO 侧仍是 ported 事实，
+  // 记在覆盖基线的第 4 格与 p65t8/b1 证据里，不是静默删除。
   // H-24 — phase3-hooks.md §1 P4 行（批 C）。**B + D 组合行**：event/mode 记主
   // 决策面（B 落 tools/pre-execute，deny reason 携带最终 URL 指引），D 段
   // （结果改写）在 summary 点名——两段共享 pre/post 配对，用 exec 对象（原生携带
@@ -1139,7 +1128,7 @@ const MANIFEST_ROWS = [
 ] as const satisfies readonly HookManifestEntry[]
 
 /**
- * The 16-row port roster as `readonly HookManifestEntry[]`, in priority order
+ * The 15-row port roster as `readonly HookManifestEntry[]`, in priority order
  * (16 = 14 through Phase 3 + `keyword-detector` at P4-T12 + `ast-grep-sg-provision`
  * at P6-T6; the count's full history is on MANIFEST_ROWS above).
  * Widened for the same reason roster.ts widens ROSTER: `as const` is kept on
@@ -1172,7 +1161,7 @@ export const HOOK_IDS: readonly string[] = MANIFEST_ROWS.map((entry) => entry.id
  *      `upstreamTestFiles`, which is the R-3 seed column) and none named
  *      `AGENTS.md` (N-03: not a hook source);
  *   4. `id` unique across the roster;
- *   5. the row count equals EXPECTED_HOOK_COUNT — the "16 rows really exist"
+ *   5. the row count equals EXPECTED_HOOK_COUNT — the "15 rows really exist"
  *      assertion; without it a silently truncated table would validate.
  *
  * The AGENTS.md check matches on the path BASENAME, not a suffix substring, so

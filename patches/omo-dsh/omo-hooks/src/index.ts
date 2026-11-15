@@ -38,18 +38,19 @@
 // sha256-verified provisioner under src/ast-grep/). apply()
 // validates the manifest, logs the summary boot marker, and runs the per-hook
 // registration loop; the loop's implementation registry (HOOK_REGISTRARS) now
-// carries **SIXTEEN** entries — 'bash-file-read-guard' (the C-mode pilot),
+// carries **FIFTEEN** entries — 'bash-file-read-guard' (the C-mode pilot),
 // 'todo-continuation-enforcer' (E mode), 'empty-task-response-detector' (D
 // mode), 'session-notification' (F mode, the completion/error observer + the
 // platform backend abstraction), 'background-notification' (F mode, the
 // `ctx.jobs.onJobDone` observer that REUSES session-notification's
 // NotifierBackend), the P3-T14 D-mode trio 'edit-error-recovery' /
-// 'json-error-recovery' / 'tool-output-truncator', the P3-T15 批 B trio
-// 'directory-readme-injector' / 'agent-usage-reminder' / 'task-resume-info', the
+// 'json-error-recovery' / 'tool-output-truncator', the P3-T15 批 B pair
+// 'directory-readme-injector' / 'agent-usage-reminder' (the trio's third row,
+// 'task-resume-info', was RETIRED at T8-B1 — see its registry note below), the
 // P3-T16 批 C B+D pair 'webfetch-redirect-guard' / 'prometheus-md-only', the
 // P3-T17 A-mode row 'ulw-execute', the P4-T12 A-mode row
 // 'keyword-detector', and the P6-T6 F-mode row
-// 'ast-grep-sg-provision' — so exactly sixteen `registered` lines are logged after
+// 'ast-grep-sg-provision' — so exactly fifteen `registered` lines are logged after
 // the summary.
 //
 // Two count notes, both historical. The roster was 14 rows until P4-T12: P3-T5's
@@ -72,7 +73,7 @@
 // BOOT-MARKER CONTRACT (probe / cold-start assertion anchors; the pure
 // formatters live in boot-markers.ts, whose header carries the full grammar —
 // KEEP THESE FORMATS STABLE and extend the probe, never the format):
-//   * `[omo-hooks] loaded: manifest 16 entries (pre-step=<n>, pre-execute=<n>,
+//   * `[omo-hooks] loaded: manifest 15 entries (pre-step=<n>, pre-execute=<n>,
 //      post-execute=<n>, turn-stopping=<n>, session/event=<n>, status=<n>,
 //      session-created=<n>)`
 //     — ONE line per boot, AFTER validateManifest accepted the roster. Every
@@ -82,12 +83,12 @@
 //       from the plugin's own modules, so it cannot drift).
 //   * `[omo-hooks] hook <id> registered on <event>`
 //     — one line per hook whose registrar is implemented AND returned cleanly.
-//       SIXTEEN such lines today ('bash-file-read-guard',
+//       FIFTEEN such lines today ('bash-file-read-guard',
 //       'todo-continuation-enforcer', 'empty-task-response-detector',
 //       'session-notification', 'background-notification',
 //       'edit-error-recovery', 'json-error-recovery',
 //       'tool-output-truncator', 'directory-readme-injector',
-//       'agent-usage-reminder', 'task-resume-info',
+//       'agent-usage-reminder',
 //       'webfetch-redirect-guard', 'prometheus-md-only', 'ulw-execute',
 //       'keyword-detector', 'ast-grep-sg-provision').
 //       NOTE (P3-T12): the event in this line is the manifest's PRIMARY event,
@@ -156,13 +157,24 @@ import { registerBashFileReadGuard } from './hooks/bash-file-read-guard.ts'
 import { registerTodoContinuationEnforcer } from './hooks/todo-continuation-enforcer.ts'
 import { registerEmptyTaskResponseDetector } from './hooks/empty-task-response-detector.ts'
 import { registerSessionNotification } from './hooks/session-notification.ts'
-import { registerBackgroundNotification } from './hooks/background-notification.ts'
+import {
+  registerBackgroundNotification,
+  setRuntimeShapeReader,
+} from './hooks/background-notification.ts'
 import { registerEditErrorRecovery } from './hooks/edit-error-recovery.ts'
 import { registerJsonErrorRecovery } from './hooks/json-error-recovery.ts'
 import { registerToolOutputTruncator } from './hooks/tool-output-truncator.ts'
 import { registerDirectoryReadmeInjector } from './hooks/directory-readme-injector.ts'
 import { registerAgentUsageReminder } from './hooks/agent-usage-reminder.ts'
-import { registerTaskResumeInfo } from './hooks/task-resume-info.ts'
+// T8-B1 RETIRED: './hooks/task-resume-info.ts' — the file, its manifest row (H-23),
+// its registry entry, its unit suite and its e2e scenario all left in ONE commit.
+// Why: on rc.2 the parent already receives the continuation guidance TWICE — the
+// delegation tool's own description (`Use \`send_message\` to steer it … or continue
+// its conversation after it finishes.`) and the native name-ified completion notice
+// (`… unless you send it more.`) — and this hook's only remaining effect was a
+// THIRD tip whose arguments rc.2 no longer accepts (`send_message(agent_id=…)`,
+// rc.2 names the child: `agent=<name>`). Zero gain, wrong API ⇒ 退役 (Q-7 §d,
+// R2-M-3 登记; evidence .omo/evidence/p65t1/q7-taskresume-probe.md).
 import { registerWebfetchRedirectGuard } from './hooks/webfetch-redirect-guard.ts'
 import { registerPrometheusMdOnly } from './hooks/prometheus-md-only.ts'
 import { registerUlwExecute } from './hooks/ulw-execute.ts'
@@ -353,9 +365,10 @@ export type HookRegistrar = (
  *     search/fetch result at most MAX_REMINDERS times; ALSO registers
  *     `session/disposed` (upstream's `session.deleted` reset). Its orchestrator
  *     gate reads the `tools` registry per event through `ctx.get`.
- *   'task-resume-info': registerTaskResumeInfo (hooks/task-resume-info.ts) — the
- *     ONE-surface case: upstream registered one surface too, and the module is
- *     stateless (the 前置 conclusion in its header).
+ *   'task-resume-info': RETIRED at T8-B1 — the row left HOOK_MANIFEST, the file
+ *     left src/hooks/, its unit suite and its e2e scenario left in the SAME commit
+ *     (see the retirement note at the import site). Its waterfall slot is simply
+ *     gone; nothing re-homed its surface.
  * P3-T16 added the LAST TWO — the 批 C B+D pair. Both are the first rows whose
  * PRIMARY surface is `tools/pre-execute` (mode B), and both additionally own
  * their D half on `tools/post-execute` (index discipline ④):
@@ -409,15 +422,16 @@ export type HookRegistrar = (
  *     pinned implicitly by this key order and explicitly by the registration unit
  *     suite, and no chain-merge (truncator → `next()` → re-bound downstream) is
  *     introduced.
- *   [VACUUM] 'empty-task-response-detector' (row 3) → 'task-resume-info' (row 11).
- *     The detector also ends the chain without `next()`, but only when the rendered
- *     text is EMPTY, while the resume tip fires only on a `continuable` render,
- *     which is the runtime-minted `started subagent <id>` line and therefore
- *     non-empty by construction. (The wording here is deliberately narrower than
- *     the P3-T15 revision's: the tip's gate recognizes `background` and
- *     `foreground` too but emits NOTHING for them — see
- *     hooks/task-resume-info.ts's REGISTERED ASSUMPTION section — so
- *     `continuable` is the ONLY render this pair could ever contend on.)
+ *   [RETIRED PAIR] 'empty-task-response-detector' (row 3) → 'task-resume-info'.
+ *     This pair WAS a vacuum and no longer exists as a pair: 'task-resume-info'
+ *     was RETIRED at T8-B1 (Q-7 §d — on rc.2 the guidance it appended is both
+ *     duplicated by the native notice/tool description and spelled with an argument
+ *     rc.2 does not accept), so the detector's short-circuit has no later
+ *     `continuable`-tip competitor in the chain any more. The pair's registration
+ *     order stays here as the audit trail of WHY the vacuum held, not as a live
+ *     exemption: the detector's row stays where it is, and the T8-B1 ACTIVATION ARM
+ *     in its file (rc.2 launch receipts are never rewritten) is the face that
+ *     retired tip used to speak on.
  *   [PREEMPTION, ACCEPTED — NARROW AND BENIGN] 'empty-task-response-detector'
  *     (row 3) → 'agent-usage-reminder' (row 10). Registered because the two rows
  *     are the chain's two earliest short-circuiting listeners and the review asked
@@ -571,7 +585,6 @@ export const HOOK_REGISTRARS: Record<string, HookRegistrar> = {
   'tool-output-truncator': registerToolOutputTruncator,
   'directory-readme-injector': registerDirectoryReadmeInjector,
   'agent-usage-reminder': registerAgentUsageReminder,
-  'task-resume-info': registerTaskResumeInfo,
   'webfetch-redirect-guard': registerWebfetchRedirectGuard,
   'prometheus-md-only': registerPrometheusMdOnly,
   'ulw-execute': registerUlwExecute,
@@ -646,6 +659,15 @@ export function runHookRegistrations(
 export let consumedRuntimeShape: { shape: string; source: string } | undefined
 
 export function apply(ctx: HooksRegistrationContext): void {
+  // T8-B1 (双形裁定): hand the STASH to the one consumer that dispatches on it.
+  // `background-notification` splits its notify face by shape (child-preset = bash
+  // jobs only, the `subagent` branch retired because rc.2 delivers the parent its
+  // own name-ified notice); the READER is a closure over the live `consumedRuntimeShape`
+  // binding, so a probe that settles after apply still reaches it, and the hook
+  // module stays free of a value cycle back into this file. An UNSETTLED stash reads
+  // `undefined`, which that gate documents as "legacy behaviour" — fail towards
+  // telling the user, never towards silence.
+  setRuntimeShapeReader(() => consumedRuntimeShape)
   // T4-B1b (plan §4.3 R2-H-4, q15): consume `omoRuntimeShape` — STASH +
   // ONE marker line only, NO shape-branching behaviour (dispatch belongs to
   // T8/T10). q15 measured: `inject` carries NO activation gate for custom
