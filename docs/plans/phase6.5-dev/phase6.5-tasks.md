@@ -44,6 +44,8 @@
 
 > - **2026-11-15 T10 实现裁定（DoD-d 留痕）**——① **team-create 双通道**：shape 终态判定 fail-loud 不挑默认；activation=扁平 startActivation 三前提+delivery:'parent'+name 契约+SubagentActivation 句柄存 team-state（activationName 落 sidecar 不上 state.json、寻址仍 Session id）+首败回滚（interrupt+dispose×1+drainDescendants+dispose fault 不退账——评审2号假绿腿 MU-1 补钉）。② **级联双形**（omo-hooks）：判据=durable activationName（冲突 durable 赢+NOTE、两臂皆不可用=开火前 fail-loud）；activation=逐成员 interrupt+精确 dispose（唯一清单 retainedActivationHandles）+整树兜底 drainDescendants([lead])；准入探测修复 rc.2 整面拒入洞；**F-1**（双评审收敛）：早退门第三把尺子 pendingDisposes===0（dispose 已发起须 join，"true=驻留已全部释放"契约）。③ **原生 Team 共存**：boot 断言=缺席（T4-B2b overlay 先例+N-T1）；team_task_* 无遮蔽经 team 场景 31/31 活体。④ **rc.2 三真 delta 钉测**：team_delete 即关 native 门（vs legacy keepInbox 相反）/claim 单 turn 完整 cycle/重启交回新 root 不重绑 durable lead。⑤ **标记机制教训**：场景 MOCKROLE 只暂存旧形 roster-seats 字节而新形 persona 由 child preset 承载（裁定③）——场景标记必须落**新形真载体**（buildAgentPersona 首行）。⑥ **pending 读竞速**（评审1号阻断 A）：过渡宿主共享 shape 未 settle 的 pending 读使判别漂移——显式 knob 修复；"0.2.0 双面对外"说伪亲证（startActivation 0 命中）。⑦ **并发事故**：两 builder 实例并写同树（§6）——合并产物经和解轮三轴审计+tester+双评审确认后提交，归属裁定=单实例串行纪律强化。⑧ **遗留**：rc.2 activation 全量门 3（49 场景）归 T12a；载波 helper 零调用点 F-1 追认（T12b 接线或删除）；dedup 叠加腿+原生 team_task 隔离断言零腿零登记（T12a/T12b 收口）；drive 场景计数=48（41→49→48 演化）。证据：`.omo/evidence/p65t10/`。
 
+> - **2026-11-15 T10 修复轮（本会话恢复后收口）**——DSH 实例整体重启后，25 分钟观察哨零变异（HEAD 始终 `1a2f7ed`、porcelain=0；watch 日志 `.omo/evidence/p65t10/watch/watch.log`）；B1 tester 对已提交 HEAD `1a2f7ed` 独立复测登记三发现：DEFECT-B1T-1=门 1 红 TS2352（`roster-seats-activation-cold.test.ts:173`，`f410688` 引入且提交前未跑门 1）、DEFECT-B1T-2=kind 守卫假绿（M4 中和仍绿）、OBS-B1T-3=shape reader 无直钉。修复 commit `20b81d6`（三测试文件 +176/-2，生产码零改动），门 1 红转绿、M4 假绿转绿；tester 独立复测 M4'/M3'/M5 三变异全红并 byte-exact 还原，全量门 2=112 files/2543 passed，双评审双 APPROVE。R1 登记两条非阻断 INFO（boot-markers console spy 全文件级、mkdtemp afterAll 清理），不改。recovery 全程走 `studio2207/Qwen3.8-Flash-Next-oQ4e-mtp`（builder/tester）+ `opencode-go/muse-spark-1.3-contributor` 与 `minimax-cn/MiniMax-M3.1-Flash` 双评审。证据：`.omo/evidence/p65t10/{watch,b1-tester,b6,b6-tester,b6-r1,b6-r2}/`。
+
 ---
 
 ## 1. 进度总表
@@ -369,7 +371,13 @@
 - 3 成员 L2 完成，消息可见，无孤儿，嵌套拒绝；
 - 通知条数/来源断言在案。
 
-**证据栏**：待填。
+**证据栏**：`.omo/evidence/p65t10/`（b1/b2/b3/b4 主体台账+raw；r1/r2-review/r1-microfix/r2-microfix、r1-b2/r2-review-b2、r1-final/r2-final/r-delta 评审台账+raw；b1-tester HEAD 复测；b6/b6-tester/b6-r1/b6-r2 修复轮）。
+- ① **B1 双通道**：team-create 按 shape 分派 legacy/activation；新臂落扁平 `startActivation` 三前提、`delivery:'parent'`、name 契约、activationName sidecar+句柄进程账与首败回滚。合并态和解后实测 413/413+team typecheck 绿，B1 微修最终双 APPROVE（r1-microfix/r2-microfix）；不得以此替代后续 HEAD 复测。
+- ② **B2 级联**：team-delete/stop-continuation 以 durable activationName 定形，activation 臂逐成员 interrupt+精确 dispose+整树 `drainDescendants([lead])`；F-1 早退门补 `pendingDisposes===0`，修复轮 team+hooks 1270/1270 与变异 raw 在 b2，评审/差量复核见 r1-b2/r2-review-b2/r-delta。
+- ③ **B3-B5 收尾**：补 roster 第二读点、Q-17 跨重启 name 重用/Q-4 冷恢复，完成 team e2e 双形适配与双形 3 成员 L2（各 3/3）；终审与修复见 r1-final/r2-final/r1-microfix/r2-microfix/r-delta。门 3 legacy 的 knob 后闭合证据为 team 6/6+抽验 3/3，**不写成 48/48 全量绿**；rc.2 activation 全量门 3（49 场景）仍归 T12a。
+- ④ **B1 期并发事故**：两 builder 并写同树；`b1/reconciliation.md` 留三轴审计、合并态实测与双侧归属登记，最终归属/单实例串行纪律裁定见头部 T10 条目⑦，不回溯改写事故事实。
+- ⑤ **本会话恢复后的 B1 tester 复测**：对已提交 HEAD `1a2f7ed` 实测整体 FAIL——DEFECT-B1T-1=门 1 红 TS2352（`roster-seats-activation-cold.test.ts:173`，`f410688` 引入且提交前未跑门 1）；DEFECT-B1T-2=kind 守卫假绿（M4 中和仍 42/42 绿）；OBS-B1T-3=shape reader 无直钉。当时门 2/3 与 M1-M3 通过仅是局部事实；raw/00-index.md 与七份命令/变异 raw 在 `b1-tester/`。
+- ⑥ **B6 修复轮**：commit `20b81d6`，三测试文件 +176/-2、生产码零改动；FIX-1 去强转修 TS2352，FIX-2 补说谎 kind 句柄红路及触发点序，FIX-3 补 reader 优先级直钉。tester 独立复测 M4'/M3'/M5 三变异全红+byte-exact 还原，typecheck=0、tests/omo-team=438/438、全量门 2=112 files/2543 passed；双评审双 APPROVE。R1 两条非阻断 INFO（boot-markers console spy 全文件级、mkdtemp afterAll 清理）登记不改。证据锚：`.omo/evidence/p65t10/{b6,b6-tester,b6-r1,b6-r2,b1-tester}/`。
 
 ---
 
