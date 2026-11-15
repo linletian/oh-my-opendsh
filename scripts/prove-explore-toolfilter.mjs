@@ -72,6 +72,8 @@
 // Exit 0 = PASS (mode-dependent), exit 1 = FAIL.
 
 import { readFileSync } from 'node:fs'
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 // The deny list this proof asserts is the roster's read-only class list
@@ -94,6 +96,22 @@ if (expectMode !== 'denied' && expectMode !== 'reachable') {
   process.exit(1)
 }
 const denyExtra = flags.includes('--deny-extra') ? flags[flags.indexOf('--deny-extra') + 1] : undefined
+// ── T9-B2 (plan §4.5 / tasks T9): SHAPE dispatch ─────────────────────────────
+// legacy (0.2.0, default): the row's inline `toolFilter.deny` through the REAL
+// `applyChildComposition` → `tools.restrict` — untouched below.
+// child-preset (0.2.2-rc.2): the row carries NO trio (rc.2 `tool-subagent`
+// THROWS on `persona`/`toolFilter`, dsh-tool-subagent/lib/index.js:343) — the
+// read-only surface is a COMPOSITION FACT: the selected child preset's rows
+// omit the mutation and delegation plugins (`tool-fs {write:false, edit:false,
+// applyPatch:false}`, no delegation rows at all), and the Host-global layer is
+// closed by the roster's `restrictionFor(entry)` through the SAME real
+// `tools.restrict`. Same SEMANTIC is asserted (the tool is absent from the
+// child's face AND unexecutable), only the mechanism differs.
+const SHAPE = process.env.OMO_RUNTIME_SHAPE ?? 'legacy'
+if (!['legacy', 'child-preset'].includes(SHAPE)) {
+  console.error(`T12-PROOF FAIL: OMO_RUNTIME_SHAPE must be legacy|child-preset, got "${SHAPE}"`)
+  process.exit(1)
+}
 
 const imp = (p) => import(pathToFileURL(`${nm}/${p}`).href)
 const yaml = (await imp('js-yaml/dist/js-yaml.mjs')).default
@@ -141,7 +159,7 @@ let toolFilter = validated.toolFilter
 // reading the row's own filter without this check would let a weakened
 // composition pass its own weaker expectation — the same vacuity the
 // --expect reachable control guards against from the other side.
-if (expectMode === 'denied' && denyExtra === undefined
+if (SHAPE === 'legacy' && expectMode === 'denied' && denyExtra === undefined
   && JSON.stringify(toolFilter) !== JSON.stringify({ deny: ROSTER_READ_ONLY_DENY })) {
   console.error(`T12-PROOF FAIL: composed explore deny=${JSON.stringify(toolFilter)} `
     + `(want the roster read-only class list ${JSON.stringify(ROSTER_READ_ONLY_DENY)})`)
@@ -153,7 +171,162 @@ if (denyExtra !== undefined) {
 console.log(`T12-PROOF row: toolName=${validated.toolName} toolFilter=${JSON.stringify(validated.toolFilter)}`
   + (denyExtra !== undefined ? ` (test-mutated: deny += "${denyExtra}")` : ''))
 
-// ── 2. Build the real registry with the concerto roster on a parent scope ───
+if (SHAPE === 'child-preset') {
+  const { DELEGATION_ENTRIES, restrictionFor, RC2_DENY_TOOL_NAMES } = await import(
+    new URL('../patches/omo-dsh/omo-agents/src/roster.ts', import.meta.url).href
+  )
+  const { buildChildPresetDefinitions } = await import(
+    new URL('../patches/omo-dsh/omo-agents/src/child-presets.ts', import.meta.url).href
+  )
+  const seat = 'explore'
+  const entry = DELEGATION_ENTRIES.find((e) => e.id === seat)
+  if (entry === undefined) { console.error(`T12-PROOF FAIL: roster has no '${seat}' row`); process.exit(1) }
+  const presetId = validated.agentPreset
+  if (presetId === undefined || validated.toolFilter !== undefined || validated.persona !== undefined) {
+    console.error(`T12-PROOF FAIL: shape=child-preset wants agentPreset and NO toolFilter/persona on the row (got agentPreset=${JSON.stringify(presetId)} toolFilter=${JSON.stringify(validated.toolFilter)})`)
+    process.exit(1)
+  }
+  const def = buildChildPresetDefinitions().find((d) => d.id === presetId)
+  if (def === undefined) { console.error(`T12-PROOF FAIL: no child preset definition for ${JSON.stringify(presetId)}`); process.exit(1) }
+  // (1) COMPOSITION TREE: the preset's OWN rows must omit mutation + delegation.
+  const fsRow = def.plugins.find((r) => String(r.name).endsWith('dsh-tool-fs'))
+  const rowProblems = []
+  if (fsRow === undefined) rowProblems.push('child preset carries no dsh-tool-fs row (the read face must be explicit)')
+  else for (const knob of ['write', 'edit', 'applyPatch']) {
+    if (fsRow.config?.[knob] !== false) rowProblems.push(`child preset tool-fs row ${knob}=${JSON.stringify(fsRow.config?.[knob])} (want false — the read-only seat cannot carry a mutation knob)`)
+  }
+  const delegationRows = def.plugins.filter((r) => String(r.name).includes('dsh-tool-subagent') && String(r.id) !== 'tool-subagent-control')
+  if (delegationRows.length > 0) rowProblems.push(`child preset still declares delegation rows: ${delegationRows.map((r) => r.id).join(',')}`)
+  const restriction = restrictionFor(entry)
+  console.log(`T12-PROOF [child-preset] preset=${presetId} rows=${def.plugins.length} tool-fs=${JSON.stringify(fsRow?.config)} restriction=${JSON.stringify(restriction)}`)
+
+  // (2) BEHAVIOUR: Host-global palette on the ancestor, restriction on the child.
+  const ctx = new (await imp('@deepseek-ai/cordis/lib/index.js')).Context()
+  await ctx.plugin((await imp('@deepseek-ai/dsh-system-prompt/lib/index.js')).default, {})
+  await ctx.plugin((await imp('@deepseek-ai/dsh-tools/lib/index.js')).default, {})
+  // A legacy tree mounted under the child-preset banner must fail BY NAME, not
+  // with a raw module-not-found stack: every rc.2-only face is checked first.
+  for (const face of ['dsh-tool-executor-native', 'dsh-fs-local', 'dsh-working-directory', 'dsh-agent-preset-registry']) {
+    if (!existsSync(join(nm, '@deepseek-ai', face, 'lib', 'index.js'))) {
+      console.error(`T12-PROOF FAIL [shape=child-preset]: the mounted tree at ${nm} has no @deepseek-ai/${face} — this is NOT a 0.2.2-rc.2 activation tree`)
+      process.exit(1)
+    }
+  }
+  // rc.2 dispatches through a selected EXECUTOR (`selectExecutor` → throws
+  // TOOL_EXECUTOR_UNAVAILABLE without one, dsh-tools/lib/index.js:624-633), so
+  // the child arm mounts the REAL native executor the base composition mounts.
+  await ctx.plugin(await imp('@deepseek-ai/dsh-tool-executor-native/lib/index.js'))
+  const { createScope } = await imp('@deepseek-ai/dsh-scope/lib/index.js')
+  const SHELL = process.platform === 'win32' ? 'pwsh' : 'bash'
+  // The Host-global layer is what `dsh-base` registers at ROOT and what a child
+  // preset row can NEVER remove (plan §4.3 H-3): `working_directory`, the
+  // conditionally-mounted delegation tools and the retired rc.2 names. Mutation
+  // tools are NOT Host-global — they come from a preset's own `tool-fs` row, so
+  // the read-only seat's omission is a composition fact, not a restriction.
+  const HOST_GLOBAL = ['working_directory', ...DELEGATION_TOOL_NAMES, ...RC2_DENY_TOOL_NAMES]
+  const CHILD_PRESET_FACE = ['read', 'read_image', 'glob', 'grep', SHELL]
+  const stubTool = (name) => ({
+    name,
+    description: `probe stub for ${name}`,
+    parameters: { type: 'object', properties: {} },
+    output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: String(value) }] },
+    execute: () => Promise.resolve(`ran:${name}`),
+  })
+  // Root = the Host-global layer (visible to every scope, preset cannot remove).
+  for (const name of HOST_GLOBAL) ctx.tools.register(stubTool(name))
+  // The conductor's own agent-plane scope: its mutation tools are ITS seat's
+  // `tool-fs` row, and they are NOT an ancestor of the child — with
+  // `agentPreset` set, rc.2 mounts the preset and does NOT composeFrom the
+  // parent (dsh-subagent/lib/index.js:321-327), so the child never inherits.
+  const parentKey = { id: 't12-cp-parent' }
+  let parentScope
+  await ctx.plugin(Object.assign((inner) => { parentScope = createScope(inner, parentKey) }, { inject: ['tools', 'systemPrompt'] }))
+  for (const name of ['write', 'edit']) parentScope.ctx.tools.register(stubTool(name))
+  const childKey = { id: 't12-cp-child' }
+  let childScope
+  await ctx.plugin(Object.assign((inner) => { childScope = createScope(inner, childKey) }, { inject: ['tools', 'systemPrompt'] }))
+  // The child's OWN face = exactly the tools the selected preset's rows admit
+  // (`tool-fs {read:true, readImage:true, write:false, edit:false,
+  // applyPatch:false}` + tool-fs-search + the platform shell).
+  for (const name of CHILD_PRESET_FACE) childScope.ctx.tools.register(stubTool(name))
+  let restrictThrew
+  const restrictionApplied = { ...(restriction ?? {}) }
+  if (denyExtra !== undefined) restrictionApplied.deny = [...(restrictionApplied.deny ?? []), denyExtra]
+  if (expectMode === 'reachable') {
+    // control: an orchestrator seat — its preset ADMITS write/edit and it gets
+    // no deny layer, so both are visible and runnable (sensitivity, not vacuity).
+    for (const name of ['write', 'edit']) childScope.ctx.tools.register(stubTool(name))
+  } else {
+    try { childScope.ctx.tools.restrict(restrictionApplied) } catch (err) { restrictThrew = err }
+  }
+  if (denyExtra !== undefined) {
+    const msg = String(restrictThrew?.message ?? '')
+    if (restrictThrew && /unknown global tool/.test(msg) && msg.includes(`"${denyExtra}"`)) {
+      console.log(`T12-PROOF UNKNOWN-NAME PASS [child-preset]: tools.restrict() threw verbatim: ${msg}`)
+      process.exit(0)
+    }
+    console.error(`T12-PROOF UNKNOWN-NAME FAIL [child-preset]: expected an unknown-global-tool throw naming "${denyExtra}", got: ${msg}`)
+    process.exit(1)
+  }
+  if (restrictThrew) { console.error(`T12-PROOF FAIL [child-preset]: tools.restrict threw: ${restrictThrew?.message}`); process.exit(1) }
+  const visible = ctx.tools.schemas(childKey).map((t) => t.name).sort()
+  const execAsChild = async (name) => {
+    // rc.2 batch face: one tool-call block per attempt, dispatched by the REAL
+    // native pipeline. An absent tool surfaces at resolution, so the throw and
+    // the errored result are the same fact here — normalise both to text.
+    try {
+      const r = await ctx.tools.execute({ signal: new AbortController().signal, calls: [{ type: 'tool-call', id: `t12-cp-${name}`, name, arguments: {} }], agent: childKey })
+      // rc.2 batch shape (measured): { results: [{ callId, result: { isError,
+      // error: { name:'ToolNotFoundError', code:'UNKNOWN_TOOL' }, content } }] }
+      const entry = (r.results ?? [])[0]
+      const res = entry?.result ?? entry
+      const text = res?.content?.[0]?.text ?? JSON.stringify(res)
+      return String(text)
+    } catch (err) {
+      const msg = String(err?.message ?? err)
+      const inner = err?.partial ?? err?.cause
+      const innerText = inner === undefined ? '' : JSON.stringify(inner)?.slice(0, 200) ?? ''
+      return /unknown tool|not found|unavailable/i.test(`${msg} ${innerText}`) ? `Error: unknown tool "${name}" (thrown: ${msg.slice(0, 60)})` : `THREW: ${msg.slice(0, 120)}`
+    }
+  }
+  const execResults = {}
+  for (const name of ['write', 'edit', 'explore', 'read']) execResults[name] = await execAsChild(name)
+  console.log(`T12-PROOF [child-preset] child visible (${visible.length}): ${visible.join(',')}`)
+  console.log(`T12-PROOF [child-preset] exec: write=${execResults.write} edit=${execResults.edit} explore=${execResults.explore} read=${execResults.read}`)
+  const problems2 = [...rowProblems]
+  if (expectMode === 'reachable') {
+    const ok = visible.includes('write') && visible.includes('edit') && execResults.write === 'ran:write' && execResults.edit === 'ran:edit'
+    if (!ok) problems2.push(`reachable control failed: visible=[${visible.join(',')}] write=${execResults.write} edit=${execResults.edit}`)
+    if (problems2.length > 0) { console.error(`T12-PROOF REACHABLE FAIL [child-preset]: ${problems2.join('; ')}`); process.exit(1) }
+    console.log('T12-PROOF REACHABLE PASS [child-preset]: an unrestricted seat that declares write/edit sees and runs them — the denied-mode assertions are sensitive, not vacuous')
+    process.exit(0)
+  }
+  for (const name of [...DELEGATION_TOOL_NAMES, ...RC2_DENY_TOOL_NAMES]) {
+    if (visible.includes(name)) problems2.push(`${name} reachable to the child (restriction ${JSON.stringify(restriction)} did not close the Host-global layer)`)
+  }
+  for (const name of ['write', 'edit']) {
+    if (visible.includes(name)) problems2.push(`${name} present in the child face (the preset's own rows must omit it)`)
+    if (!String(execResults[name]).includes(`unknown tool "${name}"`)) problems2.push(`${name} exec = "${execResults[name]}" (want an unknown-tool refusal naming it)`)
+  }
+  if (!String(execResults.explore).includes('unknown tool "explore"')) problems2.push(`explore exec = "${execResults.explore}" (want an unknown-tool refusal naming it)`)
+  if (execResults.read !== 'ran:read') problems2.push(`read exec = "${execResults.read}" (read must still run)`)
+  if (restrictThrew) problems2.push('tools.restrict threw on the roster restriction')
+  if (!ctx.tools.get('write', parentKey)) problems2.push('the conductor scope lost write (the child restriction leaked upward)')
+  for (const keep of ['read', 'read_image', 'glob', 'grep', SHELL]) if (!visible.includes(keep)) problems2.push(`${keep} wrongly absent from the read-only child`)
+  if (problems2.length > 0) { console.error(`T12-PROOF FAIL [shape=child-preset]: ${problems2.join('; ')}`); process.exit(1) }
+  console.log(`T12-PROOF PASS [shape=child-preset]: the read-only surface is a COMPOSITION FACT — child preset ${presetId} declares tool-fs ${JSON.stringify(fsRow?.config)} and NO delegation rows, and the roster restriction ${JSON.stringify(restriction)} closes the ${HOST_GLOBAL.length}-name Host-global layer through the real tools.restrict; the child sees neither write/edit nor any of the ${DELEGATION_TOOL_NAMES.length} delegation tools, every denied call surfaces UNKNOWN_TOOL, read/read_image/glob/grep/${SHELL} survive, the parent keeps write`)
+  process.exit(0)
+}
+
+// ── 2L. LEGACY DISPATCH (SHAPE=legacy ONLY — the child-preset arm above exits)
+// The `toolFilter` + `applyChildComposition` body below is the 0.2.0 legacy
+// surface (deleted at T12b); reaching it on another shape is red by this guard.
+if (SHAPE !== 'legacy') {
+  console.error(`T12-PROOF FAIL: the legacy toolFilter body is unreachable on shape=${SHAPE} (the child-preset arm must have exited before this line)`)
+  process.exit(1)
+}
+
+// Build the real registry with the concerto roster on a parent scope ─────────
 const ctx = new Context()
 await ctx.plugin(SystemPrompt, {})
 await ctx.plugin(ToolRuntime)

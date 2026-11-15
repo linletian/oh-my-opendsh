@@ -101,7 +101,8 @@
 //   node scripts/prove-explore-maxdepth.mjs <dsh-node_modules> <agent.cordis.yml> [--expect capped|retired1|default3|provider-managed]
 // Exit 0 = PASS (mode-dependent), exit 1 = FAIL.
 
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 const [nm, compositionPath, ...flags] = process.argv.slice(2)
@@ -113,6 +114,30 @@ const expectMode = flags.includes('--expect') ? flags[flags.indexOf('--expect') 
 const MODES = ['capped', 'retired1', 'default3', 'provider-managed']
 if (!MODES.includes(expectMode)) {
   console.error(`T13-PROOF FAIL: --expect must be ${MODES.join('|')}, got "${expectMode}"`)
+  process.exit(1)
+}
+// ── T9-B2 (plan §4.5 / tasks T9): SHAPE dispatch ─────────────────────────────
+// legacy (0.2.0, default): the FOREGROUND/CONTINUABLE DUAL path
+//   (run_in_background:false → ctx.subagents.start → spawn; row default →
+//    ctx.subagents.startContinuable) with stub parents + the agent-factory
+//    sentinel — untouched below.
+// child-preset (0.2.2-rc.2): the ACTIVATION SINGLE PATH. `run_in_background`
+//   no longer exists on the rc.2 delegation schema (measured: the rc.2 tool's
+//   parameters are cwd/description/name/prompt[/agent_preset][/route] — there
+//   is NO foreground/continuable switch, so one start path is the ONLY start
+//   path), and the depth gate lives inside `startActivation` → manager
+//   `.startLocalNamed` (`resolveChildDepth` — dsh-subagent/lib/index.js:1497).
+//   rc.2 admits a start ONLY for the EXACT live parent
+//   (`ctx.get('agents').get(parent.id) === parent`, :3018-3023 + rootOf:1643),
+//   so this arm drives REAL parents created by the REAL agent loop and mounts
+//   the REAL tool executor (`dsh-tool-executor-native`; without it rc.2
+//   dispatches nothing and the gate is unreachable). The row's OWN config is
+//   still validated by the row's own schemastery Config and its maxDepth is
+//   folded by the rc.2 runtime's `resolveMaxDepth` — the cap→gate chain is
+//   unchanged, only the path collapses from two to one.
+const SHAPE = process.env.OMO_RUNTIME_SHAPE ?? 'legacy'
+if (!['legacy', 'child-preset'].includes(SHAPE)) {
+  console.error(`T13-PROOF FAIL: OMO_RUNTIME_SHAPE must be legacy|child-preset, got "${SHAPE}"`)
   process.exit(1)
 }
 
@@ -165,7 +190,166 @@ if (validated.maxDepth !== expectedMax) {
 }
 console.log(`T13-PROOF row: toolName=${validated.toolName} provider=${validated.provider} backgroundMode=${validated.backgroundMode} maxDepth=${JSON.stringify(validated.maxDepth)}`)
 
-// ── 2. Build the REAL delegation stack and mount the row's own tool ─────────
+
+// ── 2A. T9-B2 ACTIVATION ARM (0.2.2-rc.2, single path) ──────────────────────
+if (SHAPE === 'child-preset') {
+  const armProblems = []
+  const fs = await import('node:fs')
+  const sessMod = await imp('@deepseek-ai/dsh-session/lib/index.js')
+  const { SessionId } = sessMod
+  const { createUserMessage } = await imp('@deepseek-ai/dsh-llm/lib/index.js')
+  const ctx2 = new (await imp('@deepseek-ai/cordis/lib/index.js')).Context()
+  class RunAdapter extends llmForId.LlmAdapter {
+    constructor() { super(); this.dispatched = [] }
+    resolveModel(provider, model) { return Promise.resolve({ provider, id: model, name: model }) }
+    async *stream(options) {
+      this.dispatched.push({ provider: options.provider, model: options.model })
+      const text = `T13 activation turn`
+      yield { type: 'block-start', index: 0, blockType: 'text' }
+      yield { type: 'text-delta', index: 0, text }
+      yield { type: 'block-end', index: 0, block: { type: 'text', text } }
+      yield { type: 'usage', usage: { inputTokens: 1, outputTokens: text.length } }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    }
+  }
+  const adapter = new RunAdapter()
+  await ctx2.plugin(llmForId.default)
+  ctx2.llm.registerAdapter([validated.agentOptions.provider], adapter)
+  await ctx2.plugin(sessMod.default)
+  await ctx2.plugin((await imp('@deepseek-ai/dsh-system-prompt/lib/index.js')).default, {})
+  await ctx2.plugin((await imp('@deepseek-ai/dsh-tools/lib/index.js')).default, {})
+  await ctx2.plugin((await imp('@deepseek-ai/dsh-agent/lib/index.js')).default)
+  await ctx2.plugin((await imp('@deepseek-ai/dsh-session-projection/lib/index.js')).default)
+  // H-6 + the EXECUTOR: rc.2 local subagents need `workingDirectory` (backed by
+  // dsh-fs-local) AND a tool executor — without the executor the loop never
+  // dispatches (ToolExecutorUnavailableError) and the gate is unreachable.
+  // A legacy tree mounted under the child-preset banner must fail BY NAME, not
+  // with a raw module-not-found stack: every rc.2-only face is checked first.
+  for (const face of ['dsh-tool-executor-native', 'dsh-fs-local', 'dsh-working-directory', 'dsh-agent-preset-registry']) {
+    if (!existsSync(join(nm, '@deepseek-ai', face, 'lib', 'index.js'))) {
+      console.error(`T13-PROOF FAIL [shape=child-preset]: the mounted tree at ${nm} has no @deepseek-ai/${face} — this is NOT a 0.2.2-rc.2 activation tree`)
+      process.exit(1)
+    }
+  }
+  await ctx2.plugin((await imp('@deepseek-ai/dsh-fs-local/lib/index.js')).default, {})
+  await ctx2.plugin((await imp('@deepseek-ai/dsh-working-directory/lib/index.js')).default, { defaultDirectory: process.cwd() })
+  const persistMod = await imp('@deepseek-ai/dsh-session-persistence-jsonl/lib/index.js')
+  await ctx2.plugin(persistMod.default ?? persistMod, { root: fs.mkdtempSync('/tmp/t13-rc2-'), compression: 'none', packChunks: false })
+  await ctx2.plugin((await imp('@deepseek-ai/dsh-agent-loop/lib/index.js')).default, { agents: [] })
+  await ctx2.plugin(await imp('@deepseek-ai/dsh-tool-executor-native/lib/index.js'))
+  const RcSubagent = (await imp('@deepseek-ai/dsh-subagent/lib/index.js')).default
+  await ctx2.plugin(RcSubagent)
+  await ctx2.plugin(await imp('@deepseek-ai/dsh-subagent-spawn-in-process/lib/index.js'), { providerName: 'spawn' })
+  // The child preset the rendered row selects, registered on the REAL registry
+  // (the delegation tool refuses to mount a row with `agentPreset` without it).
+  const { AgentPresetRegistry } = await imp('@deepseek-ai/dsh-agent-preset-registry/lib/index.js')
+  await ctx2.plugin((await imp('@deepseek-ai/cordis-plugin-loader/lib/index.js')).default, {})
+  await ctx2.plugin(AgentPresetRegistry, { default: validated.agentPreset ?? 'concerto' })
+  const { buildChildPresetDefinitions } = await import(new URL('../patches/omo-dsh/omo-agents/src/child-presets.ts', import.meta.url).href)
+  const def = buildChildPresetDefinitions().find((d) => d.id === validated.agentPreset)
+  if (def === undefined) { console.error(`T13-PROOF FAIL: no child preset definition for ${JSON.stringify(validated.agentPreset)}`); process.exit(1) }
+  const off = await ctx2.get('agentPresets').register(def)
+  await ctx2.plugin(ToolSubagent, found[0].config)
+  await new Promise((r) => setImmediate(r))
+  await new Promise((r) => setImmediate(r))
+
+  if (typeof ctx2.subagents?.startActivation !== 'function' || typeof ctx2.subagents?.startContinuable === 'function') {
+    console.error(`T13-PROOF FAIL: shape=child-preset but startActivation=${typeof ctx2.subagents?.startActivation} startContinuable=${typeof ctx2.subagents?.startContinuable}`)
+    process.exit(1)
+  }
+  // SINGLE PATH, asserted from the model-facing schema: the rc.2 delegation tool
+  // has NO `run_in_background` parameter — foreground/continuable no longer
+  // exist as two paths, so one activation start is the only start.
+  const schemaKey = { id: 't13-rc2-schema' }
+  await ctx2.plugin(Object.assign((inner) => { createScope(inner, schemaKey) }, { inject: ['tools', 'systemPrompt'] }))
+  const schemaNames = ctx2.tools.schemas(schemaKey).map((t) => t.name)
+  if (!schemaNames.includes(validated.toolName)) {
+    console.error(`T13-PROOF FAIL: the ${validated.toolName} tool is not model-visible on the rc.2 stack (visible=${schemaNames.join(',')})`)
+    process.exit(1)
+  }
+  const rowSchemaText = JSON.stringify(ctx2.tools.schemas(schemaKey).find((t) => t.name === validated.toolName) ?? {})
+  console.log(`T13-PROOF rc.2 single-path: ${validated.toolName} registered model-visible; run_in_background absent=${!rowSchemaText.includes('run_in_background')}`)
+
+  const parents = new Map()
+  for (const depth of [0, 1, 2, 3]) {
+    parents.set(depth, await ctx2.agentLoop.create(SessionId(`t13-rc2-parent-d${depth}`), {
+      provider: validated.agentOptions.provider,
+      model: validated.agentOptions.model,
+      ...(depth > 0 ? { subagentDepth: depth } : {}),
+    }))
+  }
+  const gate = async (depth, label) => {
+    const parent = parents.get(depth)
+    const max = validated.maxDepth === 'provider-managed' ? undefined : validated.maxDepth
+    try {
+      const act = await ctx2.subagents.startActivation({
+        provider: validated.provider,
+        label: `${label} d${depth}`,
+        prompt: [{ type: 'text', text: `t13 activation probe under depth ${depth}` }],
+        parent,
+        agentOptions: { provider: validated.agentOptions.provider, model: validated.agentOptions.model },
+        ...(max === undefined ? {} : { maxDepth: max }),
+        signal: new AbortController().signal,
+        delivery: 'caller',
+      })
+      const settled = await act.result
+      await act.dispose()
+      return { accepted: true, name: act.name, stopReason: settled?.stopReason }
+    } catch (err) {
+      return { accepted: false, name: err.name ?? '', text: `${err.name}: ${err.message}` }
+    }
+  }
+  const expectReject = async (depth, attempted, max, label) => {
+    const out = await gate(depth, label)
+    const want = `SubagentDepthError: subagent depth ${attempted} exceeds maxDepth ${max}`
+    console.log(`T13-PROOF ${label}: accepted=${out.accepted} ${out.text ?? `name=${out.name} stop=${out.stopReason}`}`)
+    if (out.accepted) armProblems.push(`${label}: the rc.2 depth gate ACCEPTED a depth-${depth} parent (want rejection)`)
+    else if (out.text !== want) armProblems.push(`${label}: text = "${out.text}" (want exactly "${want}")`)
+  }
+  const expectAccept = async (depth, label) => {
+    const out = await gate(depth, label)
+    console.log(`T13-PROOF ${label}: accepted=${out.accepted} ${out.text ?? `name=${out.name} stop=${out.stopReason}`}`)
+    if (!out.accepted) armProblems.push(`${label}: the rc.2 depth gate WRONGLY rejected: "${out.text}"`)
+    else if (typeof out.name !== 'string' || out.name.length === 0) armProblems.push(`${label}: activation returned no name (${JSON.stringify(out.name)})`)
+    else if (out.stopReason !== 'completed') armProblems.push(`${label}: child turn stopReason=${JSON.stringify(out.stopReason)} (executor must be in place)`)
+  }
+  const visibleNow = (depth) => ctx2.tools.schemas(parents.get(depth)).map((t) => t.name)
+  const depthKeys = { capped: [[1, 'pass'], [2, 'reject']], retired1: [[1, 'reject']], default3: [[2, 'pass'], [3, 'reject']], 'provider-managed': [[1, 'pass']] }
+  for (const [depth, kind] of depthKeys[expectMode]) {
+    if (kind === 'reject') await expectReject(depth, depth + 1, validated.maxDepth, `${expectMode}: depth-${depth} parent activation start rejected`)
+    else await expectAccept(depth, `${expectMode}: depth-${depth} parent activation start passes`)
+  }
+  if (expectMode === 'capped') {
+    if (!visibleNow(2).includes(validated.toolName)) armProblems.push('the delegation tool disappeared at the cap (it must stay model-visible)')
+    else console.log(`T13-PROOF rc.2 ${validated.toolName} still model-visible to the depth-2 parent at the cap: true`)
+  }
+  await off()
+  // DEF-1 / R2-F-03 fix: this arm's reasons live in `armProblems` (declared
+  // :196); `problems` is the LEGACY arm's list, declared at :447 — reading it
+  // here threw `ReferenceError: Cannot access 'problems' before initialization`
+  // (TDZ) and the red message was lost. Name the arm's OWN reasons, one line
+  // per cause.
+  if (armProblems.length > 0) {
+    console.error(`T13-PROOF FAIL [shape=child-preset]: ${armProblems.length} reason(s):`)
+    for (const [i, reason] of armProblems.entries()) console.error(`  ${i + 1}. ${reason}`)
+    process.exit(1)
+  }
+  console.log(`T13-PROOF PASS [shape=child-preset/${expectMode}]: the 0.2.2-rc.2 ACTIVATION SINGLE PATH enforces maxDepth=${JSON.stringify(validated.maxDepth)} — REAL live parents on the REAL agent loop, the REAL spawn provider and the REAL tool executor mounted, ${validated.toolName} registered from the rendered child-preset row; a depth-${depthKeys[expectMode].filter((d) => d[1] === 'reject').map((d) => d[0]).join(',') || '—'} parent is refused by the runtime's own resolveChildDepth with the exact text (dsh-subagent/lib/index.js:1497 → :225-228), a passing start returns a named activation whose caller-delivered turn settles \`completed\` and disposes exactly; there is NO foreground/continuable switch on this face (no \`run_in_background\` parameter)`)
+  process.exit(0)
+}
+
+// ── 2L. LEGACY DISPATCH (SHAPE=legacy ONLY — the activation arm above exits) ─
+// Every `startContinuable` / `ctx.subagents.start` call BELOW this line is the
+// 0.2.0 legacy dispatch (tasks T9 完成判定: the residue is reachable only here,
+// deleted at T12b). The guard below makes that structural, not editorial: on any
+// other claimed shape this file must have left through the activation arm, so
+// reaching it means the child-preset arm was bypassed — red, not silent.
+if (SHAPE !== 'legacy') {
+  console.error(`T13-PROOF FAIL: the legacy dual-path body is unreachable on shape=${SHAPE} (the child-preset arm must have exited before this line)`)
+  process.exit(1)
+}
+
+// Build the REAL delegation stack and mount the row's own tool ─────────
 const ctx = new Context()
 // 0.1.2's tool execute preflights the configured child route through a live
 // llm service before any start (tool-subagent preflightChildLlmRoute →

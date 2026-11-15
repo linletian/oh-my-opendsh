@@ -129,15 +129,50 @@ else
   fi
 fi
 
+# ── T9-B2: the PROOF LEGS dispatch by SHAPE (plan §4.5 / tasks T9) ──────────
+# The render above is already shape-explicit. The LEGS now follow the same
+# token: the four migrated proofs (T12 toolFilter / T13 maxDepth / T15 route
+# logging / P3-T19 deny path) run against the tree the shape names — legacy
+# against the INSTALLED dsh, child-preset against the rc.2 install tree the
+# caller points at with OMO_RC2_NODE_MODULES (a read-only unpacked install;
+# required when the shape is claimed, LOUD exit 2 when it is missing — never a
+# silent fallback to the legacy bytes behind a child-preset banner).
+# The remaining four legs (guardrail C/E mechanisms, bump-dsh pin contract,
+# command registry, team runtime) are shape-neutral this round and keep running
+# on the installed dsh in BOTH shapes, so the legacy chain stays 8/8 until
+# T12b (plan §4.5 "两臂并存到 T12b"; tasks T9 完成判定 "门 8 在 0.2.0 与
+# 0.2.2-rc.2 上都绿").
+# NM_ACTIVE is the tree the migrated legs mount: the installed dsh for legacy,
+# the verified rc.2 tree for child-preset (set inside the branch below).
+NM_ACTIVE="$NM"
+NM_RC2=""
+if [[ "$SHAPE" == "child-preset" ]]; then
+  NM_RC2="${OMO_RC2_NODE_MODULES:-/tmp/dsh-0.2.2-rc.2/node_modules}"
+  if [[ ! -f "$NM_RC2/@deepseek-ai/dsh-subagent/lib/index.js" ]]; then
+    echo "run-proofs: FAIL — shape=child-preset needs the 0.2.2-rc.2 install tree at OMO_RC2_NODE_MODULES (checked: $NM_RC2)" >&2
+    exit 2
+  fi
+  if ! grep -q "startActivation" "$NM_RC2/@deepseek-ai/dsh-subagent/lib/index.js"; then
+    echo "run-proofs: FAIL — $NM_RC2 has no startActivation; that is not a 0.2.2-rc.2 activation tree" >&2
+    exit 2
+  fi
+  NM_ACTIVE="$NM_RC2"
+  echo "run-proofs: shape=child-preset — activation legs mount $NM_RC2"
+fi
 # One argv per entry, in PROOF_NAMES order. Unquoted on purpose when expanded
 # below: the entries are AUTHORED here (never user input) and must word-split
 # into argv, which is exactly what a quoted "$cmd" would prevent. No `eval` —
 # that would turn this registry into a shell-injection surface.
+# The four migrated legs name their mounted tree through ONE placeholder token
+# (`@NM_ROOT@`), expanded per shape below. An in-command `$NM` expansion at the
+# END of a command cannot be swapped by a `${LEG/ $NM / …}` pattern (no trailing
+# space to match), which is how the T15 leg once ran the legacy bytes behind a
+# child-preset banner — the placeholder has no such positional dependency.
 PROOF_COMMANDS=(
-  "node scripts/prove-explore-toolfilter.mjs $NM $RENDERED/agent.cordis.yml --expect denied"
-  "node scripts/prove-explore-maxdepth.mjs $NM $RENDERED/agent.cordis.yml --expect capped"
-  "node scripts/prove-route-logging.mjs $NM"
-  "node scripts/prove-guardrail-deny-path.mjs $NM $RENDERED/agent.cordis.yml"
+  "node scripts/prove-explore-toolfilter.mjs @NM_ROOT@ $RENDERED/agent.cordis.yml --expect denied"
+  "node scripts/prove-explore-maxdepth.mjs @NM_ROOT@ $RENDERED/agent.cordis.yml --expect capped"
+  "node scripts/prove-route-logging.mjs @NM_ROOT@"
+  "node scripts/prove-guardrail-deny-path.mjs @NM_ROOT@ $RENDERED/agent.cordis.yml"
   "node scripts/prove-guardrail-modes.mjs $NM"
   "bash scripts/bump-dsh.sh --self-test"
   "node scripts/prove-command-registry.mjs $NM"
@@ -208,7 +243,15 @@ run_proof() {
 # was the only thing that noticed. That guard is load-bearing and stays; deriving
 # the loop means the failure cannot be reached in the first place.
 for ((i = 0; i < TOTAL_PROOFS; i++)); do
-  run_proof "${PROOF_NAMES[$i]}" ${PROOF_COMMANDS[$i]}
+  LEG="${PROOF_COMMANDS[$i]}"
+  # Expand the placeholder to the tree THIS shape names; nothing else changes.
+  LEG="${LEG//@NM_ROOT@/$NM_ACTIVE}"
+  if [[ "$LEG" == *"@NM_ROOT@"* ]]; then
+    echo "run-proofs: FAIL — leg $((i + 1)) still carries an unexpanded @NM_ROOT@ placeholder" >&2
+    exit 2
+  fi
+  # shellcheck disable=SC2086  # authored argv, word-split intended (see above)
+  run_proof "${PROOF_NAMES[$i]}" $LEG
 done
 
 if [[ "$STAGE" != "$TOTAL_PROOFS" ]]; then

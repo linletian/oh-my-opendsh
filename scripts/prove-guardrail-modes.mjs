@@ -51,6 +51,26 @@ if (!nm) {
   process.exit(1)
 }
 
+// ── T9-B2 shape note ───────────────────────────────────────────────────────────
+// This leg proves LISTENER-PATTERN mechanisms (`tools/post-execute` advisory
+// ferries, `agent/turn-stopping` → `agent.steer`) whose C/E halves are the same
+// code path on 0.2.0 and 0.2.2-rc.2, so run-proofs pins it to the INSTALLED
+// dsh in BOTH shapes (registered as a shape-neutral leg, NOT an activation arm).
+// The banner below names that pin so a child-preset run can never mistake this
+// proof for activation-face evidence; the rc.2 C/E evidence belongs to the
+// real-boot probe (T9-B3).
+const SHAPE = process.env.OMO_RUNTIME_SHAPE ?? 'legacy'
+if (!['legacy', 'child-preset'].includes(SHAPE)) {
+  console.error(`P3T19-MODES FAIL: OMO_RUNTIME_SHAPE must be legacy|child-preset, got "${SHAPE}"`)
+  process.exit(1)
+}
+const ACTIVATION_TREE = typeof (await import(pathToFileURL(`${nm}/@deepseek-ai/dsh-subagent/lib/index.js`).href).then((m) => m.default.prototype.startActivation)) === 'function'
+console.log(`P3T19-PROOF shape=${SHAPE} leg=guardrail-modes PINNED to the installed listener-pattern stack (shape-neutral; activation-face C/E evidence = T9-B3 real boot) activation-tree=${ACTIVATION_TREE}`)
+if (SHAPE === 'child-preset' && !ACTIVATION_TREE) {
+  // Not a failure of the proof's assertions: the pin is deliberate. But say it.
+  console.log('P3T19-PROOF NOTE: shape=child-preset while this leg mounts the 0.2.0 face — deliberate pin, see the banner above; do not count this log as rc.2 C/E evidence')
+}
+
 const problems = []
 const fail = (message) => problems.push(message)
 const note = (message) => console.log(`P3T19-PROOF ${message}`)
