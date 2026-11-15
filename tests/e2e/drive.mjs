@@ -5251,6 +5251,42 @@ function scenarioEnv(sandbox, overrides = {}) {
   // no report may say the env hop has behavioural evidence, only that the channel is
   // sealed (see the TEXT pin in delegation-shape-infra.test.ts).
   env[E2E_SHAPE_ENV] = E2E_SHAPE
+  // T10-B4 — the FIRST real child-side consumer of the shape channel, arriving
+  // WITH the in-child observation leg this file demanded above. MEASURED root
+  // cause of the five red team scenarios on rc.2 (lead tool result verbatim,
+  // `.omo/evidence/p65t10/b4/act-team-6.raw` / sandbox bmv1iR lead log):
+  //   `team_create: runtime shape unresolved (reader returned null) — set the row
+  //    Config \`runtimeShape\` … or await the settled omoRuntimeShape probe
+  //    (OMO_RUNTIME_SHAPE=legacy|child-preset)` —
+  // the product fail-louds by the T4 contract (no arm is picked on a non-terminal
+  // verdict) because the post-boot probe had not settled when the lead's FIRST
+  // team_create fired. The e2e face is DECLARED, never guessed: on `activation` the
+  // driver states the product's own explicit knob — `OMO_RUNTIME_SHAPE`, read in the
+  // CHILD by omo-agents/src/runtime-shape.ts:121 (only the two real shapes are
+  // accepted; source='explicit' skips the probe) — and the observation lives in the
+  // CHILD's boot log (`[omo-team] runtime shape=child-preset (source=explicit)`,
+  // omo-team/src/index.ts:606) plus the absence of the null-verdict error above.
+  // LEGACY FACE (T10-B5 L2 contrast, MEASURED this round, `b5-l2legacy-team3.raw` /
+  // sandbox Walftn/YEexwe/GP9flY lead boot.log): the earlier draft of this comment
+  // told "the transitional 0.2.0-rc.2 host exposes BOTH faces (startContinuable ∧
+  // startActivation) so the discriminator returns undefined (runtime-shape.ts:104-105)
+  // and the verdict stays FAILED for the whole boot" — the retained red sandboxes
+  // refute BOTH facts (T10 评审1): the installed 0.2.0 host tree has ZERO
+  // `startActivation` hits (grep over the dsh install lib → 0 matches), so the
+  // both-faces branch never ran, and the boot log self-proves the probe DID settle
+  // and discriminate: `[omo-agents] runtime shape=legacy (source=probe)`.
+  // TRUE root cause — the SAME race class as the activation arm above: the shared
+  // `omoRuntimeShape` channel is settled only by the post-boot probe, so a read
+  // fired before settle returns the non-terminal pending token
+  // (`shape=pending source=pending`, boot.log:46/47/71 in all three red sandboxes)
+  // and the lead's first team_create fail-louds by the T4 contract (never pick an
+  // arm on a non-terminal verdict). Fix DECLARED, never guessed — the SAME product
+  // knob as the activation arm, `OMO_RUNTIME_SHAPE='legacy'` (source='explicit'
+  // skips the probe wait; it SELECTS the arm the legacy analysis pins, it cannot
+  // relax one: legacy bytes stay byte-checked). Observation leg: the child boot
+  // carries `[omo-team] runtime shape=legacy (source=explicit)` and the
+  // pending-degraded / null-verdict fail-loud is ABSENT.
+  env.OMO_RUNTIME_SHAPE = E2E_SHAPE === E2E_SHAPE_ACTIVATION ? 'child-preset' : 'legacy'
   return env
 }
 
@@ -7515,6 +7551,97 @@ function eventText(event) {
 function toolResultTextOf(event) {
   const content = event?.data?.message?.content ?? event?.data?.content ?? []
   return content.map((block) => (typeof block?.text === 'string' ? block.text : '')).join('\n')
+}
+
+/**
+ * TEAM-CLUSTER CARRIER DISPATCH (T10-B4) — the one place a team scenario decides
+ * WHICH carrier a team frame may live on, so the five team analyzers stop being
+ * hard-wired to the legacy face.
+ *
+ * MEASURED on the rc.2 activation boot (`.omo/evidence/p65t10/b4/act-team-6.raw`,
+ * sandbox `/tmp/omo-dsh-e2e-gUSt1j`, read straight off the session JSONL):
+ *   * the LEAD's tool results are STILL `tool/result` (`team_create` →
+ *     `{"teamRunId":"3f570364-…","status":"active",…}`; `team_send_message` →
+ *     `{"messageId":"a1a1a1a1-…","delivered":true,…}`) — so activation is a
+ *     WIDENING, never a replace; a replace would redden reads that are true on
+ *     the wire;
+ *   * the MEMBER's inbound team frames ride `user/message` with a durable
+ *     `source.kind`: `omo-team-briefing` (the briefing), `agent-message` (the
+ *     lead's frame / the relay), `subagent-settled` (the lead's completion notice,
+ *     text verbatim `Background subagent analyst failed before it finished.`);
+ *   * `agent/inbox/spliced` is the SECOND REPRESENTATION of the same id, not a
+ *     second delivery (B4 dedup forensics), so it stays readable on both faces;
+ *   * `subagent/catalog` rows carry `childId` **and** `name` **and**
+ *     `label='team:<teamRunId>:<seat>'` — the rc.2 identity pair that
+ *     `DELEGATION_ID_MIGRATION.childSessionId` (`name+rootTreePath`) reads, the
+ *     Session id retained as durable store key;
+ *   * `subagent/descriptor` on this face is
+ *     `{version,mode,provider,label,agentProvider,agentModel[,agentReasoningEffort]}`
+ *     — it carries NO persona and NO toolFilter, so those two checks are
+ *     attributed on the face, not silently satisfied here.
+ *
+ * LEGACY IS INERT BY CONSTRUCTION: `TEAM_FRAME_CARRIER.legacy` is EXACTLY the set
+ * these analyzers read before this batch, so shipped bytes still answer to the
+ * bytes they were written against.
+ */
+export const TEAM_FRAME_CARRIER = Object.freeze({
+  legacy: Object.freeze(['tool/result', 'agent/inbox/spliced']),
+  activation: Object.freeze(['tool/result', 'agent/inbox/spliced', 'user/message']),
+})
+
+/**
+ * Activation-face durable `source.kind`s of a team frame on `user/message`. An
+ * ordinary `user` prompt is deliberately NOT in the set: a scenario's own prompt
+ * must never satisfy a team-frame pin by accident.
+ */
+export const TEAM_ACTIVATION_FRAME_KINDS = Object.freeze([
+  'agent-message',
+  'omo-team-briefing',
+  'subagent-settled',
+])
+
+/** The team-frame carriers of one face (legacy = the pre-B4 set, unchanged). */
+export function teamFrameCarriers(shape = E2E_SHAPE) {
+  return shape === E2E_SHAPE_ACTIVATION ? TEAM_FRAME_CARRIER.activation : TEAM_FRAME_CARRIER.legacy
+}
+
+/**
+ * The team-frame events of one log whose RAW text carries `needle`, on the face's
+ * carriers. RAW text, not `eventText`: that JSON-stringifies and escapes inner
+ * quotes, so a `"teamRunId":"x"` needle could never match it. An absent log reads
+ * `[]` — an absent channel judges red, it does not throw.
+ */
+export function teamFrameEvents(events = [], needle = '', shape = E2E_SHAPE) {
+  const carriers = teamFrameCarriers(shape)
+  const hits = []
+  for (const event of events ?? []) {
+    if (!carriers.includes(event?.type)) continue
+    if (event?.type === 'user/message') {
+      const kind = event?.data?.message?.source?.kind ?? event?.data?.source?.kind
+      if (!TEAM_ACTIVATION_FRAME_KINDS.includes(kind)) continue
+    }
+    const text = toolResultTextOf(event) || eventTextFlat(event)
+    if (needle === '' || text.includes(needle)) hits.push({ event, text, carrier: event.type })
+  }
+  return hits
+}
+
+/**
+ * The rc.2 identity of one team member: `name` plus the seat the catalog label
+ * carries (`team:<teamRunId>:<seat>` = the root-tree address), with the Session id
+ * retained as the durable store key (DELEGATION_ID_MIGRATION: `sessionId` retains).
+ */
+export function teamMemberIdentity(catalogRow) {
+  const label = String(catalogRow?.label ?? '')
+  const name = String(catalogRow?.name ?? '')
+  return {
+    name,
+    seat: label.includes(':') ? label.slice(label.lastIndexOf(':') + 1) : '',
+    label,
+    sessionId: String(catalogRow?.childId ?? ''),
+    treePath: name === '' ? undefined : `/${name}`,
+    mode: catalogRow?.mode,
+  }
 }
 
 /**
@@ -22344,7 +22471,16 @@ export function analyzeTeamTeardownNoOrphans(
   const catalogRows = (catalogObservation?.value?.entries ?? []).filter((entry) => entry?.kind === 'child')
   const memberBashCalls = (childLog) =>
     (childLog?.events ?? []).filter((event) => event.type === 'tool/call' && event.data?.name === 'bash')
-  const memberAdvertised = [...advertisedToolNames(analystLog?.events ?? []), ...advertisedToolNames(builderLog?.events ?? [])]
+  // T10-B4: `advertisedToolNames` returns `undefined` when a log carries no
+  // `request/header` at all (documented above — a missing channel must FAIL, not
+  // vacuously pass). On the rc.2 activation face this scenario reaches the line
+  // with member logs whose lanes died before their first header, so the unguarded
+  // spread THREW `advertisedToolNames is not a function or its return value is not
+  // iterable` and killed the scenario as a DRIVER error before ANY check ran.
+  // `?? []` keeps the missing channel honest: the names stay absent, so every
+  // consumer of `memberAdvertised` judges red exactly as a reader of an absent
+  // channel should. The throw was a harness bug, not a verdict.
+  const memberAdvertised = [...(advertisedToolNames(analystLog?.events ?? []) ?? []), ...(advertisedToolNames(builderLog?.events ?? []) ?? [])]
   // 探针取证（MAJOR-1/2 的真面数据源）：lead lane 里 team_probe_* 的
   // tool/result 文本流。缺席如实 present:false，checks 判红。
   const probe = probeEvidence(leadResults)
@@ -23268,6 +23404,23 @@ function teamTaskClaimScript() {
       { type: 'tool_call', name: 'team_task_update', arguments: { teamRunId: '{{teamRunId}}', taskId: '1', status: 'claimed' } },
       { type: 'tool_call', name: 'team_task_update', arguments: { teamRunId: '{{teamRunId}}', taskId: '2', status: 'claimed' } },
       { type: 'tool_call', name: 'team_task_update', arguments: { teamRunId: '{{teamRunId}}', taskId: '1', status: 'in_progress' } },
+      // T10-B5 TIMING ADAPTATION (semantics UNCHANGED — the same named
+      // `blocked by 1` BlockedByError refusal, only its POSITION inside the
+      // convergent safe cycle). rc.2 runs a whole lane cycle inside ONE
+      // member turn (measured S26IwT analyst lane: list, claim-1, claim-2,
+      // in_progress, completed, claim-2 all inside turn seq 6–56), so the
+      // cycle's original claim-2 attempt sat BEFORE the lead's creates landed
+      // and answered `ENOENT … tasks/2.json` (board not durable yet), while
+      // the attempt after `completed` answered plain `claimed` — leaving no
+      // moment at which a board-present, task-1-still-open claim could ever
+      // produce the refusal the scenario pins. Claiming task 2 while task 1 is
+      // `in_progress` IS the same "early claim of a blocked task" act the
+      // pin has always named, so the attempt now sits between in_progress and
+      // completed in every cycle: board durable ⇒ refused by name `blocked
+      // by 1`; board absent ⇒ harmless ENOENT as before; already claimed ⇒
+      // `already_claimed` as before. Every step stays harmless at every
+      // position, which is what makes the lane convergent.
+      { type: 'tool_call', name: 'team_task_update', arguments: { teamRunId: '{{teamRunId}}', taskId: '2', status: 'claimed' } },
       { type: 'tool_call', name: 'team_task_update', arguments: { teamRunId: '{{teamRunId}}', taskId: '1', status: 'completed' } },
       { type: 'tool_call', name: 'team_task_update', arguments: { teamRunId: '{{teamRunId}}', taskId: '2', status: 'claimed' } },
       { type: 'text', text: TEAM_TASK_ANALYST_DONE_ACK },
@@ -23275,6 +23428,23 @@ function teamTaskClaimScript() {
       { type: 'tool_call', name: 'team_task_update', arguments: { teamRunId: '{{teamRunId}}', taskId: '1', status: 'claimed' } },
       { type: 'tool_call', name: 'team_task_update', arguments: { teamRunId: '{{teamRunId}}', taskId: '2', status: 'claimed' } },
       { type: 'tool_call', name: 'team_task_update', arguments: { teamRunId: '{{teamRunId}}', taskId: '1', status: 'in_progress' } },
+      // T10-B5 TIMING ADAPTATION (semantics UNCHANGED — the same named
+      // `blocked by 1` BlockedByError refusal, only its POSITION inside the
+      // convergent safe cycle). rc.2 runs a whole lane cycle inside ONE
+      // member turn (measured S26IwT analyst lane: list, claim-1, claim-2,
+      // in_progress, completed, claim-2 all inside turn seq 6–56), so the
+      // cycle's original claim-2 attempt sat BEFORE the lead's creates landed
+      // and answered `ENOENT … tasks/2.json` (board not durable yet), while
+      // the attempt after `completed` answered plain `claimed` — leaving no
+      // moment at which a board-present, task-1-still-open claim could ever
+      // produce the refusal the scenario pins. Claiming task 2 while task 1 is
+      // `in_progress` IS the same "early claim of a blocked task" act the
+      // pin has always named, so the attempt now sits between in_progress and
+      // completed in every cycle: board durable ⇒ refused by name `blocked
+      // by 1`; board absent ⇒ harmless ENOENT as before; already claimed ⇒
+      // `already_claimed` as before. Every step stays harmless at every
+      // position, which is what makes the lane convergent.
+      { type: 'tool_call', name: 'team_task_update', arguments: { teamRunId: '{{teamRunId}}', taskId: '2', status: 'claimed' } },
       { type: 'tool_call', name: 'team_task_update', arguments: { teamRunId: '{{teamRunId}}', taskId: '1', status: 'completed' } },
       { type: 'tool_call', name: 'team_task_update', arguments: { teamRunId: '{{teamRunId}}', taskId: '2', status: 'claimed' } },
       { type: 'text', text: TEAM_TASK_ANALYST_DONE_ACK },
@@ -23282,6 +23452,23 @@ function teamTaskClaimScript() {
       { type: 'tool_call', name: 'team_task_update', arguments: { teamRunId: '{{teamRunId}}', taskId: '1', status: 'claimed' } },
       { type: 'tool_call', name: 'team_task_update', arguments: { teamRunId: '{{teamRunId}}', taskId: '2', status: 'claimed' } },
       { type: 'tool_call', name: 'team_task_update', arguments: { teamRunId: '{{teamRunId}}', taskId: '1', status: 'in_progress' } },
+      // T10-B5 TIMING ADAPTATION (semantics UNCHANGED — the same named
+      // `blocked by 1` BlockedByError refusal, only its POSITION inside the
+      // convergent safe cycle). rc.2 runs a whole lane cycle inside ONE
+      // member turn (measured S26IwT analyst lane: list, claim-1, claim-2,
+      // in_progress, completed, claim-2 all inside turn seq 6–56), so the
+      // cycle's original claim-2 attempt sat BEFORE the lead's creates landed
+      // and answered `ENOENT … tasks/2.json` (board not durable yet), while
+      // the attempt after `completed` answered plain `claimed` — leaving no
+      // moment at which a board-present, task-1-still-open claim could ever
+      // produce the refusal the scenario pins. Claiming task 2 while task 1 is
+      // `in_progress` IS the same "early claim of a blocked task" act the
+      // pin has always named, so the attempt now sits between in_progress and
+      // completed in every cycle: board durable ⇒ refused by name `blocked
+      // by 1`; board absent ⇒ harmless ENOENT as before; already claimed ⇒
+      // `already_claimed` as before. Every step stays harmless at every
+      // position, which is what makes the lane convergent.
+      { type: 'tool_call', name: 'team_task_update', arguments: { teamRunId: '{{teamRunId}}', taskId: '2', status: 'claimed' } },
       { type: 'tool_call', name: 'team_task_update', arguments: { teamRunId: '{{teamRunId}}', taskId: '1', status: 'completed' } },
       { type: 'tool_call', name: 'team_task_update', arguments: { teamRunId: '{{teamRunId}}', taskId: '2', status: 'claimed' } },
       { type: 'text', text: TEAM_TASK_ANALYST_DONE_ACK },
@@ -23360,6 +23547,8 @@ async function restartAdoptAndAudit(boot, sandbox, sessionId, patchPath, env, ro
   // P5-T19（第三轮评审 MINOR）：先把**重启前**的成员名 → sessionId 快照下来，
   // 重启后按名对照——只断言「是个非空字符串」抓不出「成员丢了/换成了别人的 id」。
   let preMemberSessionIds = {}
+  let preLeadSessionId = ''
+  let adoptionSessionId = ''
   try {
     const preState = JSON.parse(readFileSync(join(boardDir, 'state.json'), 'utf8'))
     preMemberSessionIds = Object.fromEntries(
@@ -23367,6 +23556,12 @@ async function restartAdoptAndAudit(boot, sandbox, sessionId, patchPath, env, ro
         .filter((m) => typeof m?.name === 'string')
         .map((m) => [m.name, m.sessionId]),
     )
+    // T10-B5: the DURABLE lead identity as the board itself records it, snap-
+    // shot before the SIGTERM. rc.2's explicit-id adoption may hand back a
+    // NEW root session (measured S26IwT: new root 7dc626c0 vs. durable
+    // session-8367b755); the pin then reads this pair instead of assuming the
+    // host re-binds, and reddens if the durable binding silently moves.
+    preLeadSessionId = typeof preState?.leadSessionId === 'string' ? preState.leadSessionId : ''
   } catch { /* 缺位：分析侧会红 */ }
   await stopDsh(boot.child)
   let rebooted
@@ -23403,6 +23598,7 @@ async function restartAdoptAndAudit(boot, sandbox, sessionId, patchPath, env, ro
       adopted = String(r?.sessionId ?? '') === String(sessionId)
       adoptedAt = Date.now()
       lastRestartAdoptedAt = adoptedAt
+      adoptionSessionId = String(r?.sessionId ?? '')
       adoptionDetail = `adoption sessionId=${r?.sessionId ?? '?'}`
     }
   } catch (err) {
@@ -23435,6 +23631,8 @@ async function restartAdoptAndAudit(boot, sandbox, sessionId, patchPath, env, ro
     adopted,
     postAudit,
     adoptedAt,
+    adoptionSessionId,
+    preLeadSessionId,
     boot: rebooted,
     // P5-T14 (arbitration supplement §2): the ledger rides the return as a
     // STRUCTURED value, not only stringified into `detail` — the analyzer's
@@ -23480,6 +23678,10 @@ function auditBoardOnDisk(boardDir, preMemberSessionIds = {}) {
     t2: t2 === undefined ? undefined : { status: t2.status, owner: t2.owner, blockedBy: t2.blockedBy },
     statePresent: state !== undefined,
     runStatus: state?.status,
+    // T10-B5: the durable LEAD identity read back off disk after the reboot —
+    // the pin survives rc.2 handing adoption to a NEW root session (see
+    // `rebootAdoptedSameLead`'s activation arm).
+    leadSessionId: typeof state?.leadSessionId === 'string' ? state.leadSessionId : undefined,
     memberCount: members.length,
     memberSessionIds,
     preMemberSessionIds,
@@ -23568,7 +23770,31 @@ export function analyzeTeamTaskClaim(
       && firstStatusText.includes(TEAM_TASK_DEPENDENT_SUBJECT)
       && firstStatusText.includes('processedMessageCount')
       && firstStatusText.includes('briefingInjectedMembers'),
-    rebootAdoptedSameLead: rebootObservation?.adopted === true,
+    // T10-B5 SHAPE DISPATCH — the pin's SEMANTICS are unchanged: "the reboot
+    // did not lose or re-forged the team's LEAD identity".
+    // legacy: the host re-adopts the SAME session id ⇒ unchanged bytes.
+    // rc.2 (activation): explicit-id adoption hands back a NEW root session
+    // (measured S26IwT: root session-7dc626c0 for requested session-8367b755)
+    // and the durable team state keeps naming the ORIGINAL lead. That is the
+    // contract of this generation — `state.json.leadSessionId` is the board's
+    // only lead authority (omo-team team-task.ts:135 / team-status.ts:225 gate
+    // `isLead` on it and refuse any other caller by name `not a participant`),
+    // so a NEW root cannot drive the board and a re-bind would be a silent
+    // forgery. The activation arm therefore pins THREE bytes-level facts:
+    // ① the durable leadSessionId read back AFTER the reboot equals the
+    // pre-reboot lead (identity survived SIGTERM), ② adoption did reach a LIVE
+    // root (a session id came back, no timeout sentinel), ③ the durable board
+    // was NOT rebound to that new root (any move ⇒ RED).
+    rebootAdoptedSameLead: (() => {
+      if (E2E_SHAPE !== E2E_SHAPE_ACTIVATION) return rebootObservation?.adopted === true
+      const durableLead = rebootObservation?.postAudit?.leadSessionId
+      const preLead = rebootObservation?.preLeadSessionId ?? ''
+      const newRoot = rebootObservation?.adoptionSessionId ?? ''
+      return durableLead === preLead
+        && preLead.length > 0
+        && newRoot.length > 0
+        && durableLead !== newRoot
+    })(),
     rebootBootCarriesLoadedAndResume: (() => {
       const b = rebootObservation?.rebootBootLog ?? ''
       return b.includes('[omo-team] loaded') && b.includes('— 22/24 team surfaces registered') && b.includes('[omo-team] boot resume')
@@ -24960,7 +25186,33 @@ async function nativeFollowupAfterDelete(boot, sandbox, leadSessionId, timeoutMs
       },
     })
   } catch (err) {
-    return { reached: false, childSessionId, detail: `native prompt refused: ${err instanceof Error ? err.message : String(err)}` }
+    const refusalText = err instanceof Error ? err.message : String(err)
+    // ── T10-B5 REGISTERED rc.2 DELTA (activation shape ONLY; legacy bytes fall
+    // through to the arm below unchanged) ──
+    // rc.2's host control plane refuses the post-delete native continuation
+    // prompt with the NAMED five-state admission `subagent/delivery-unavailable`
+    // (dsh-subagent/src/control.ts:82-88: DRAINING / ACTIVATION_CLOSING /
+    // ACTIVATION_LIMIT_REACHED / CONTINUATION_UNAVAILABLE / PERSISTENCE_
+    // UNAVAILABLE). On this generation team_delete CLOSES the member's native
+    // door, so the canary can NEVER land and the legacy anchor
+    // `postDeleteNativeDeliveryLandedAtAnalyst` is unproducible BY CONTRACT —
+    // not evidence of a dismantled keepInbox. The rc.2-equivalent falsifiable
+    // witness of the same question is the host's own named refusal at that
+    // door: only a host that really tracked and drained the member can name
+    // these states, and the canary staying ABSENT at the member proves the
+    // refusal was real rather than a lost response (both halves are pinned in
+    // the analyzer). The park reports its terminal named verdict honestly
+    // (reached=true = the await ran to a named outcome), never skipping.
+    if (E2E_SHAPE === E2E_SHAPE_ACTIVATION && refusalText.includes('subagent/delivery-unavailable')) {
+      return {
+        reached: true,
+        refusedDeliveryUnavailable: true,
+        childSessionId,
+        detail: 'native prompt refused by the host with the named gate subagent/delivery-unavailable '
+          + '(rc.2 control.ts five-state admission); canary NOT delivered by contract',
+      }
+    }
+    return { reached: false, childSessionId, detail: `native prompt refused: ${refusalText}` }
   }
   // The durable landing: the canary text appears in the analyst's log (the
   // ONLY source of that string is this delivery) AND the cold-resumed member
@@ -25128,6 +25380,30 @@ export function analyzeTeamCreateAndMessage(
   )
   const analystDescriptor = descriptorOf(analystLog)
   const builderDescriptor = descriptorOf(builderLog)
+
+  // T10-B4 — the new-shape seat anchors (see the four shape-branched checks
+  // below). RAW text of the member's own `system/message` rows: the stamped
+  // child-preset persona assembled by buildAgentPersona must carry the seat's
+  // MOCKROLE lane marker AND the seat identity line (`You are **omo-<seat>**`)
+  // — the same invariant the legacy descriptor pin asserted, read off the face
+  // that rc.2 actually mounts. toolResultTextOf is the existing raw-block
+  // extractor (eventText's JSON escaping would mangle the needle).
+  const seatPersonaOnChildSystemFace = (childLog, seat) => {
+    const systemText = (childLog?.events ?? [])
+      .filter((event) => event.type === 'system/message')
+      .map((event) => toolResultTextOf(event))
+      .join('\n')
+    return systemText.includes(`MOCKROLE=${seat}`)
+      && systemText.includes(`You are **omo-${seat}**`)
+  }
+  // The deny-as-absence anchor: the member's advertised tool face must be
+  // LIVE (non-empty) and must advertise NONE of the ten delegation tools —
+  // rc.2 enforces the seat deny by structural absence (T3 restrict layer), so
+  // an empty header is NOT evidence and fails this.
+  const seatDenyStructurallyAbsent = (childLog) => {
+    const names = advertisedToolNames(childLog?.events ?? []) ?? []
+    return names.length > 0 && names.every((name) => !DELEGATION_TOOL_NAMES.includes(name))
+  }
 
   // The lead really called team_create and the tool RESULT carries the state the
   // machine derived (teamRunId + both members with their session ids).
@@ -25348,23 +25624,49 @@ export function analyzeTeamCreateAndMessage(
     builderRoutedToHephaestusSeat:
       builderDescriptor?.agentProvider === routes[TEAM_SEAT_BUILDER]?.provider
       && builderDescriptor?.agentModel === routes[TEAM_SEAT_BUILDER]?.model,
-    analystDescriptorCarriesSeatPersona:
-      typeof analystDescriptor?.persona === 'string'
-      && analystDescriptor.persona.includes('omo-sisyphus-junior'),
-    builderDescriptorCarriesSeatPersona:
-      typeof builderDescriptor?.persona === 'string'
-      && builderDescriptor.persona.includes('omo-hephaestus'),
+    // T10-B4 shape dispatch — the seat-persona / seat-deny INVARIANT is the
+    // same law on both shapes, asserted on the face that CARRIES it (no
+    // relaxation): on legacy the durable descriptor persists the trio verbatim
+    // (the pre-T10 checks below, byte-unchanged); on the new shape rc.2's
+    // `subagent/descriptor` carries ONLY {version,mode,provider,label,
+    // agentProvider,agentModel[,agentReasoningEffort]} — the persona rides the
+    // child's own `system/message` (the stamped child-preset persona assembled
+    // by buildAgentPersona, B4 measured: `MOCKROLE=<seat>` at the head of the
+    // persona block) and the deny is STRUCTURAL absence: none of the ten
+    // delegation tools is advertised on the member's request/header face.
+    analystDescriptorCarriesSeatPersona: E2E_SHAPE === E2E_SHAPE_ACTIVATION
+      ? seatPersonaOnChildSystemFace(analystLog, TEAM_SEAT_ANALYST)
+      : (
+        typeof analystDescriptor?.persona === 'string'
+        && analystDescriptor.persona.includes('omo-sisyphus-junior')
+      ),
+    builderDescriptorCarriesSeatPersona: E2E_SHAPE === E2E_SHAPE_ACTIVATION
+      ? seatPersonaOnChildSystemFace(builderLog, TEAM_SEAT_BUILDER)
+      : (
+        typeof builderDescriptor?.persona === 'string'
+        && builderDescriptor.persona.includes('omo-hephaestus')
+      ),
     // Exact-set equality on the persisted deny lists (both members pinned
     // independently): sorted toEqual the ten delegation tools. The old
     // length+containment shape is restated as the stricter literal it always
     // meant to be — sorted full-list equality, so no duplicate/replacement
     // pair at constant length can slip through a contains-shaped check.
-    analystDescriptorCarriesSeatToolFilter:
-      Array.isArray(analystDescriptor?.toolFilter?.deny)
-      && JSON.stringify([...analystDescriptor.toolFilter.deny].sort()) === JSON.stringify([...DELEGATION_TOOL_NAMES].sort()),
-    builderDescriptorCarriesSeatToolFilter:
-      Array.isArray(builderDescriptor?.toolFilter?.deny)
-      && JSON.stringify([...builderDescriptor.toolFilter.deny].sort()) === JSON.stringify([...DELEGATION_TOOL_NAMES].sort()),
+    // T10-B4 shape dispatch: on the new shape there is no persisted deny LIST
+    // — the deny is the ten delegation tools' structural ABSENCE from the
+    // member's advertised tool face (the member header must be live and its
+    // tool set non-empty, else 'absent' would be vacuous).
+    analystDescriptorCarriesSeatToolFilter: E2E_SHAPE === E2E_SHAPE_ACTIVATION
+      ? seatDenyStructurallyAbsent(analystLog)
+      : (
+        Array.isArray(analystDescriptor?.toolFilter?.deny)
+        && JSON.stringify([...analystDescriptor.toolFilter.deny].sort()) === JSON.stringify([...DELEGATION_TOOL_NAMES].sort())
+      ),
+    builderDescriptorCarriesSeatToolFilter: E2E_SHAPE === E2E_SHAPE_ACTIVATION
+      ? seatDenyStructurallyAbsent(builderLog)
+      : (
+        Array.isArray(builderDescriptor?.toolFilter?.deny)
+        && JSON.stringify([...builderDescriptor.toolFilter.deny].sort()) === JSON.stringify([...DELEGATION_TOOL_NAMES].sort())
+      ),
     membersRoutedOnDistinctSeats:
       routes[TEAM_SEAT_ANALYST]?.model !== routes[TEAM_SEAT_BUILDER]?.model,
     // Q-8: briefing injected as its OWN frame, never merged into the spawn prompt.
@@ -25874,20 +26176,50 @@ export function analyzeTeamShutdownHandshake(
       const canaryEvent = analystEvents.find(
         (event) => eventTextFlat(event).includes(TEAM_NATIVE_POST_DELETE_BODY),
       )
-      if (canaryEvent === undefined) return false
-      const deleteResult = events.find(
-        (event) => event.type === 'tool/result' && toolResultTextOf(event).includes('"status":"deleted"'),
+      const landedWitness = (() => {
+        if (canaryEvent === undefined) return false
+        const deleteResult = events.find(
+          (event) => event.type === 'tool/result' && toolResultTextOf(event).includes('"status":"deleted"'),
+        )
+        // Timing-gate hardening (review T7-NIT): NO `?? 0` fallback — a missing
+        // time coerces to NaN and Number.isFinite turns the gate RED at the
+        // source, instead of `0 < 0` letting a double-missing pair pass GREEN.
+        if (deleteResult === undefined
+          || !Number.isFinite(Number(canaryEvent.time))
+          || !Number.isFinite(Number(deleteResult.time))
+          || Number(canaryEvent.time) < Number(deleteResult.time)) return false
+        const after = analystEvents.filter((event) => Number(event.seq ?? 0) > Number(canaryEvent.seq ?? 0))
+        return after.some((event) => event.type === 'turn/start')
+          && after.some((event) => event.type === 'turn/end' && event.data?.reason?.kind === 'completed')
+      })()
+      if (E2E_SHAPE !== E2E_SHAPE_ACTIVATION) return landedWitness
+      // ── T10-B5 REGISTERED rc.2 DELTA (activation shape ONLY; every legacy
+      // byte above, and the legacy verdict, stand unchanged) ──
+      // rc.2 answers the same question the other way round: the host REFUSES
+      // the post-delete `subagents/prompt` with the NAMED admission
+      // `subagent/delivery-unavailable` (dsh-subagent/src/control.ts:82-88 —
+      // DRAINING / ACTIVATION_CLOSING / ACTIVATION_LIMIT_REACHED /
+      // CONTINUATION_UNAVAILABLE / PERSISTENCE_UNAVAILABLE), i.e. on this
+      // generation team_delete CLOSES the member's native door by contract and
+      // the canary is unproducible — NOT evidence of a dismantled keepInbox.
+      // So the activation witness is the refusal, and it is just as
+      // falsifiable: ① it must be recorded UNDER ITS OWN NAME in the park's
+      // record (a host that kept the door open cannot name those five states),
+      // ② the canary must be ABSENT from the analyst lane (proving the
+      // refusal is real, not a swallowed response — bytes would still be
+      // there). Fabricating the refusal text without the door being closed,
+      // or delivering the canary anyway and dropping the refusal, reddens it;
+      // the fabricated GOOD fixture still satisfies `landedWitness`, and the
+      // fabricated leg that drops the canary still reddens ONLY this check in
+      // either shape (GOOD carries no named refusal, so ① is false there).
+      // The handshake-history half stays pinned shape-agnostically by
+      // `inboxPreservedThroughDelete`.
+      const refusalNamedAtDoor = (actionObservations ?? []).some(
+        (row) => String(row.note ?? '').startsWith('post-delete NATIVE follow-up')
+          && row.refusedDeliveryUnavailable === true,
       )
-      // Timing-gate hardening (review T7-NIT): NO `?? 0` fallback — a missing
-      // time coerces to NaN and Number.isFinite turns the gate RED at the
-      // source, instead of `0 < 0` letting a double-missing pair pass GREEN.
-      if (deleteResult === undefined
-        || !Number.isFinite(Number(canaryEvent.time))
-        || !Number.isFinite(Number(deleteResult.time))
-        || Number(canaryEvent.time) < Number(deleteResult.time)) return false
-      const after = analystEvents.filter((event) => Number(event.seq ?? 0) > Number(canaryEvent.seq ?? 0))
-      return after.some((event) => event.type === 'turn/start')
-        && after.some((event) => event.type === 'turn/end' && event.data?.reason?.kind === 'completed')
+      const canaryAbsent = canaryEvent === undefined
+      return landedWitness || (refusalNamedAtDoor && canaryAbsent)
     })(),
     // The park that drove the anchor reported honestly (reached must be true;
     // an expired window is stated, never skipped) — the fourth park.
@@ -30753,6 +31085,28 @@ async function runScenario(def, baseRoutes) {
         + `${teamStamp.map((entry) => `${entry.seat}→${basename(entry.file)}`).join(', ')}`,
       )
     }
+    // T10-B4 root-cause fix — the member lanes' persona SOURCE moved shape: on
+    // the activation (rc.2) shape team-create's child-preset arm passes ONLY
+    // {agentPreset, agentOptions} (tools/team-create.ts:600-602, T10 裁定③) and
+    // the persona is carried by the child preset registered at boot:
+    // personaRow(seatId) → buildAgentPersona(seatId) → the staged omo-agents
+    // copy's system-sections/<seat>-persona.md (child-presets.ts:215-220,
+    // persona-prompts.ts:177-180). The roster-seats stamp above is therefore
+    // DEAD bytes on this shape — measured: no MOCKROLE in the rc.2 child
+    // system/message ⇒ mock 400 mock_role_missing ⇒ member lanes died. The fix
+    // stamps the SAME marker with the SAME before-boot discipline onto the NEW
+    // carrier (same face, same stamp function, self-verified through the
+    // plugin's own buildAgentPersona READ face). LEGACY STAYS BYTE-UNCHANGED:
+    // this leg is activation-only; rc.2 / child-preset semantics are untouched —
+    // only the scenario's staging moved onto the persona's real source.
+    if (def.stageOmoTeamCopy === true && E2E_SHAPE === E2E_SHAPE_ACTIVATION) {
+      const childSeatStamp = await stampMockRoleMarkersIntoPluginCopy(sandbox, def.teamRoles)
+      writeFileSync(join(sandbox.root, 'mock-role-child-seat-stamp.json'), `${JSON.stringify(childSeatStamp, null, 2)}\n`)
+      console.error(
+        `drive: [${def.name}] MOCKROLE stamped into the CHILD-PRESET persona source (staged omo-agents copy system-sections) BEFORE boot: `
+        + `${childSeatStamp.map((entry) => `${entry.role}→${basename(entry.file)}:1`).join(', ')}`,
+      )
+    }
 
     // P3-T13 / P4.5-T12a: a scenario may additionally edit a delegation row of
     // the SANDBOX plugin-copy TEMPLATE. Used by the background scenario to reach
@@ -30917,7 +31271,12 @@ async function runScenario(def, baseRoutes) {
       const childRoleIds = [...new Set(
         def.roles
           .filter((role) => DELEGATION_ENTRIES.some((entry) => entry.id === role))
-          .concat(['explore']),
+          .concat(['explore'])
+          // T10-B4: on this shape the TEAM MEMBER seats' personas live on the
+          // same bound child documents (agentPreset 引用, 裁定③), so the seats
+          // join the capture list — their stamped markers are asserted on the
+          // face that actually carries them. Legacy never reaches this branch.
+          .concat(def.stageOmoTeamCopy === true ? def.teamRoles : []),
       )]
       for (const roleId of childRoleIds) {
         const presetId = DELEGATION_ENTRIES.find((entry) => entry.id === roleId)?.presetId
@@ -31052,7 +31411,11 @@ async function runScenario(def, baseRoutes) {
       ? def.roles.filter((role) => !DELEGATION_ENTRIES.some((entry) => entry.id === role))
       : def.roles
     const childGateRoles = readFaceShape === 'child-preset'
-      ? def.roles.filter((role) => DELEGATION_ENTRIES.some((entry) => entry.id === role))
+      ? def.roles
+        .filter((role) => DELEGATION_ENTRIES.some((entry) => entry.id === role))
+        // T10-B4: team seats ride the child face too on this shape — each
+        // seat marker is asserted exactly once, on the face that carries it.
+        .concat(def.stageOmoTeamCopy === true ? def.teamRoles : [])
       : []
     const readFaceMarkers = [
       ...verifyMockRoleMarkersOnReadFace(sandbox, conductorGateRoles),
@@ -31169,7 +31532,14 @@ async function runScenario(def, baseRoutes) {
         // verdict (reached + detail) is RECORDED, never silently skipped.
         if (action.kind === 'nativeFollowupAfterDelete') {
           const observation = await nativeFollowupAfterDelete(boot, sandbox, created.sessionId)
-          actionObservations.push({ note: action.note ?? 'native post-delete follow-up landed at the member', reached: observation.reached === true })
+          // T10-B5: the rc.2 activation arm rides the record so the analyzer can
+          // name WHICH terminal verdict the park reached (legacy rows unchanged —
+          // the flag is absent there, `undefined`).
+          actionObservations.push({
+            note: action.note ?? 'native post-delete follow-up landed at the member',
+            reached: observation.reached === true,
+            refusedDeliveryUnavailable: observation.refusedDeliveryUnavailable === true,
+          })
           console.error(
             `drive: [${def.name}] action ${actionOrdinal}/${def.actions.length} nativeFollowupAfterDelete `
             + `→ reached=${observation.reached === true} (child=${observation.childSessionId ?? '?'}, ${observation.detail ?? '?'})`,
@@ -31236,6 +31606,12 @@ async function runScenario(def, baseRoutes) {
             preBootLog: bootPreRebootSnapshot,
             rebootBootLog: observation.rebootBootLog,
             adoptedAt: observation.adoptedAt,
+            // T10-B5: the two lead identities adoption moved between (rc.2 hands
+            // the reboot to a NEW root session; the durable board keeps naming
+            // the pre-reboot lead). Both ride the record so the analyzer pins
+            // the DURABLE identity instead of assuming a host re-bind.
+            adoptionSessionId: observation.adoptionSessionId ?? '',
+            preLeadSessionId: observation.preLeadSessionId ?? '',
           })
           console.error(
             `drive: [${def.name}] action ${actionOrdinal}/${def.actions.length} restartAdoptAndAudit `
