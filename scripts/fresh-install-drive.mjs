@@ -211,7 +211,7 @@ const LEG_REQUIRED_CHECK_IDS = {
     'plugin-add:omo-agents', 'plugin-add:omo-hooks', 'plugin-add:omo-commands', 'plugin-add:omo-team',
     'plugin-add:fresh-probe', 'mockrole-stamp', 'boot-ready', 'concerto-session-created',
     'first-prompt-turn-completed', 'delegation-tool-call-invoked', 'explore-child-ran-first-turn',
-    'explore-child-executed-read', 'conductor-summary-closes-delegation', 'probe-fired-post-settle',
+    'explore-child-executed-read', 'child-read-scope-partition', 'conductor-summary-closes-delegation', 'probe-fired-post-settle',
     'resolve-concerto-not-threw', 'resolve-concerto-not-broken', 'resolve-concerto-present',
     'wire-names-resolved-no-object-object', 'wire-names-realnames@conductor', 'wire-names-realnames@explore',
     'wire-explore-carries-read', 'wire-conductor-carries-call_omo_explore',
@@ -229,7 +229,7 @@ const LEG_REQUIRED_CHECK_IDS = {
     'plugin-add:omo-agents', 'plugin-add:omo-hooks', 'plugin-add:omo-commands', 'plugin-add:omo-team',
     'plugin-add:fresh-probe', 'mockrole-stamp', 'boot-ready', 'concerto-session-created',
     'first-prompt-turn-completed', 'delegation-tool-call-invoked', 'explore-child-ran-first-turn',
-    'explore-child-executed-read',
+    'explore-child-executed-read', 'child-read-scope-partition',
     'rc2-activation-started-subagent-face', 'rc2-child-own-session-log', 'rc2-child-first-turn-anchor-count',
     'conductor-summary-closes-delegation', 'probe-fired-post-settle', 'probe-faces-captured>=2',
     'f11-selfbuilt-face-carries-call_omo_explore', 'child-face-captured',
@@ -523,14 +523,47 @@ function sessionToolCallEvents(files, name) {
   }
   return hits
 }
-// R2-02: the child must have REALLY executed the read tool — pair every persisted
-// `tool/call name=read` with its `tool/result` (same toolCallId; the id lives on
-// data.toolCallId or data.message.toolCallId across shapes) and carry the dsh-
-// runtime isError flag through to the assertion (R2 attack A2: a text-only explore
-// lane — child executed nothing — stayed PASS).
+// R2-02 + T12a D-01/D-02 (B2-R2-delta 收紧): the child must have REALLY executed the
+// read tool. T11-B2 left two tightening items registered (tasks.md T11⑥/T12a recipe ③),
+// now closed:
+//   D-01 — the scan is CHILD-SCOPED. Authority marker (登记选择): the first-line
+//     `type:"session"` header's `origin:"subagent"` byte. Chosen over
+//     agentPreset/delegationDepth because BOTH legs carry it verbatim (fresh-legacy
+//     child header: origin=subagent + delegationDepth=1 but agentPreset=concerto —
+//     legacy inherits the parent's preset, so agentPreset='omo-explore' would be a
+//     rc2-only filter; fresh-rc2 child: origin=subagent + agentPreset=omo-explore);
+//     parent headers carry NO origin at all. The partition is additionally asserted as
+//     its own ledger row 'child-read-scope-partition' (both legs, registry-registered).
+//   D-02 — pairing is strict, three conditions, each pinned by a negative fixture
+//     (cases B/C/D/E of p65t11/b2-r2-delta/raw-probe-r2-02-pairing.json, now RED):
+//     (a) call.callId AND result.toolCallId both non-empty strings AND equal — the
+//         old `null === null` fallback paired an id-less call with unrelated results;
+//     (b) the result sits in the SAME file with numeric seq STRICTLY after the call —
+//         the old evs.find matched ANY hit, so a result before the call paired (E);
+//         non-numeric seq on either side = order not proven = unpaired;
+//     (c) a result WITHOUT an explicit isError=false is UNPROVEN success — the old
+//         assertion `isError !== true` laundered the missing flag (D) into success.
+//     The assertion now requires `hasResult && isError === false`.
+function childSessionLogFiles(files) {
+  const out = []
+  for (const f of files) {
+    let text = ''
+    try { text = readFileSync(f, 'utf8') } catch { continue }
+    for (const line of text.split('\n')) {
+      const t = line.trim()
+      if (!t.startsWith('{')) continue
+      let h = null
+      try { h = JSON.parse(t) } catch { continue }
+      if (h && h.type === 'session') { if (h.origin === 'subagent') out.push(f); break }
+    }
+  }
+  return out
+}
 function childReadExecutions(files) {
   const pairs = []
-  for (const f of files) {
+  // D-01: pair ONLY inside child-scoped logs — a parent-session read (call+result,
+  // fully paired) must never satisfy the child claim (probe case B, was GREEN).
+  for (const f of new Set(childSessionLogFiles(files))) {
     let text = ''
     try { text = readFileSync(f, 'utf8') } catch { continue }
     const evs = []
@@ -541,15 +574,24 @@ function childReadExecutions(files) {
     }
     for (const c of evs) {
       if (!c || c.type !== 'tool/call' || !c.data || c.data.name !== 'read') continue
-      const res = evs.find((r) => {
-        if (!r || r.type !== 'tool/result') return false
-        const rid = (r.data && (r.data.toolCallId ?? (r.data.message && r.data.message.toolCallId))) ?? null
-        return rid === (c.data.callId ?? null)
-      })
+      const cid = c.data.callId
+      const cidOk = typeof cid === 'string' && cid.trim() !== ''
+      const cseq = typeof c.seq === 'number' ? c.seq : null
+      let res
+      if (cidOk && cseq !== null) {
+        res = evs.find((r) => {
+          if (!r || r.type !== 'tool/result') return false
+          const rid = (r.data && (r.data.toolCallId ?? (r.data.message && r.data.message.toolCallId))) ?? null
+          if (!(typeof rid === 'string' && rid.trim() !== '') || rid !== cid) return false // D-02(a)
+          const rseq = typeof r.seq === 'number' ? r.seq : null
+          return rseq !== null && rseq > cseq // D-02(b)
+        })
+      }
+      const flag = res === undefined ? null : ((((res.data && res.data.message) ? res.data.message.isError : undefined) ?? (res.data ? res.data.isError : undefined)))
       pairs.push({
-        file: f, seq: c.seq ?? null, callId: c.data.callId ?? null,
+        file: f, seq: cseq, callId: cidOk ? cid : null,
         hasResult: res !== undefined,
-        isError: res === undefined ? null : (((res.data && (res.data.message && res.data.message.isError)) ?? res.data?.isError ?? null) === true),
+        isError: flag === true ? true : (flag === false ? false : null), // D-02(c): null = UNPROVEN
       })
     }
   }
@@ -774,11 +816,25 @@ async function runLeg(leg) {
     A.check('delegation-tool-call-invoked', delegInvokes.length >= 1,
       `session JSONL tool/call events name=call_omo_explore=${delegInvokes.length} (${delegInvokes.map((h) => `${basenameSafe(h.file)}#seq=${h.seq}`).join(' ').slice(0, 160)}); definition face excluded by construction`)
     A.check('explore-child-ran-first-turn', c2.satisfied && exploreReqs.length >= 1, `explore lane reqs=${exploreReqs.length}`)
-    // R2-02: across EVERY archived session log, a read tool/call PAIRED with a
-    // non-error tool/result — the child really executed the tool, not just answered.
-    const childExecs = childReadExecutions(allSessionLogs(dshHome))
-    A.check('explore-child-executed-read', childExecs.some((e) => e.hasResult && e.isError !== true),
-      `read call+result pairs=${childExecs.length} erroredOrUnpaired=${childExecs.filter((e) => !e.hasResult || e.isError === true).length} (${childExecs.map((e) => `${basenameSafe(e.file)}#seq=${e.seq}:isError=${e.isError}`).join(' ').slice(0, 160)})`)
+    // R2-02 + T12a D-01/D-02: inside CHILD-scoped logs only (origin:"subagent"),
+    // a read tool/call STRICTLY paired (id non-empty+equal, same file, seq strictly
+    // after) with an EXPLICIT isError:false result — unproven (missing flag), errored
+    // or unpaired never satisfies. Negative fixtures B/C/D/E: test.ts + raw replay.
+    const legLogs = allSessionLogs(dshHome)
+    const childExecs = childReadExecutions(legLogs)
+    const satisfiedExecs = childExecs.filter((e) => e.hasResult && e.isError === false)
+    A.check('explore-child-executed-read', satisfiedExecs.length >= 1,
+      `T12a收紧: scope=header.origin==subagent(D-01) strict=id非空同值+同文件seq严格更晚+isError显式false(D-02) read pairs=${childExecs.length} satisfied=${satisfiedExecs.length} unprovenOrErred=${childExecs.length - satisfiedExecs.length} (${childExecs.map((e) => `${basenameSafe(e.file)}#seq=${e.seq}:id=${e.callId}:hasResult=${e.hasResult}:isError=${e.isError}`).join(' ').slice(0, 160)})`)
+    // T12a D-01 own ledger row: the child/parent partition is computed independently
+    // of the pairing loop and asserted — child logs (origin=subagent) >=1, parent
+    // logs excluded >=1 (the filter has real material to exclude), and NO counted
+    // pair sits outside the child scope. Teeth note: on a clean run no parent read
+    // call exists, so the third conjunct's RED axis is fixture/probe-carried
+    // (case B); this row keeps the partition itself honest.
+    const childScope = childSessionLogFiles(legLogs)
+    const parentScope = legLogs.filter((f) => !childScope.includes(f))
+    A.check('child-read-scope-partition', childScope.length >= 1 && parentScope.length >= 1 && childExecs.every((e) => childScope.includes(e.file)),
+      `child(origin=subagent)=${childScope.length} parent-excluded=${parentScope.length} pairsOutsideChildScope=${childExecs.filter((e) => !childScope.includes(e.file)).length} — 判据=header.origin=='subagent'(登记)`)
     A.check('conductor-summary-closes-delegation', c2.satisfied && c2.corpus.includes(SUMMARY), c2.satisfied ? '' : 'TIMEOUT waiting FINDINGS/SUMMARY')
     if (leg.shape === E2E_SHAPE_ACTIVATION) {
       const activationStarted = /started subagent/.test(c2.corpus)
@@ -974,7 +1030,7 @@ async function main() {
 
 // Testable seams (the vitest smoke imports these; the run only fires when the
 // file is the entrypoint, never on import from the test).
-export { LEGS, PROBE_JS, PROBE_PKG, stampLanes, exitCodeFor, wireToolName, requiredCheckIdsFor, missingRequiredIds, unregisteredIds, matchesRule, FOOT_CHECK_IDS, LEG_REQUIRED_CHECK_IDS, LEG_CHECK_COUNT_FLOOR }
+export { LEGS, PROBE_JS, PROBE_PKG, stampLanes, exitCodeFor, wireToolName, requiredCheckIdsFor, missingRequiredIds, unregisteredIds, matchesRule, FOOT_CHECK_IDS, LEG_REQUIRED_CHECK_IDS, LEG_CHECK_COUNT_FLOOR, childSessionLogFiles, childReadExecutions }
 function exitCodeFor(verdicts) {
   const legacy = verdicts.find((v) => v.leg === 'fresh-legacy')
   const rc2 = verdicts.find((v) => v.leg === 'fresh-rc2')

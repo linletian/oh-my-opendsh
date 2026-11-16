@@ -384,24 +384,101 @@ describe('fresh-install-drive (T11-B2) smoke', () => {
     expect(text).toContain("A.check('delegation-tool-call-invoked', delegInvokes.length >= 1")
     expect(text).toContain('sessionToolCallEvents')
     expect(text).toContain('"type":"tool/call"')
-    // R2-02: child read tool/call PAIRED with a non-error tool/result:
+    // R2-02 + T12a D-02: child read PAIRED strictly — explicit isError:false only:
     expect(text).toContain('childReadExecutions')
     expect(text).toContain('"type":"tool/result"')
     expect(text).toContain('isError')
-    expect(text).toContain("A.check('explore-child-executed-read', childExecs.some((e) => e.hasResult && e.isError !== true)")
-    // both ids registered on BOTH legs:
+    expect(text).toContain("A.check('explore-child-executed-read', satisfiedExecs.length >= 1")
+    expect(text).toContain('e.hasResult && e.isError === false')
+    // the old laundered weak form is GONE (missing flag passed as success):
+    expect(text).not.toMatch(/A\.check\(\s*'explore-child-executed-read',[^)]*isError !== true/)
+    // both ids registered on BOTH legs (+ the T12a partition row):
     const probe = `
       import { requiredCheckIdsFor } from ${JSON.stringify(DRIVER)}
       console.log(JSON.stringify({
-        legacy: ['delegation-tool-call-invoked', 'explore-child-executed-read'].map((id) => requiredCheckIdsFor('fresh-legacy').includes(id)),
-        rc2: ['delegation-tool-call-invoked', 'explore-child-executed-read'].map((id) => requiredCheckIdsFor('fresh-rc2').includes(id)),
+        legacy: ['delegation-tool-call-invoked', 'explore-child-executed-read', 'child-read-scope-partition'].map((id) => requiredCheckIdsFor('fresh-legacy').includes(id)),
+        rc2: ['delegation-tool-call-invoked', 'explore-child-executed-read', 'child-read-scope-partition'].map((id) => requiredCheckIdsFor('fresh-rc2').includes(id)),
       }))
     `
     const r = spawnSync(process.execPath, ['--input-type=module', '-e', probe], { encoding: 'utf8', timeout: 30_000 })
     expect(r.status, r.stderr).toBe(0)
     const doc = JSON.parse(r.stdout.trim().split('\n').at(-1)!)
-    expect(doc.legacy).toEqual([true, true])
-    expect(doc.rc2).toEqual([true, true])
+    expect(doc.legacy).toEqual([true, true, true])
+    expect(doc.rc2).toEqual([true, true, true])
+  })
+
+  // T12a D-01/D-02 (B2-R2-delta closure): the pairing NEGATIVES the loose T11 form
+  // passed. Cases mirror p65t11/b2-r2-delta/raw-probe-r2-02-pairing.json (B/C/D/E
+  // GREEN there — each must now be UNPAIRED/UNSATISFIED here), plus the axes the
+  // review noted in text (id-mismatch, missing seq = order unproven) and the D-01
+  // partition itself. Fixture bytes follow the durable v4 layout (first line
+  // `type:"session"` header; child carries origin:"subagent", parent carries none).
+  it('T12a D-01/D-02: pairing negatives (B/C/D/E + mismatch + no-seq) stay RED, A stays satisfied', () => {
+    const probe = `
+      import { mkdtempSync, writeFileSync } from 'node:fs'
+      import { join } from 'node:path'
+      import { tmpdir } from 'node:os'
+      import { childReadExecutions, childSessionLogFiles } from ${JSON.stringify(DRIVER)}
+      const dir = mkdtempSync(join(tmpdir(), 'fresh-pair-neg-'))
+      const w = (name, lines) => { const p = join(dir, name); writeFileSync(p, lines.join('\\n') + '\\n'); return p }
+      const childHeader = '{"type":"session","version":4,"id":"child-1","cwd":"/x","parentSession":"session-p","origin":"subagent","delegationDepth":1,"agentPreset":"omo-explore"}'
+      const parentHeader = '{"type":"session","version":4,"id":"session-p","cwd":"/x","delegationDepth":0,"agentPreset":"concerto"}'
+      const call = (seq, id) => JSON.stringify({ type: 'tool/call', seq, data: { name: 'read', callId: id } })
+      const result = (seq, id, withFlag = true, isError = false) => JSON.stringify({ type: 'tool/result', seq, data: { message: { toolCallId: id, ...(withFlag ? { isError } : {}) } } })
+      const files = {
+        A: w('a.jsonl', [childHeader, call(2, 'c1'), result(3, 'c1')]),
+        B_parent: w('b-parent.jsonl', [parentHeader, call(2, 'p1'), result(3, 'p1')]),
+        C_noid: w('c-noid.jsonl', [childHeader, call(2, null), result(3, null)]),
+        D_noiserror: w('d-noiserror.jsonl', [childHeader, call(2, 'd1'), result(3, 'd1', false)]),
+        E_order: w('e-order.jsonl', [childHeader, result(2, 'e1'), call(3, 'e1')]),
+        F_error: w('f-error.jsonl', [childHeader, call(2, 'f1'), result(3, 'f1', true, true)]),
+        G_mismatch: w('g-mismatch.jsonl', [childHeader, call(2, 'g-call'), result(3, 'g-other')]),
+        H_noseq: w('h-noseq.jsonl', [childHeader, JSON.stringify({ type: 'tool/call', data: { name: 'read', callId: 'h1' } }), result(3, 'h1')]),
+      }
+      const sat = (f) => childReadExecutions([f]).some((e) => e.hasResult && e.isError === false)
+      const row = (f) => childReadExecutions([f])[0] ?? null
+      const scope = childSessionLogFiles([files.A, files.B_parent, files.C_noid])
+      const mixed = childReadExecutions([files.A, files.B_parent])
+      console.log(JSON.stringify({
+        satisfied: { A: sat(files.A), B: sat(files.B_parent), C: sat(files.C_noid), D: sat(files.D_noiserror), E: sat(files.E_order), F: sat(files.F_error), G: sat(files.G_mismatch), H: sat(files.H_noseq) },
+        cRow: row(files.C_noid) && { hasResult: row(files.C_noid).hasResult, callId: row(files.C_noid).callId },
+        dRow: row(files.D_noiserror) && { hasResult: row(files.D_noiserror).hasResult, isError: row(files.D_noiserror).isError },
+        eRow: row(files.E_order) && { hasResult: row(files.E_order).hasResult },
+        fRow: row(files.F_error) && { isError: row(files.F_error).isError },
+        scopeChildren: scope.map((f) => f.split('/').pop()),
+        mixedFiles: mixed.map((e) => e.file.split('/').pop()),
+        mixedSatisfiedCount: mixed.filter((e) => e.hasResult && e.isError === false).length,
+      }))
+    `
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e', probe], { encoding: 'utf8', timeout: 30_000 })
+    expect(r.status, r.stderr).toBe(0)
+    const doc = JSON.parse(r.stdout.trim().split('\n').at(-1)!)
+    // A GOOD: a real child read, strictly paired, explicit isError:false — satisfied.
+    expect(doc.satisfied.A).toBe(true)
+    // B (D-01): a fully-paired PARENT read never satisfies the child claim.
+    expect(doc.satisfied.B).toBe(false)
+    // C (D-02a): id-less call + unrelated id-less result — null===null launder gone.
+    expect(doc.satisfied.C).toBe(false)
+    expect(doc.cRow).toEqual({ hasResult: false, callId: null })
+    // D (D-02c): paired (id+order hold) but NO isError flag — the pair EXISTS but
+    // success is UNPROVEN: isError stays null, and `isError === false` never holds.
+    expect(doc.satisfied.D).toBe(false)
+    expect(doc.dRow).toEqual({ hasResult: true, isError: null })
+    // E (D-02b): result BEFORE the call — order proven wrong, unpaired.
+    expect(doc.satisfied.E).toBe(false)
+    expect(doc.eRow).toEqual({ hasResult: false })
+    // F (control): explicit isError:true — paired but errored, unsatisfied.
+    expect(doc.satisfied.F).toBe(false)
+    expect(doc.fRow).toEqual({ isError: true })
+    // G: id mismatch; H: call WITHOUT seq = order unproven — both unpaired.
+    expect(doc.satisfied.G).toBe(false)
+    expect(doc.satisfied.H).toBe(false)
+    // D-01 partition: ONLY the two child-scoped files are in scope; the parent log
+    // is excluded, and mixed parent+child pairs yield EXACTLY ONE satisfied pair
+    // (from the child log).
+    expect(doc.scopeChildren).toEqual(['a.jsonl', 'c-noid.jsonl'])
+    expect(doc.mixedFiles).toEqual(['a.jsonl'])
+    expect(doc.mixedSatisfiedCount).toBe(1)
   })
 
   // R2-03 (MINOR): rc2 asserts the resolve triple on BOTH probed targets

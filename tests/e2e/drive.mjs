@@ -15636,6 +15636,34 @@ async function runAnalysisSelfTest(routes) {
     }
   }
 
+  // ── T12a 收口自检（T10 台账⑧'dedup 叠加腿+原生 team_task 隔离断言零腿零登记'）：
+  // team-create-and-message 的两枚新 named check（leadNoticeRelayPayloadOnce=
+  // delivery=parent 原生完成通知对团队载荷零回带；nativeTeamTaskAbsentFromRequestSchemas=
+  // 请求 schema 内 team_task_* 全部为自建锚、原生锚零、lead 自建面 ≥1 防恒真），
+  // GOOD 必 PASS + 3 枚具名 defect 各【只】红在自己的 named check。
+  {
+    const goodT12a = analyzeTeamCreateAndMessage(fabricatedTeamCreateAndMessageInput(routes), routes)
+    if (goodT12a.result !== 'PASS') {
+      problems.push(`fabricated GOOD team-create-and-message (T12a surface legs) must PASS, got FAIL on: ${goodT12a.failed.join(', ')}`)
+    }
+    const t12aCases = teamT12aSurfaceDefectCases()
+    if (t12aCases.length !== 3) {
+      problems.push(`fabricated team-create-and-message: the T12a surface defect list must hold exactly 3 legs, got ${t12aCases.length} — one notice-recarry leg + two native-team-task legs`)
+    }
+    for (const [label, mutate, expectedCheck] of t12aCases) {
+      const input = fabricatedTeamCreateAndMessageInput(routes)
+      mutate(input)
+      const verdict = analyzeTeamCreateAndMessage(input, routes)
+      if (verdict.result !== 'FAIL' || !verdict.failed.includes(expectedCheck)) {
+        problems.push(`fabricated team-create-and-message T12a defect "${label}" must FAIL with ${expectedCheck}, got ${verdict.result} (${verdict.failed.join(', ')})`)
+      }
+      if (verdict.result === 'FAIL' && verdict.failed.join(',') !== expectedCheck) {
+        problems.push(`fabricated team-create-and-message T12a defect "${label}" must fail ONLY on ${expectedCheck}, got: ${verdict.failed.join(',')}`)
+      }
+      TEAM_T12A_SURFACE_ATTESTATION.push([label, expectedCheck])
+    }
+  }
+
   // ── P5-T15 评审 A MINOR 修复轮：team-nested-create-denied 的 settle 反向腿。
   // 本场景此前没有 fabricated self-test（反向证据 = 真跑咬合 + 首轮 5 RED 的
   // 诚实账）；现在 GOOD 必 PASS + 一枚具名 settle 腿：钩子布尔 undefined
@@ -23901,6 +23929,18 @@ export function fabricatedTeamCreateAndMessageInput(routes) {
   })
 
   push(prompt(TEAM_CREATE_PROMPT))
+  // T12a 腿④ GOOD 形：lead 的 request/header 携自建 board 四件（描述字节=
+  // omo-team/src/tools/team-task.ts 注册文案逐字节），原生行零；真机 rc.2 的
+  // 同名遮蔽判别由 nativeTeamTaskAbsentFromRequestSchemas 按描述锚执行，真形
+  // 计数由门3 raw 的 bonus.leadRequestHeaderBoardRows 复读。
+  push({ type: 'request/header', data: { header: { config: { provider: routes[TEAM_SEAT_ANALYST].provider, model: routes[TEAM_SEAT_ANALYST].model }, tools: [
+    { name: 'bash', description: 'Execute a bash command.' },
+    { name: 'team_create', description: 'Create a team from an inline spec.' },
+    { name: 'team_task_create', description: 'Create a task on a team board (persisted task file via the vendored team-tasklist: high-watermark id, atomic write under lock).' },
+    { name: 'team_task_list', description: 'List tasks on a team board, sorted by numeric id ascending; malformed task files are skipped with a log (vendored semantics).' },
+    { name: 'team_task_get', description: 'Get one task by numeric taskId from a team board (strict parse — a malformed task file throws, unlike the lenient list).' },
+    { name: 'team_task_update', description: 'Update a task status on a team board. status "claimed" routes to the vendored claimTask (claim lock, re-read under lock, AlreadyClaimed/BlockedBy refuse — blockers that do not exist are NOT blocking).' },
+  ] }, reason: 'initial' } })
   push({ type: 'turn/start', data: { turn: 1 } })
   push(toolCall(1, 'mock-t10-team-create', 'team_create', { inline_spec: teamInlineSpec() }))
   push(toolResult(1, 'mock-t10-team-create', `{"status":"created","teamRunId":"${FABRICATED_T10_TEAM_RUN_ID}","members":[{"name":"analyst","sessionId":"${FABRICATED_T10_ANALYST_ID}"},{"name":"builder","sessionId":"${FABRICATED_T10_BUILDER_ID}"}]}`))
@@ -24360,6 +24400,39 @@ export function teamCreateSurfaceDefectCases() {
     }, 'settleReachedChildren'],
   ]
 }
+
+// ── T12a 收口 fabricated 自检（T10 台账⑧ 遗留两腿的负例面，2026-11-16）────────
+// 每枚新 named check 各一枚具名 defect，GOOD 必 PASS、各腿【只】红在自己的
+// named check（单红纪律由调用侧的 failed.join(',')===expected 钉死）。
+export function teamT12aSurfaceDefectCases() {
+  return [
+    // 腿③负例：原生完成通知帧回带 analyst 已 ack 过的载荷字节 = 跨通道二次投递。
+    ['native-notice-recarries-ack-payload', (input) => {
+      input.log.events.push({
+        type: 'user/message',
+        data: {
+          id: 'fabricated-t12a-notice-recarry',
+          role: 'user',
+          content: [{ type: 'text', text: `Background subagent team:${FABRICATED_T10_TEAM_RUN_ID}:analyst ${NOTICE_TAIL}. Final answer: ${TEAM_ACK_ANALYST_BODY}` }],
+          source: { kind: 'system' },
+        },
+      })
+    }, 'leadNoticeRelayPayloadOnce'],
+    // 腿④负例A：原生 dsh-tool-agent-team 的 team_task_create 行（原生描述字节，
+    // 亲采自 rc.2 树 dsh-tool-agent-team/lib）混入 lead 请求 schema = 遮蔽泄漏。
+    ['native-team-task-row-in-lead-header', (input) => {
+      const header = input.log.events.find((e) => e.type === 'request/header')
+      header.data.header.tools.push({ name: 'team_task_create', description: 'Create one unowned pending task on the shared Team task board.' })
+    }, 'nativeTeamTaskAbsentFromRequestSchemas'],
+    // 腿④负例B（防恒真牙）：lead 请求 schema 的 board 四件整体消失——自建面都
+    // 不在场时，"原生缺席"的断言不可满足即不可信，必须红。
+    ['lead-board-rows-dropped-vacuity', (input) => {
+      const header = input.log.events.find((e) => e.type === 'request/header')
+      header.data.header.tools = header.data.header.tools.filter((r) => !String(r.name ?? '').startsWith('team_task_'))
+    }, 'nativeTeamTaskAbsentFromRequestSchemas'],
+  ]
+}
+export const TEAM_T12A_SURFACE_ATTESTATION = []
 
 /**
  * The 11 P5-T14 relay/broadcast defect legs of team-create-and-message — one
@@ -25864,6 +25937,49 @@ export function analyzeTeamCreateAndMessage(
           || !(event.data?.inserted ?? []).some((inserted) => (inserted?.source ?? {}).kind === 'team-message'),
       ),
     ),
+    // ── T12a 收口腿（T10 台账⑧'dedup 叠加腿+原生 team_task 隔离断言零腿零登记'）──
+    // 腿③ delivery=parent 原生完成通知 × 团队 relay 叠加【只处理一次】：rc.2 成员是
+    // startActivation(delivery:'parent') 的驻留子会话，其原生完成通知（NOTICE_TAIL 句，
+    // dsh-subagent continuation-messages，本仓 :6923 钉尾）与团队 ack 认领帧都可能落
+    // lead 的 user/message 面。跨通道叠加律=团队载荷【只走团队通道恰一次】（该半已由
+    // analystAckOnLeadChatSurface/builderAckOnLeadChatSurface 钉认领面恰一次），原生
+    // 通知通道【零回带】该载荷字节——通知帧若回带了成员已 ack 过的正文，即二次投递，
+    // 本腿独红。通知帧计数进 bonus.nativeNoticeCountAtLead（legacy=0 是事实非缺件；
+    // rc.2 真形由门3 raw 复核）。两形皆有牙且不与他腿重复计数。
+    leadNoticeRelayPayloadOnce: [TEAM_ACK_ANALYST_BODY, TEAM_ACK_BUILDER_BODY].every((body) =>
+      events.filter((event) => event.type === 'user/message'
+        && eventText(event).includes(NOTICE_TAIL)
+        && eventText(event).includes(body)).length === 0),
+    // 腿④ 原生 team_task_* 不入请求 schema 的【独立腿】（区别于 T11 fresh-install 驱动
+    // 的 wire-f11-team_task_absent@*——那里无 omo-team 场景，按名缺席即可证；本场景
+    // 自建 board 四件与原生 dsh-tool-agent-team【同名】，按名缺席不可满足，必须按
+    // 描述字节判别）。律：所有日志 request/header 的每条 team_task_* 行都必须携带
+    // omo-team 自己的注册描述（锚=patches/omo-dsh/omo-team/src/tools/team-task.ts
+    // 源码锚字节，亲读 2026-11-16）；非自建锚行=原生泄漏；原生锚串
+    // 'shared Team task board' 全场景零命中（无名文本面的第二牙）；lead 自建行 ≥1
+    // 防恒真。
+    nativeTeamTaskAbsentFromRequestSchemas: (() => {
+      const oursAnchor = {
+        team_task_create: 'persisted task file via the vendored team-tasklist',
+        team_task_list: 'sorted by numeric id ascending',
+        team_task_get: 'strict parse',
+        team_task_update: 'routes to the vendored claimTask',
+      }
+      const rows = []
+      for (const candidate of allLogs ?? []) {
+        for (const event of (candidate.events ?? [])) {
+          if (event.type !== 'request/header') continue
+          for (const row of (event.data?.header?.tools ?? [])) {
+            const fn = row !== null && typeof row === 'object' ? (row.function ?? row) : {}
+            rows.push({ name: String(fn.name ?? ''), description: String(fn.description ?? ''), atLead: String(candidate.header?.id) === String(leadId) })
+          }
+        }
+      }
+      const board = rows.filter((row) => row.name.startsWith('team_task_'))
+      const foreign = board.filter((row) => !(oursAnchor[row.name] !== undefined && row.description.includes(oursAnchor[row.name])))
+      const nativeAnchorHits = rows.filter((row) => row.description.includes('shared Team task board'))
+      return foreign.length === 0 && nativeAnchorHits.length === 0 && board.filter((row) => row.atLead).length >= 1
+    })(),
     // The lanes really ran the messaging turns (lead 6+ requests across three
     // turns, each member 3+ across spawn + wake). THE ONLY definition of this
     // check: the T5 spawn-only gate (lead 2+, each member 1+) was a duplicate
@@ -25885,6 +26001,22 @@ export function analyzeTeamCreateAndMessage(
       analystBriefingFrameCount: briefingFrames(analystLog).length,
       builderBriefingFrameCount: briefingFrames(builderLog).length,
       nativePromptFrameCount: nativePromptFrames(analystLog).length + nativePromptFrames(builderLog).length,
+      // T12a 腿③/④真形复读面（next-batch gate3 raw 的核对锚）：lead 上原生
+      // 完成通知帧数（NOTICE_TAIL；legacy=0 是事实不是缺件）与 lead 请求 schema
+      // 的 team_task_* 行名清单（应全为自建四件、无原生锚）。
+      nativeNoticeCountAtLead: events.filter((event) => event.type === 'user/message' && eventText(event).includes(NOTICE_TAIL)).length,
+      leadRequestHeaderBoardRows: (() => {
+        const out = []
+        for (const event of events) {
+          if (event.type !== 'request/header') continue
+          for (const row of (event.data?.header?.tools ?? [])) {
+            const fn = row !== null && typeof row === 'object' ? (row.function ?? row) : {}
+            const n = String(fn.name ?? '')
+            if (n.startsWith('team_task_')) out.push(`${n}:${String(fn.description ?? '').includes('shared Team task board') ? 'NATIVE-ANCHOR' : 'ours'}`)
+          }
+        }
+        return out
+      })(),
       mockRequestRoles: requests.map((request) => request.role),
       // P5-T6: the frame texts and the lead's three send results, verbatim,
       // so a reviewer can read the exact wire the tool produced.
