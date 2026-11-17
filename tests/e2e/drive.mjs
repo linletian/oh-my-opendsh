@@ -643,7 +643,11 @@ import {
   WEB_FIXTURE_PAGE_PATH,
   WEB_FIXTURE_QUERY,
   WEB_FIXTURE_REFUSAL,
+  WEB_FIXTURE_REFUSAL_RC2,
   WEB_FIXTURE_SEARCH_PATH,
+  WEB_FIXTURE_SEARCH_PATH_RC2,
+  WEB_FIXTURE_SEARCH_BASE_SUFFIX_RC2,
+  WEB_FIXTURE_SEARCH_RC2_COUNT,
   WEB_FIXTURE_SENTINEL_TOKEN,
   WEB_FIXTURE_SUMMARY,
   WEB_FIXTURE_SOURCES,
@@ -6898,6 +6902,73 @@ async function awaitTurnEnd(sandbox, sessionId, expectedTurns = 1) {
 const ACTIVATION_SETTLE_TIMEOUT_MS = 120_000
 const ACTIVATION_SETTLE_QUIESCENCE_MS = 4_000
 
+// T12a-B2FIX-E #19 (DEFECT-T12TEST-01) — this scenario's OWN settle ceiling, so
+// widening it here never touches the suite-wide `ACTIVATION_SETTLE_TIMEOUT_MS`
+// (every other activation scenario keeps the global window byte-for-byte). This
+// constant is referenced ONLY by `awaitTeamKeywordLeadTurnCompleted`.
+const TEAM_KEYWORD_SETTLE_TIMEOUT_MS = 300_000
+
+/** T12a-B2FIX-D #19 → B2FIX-E #19 (DEFECT-T12TEST-01) — the completion gate for
+ *  `team-keyword-mode` ONLY, activation ONLY. Legacy is untouched: the caller gates
+ *  this whole function on `E2E_SHAPE === ACTIVATION`, so the legacy lane keeps the
+ *  byte-for-byte timing gate 3 has always certified.
+ *
+ *  Round D's shape of this wait — poll the durable log for `completed >= 3` up to
+ *  the SUITE-wide `ACTIVATION_SETTLE_TIMEOUT_MS` (120 s) — still reddened under the
+ *  48-scenario full load: `.omo/evidence/p65t12a/b2fix-test/g3-drive-rc2.log` shows
+ *  team-keyword-mode RED with failed=[leadTurnsCompleted] and every other check in
+ *  that scenario TRUE, while the same-dir single-scenario recheck
+ *  (`flake-recheck-teamkeyword-rc2.log`) PASSes with `completed==3`, reason
+ *  `completed`,×3. So the gap is the teardown freeze racing the LEAD's turn-3
+ *  write flush while the host is saturated — a durable-log visibility race, not a
+ *  bytes problem (the verbatim-injection / idempotence assertions stayed green in
+ *  that very red run).
+ *
+ *  Round E's shape closes it with a DETERMINISTIC ANCHOR instead of trusting a bare
+ *  count, plus a QUIESCENCE HOLD before the freeze, both scoped to this one scenario:
+ *   (a) ANCHOR, not COUNT. The turn-3 control turn's OWN summary text
+ *       (`TEAM_KEYWORD_CONTROL_SUMMARY`) landing on the session log is the proof the
+ *       third turn ran END-TO-END — not merely that some `turn/end` row appeared. A
+ *       row without its output is an unfinished turn; counting rows alone is exactly
+ *       what flaked. The wait is not satisfied until that anchor is durable AND
+ *       `completed >= 3` (the same predicate the analyzer counts).
+ *   (b) QUIESCENCE, then FREEZE. Once the anchor holds, hold a window with NO new
+ *       `turn/end` row so the durable count is STABLE at the value the analyzer will
+ *       read; `stopDsh`'s SIGTERM flush can then only add nothing to it.
+ *   The ceiling is THIS scenario's own `TEAM_KEYWORD_SETTLE_TIMEOUT_MS`, deliberately
+ *   larger than the global 120 s to cover the measured full-load flush (single
+ *   baseline settled the whole boot in ~34 s: b2fix-e/base1.raw; the red appeared
+ *   only under full load). It does NOT change any global default.
+ *  On timeout it still returns `reached:false`, so the named check STAYS RED — the
+ *  wait buys a stable durable state, never a green: the byte assertions (verbatim
+ *  injection, `completed == 3`) live untouched in `analyzeTeamKeywordMode`. */
+async function awaitTeamKeywordLeadTurnCompleted(sandbox, sessionId) {
+  const deadline = Date.now() + TEAM_KEYWORD_SETTLE_TIMEOUT_MS
+  let lastTurnEnds = null
+  let quiescentSince = null
+  for (;;) {
+    const logs = findSessionLogs(join(sandbox.dshHome, 'sessions'))
+    const found = logs.find((log) => String(log.header.id) === String(sessionId))
+    const events = found?.events ?? []
+    const completed = events.filter((event) =>
+      event.type === 'turn/end' && (event.data?.reason?.kind ?? event.data?.reason) === 'completed').length
+    // (a) the durable anchor: turn 3's own summary is on the log → the turn ran.
+    const anchorDurable = events.some((event) =>
+      event.type === 'assistant/message' && eventText(event).includes(TEAM_KEYWORD_CONTROL_SUMMARY))
+    // (b) turn/end rows quiescent: `quiescentSince` is stamped the FIRST time the
+    // row count is observed and only re-stamped when the count CHANGES, so the
+    // window genuinely holds for QUIESCENCE ms with no new row before it settles
+    // (stamping `null` here would make `Date.now() - null` trivially exceed the
+    // window and return on the first poll — no quiescence at all).
+    const turnEnds = events.filter((event) => event.type === 'turn/end').length
+    if (turnEnds !== lastTurnEnds) { lastTurnEnds = turnEnds; quiescentSince = Date.now() }
+    if (completed >= 3 && anchorDurable && quiescentSince !== null
+      && Date.now() - quiescentSince >= ACTIVATION_SETTLE_QUIESCENCE_MS) return true
+    if (Date.now() >= deadline) return false
+    await sleep(250)
+  }
+}
+
 /** Every `turn/end` reason for one session id, from the durable logs. */
 function turnEndReasons(logs, sessionId) {
   const log = logs.find((candidate) => String(candidate.header?.id) === String(sessionId))
@@ -7287,6 +7358,41 @@ export function verifyMockRoleMarkersOnReadFace(sandbox, roles) {
  * in `MOCKROLE_BLOCK_SCALARS` belong to the 旧形 conductor rows). The count-once rule
  * and the no-migration tally are the same law as the conductor face.
  */
+/**
+ * T12a-B2 — `verifyMockRoleMarkersOnChildFaces` 的 persona-text sibling。
+ *
+ * The three ulw-execute scenarios used to read the delegation identity off
+ * `subagent/descriptor.data.persona`, a 旧形 field. On the activation shape the
+ * child log carries NO persona (measured, old gates-rc2 sandbox: descriptor
+ * `persona=None` while the persona bytes sat in
+ * `read-face/child-read/omo-atlas.json` / `omo-explore.json`, read through the
+ * read RPC) — so on this shape the identity needle MOVES to the bound child
+ * document the driver archived above, and on the legacy shape nothing changes
+ * (this returns `{}`, the `{ ...input }` spread leaves the fields out, and the
+ * legacy arms never read them). NOT a loosening: the activation arm still
+ * refuses undefined, so a scenario whose child document is missing or unreadable
+ * turns RED exactly as the legacy one does on a missing descriptor.
+ */
+export function activationChildPersonaTexts(sandbox) {
+  if (E2E_SHAPE !== E2E_SHAPE_ACTIVATION) return {}
+  const readChildDoc = (roleId) => {
+    const presetId = DELEGATION_ENTRIES.find((entry) => entry.id === roleId)?.presetId
+    if (typeof presetId !== 'string' || presetId.length === 0) return undefined
+    try {
+      const parsed = JSON.parse(
+        readFileSync(join(sandbox.root, 'read-face', 'child-read', `${presetId}.json`), 'utf8'),
+      )
+      const content = parsed?.result?.value?.content
+      return typeof content === 'string' ? content : undefined
+    } catch {
+      return undefined
+    }
+  }
+  return {
+    atlasChildPersonaText: readChildDoc('atlas'),
+    exploreChildPersonaText: readChildDoc('explore'),
+  }
+}
 export function verifyMockRoleMarkersOnChildFaces(sandbox, roles) {
   return roles.map((role) => {
     const presetId = DELEGATION_ENTRIES.find((entry) => entry.id === role)?.presetId
@@ -7990,7 +8096,7 @@ export function analyzeHello({ log, requests, providersJson, bootLog }, routes) 
  * id — dsh-subagent childSessionMeta); `requests` = the mock's recorded
  * request channel (roles + raw bodies, in arrival order).
  */
-export function analyzeDemo({ log, childLog, requests, providersJson, bootLog }, routes) {
+export function analyzeDemo({ log, childLog, requests, providersJson, bootLog, activationSettle }, routes) {
   const events = log?.events ?? []
   const childEvents = childLog?.events ?? []
   const sisyphusRequests = requests.filter((request) => request.role === 'sisyphus')
@@ -8024,6 +8130,28 @@ export function analyzeDemo({ log, childLog, requests, providersJson, bootLog },
   const secondSisyphusBody = sisyphusRequests.length >= 2
     ? JSON.stringify(sisyphusRequests[1].body)
     : ''
+  // B2FIX-B-1 ACTIVATION arm (T7-B5 precedent; live rc.2 roles measured
+  // [sisyphus,sisyphus,explore,explore,sisyphus] in gates-rc2/g3.log): the
+  // dispatch frame answers `started subagent`, and the child's findings ride the
+  // conductor's WAKE-turn `user/message` splice onto the LAST sisyphus request.
+  const activationNoticeWithFindings = events.filter(
+    (event) =>
+      event.type === 'user/message'
+      && eventText(event).includes(NOTICE_TAIL)
+      && eventText(event).includes(EXPLORE_FINDINGS),
+  )
+  const lastSisyphusBody = sisyphusRequests.length > 0
+    ? JSON.stringify(sisyphusRequests[sisyphusRequests.length - 1].body)
+    : ''
+  // The summary that closes the CHAIN is the wake-turn one: the scripted mock
+  // answers the pre-child turn with the same canned text (measured seqs 23 vs
+  // 32 around notice seq 30), so a bare `find()` cannot anchor the ordering.
+  const wakeSummaryMessage = events.find(
+    (event) =>
+      event.type === 'assistant/message'
+      && eventText(event).includes(SISYPHUS_SUMMARY)
+      && Number(event.data?.turn ?? 0) >= 2,
+  )
 
   // Link 4 evidence: the summary, and an orderly turn end.
   const summaryMessage = events.find(
@@ -8083,16 +8211,32 @@ export function analyzeDemo({ log, childLog, requests, providersJson, bootLog },
     // LINK 3: the child's findings returned to sisyphus — settled tool/result
     // in the parent log AND the findings verbatim in the parent's next
     // request (the result genuinely entered the conductor's model context).
-    link3ExploreResultReturnedToSisyphus:
-      exploreResult !== undefined
+    link3ExploreResultReturnedToSisyphus: E2E_SHAPE === E2E_SHAPE_ACTIVATION
+      ? activationNoticeWithFindings.length === 1
+        && lastSisyphusBody.includes(EXPLORE_FINDINGS)
+      : exploreResult !== undefined
       && secondSisyphusBody.includes(EXPLORE_FINDINGS),
     // LINK 4: sisyphus closed the loop with the summary, turn completed.
     link4SisyphusSummarizedFindings: summaryMessage !== undefined && turnCompleted,
     // ORDER (AC-4): the links are ordered in BOTH observation channels — the
     // parent JSONL seqs (call < result < summary) and the mock arrival order
     // (sisyphus#1 < explore#… < sisyphus-last).
-    chainObservedInOrder:
-      exploreCall !== undefined
+    // B2FIX-B-1 ACTIVATION arm: the result channel is the notice splice, so the
+    // order facts are call < notice < summary on the JSONL, and the same wire
+    // order as legacy — the last sisyphus request IS the wake turn there.
+    chainObservedInOrder: E2E_SHAPE === E2E_SHAPE_ACTIVATION
+      ? exploreCall !== undefined
+        && activationNoticeWithFindings.length === 1
+        && wakeSummaryMessage !== undefined
+        && exploreCall.seq < activationNoticeWithFindings[0].seq
+        && activationNoticeWithFindings[0].seq < wakeSummaryMessage.seq
+        && activationSettle?.reached === true
+        && sisyphusRequests.length >= 2
+        && exploreRequests.length >= 1
+        && requests.indexOf(sisyphusRequests[0]) < requests.indexOf(exploreRequests[0])
+        && requests.indexOf(exploreRequests[exploreRequests.length - 1])
+          < requests.indexOf(sisyphusRequests[sisyphusRequests.length - 1])
+      : exploreCall !== undefined
       && exploreResult !== undefined
       && summaryMessage !== undefined
       && exploreCall.seq < exploreResult.seq
@@ -8105,8 +8249,12 @@ export function analyzeDemo({ log, childLog, requests, providersJson, bootLog },
     // Exact request accounting: 2 conductor + 2 child calls, nothing else
     // (a stray title/side request carrying a marker would consume a scripted
     // step and corrupt the chain — better to fail loud).
-    mockSawExpectedRequestCounts:
-      sisyphusRequests.length === 2 && exploreRequests.length === 2,
+    // B2FIX-B-1 ACTIVATION arm: the shape hands the conductor one extra WAKE
+    // turn after the notice — 3 conductor + 2 child, the same authored frames
+    // (live rc.2 roles [sisyphus,sisyphus,explore,explore,sisyphus]).
+    mockSawExpectedRequestCounts: E2E_SHAPE === E2E_SHAPE_ACTIVATION
+      ? sisyphusRequests.length === 3 && exploreRequests.length === 2
+      : sisyphusRequests.length === 2 && exploreRequests.length === 2,
     // ── AC-5 (T20): the route pair is observable AND distinct. Read off the
     // LATEST request/header of BOTH session logs — the foreground one-shot
     // child's subagent/descriptor omits the route (T19 note), so the
@@ -8650,7 +8798,7 @@ export function analyzeRosterParade(
  * child's resolved seat alongside the events for the scenario's own checks.
  */
 function oneDelegationChildGivens(
-  { log, childLog, requests, providersJson, bootLog },
+  { log, childLog, requests, providersJson, bootLog, activationSettle },
   routes,
   { childRole, childNote, parentSummary },
 ) {
@@ -8670,6 +8818,24 @@ function oneDelegationChildGivens(
       event.type === 'turn/end'
       && (event.data?.reason?.kind ?? event.data?.reason) === 'completed',
   )
+  // B2FIX-B-1 (T7-B5 precedent, same channel facts as negativeScenarioGivens:
+  // the activation dispatch frame answers `started subagent <name>` — the child's
+  // note rides the conductor's WAKE-turn `user/message` splice, and the shape
+  // grants the conductor one extra turn). ACTIVATION asserts the SAME outcome
+  // question of the channel this shape really has; LEGACY bytes are untouched.
+  const shape = E2E_SHAPE
+  const activationNotices = events.filter(
+    (event) => event.type === 'user/message' && eventText(event).includes(NOTICE_TAIL),
+  )
+  const noteReachedParentOnActivation = events.some(
+    (event) => event.type === 'user/message' && eventText(event).includes(childNote),
+  )
+  const summaryOnWakeTurn = events.some(
+    (event) =>
+      event.type === 'assistant/message'
+      && eventText(event).includes(parentSummary)
+      && Number(event.data?.turn ?? 0) >= 2,
+  )
   const givens = {
     pluginLoaded: pluginsLoaded(bootLog),
     sisyphusProviderActive: new RegExp(
@@ -8685,10 +8851,16 @@ function oneDelegationChildGivens(
       childLog !== undefined
       && childLog.header?.origin === 'subagent'
       && String(childLog.header?.parentSession) === String(log?.header?.id),
-    childOutcomeReturnedAndParentClosed:
-      childResult !== undefined && summaryMessage !== undefined && turnCompleted,
-    mockSawExpectedRequestCounts:
-      sisyphusRequests.length === 2 && childRequests.length === 2,
+    childOutcomeReturnedAndParentClosed: shape === E2E_SHAPE_ACTIVATION
+      ? activationSettle?.reached === true
+        && noteReachedParentOnActivation
+        && activationNotices.length > 0
+        && summaryOnWakeTurn
+        && turnCompleted
+      : childResult !== undefined && summaryMessage !== undefined && turnCompleted,
+    mockSawExpectedRequestCounts: shape === E2E_SHAPE_ACTIVATION
+      ? sisyphusRequests.length === 3 && childRequests.length === 2
+      : sisyphusRequests.length === 2 && childRequests.length === 2,
   }
   return { events, childEvents, sisyphusRequests, childRequests, childSeat, givens }
 }
@@ -8708,12 +8880,12 @@ function oneDelegationChildGivens(
  *     conductor's — AC-5's per-child pattern applied to the read-only class.
  */
 export function analyzePlanReviewerWriteDenied(
-  { log, childLog, requests, providersJson, bootLog, writeTargetPath },
+  { log, childLog, requests, providersJson, bootLog, writeTargetPath, activationSettle },
   routes,
 ) {
   const childRole = 'plan-reviewer'
   const { childEvents, childRequests, childSeat, givens } = oneDelegationChildGivens(
-    { log, childLog, requests, providersJson, bootLog },
+    { log, childLog, requests, providersJson, bootLog, activationSettle },
     routes,
     {
       childRole,
@@ -10170,7 +10342,7 @@ export function analyzeDirectoryReadmeInjected(
  * tool.
  */
 export function analyzeAgentUsageReminderAppended(
-  { log, allLogs, requests, providersJson, bootLog },
+  { log, allLogs, requests, providersJson, bootLog, activationSettle },
   routes,
 ) {
   const events = log?.events ?? []
@@ -10224,8 +10396,19 @@ export function analyzeAgentUsageReminderAppended(
       && readResult.text.includes(AGENT_USAGE_PATTERN)
       && !readResult.text.includes(REMINDER_MESSAGE_MARKER),
     // The delegation was untouched (it is not a target tool)…
-    delegationResultUnchanged:
-      delegationResult !== undefined
+    // B2FIX-B-1 ACTIVATION arm: on this shape the delegation answers the
+    // `started subagent` dispatch frame, so "the child note rode back untouched"
+    // is observed on the wake-turn splice (`user/message`) instead of the
+    // conductor's tool/result — same bytes, the channel this shape has.
+    delegationResultUnchanged: E2E_SHAPE === E2E_SHAPE_ACTIVATION
+      ? (delegationResult === undefined || !delegationResult.text.includes(REMINDER_MESSAGE_MARKER))
+        && events.some(
+          (event) =>
+            event.type === 'user/message'
+            && eventText(event).includes(NOTICE_TAIL)
+            && eventText(event).includes(AGENT_USAGE_CHILD_NOTE),
+        )
+      : delegationResult !== undefined
       && delegationResult.isError !== true
       && delegationResult.text.includes(AGENT_USAGE_CHILD_NOTE),
     // …and it marked the session: the FIFTH grep (after the delegation) is silent.
@@ -10237,7 +10420,10 @@ export function analyzeAgentUsageReminderAppended(
     childTargetResultNotReminded:
       childGrepResults.length === 1
       && childGrepResults.every((part) => !part.text.includes(REMINDER_MESSAGE_MARKER)),
-    mockSawSevenSteps: sisyphusRequests.length === 7,
+    // B2FIX-B-1 ACTIVATION arm: +1 conductor request = the shape's WAKE turn.
+    mockSawSevenSteps: E2E_SHAPE === E2E_SHAPE_ACTIVATION
+      ? sisyphusRequests.length === 8
+      : sisyphusRequests.length === 7,
     turnCompleted: turnCompleted(events),
   }
   const failed = Object.entries(checks).filter(([, value]) => value !== true).map(([name]) => name)
@@ -15937,6 +16123,39 @@ async function runAnalysisSelfTest(routes) {
           problems.push(`web-search-double: the served path must answer 200 with every fixture source, got ${okResp.status} and ${rows.length} rows`)
         }
         WEB_SELF_TEST_ATTESTATION.push(['P6-T8', 'web-search-double', 'canned-200-on-served-path'])
+        // T12a-B2FIX-D #16 — the NATIVE positive arm. The rc.2 mount POSTs the
+        // Search-API body `{query, count, need_content:false}` (dsh-web-deepseek
+        // -api/lib/index.js:392-399) and validates the reply through
+        // `mapSearchResponse` (:339-355), whose contract demands every row carry
+        // `title`/`snippet` strings and `date` string-or-null. The leg sends the
+        // mount's own request shape and pins the reply rows byte for byte against
+        // the same constants the live assertions read: a canned row that invented,
+        // dropped, or re-worded a field would pass a status-only check while
+        // poisoning the byte-equal round trip.
+        const nativeResp = await fetch(probe.searchUrlRc2, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ query: WEB_FIXTURE_QUERY, count: WEB_FIXTURE_SEARCH_RC2_COUNT, need_content: false }),
+        })
+        const nativeBody = await nativeResp.json()
+        const nativeRows = nativeBody?.results ?? []
+        if (nativeResp.status !== 200 || nativeRows.length !== WEB_FIXTURE_SOURCES.length) {
+          problems.push(`web-search-double: the rc.2 native path must answer 200 with every fixture source, got ${nativeResp.status} and ${nativeRows.length} rows`)
+        }
+        {
+          const cited = new Map(WEB_FIXTURE_CITATIONS.map((c) => [c.url, c.cited_text]))
+          const rowsOk = nativeRows.length === WEB_FIXTURE_SOURCES.length && nativeRows.every((row, index) => {
+            const source = WEB_FIXTURE_SOURCES[index]
+            return row?.url === source.url
+              && row?.title === (source.title ?? '')
+              && row?.snippet === (cited.get(source.url) ?? '')
+              && row?.date === (source.publishedAt ?? null)
+          })
+          if (!rowsOk) {
+            problems.push(`web-search-double: the rc.2 canned rows must equal the fixture's mapped bytes, got ${JSON.stringify(nativeRows).slice(0, 400)}`)
+          }
+        }
+        WEB_SELF_TEST_ATTESTATION.push(['P6-T8', 'web-search-double', 'canned-200-on-rc2-native-path'])
       } catch (error) {
         problems.push(`P6-T8 web-search-double hermetic legs did not run (${error.message}) — reported as a failure rather than allowed to throw, because a crashed self-test names a stack trace where a named problem names the leg`)
       } finally {
@@ -16559,6 +16778,8 @@ export function analyzeUlwExecuteActivated(
     planPath,
     notepadPresent,
     notepadLearnings,
+    atlasChildPersonaText,
+    exploreChildPersonaText,
   },
   routes,
 ) {
@@ -16616,12 +16837,18 @@ export function analyzeUlwExecuteActivated(
     twoChildrenObserved: childLogs.length >= 2,
     // IDENTITY: the trigger child is the atlas row (its own durable persona),
     // and the 对照 child is NOT.
-    atlasPersonaObservable:
-      typeof childPersona(triggerChild) === 'string'
-      && childPersona(triggerChild).includes('omo-atlas'),
-    exploreControlHasNoAtlasPersona:
-      childPersona(exploreControlChild) !== undefined
-      && !childPersona(exploreControlChild).includes('omo-atlas'),
+    // T12a-B2 shape arm: on activation the child log carries NO descriptor
+    // persona (measured: descriptor row present, persona absent; the persona
+    // bytes live on the bound child documents read through the read RPC —
+    // activationChildPersonaTexts). Legacy keeps the descriptor bytes untouched.
+    atlasPersonaObservable: E2E_SHAPE === E2E_SHAPE_ACTIVATION
+      ? typeof atlasChildPersonaText === 'string' && atlasChildPersonaText.includes('omo-atlas')
+      : typeof childPersona(triggerChild) === 'string'
+        && childPersona(triggerChild).includes('omo-atlas'),
+    exploreControlHasNoAtlasPersona: E2E_SHAPE === E2E_SHAPE_ACTIVATION
+      ? typeof exploreChildPersonaText === 'string' && !exploreChildPersonaText.includes('omo-atlas')
+      : childPersona(exploreControlChild) !== undefined
+        && !childPersona(exploreControlChild).includes('omo-atlas'),
     // TRIGGER: the injected context landed in the atlas child's own durable log,
     // carries the marker + the plugin source contract, names the sandbox plan,
     // and reached that child's model request.
@@ -16691,7 +16918,7 @@ const ULW_EXECUTE_ID_LOG_PREFIX = '[omo-hooks] ulw-execute: '
  * the child, no second step, and no plan selection (hence no notepad).
  */
 export function analyzeUlwExecuteNoIntent(
-  { log, allLogs, requests, providersJson, bootLog, planFilePath, notepadAbsent, planFileExists },
+  { log, allLogs, requests, providersJson, bootLog, planFilePath, notepadAbsent, planFileExists, atlasChildPersonaText },
   routes,
 ) {
   const events = log?.events ?? []
@@ -16722,7 +16949,11 @@ export function analyzeUlwExecuteNoIntent(
     oneChildObserved: childLogs.length >= 1,
     // The identity conjunct really held — otherwise this control would be
     // vacuous (a silent listener for an unknown session proves nothing).
-    atlasPersonaObservable: persona !== undefined && persona.includes('omo-atlas'),
+    // T12a-B2 shape arm: activation identity lives on the bound child
+    // document (see analyzeUlwExecuteActivated's identical arm).
+    atlasPersonaObservable: E2E_SHAPE === E2E_SHAPE_ACTIVATION
+      ? typeof atlasChildPersonaText === 'string' && atlasChildPersonaText.includes('omo-atlas')
+      : persona !== undefined && persona.includes('omo-atlas'),
     // The delegation's own task text really is the NO-INTENT one (the control
     // would be vacuous if the recorded task happened to be the trigger's).
     workIntentTaskRecorded: (child?.events ?? [])
@@ -17255,6 +17486,31 @@ function enablePrometheusWriteTools(sandbox) {
     '        # toolFilter lifted by this scenario before boot (e2e sandbox copy only)',
     '        # deny: __OMO_PROMETHEUS_DENY__')
   writeFileSync(compositionPath, lines.join('\n'))
+  // T12a-B2FIX-C — activation 形的 deny 抬升位置（0.2.2-rc.2 实测，轮 B INDEX #10、
+  // .omo/evidence/p65t12a/b2fix-c/repro-prometheus-red.log）：新形 conductor 行没有
+  // `toolFilter`，child 的工具面由 child-presets.ts 的 CLASS_TOOL_FS_CONFIG 渲染进
+  // 被绑定 child preset（prometheus=read-only ⇒ write:false/edit:false，read RPC
+  // 活体字节亲验 /tmp/omo-dsh-e2e-Dr2qAJ/read-face/child-read/omo-prometheus.json）。
+  // 上面的模板抬升在新形抬不动任何东西，H-26 门因此结构性不可达——写调用到不了
+  // prometheus-md-only hook，只会撞 unknown-tool。本臂在同一沙盒副本的 child-presets
+  // 调用点上把 prometheus 一行的 tool-fs 类换成 worker（knobs write/edit=true，
+  // 其余行的集合对 read-only/worker 同构，唯 knob 面变），legacy 字节路径零改动。
+  // 声明仍是那一条诚实声明：prometheus.toolFilter.deny→null（键没了，knobs 翻真，
+  // validator 在新形指涉物上逐 knob 判定）。
+  if (E2E_SHAPE === E2E_SHAPE_ACTIVATION) {
+    const childPresetsCopy = join(pluginCopyDir(sandbox), 'src', 'child-presets.ts')
+    const tsText = readFileSync(childPresetsCopy, 'utf8')
+    const tsAnchor = "    toolFsRow(entry.class),"
+    const tsHits = tsText.split(tsAnchor).length - 1
+    if (tsHits !== 1) {
+      throw new Error(
+        `prometheus-md-only scenario: the sandbox-copy child-presets.ts must carry `
+        + '`    toolFsRow(entry.class),` exactly once; found ' + tsHits,
+      )
+    }
+    writeFileSync(childPresetsCopy, tsText.replace(tsAnchor,
+      "    toolFsRow(entry.id === 'prometheus' ? 'worker' : entry.class),"))
+  }
   // WP2 MAJOR-1 — THE declaration, not a comment. This is the edit that turned
   // gate 3 red on dsh 0.1.5: that runtime answers `agentPresets/read` from FILE
   // DISCOVERY of the materialized file the plugin wrote at boot FROM this
@@ -17421,6 +17677,13 @@ export function analyzePrometheusMdOnlyDenied(
   {
     log,
     childLog,
+    // T12a-B2FIX-C — on the ACTIVATION/child-preset shape the prometheus persona
+    // bytes are NOT on the child-log descriptor (measured 0.2.2-rc.2: descriptor
+    // row present, `persona` absent — the persona lives on the BOUND child document,
+    // read back through the read RPC and archived at read-face/child-read/
+    // omo-prometheus.json). Same fix class the ulw-execute scenarios already carry
+    // (`activationChildPersonaTexts`); legacy keeps the descriptor bytes untouched.
+    prometheusChildPersonaText,
     requests,
     providersJson,
     bootLog,
@@ -17442,6 +17705,12 @@ export function analyzePrometheusMdOnlyDenied(
   const sisyphusRequests = requests.filter((request) => request.role === 'sisyphus')
   const prometheusRequests = requests.filter((request) => request.role === 'prometheus')
   const persona = childDescriptorPersona(childLog)
+  // T12a-B2FIX-C — the persona surface forks BY SHAPE (same discipline as
+  // ulw-execute's atlasPersonaObservable at :16741). Activation keys the gate on
+  // the bound child document's persona bytes; legacy keeps the child-log descriptor.
+  const prometheusPersonaText = E2E_SHAPE === E2E_SHAPE_ACTIVATION
+    ? prometheusChildPersonaText
+    : persona
   const denyCall = findToolCall(childEvents, 'write', (args) => args.file_path === denyTargetPath)
   const plansCall = findToolCall(childEvents, 'write', (args) => args.file_path === plansPath)
   const draftsCall = findToolCall(childEvents, 'write', (args) => args.file_path === draftsPath)
@@ -17457,11 +17726,12 @@ export function analyzePrometheusMdOnlyDenied(
   const markerResults = childResults.filter((part) => part.text.includes(PROMETHEUS_MD_ONLY_HOOK_NAME))
   const checks = {
     ...dModeGivens({ log, providersJson, bootLog }, routes),
-    // The child really is a delegation session, and its descriptor really
-    // carries the prometheus persona the gate keyed on.
+    // The child really is a delegation session, and the persona the gate keyed
+    // on is observable on the face THIS shape carries it on (descriptor legacy /
+    // bound child document activation — see prometheusPersonaText above).
     childSessionObserved: childLog !== undefined && prometheusRequests.length >= 1,
     prometheusPersonaObservable:
-      typeof persona === 'string' && persona.includes('omo-prometheus'),
+      typeof prometheusPersonaText === 'string' && prometheusPersonaText.includes('omo-prometheus'),
     // (a) TRIGGER: the non-.md workspace write was refused with the upstream
     // reason, and no byte landed.
     nonMdWriteDeniedByTheGate:
@@ -17501,7 +17771,7 @@ export function analyzePrometheusMdOnlyDenied(
     failed,
     checks,
     bonus: {
-      personaCarriesPrometheusAnchor: typeof persona === 'string' && persona.includes('omo-prometheus'),
+      personaCarriesPrometheusAnchor: typeof prometheusPersonaText === 'string' && prometheusPersonaText.includes('omo-prometheus'),
       denyText,
       plansTextTail: plansText.slice(-200),
       draftsTextTail: draftsText.slice(-200),
@@ -18426,7 +18696,28 @@ function analyzeKeywordInjection(
 
 /** The plugin's own built injection text for one keyword type. */
 function buildExpectedInjectedText(keywordType) {
-  const deps = { texts: KEYWORD_TEXTS, agentName: 'sisyphus' }
+  // T12a-B2FIX-C — 构造点 shape 臂（51B 逐字节归因，实测 0.2.2-rc.2）：
+  // 产品在产品进程的**构造点**把 vendor 正文过 `keywordActivationCopy`
+  // (messages.ts:242/464/507/575)，shape 判定由 omo-hooks 在 apply 期接线
+  // (`setRuntimeShapeReader(() => consumedRuntimeShape)`，messages.ts:797-799)。
+  // drive 进程不接线 → `readRuntimeShapeVerdict()`=undefined → 预期侧一直构造
+  // legacy 正文；rc.2 活体字节在 offset 15201 起不同：
+  // `run_in_background: true` → `activation (rc.2 has no background knob)`
+  // (+51B，carrier 32265B vs 预期 32214B，留档沙箱 /tmp/omo-dsh-e2e-XpHeoR
+  // 逐字节实测)。修=预期侧对 SAME 导出 `rewriteActivationCopy` 以 SAME shape
+  // 过 SAME 表——不是放松：activation 形上 legacy 反例仍红（表逐短语生效）。
+  const texts = E2E_SHAPE === E2E_SHAPE_ACTIVATION
+    ? {
+      ...KEYWORD_TEXTS,
+      ultrawork: keywordDetectorMessages.rewriteActivationCopy(
+        KEYWORD_TEXTS.ultrawork, keywordDetectorMessages.ACTIVATION_COPY_SHAPE),
+      hyperplan: keywordDetectorMessages.rewriteActivationCopy(
+        KEYWORD_TEXTS.hyperplan, keywordDetectorMessages.ACTIVATION_COPY_SHAPE),
+      team: keywordDetectorMessages.rewriteActivationCopy(
+        KEYWORD_TEXTS.team, keywordDetectorMessages.ACTIVATION_COPY_SHAPE),
+    }
+    : KEYWORD_TEXTS
+  const deps = { texts, agentName: 'sisyphus' }
   const message = keywordDetectorMessages.KEYWORD_DETECTORS
     .find((detector) => detector.type === keywordType)?.buildMessage(deps)
   if (message === undefined) throw new Error(`P4-T13: no wired detector for ${keywordType}`)
@@ -20701,6 +20992,15 @@ const STOP_CONTINUATION_GUARD_LOG_PREFIX = '[omo-hooks] stop-continuation-guard:
 // The guard's CLEAR line (same module, `clear()`'s own log). Only ever asserted
 // ABSENT — see stopIdempotenceLeavesExactlyOneStopPerCall.
 const STOP_CONTINUATION_GUARD_CLEARED_PREFIX = '[omo-hooks] stop-continuation-guard: guard cleared for session '
+// T12a-B2FIX-D #14 — the DISPOSED anchor. `handleSessionDisposed` logs the
+// clear and the anchor back-to-back (stop-continuation-guard.ts:991-992,
+// `session disposed: stop state cleared` — verbatim from :992). On rc.2 the
+// session really is disposed before the boot log is flushed (measured: the ONE
+// cleared line in the captured boot.log is line 111, anchored by line 112 —
+// .omo/evidence/p65t12a/b2fix-d/bootlog-halts-todo-run1.raw), so a cleared
+// line in the log is the documented end-of-session cleanup, not an in-band
+// self-clear. A clear WITHOUT the anchor is still the violation.
+const STOP_CONTINUATION_GUARD_DISPOSED_MARK = 'stop-continuation-guard: session disposed: stop state cleared'
 // The done text's stable head/tail, from `formatStopContinuationResult`:
 //   'Continuation stopped for session <id>; <jobs clause>; <goal clause>; todo
 //    continuation is stopped for this session until it is cleared or the session
@@ -21171,8 +21471,22 @@ export function analyzeStopContinuationHaltsTodo(
     // itself (or cleared the session as a side effect) would leave exactly that
     // line, and the post-stop silence would then be a fluke rather than the
     // guard holding.
+    // T12a-B2FIX-D #14 shape arm. The legacy arm's "clear anywhere ⇒ self-clear"
+    // premise is a legacy-shape premise: on 0.2.0 the scenario's session is not
+    // disposed before the boot log flushes, so any clear line there can only be
+    // in-band. rc.2 DISPOSES the session at teardown — BEFORE the flush — and
+    // `handleSessionDisposed` (stop-continuation-guard.ts:986-993, the documented
+    // mirror of upstream `session.deleted` → clear) writes the clear plus its
+    // anchor line. The rc.2 arm therefore keeps the teeth exactly where the claim
+    // lives: EVERY clear line in the captured log must be anchored — immediately
+    // followed by the disposed marker (:992, verbatim) — a clear with no anchor
+    // (a stop that un-stopped itself) still reddens, and the fabricated defect leg
+    // 'the second stop cleared the session' stays red on BOTH shapes.
     stopIdempotenceLeavesExactlyOneStopPerCall: guardStopLines.length === 3
-      && !bootLog.includes(STOP_CONTINUATION_GUARD_CLEARED_PREFIX),
+      && (E2E_SHAPE === E2E_SHAPE_ACTIVATION
+        ? bootLog.split('\n').every((line, index, lines) => !line.startsWith(STOP_CONTINUATION_GUARD_CLEARED_PREFIX)
+          || (lines[index + 1] ?? '').includes(STOP_CONTINUATION_GUARD_DISPOSED_MARK))
+        : !bootLog.includes(STOP_CONTINUATION_GUARD_CLEARED_PREFIX)),
     // ── the cascade face: the background job really started (its call is in the
     // log) and the first stop reports cancelling it.
     backgroundJobReallyStarted: backgroundCall !== undefined,
@@ -21516,6 +21830,7 @@ export function analyzeUlwExecuteCommandActivatesAtlas(
     requests,
     providersJson,
     bootLog,
+    atlasChildPersonaText,
     planPath,
     notepadPresent,
     notepadLearnings,
@@ -21712,9 +22027,13 @@ export function analyzeUlwExecuteCommandActivatesAtlas(
     atlasDelegationTaskCarriesTheTemplateMarker:
       typeof childFirstUserText(triggerChild) === 'string'
       && hasCommandTemplateMarker(childFirstUserText(triggerChild)),
-    triggerChildIsTheAtlasRow:
-      typeof childPersona(triggerChild) === 'string'
-      && childPersona(triggerChild).includes('omo-atlas'),
+    // T12a-B2 shape arm: activation persona bytes live on the bound child
+    // document read through the read RPC (same move as the two P3-T17
+    // scenarios' identical arms); legacy keeps the descriptor bytes.
+    triggerChildIsTheAtlasRow: E2E_SHAPE === E2E_SHAPE_ACTIVATION
+      ? typeof atlasChildPersonaText === 'string' && atlasChildPersonaText.includes('omo-atlas')
+      : typeof childPersona(triggerChild) === 'string'
+        && childPersona(triggerChild).includes('omo-atlas'),
     // The injection landed in the CHILD's own durable log, names the sandbox
     // plan, and carries the producer triple.
     injectedContextReachedTheAtlasChild:
@@ -21764,9 +22083,13 @@ export function analyzeUlwExecuteCommandActivatesAtlas(
       && controlInjected.length === 0
       && childLogs.reduce((total, child) => total + injectedInto(child).length, 0) === 1,
     // 对照: a marker-less, intent-less delegation on the same atlas identity → silence.
-    markerlessControlInjectedNothing:
-      controlChild !== undefined
-      && typeof childPersona(controlChild) === 'string'
+    // T12a-B2 shape arm: on activation the control's atlas identity is the
+    // SAME bound child document (same roster row) the trigger was pinned on;
+    // the silence half (`controlInjected.length === 0`) is shape-independent.
+    markerlessControlInjectedNothing: controlChild !== undefined
+      && (E2E_SHAPE === E2E_SHAPE_ACTIVATION
+        ? typeof atlasChildPersonaText === 'string' && atlasChildPersonaText.includes('omo-atlas')
+        : typeof childPersona(controlChild) === 'string')
       && controlInjected.length === 0,
     // The CONDUCTOR is not an injection surface — by design (it has no atlas
     // descriptor, so H-32 returns before the decision). Pinned so a future
@@ -22796,7 +23119,21 @@ export function analyzeStopContinuationTeam(
     // 命令被 admit 且 settle。
     stopCommandAdmittedAndSettled: commandDone.length >= 1,
     // guard team 分支 marker：interrupted 2 + drain 发起 + drain settled。
-    guardTeamInterruptLine: teamLines.some((line) => line.includes('interrupted 2 member session(s)') && line.includes('drain initiated')),
+    // T12a-B2FIX-D #15 shape arm: the legacy line's drain clause is
+    // `(drain initiated)`; the guard's ACTIVATION arm speaks its own sentence —
+    // `(activation arm: 2 precise dispose(s) initiated, dispose failed 0, ledger
+    // GAP 0, whole-tree backstop initiated)` (stop-continuation-guard.ts:906-908,
+    // measured byte-for-byte in bootlog-team-run1.raw line 159:
+    // `…interrupted 2 member session(s) of team … rooted at session …
+    // (activation arm: 2 precise dispose(s) initiated, dispose failed 0, ledger
+    // GAP 0, whole-tree backstop initiated)`). The rc.2 needles are the
+    // activation arm's OWN substrates — count, precise-dispose clause, backstop
+    // clause — so the marker check keeps its teeth on this host's durable face.
+    guardTeamInterruptLine: teamLines.some((line) => line.includes('interrupted 2 member session(s)')
+      && (E2E_SHAPE === E2E_SHAPE_ACTIVATION
+        ? line.includes('activation arm: 2 precise dispose(s) initiated')
+          && line.includes('whole-tree backstop initiated')
+        : line.includes('drain initiated'))),
     guardTeamDrainSettledLine: boot.includes(`${GUARD_TEAM_PREFIX} drain settled`)
       || bootLines.some((line) => line.startsWith(GUARD_TEAM_PREFIX) && line.includes(GUARD_TEAM_DRAIN_SETTLED)),
     // jobs 级联并存且不混淆（靶子 = lead 的 background sleeper 被取消）。
@@ -23212,7 +23549,13 @@ export function fabricatedStopContinuationTeamInput(routes) {
       FABRICATED_BOOT_LOG,
       '[omo-team] team surface stop-continuation-team registered — 22/24 team surfaces registered',
       jobsGuardLine,
-      `${GUARD_TEAM_PREFIX} interrupted 2 member session(s) of team ${FABRICATED_T9_TEAM_RUN_ID} rooted at session ${FABRICATED_T9_LEAD_ID} (drain initiated)`,
+      // T12a-B2FIX-D #15 — the fabricated marker mirrors the host's OWN arm so
+      // the fabricated GOOD never claims bytes the mounted guard does not write
+      // (activation arm verbatim from stop-continuation-guard.ts:906-908; the
+      // legacy clause from the same builder's legacy arm).
+      E2E_SHAPE === E2E_SHAPE_ACTIVATION
+        ? `${GUARD_TEAM_PREFIX} interrupted 2 member session(s) of team ${FABRICATED_T9_TEAM_RUN_ID} rooted at session ${FABRICATED_T9_LEAD_ID} (activation arm: 2 precise dispose(s) initiated, dispose failed 0, ledger GAP 0, whole-tree backstop initiated)`
+        : `${GUARD_TEAM_PREFIX} interrupted 2 member session(s) of team ${FABRICATED_T9_TEAM_RUN_ID} rooted at session ${FABRICATED_T9_LEAD_ID} (drain initiated)`,
       `${GUARD_TEAM_PREFIX} drain settled — resident member activation(s) of team ${FABRICATED_T9_TEAM_RUN_ID} released`,
     ].join('\n'),
     settleReached: true,
@@ -28832,7 +29175,13 @@ export function analyzeWebSearchFetchRoundtrip(input, routes) {
     && rendered.every((line, index) => index === 0
       || textLines.indexOf(rendered[index - 1]) < textLines.indexOf(line))
   const hits = Array.isArray(doubleRequests) ? doubleRequests : []
-  const searchHit = hits.find((hit) => hit.path === WEB_FIXTURE_SEARCH_PATH)
+  // T12a-B2FIX-D #16 shape arm. On the activation shape the mounted provider is
+  // `web-deepseek-api` and the search POST lands on its documented `/search`
+  // path under the seeded base (`WEB_FIXTURE_SEARCH_PATH_RC2`); the legacy
+  // Messages `/v1/messages` path has no rc.2 referent, which is what reddened
+  // every wiring check below in b2fix-c.
+  const searchHit = hits.find((hit) => hit.path
+    === (E2E_SHAPE === E2E_SHAPE_ACTIVATION ? WEB_FIXTURE_SEARCH_PATH_RC2 : WEB_FIXTURE_SEARCH_PATH))
   const checks = {
     ...dModeGivens({ log, providersJson, bootLog }, routes),
     // ── SURFACE: declared AND mounted, read off the live request body ──────────
@@ -28852,12 +29201,27 @@ export function analyzeWebSearchFetchRoundtrip(input, routes) {
     searchDanglingCitationDropped: !searchText.includes('dangling'),
     // ── THE FIXTURE SAW IT: the provider really dispatched ──────────────────────
     doubleSawTheSearchPost: searchHit !== undefined && searchHit.method === 'POST',
-    doubleRequestCarriesSearchToolDescriptor: (searchHit?.toolTypes ?? []).includes('web_search_20250305'),
-    doubleRequestCarriesQueryVerbatim: searchHit?.query === WEB_FIXTURE_QUERY,
+    // T12a-B2FIX-D #16 shape arms — needle-for-needle, never a loosening. The
+    // legacy descriptor is the Messages `tools[]` type; rc.2 dispatches its own
+    // JSON body `{query, count, need_content:false}` (body literal, dsh-web-
+    // deepseek-api/lib/index.js:392-399), so ITS descriptor needle is the
+    // documented `need_content:false` field. Same for the query: legacy wraps it
+    // in "Perform a web search for the query:" user text, rc.2 sends it verbatim
+    // as `query`. Both arms stay byte-exact against their own host's bytes.
+    doubleRequestCarriesSearchToolDescriptor: E2E_SHAPE === E2E_SHAPE_ACTIVATION
+      ? searchHit?.nativeNeedContent === false
+      : (searchHit?.toolTypes ?? []).includes('web_search_20250305'),
+    doubleRequestCarriesQueryVerbatim: E2E_SHAPE === E2E_SHAPE_ACTIVATION
+      ? searchHit?.nativeQuery === WEB_FIXTURE_QUERY
+      : searchHit?.query === WEB_FIXTURE_QUERY,
     // The provider's documented default (`dsh-web-search-deepseek/lib/index.js:283`
     // `maxUses … default(5)`) reaches the wire as `max_uses` (`:121`). Pinned
     // because the recorder had been storing this field for no reader at all.
-    maxUsesCarriesTheDocumentedDefault: searchHit?.maxUses === 5,
+    // rc.2 twin: `DEEPSEEK_DEFAULT_COUNT = 10` / config `count … default(10)`
+    // (dsh-web-deepseek-api/lib/index.js:329, :466) reaches the wire as `count`.
+    maxUsesCarriesTheDocumentedDefault: E2E_SHAPE === E2E_SHAPE_ACTIVATION
+      ? searchHit?.nativeCount === WEB_FIXTURE_SEARCH_RC2_COUNT
+      : searchHit?.maxUses === 5,
     // ── H-24 LINKAGE: refused, and refused for the right reason ─────────────────
     fetchCallDispatched: fetchCall !== undefined,
     fetchRefusedAsNonPublicAddress:
@@ -28867,11 +29231,27 @@ export function analyzeWebSearchFetchRoundtrip(input, routes) {
     // The guard did not fall back to serving page bytes: a refusal that also carried
     // content is the SSRF regression this scenario exists to catch.
     fetchReturnedNoPageBytes: !fetchText.includes('MOCK-WEB-PAGE-BODY'),
-    searchNeverReachedTheFetchFixtureDirectly: hits.filter((hit) => hit.path === WEB_FIXTURE_PAGE_PATH).length === 0,
+    // The check's SUBJECT is the SEARCH leg's traffic — the fetch target lives on
+    // the same origin, so the discriminator is the request shape, not the port.
+    // Legacy: every request to the double is a search, so any `/page` hit is the
+    // violation as written. rc.2 (T12a-B2FIX-D #16): the un-guarded fetch leg
+    // (G-B1, kept red above) itself GETs `/page`, so the arm asserts that no
+    // request carrying the native search body (`nativeQuery` present, the same
+    // field doubleRequestCarriesQueryVerbatim reads) ever asked for the fetch
+    // fixture's path. A search-shaped POST to `/page` still reddens it.
+    searchNeverReachedTheFetchFixtureDirectly: hits.filter((hit) => hit.path === WEB_FIXTURE_PAGE_PATH
+      && (E2E_SHAPE === E2E_SHAPE_ACTIVATION ? hit.nativeQuery !== null : true)).length === 0,
     summaryNamed: events.some((event) => JSON.stringify(event).includes(WEB_FIXTURE_SUMMARY)),
     turnCompleted: turnCompleted(events),
     // ── CONFIG LAYER: the dump declares the providers ────────────────────────────
-    wiringDumpDeclaresSearchProvider: String(wiringDump ?? '').includes('searchProvider: deepseek-official'),
+    // T12a-B2FIX-D #16 shape arm: rc.2 mounts `deepseek-search-api`
+    // (`DEEPSEEK_SEARCH_API_PROVIDER_ID`, dsh-web-deepseek-api/lib/index.js:324;
+    // measured in the rc.2 dump-config.yml of this very suite: the search-row line
+    // reads `searchProvider: deepseek-search-api`). The legacy dump names the
+    // legacy official provider; both arms stay exact against their own host.
+    wiringDumpDeclaresSearchProvider: String(wiringDump ?? '').includes(E2E_SHAPE === E2E_SHAPE_ACTIVATION
+      ? 'searchProvider: deepseek-search-api'
+      : 'searchProvider: deepseek-official'),
     wiringDumpDeclaresFetchProvider: String(wiringDump ?? '').includes('fetchProvider: http'),
   }
   const failed = Object.entries(checks).filter(([, value]) => value !== true).map(([name]) => name)
@@ -28895,11 +29275,21 @@ export function analyzeWebSearchCredentialMissing(input, routes) {
     searchErroredRatherThanReturningNothing: result?.isError === true,
     // The code stays on the WebError object; the model gets `Error: ` plus a
     // sentence naming the provider, so those are what is asserted.
+    // T12a-B2 shape arm: the provider's rc.2 twin names itself and its remedy
+    // in its own words (WEB_FIXTURE_REFUSAL_RC2, verbatim from the installed
+    // lib); byte-exactness is kept, only the HOST's sentence changes.
     refusalCarriesErrorPrefix: text.startsWith('Error: '),
-    refusalNamesTheProvider: text.includes('DeepSeek search'),
-    refusalSaysHasNoApiKey: text.includes(WEB_FIXTURE_REFUSAL.credentialText),
+    refusalNamesTheProvider: text.includes(E2E_SHAPE === E2E_SHAPE_ACTIVATION
+      ? WEB_FIXTURE_REFUSAL_RC2.credentialProviderText
+      : 'DeepSeek search'),
+    refusalSaysHasNoApiKey: text.includes(E2E_SHAPE === E2E_SHAPE_ACTIVATION
+      ? WEB_FIXTURE_REFUSAL_RC2.credentialNoKeyText
+      : WEB_FIXTURE_REFUSAL.credentialText),
     refusalNamesTheMissingEnvVar: text.includes(WEB_FIXTURE_MISSING_KEY_ENV),
-    refusalCarriesRemedies: text.includes('credentials service') && text.includes('export it in the launching environment'),
+    refusalCarriesRemedies: E2E_SHAPE === E2E_SHAPE_ACTIVATION
+      ? text.includes(WEB_FIXTURE_REFUSAL_RC2.credentialRemedyExportText)
+        && text.includes(WEB_FIXTURE_REFUSAL_RC2.credentialRemedyFixRefText)
+      : text.includes('credentials service') && text.includes('export it in the launching environment'),
     // The bypass really happened: the key the harness always supplies is not the one
     // the provider looked for, so its presence cannot rescue this scenario.
     defaultKeyEnvWasBypassed: !text.includes(`"${WEB_FIXTURE_DEFAULT_KEY_ENV}"`),
@@ -28930,9 +29320,17 @@ export function analyzeWebSearchEndpointUnreachable(input, routes) {
     searchCallDispatched: call !== undefined,
     searchErroredRatherThanReturningNothing: result?.isError === true,
     refusalCarriesErrorPrefix: text.startsWith('Error: '),
-    refusalNamesTheProvider: text.includes('DeepSeek search'),
-    refusalSaysEndpointIsSeparateFromChat: text.includes(WEB_FIXTURE_REFUSAL.endpointText),
-    refusalNamesTheSearchBaseUrlEnv: text.includes(WEB_FIXTURE_REFUSAL.endpointEnvText),
+    // T12a-B2 shape arm — same needle-for-needle move as credential-missing:
+    // rc.2 names the failure, the fields and the owner in its own bytes.
+    refusalNamesTheProvider: text.includes(E2E_SHAPE === E2E_SHAPE_ACTIVATION
+      ? WEB_FIXTURE_REFUSAL_RC2.endpointFailedText
+      : 'DeepSeek search'),
+    refusalSaysEndpointIsSeparateFromChat: text.includes(E2E_SHAPE === E2E_SHAPE_ACTIVATION
+      ? WEB_FIXTURE_REFUSAL_RC2.endpointCustomGuidanceText
+      : WEB_FIXTURE_REFUSAL.endpointText),
+    refusalNamesTheSearchBaseUrlEnv: text.includes(E2E_SHAPE === E2E_SHAPE_ACTIVATION
+      ? WEB_FIXTURE_REFUSAL_RC2.endpointBaseUrlFieldText
+      : WEB_FIXTURE_REFUSAL.endpointEnvText),
     refusalLeavesTheEndpointToTheUser: text.includes(WEB_FIXTURE_REFUSAL.endpointOwnerText),
     refusalNamesTheDeadEndpoint: text.includes('127.0.0.1:1'),
     noSourcesReturned: !text.includes('Sources:') && !text.includes('quantum-ec'),
@@ -29008,11 +29406,34 @@ export function fabricatedWebSearchRoundtripInput(routes) {
   ]
   return {
     ...fabricatedWebWorld(routes, events, [WEB_FIXTURE_TOOL_SEARCH, WEB_FIXTURE_TOOL_FETCH]),
-    wiringDump: 'searchProvider: deepseek-official\nfetchProvider: http\n',
-    // `maxUses: 5` mirrors the provider's documented default
-    // (`dsh-web-search-deepseek/lib/index.js:283`, sent at `:121`), so the GOOD
-    // input carries the same field the real double's recorder stores.
-    doubleRequests: [{ method: 'POST', path: WEB_FIXTURE_SEARCH_PATH, toolTypes: ['web_search_20250305'], query: WEB_FIXTURE_QUERY, maxUses: 5 }],
+    // T12a-B2FIX-D #16 shape arms. The fabricated world mirrors the MEASURED
+    // shape of its own host: legacy carries the Messages wire (tools[] descriptor,
+    // `max_uses: 5` from `dsh-web-search-deepseek/lib/index.js:283`, user-text
+    // query wrap); activation carries the native `{query, count, need_content}`
+    // body and the dump line `searchProvider: deepseek-search-api` measured in
+    // the rc.2 dump-config.yml. The refusal bytes in the events stay the legacy
+    // guard sentence on BOTH shapes ON PURPOSE: rc.2 renders no guard there
+    // (G-B1, registered red and kept) — these bytes exist so the fetch mutation
+    // legs below keep teeth in the self-test; they make no claim about what the
+    // rc.2 host prints, which the live run records instead.
+    wiringDump: E2E_SHAPE === E2E_SHAPE_ACTIVATION
+      ? 'searchProvider: deepseek-search-api\nfetchProvider: http\n'
+      : 'searchProvider: deepseek-official\nfetchProvider: http\n',
+    doubleRequests: E2E_SHAPE === E2E_SHAPE_ACTIVATION
+      ? [{
+        method: 'POST',
+        path: WEB_FIXTURE_SEARCH_PATH_RC2,
+        toolTypes: [],
+        query: null,
+        maxUses: null,
+        nativeQuery: WEB_FIXTURE_QUERY,
+        nativeNeedContent: false,
+        nativeCount: WEB_FIXTURE_SEARCH_RC2_COUNT,
+      }]
+      // `maxUses: 5` mirrors the provider's documented default
+      // (`dsh-web-search-deepseek/lib/index.js:283`, sent at `:121`), so the GOOD
+      // input carries the same field the real double's recorder stores.
+      : [{ method: 'POST', path: WEB_FIXTURE_SEARCH_PATH, toolTypes: ['web_search_20250305'], query: WEB_FIXTURE_QUERY, maxUses: 5 }],
   }
 }
 
@@ -29077,7 +29498,12 @@ export function webSearchRoundtripDefectCases() {
       i.doubleRequests = [{ ...i.doubleRequests[0], method: 'GET' }]
     }, ['doubleSawTheSearchPost']],
     ['the provider sent the wrong tool descriptor', (i) => {
-      i.doubleRequests = [{ ...i.doubleRequests[0], toolTypes: ['web_search_20990101'] }]
+      // Shape arm: legacy mutates the Messages `tools[]` type; rc.2 mutates its
+      // own descriptor field on the native body — same mutation surface, the
+      // byte the analysis of THAT shape reads.
+      i.doubleRequests = E2E_SHAPE === E2E_SHAPE_ACTIVATION
+        ? [{ ...i.doubleRequests[0], nativeNeedContent: true }]
+        : [{ ...i.doubleRequests[0], toolTypes: ['web_search_20990101'] }]
     }, ['doubleRequestCarriesSearchToolDescriptor']],
     ['the query was paraphrased on the wire', (i) => {
       i.doubleRequests = [{ ...i.doubleRequests[0], query: 'something else entirely' }]
@@ -29086,7 +29512,13 @@ export function webSearchRoundtripDefectCases() {
     // search budget than the profile declares, and nothing else in the transcript
     // would change. This is the leg that makes the recorded field a live assertion.
     ['max_uses drifted away from the documented default', (i) => {
-      i.doubleRequests = [{ ...i.doubleRequests[0], maxUses: 9 }]
+      // Shape arm: the budget field on the wire is `max_uses` (legacy) or
+      // `count` (rc.2, `DEEPSEEK_DEFAULT_COUNT`/config default(10), dsh-web-
+      // deepseek-api/lib/index.js:329/:466); the drift targets whichever one
+      // the live host sends.
+      i.doubleRequests = E2E_SHAPE === E2E_SHAPE_ACTIVATION
+        ? [{ ...i.doubleRequests[0], nativeCount: WEB_FIXTURE_SEARCH_RC2_COUNT + 5 }]
+        : [{ ...i.doubleRequests[0], maxUses: 9 }]
     }, ['maxUsesCarriesTheDocumentedDefault']],
     ['web_fetch SUCCEEDED against the loopback target', (i) => {
       webMutateResultText(i, 'w-2', (part) => {
@@ -29105,10 +29537,25 @@ export function webSearchRoundtripDefectCases() {
       })
     }, ['fetchRefusalIsTheNativeGuardSentenceVerbatim']],
     ['the fetch fixture was probed by the search leg', (i) => {
-      i.doubleRequests = [...i.doubleRequests, { method: 'GET', path: WEB_FIXTURE_PAGE_PATH, toolTypes: [], query: null }]
+      // Shape arm: the mutation must stay SEARCH-shaped for the analysis of
+      // that shape — legacy search traffic is identified by the Messages user
+      // text (query extracted); rc.2 search traffic carries the native body,
+      // so the prober row must carry `nativeQuery`. A body-GET stays a fetch
+      // hit on rc.2 — the un-guarded fetch leg really does land on `/page`
+      // there (G-B1), and this leg must not confuse the two.
+      i.doubleRequests = [...i.doubleRequests, E2E_SHAPE === E2E_SHAPE_ACTIVATION
+        ? { method: 'POST', path: WEB_FIXTURE_PAGE_PATH, toolTypes: [], query: null,
+          maxUses: null, nativeQuery: WEB_FIXTURE_QUERY, nativeNeedContent: false,
+          nativeCount: WEB_FIXTURE_SEARCH_RC2_COUNT }
+        : { method: 'GET', path: WEB_FIXTURE_PAGE_PATH, toolTypes: [], query: null }]
     }, ['searchNeverReachedTheFetchFixtureDirectly']],
     ['the config dump declares no fetch provider', (i) => {
-      i.wiringDump = 'searchProvider: deepseek-official\n'
+      // Shape arm: the surviving search row must be the one THIS shape's host
+      // declares, or the leg reddens two checks and the self-test's exact-set
+      // expectation (correctly) files a complaint about the mislabeled mutation.
+      i.wiringDump = E2E_SHAPE === E2E_SHAPE_ACTIVATION
+        ? 'searchProvider: deepseek-search-api\n'
+        : 'searchProvider: deepseek-official\n'
     }, ['wiringDumpDeclaresFetchProvider']],
     ['the config dump declares a different search provider', (i) => {
       i.wiringDump = 'searchProvider: some-other\nfetchProvider: http\n'
@@ -30076,7 +30523,24 @@ const SCENARIOS = [
     augmentMaterialized: enablePrometheusWriteTools,
     script: prometheusMdOnlyScript,
     settle: (boot, sandbox, sessionId) => awaitPrometheusChildCompletion(boot, sandbox, sessionId),
-    analysisInput: (sandbox) => prometheusDiskFacts(sandbox),
+    analysisInput: (sandbox) => {
+      const facts = prometheusDiskFacts(sandbox)
+      // T12a-B2FIX-C — on ACTIVATION the persona bytes live on the BOUND child
+      // document (read-face/child-read/omo-prometheus.json, archived by the read
+      // RPC the SAME run), not the child-log descriptor. Read them so the
+      // persona-class checks assert on the face that actually carries them.
+      if (E2E_SHAPE === E2E_SHAPE_ACTIVATION) {
+        try {
+          const presetId = DELEGATION_ENTRIES.find((e) => e.id === 'prometheus')?.presetId
+          facts.prometheusChildPersonaText = JSON.parse(
+            readFileSync(join(sandbox.root, 'read-face', 'child-read', `${presetId}.json`), 'utf8'),
+          )?.result?.value?.content
+        } catch {
+          /* left undefined; the persona check then honestly fails, no fallback */
+        }
+      }
+      return facts
+    },
     analyze: analyzePrometheusMdOnlyDenied,
   },
   {
@@ -30098,7 +30562,7 @@ const SCENARIOS = [
     },
     script: ulwExecuteActivatedScript,
     settle: (boot, sandbox, sessionId) => awaitUlwExecuteChildren(boot, sandbox, sessionId),
-    analysisInput: (sandbox) => ulwExecuteDiskFacts(sandbox),
+    analysisInput: (sandbox) => ({ ...ulwExecuteDiskFacts(sandbox), ...activationChildPersonaTexts(sandbox) }),
     analyze: analyzeUlwExecuteActivated,
   },
   {
@@ -30114,7 +30578,7 @@ const SCENARIOS = [
     },
     script: ulwExecuteNoIntentScript,
     settle: (boot, sandbox, sessionId) => awaitUlwExecuteNoIntentChild(boot, sandbox, sessionId),
-    analysisInput: (sandbox) => ulwExecuteNoIntentDiskFacts(sandbox),
+    analysisInput: (sandbox) => ({ ...ulwExecuteNoIntentDiskFacts(sandbox), ...activationChildPersonaTexts(sandbox) }),
     analyze: analyzeUlwExecuteNoIntent,
   },
   {
@@ -30143,7 +30607,7 @@ const SCENARIOS = [
     },
     script: ulwExecuteCommandScript,
     settle: (_boot, sandbox, sessionId) => awaitUlwExecuteCommandChildren(sandbox, sessionId),
-    analysisInput: (sandbox) => ulwExecuteCommandDiskFacts(sandbox),
+    analysisInput: (sandbox) => ({ ...ulwExecuteCommandDiskFacts(sandbox), ...activationChildPersonaTexts(sandbox) }),
     analyze: analyzeUlwExecuteCommandActivatesAtlas,
   },
   {
@@ -30308,6 +30772,12 @@ const SCENARIOS = [
     prompt: TEAM_KEYWORD_PROMPT,
     followupPrompts: [TEAM_KEYWORD_PASTE_PROMPT, TEAM_KEYWORD_CONTROL_PROMPT],
     roles: ['sisyphus', 'explore'],
+    // T12a-B2FIX-D #19 — the flake window, THIS scenario only, activation only
+    // (see awaitTeamKeywordLeadTurnCompleted for the measured sampling record).
+    // Legacy keeps the byte-for-byte timing gate 3 has always certified.
+    settle: (_boot, sandbox, sessionId) => E2E_SHAPE === E2E_SHAPE_ACTIVATION
+      ? awaitTeamKeywordLeadTurnCompleted(sandbox, sessionId)
+      : true,
     script: teamKeywordModeScript,
     analyze: analyzeTeamKeywordMode,
   },
@@ -30929,16 +31399,35 @@ const SCENARIOS = [
       if (double === undefined) {
         throw new Error('[web-search-fetch-roundtrip] seed ran without the fixture server — setup did not stash it')
       }
-      appendFileSync(join(sandbox.root, 'e2e.patch.yml'), [
-        '',
-        '# P6-T8: point the search provider at the hermetic double. config.baseURL is',
-        '# the first arm of the resolution order (dsh-web-search-deepseek lib:318),',
-        '# so this row, not the environment, selects the fixture backend.',
-        '- id: web-search-deepseek',
-        '  config:',
-        `    baseURL: ${double.baseUrl}/v1`,
-        '',
-      ].join('\n'))
+      appendFileSync(join(sandbox.root, 'e2e.patch.yml'), E2E_SHAPE === E2E_SHAPE_ACTIVATION
+        ? [
+          '',
+          '# T12a-B2FIX-D #16 shape arm: rc.2 mounts web-deepseek-api, whose own',
+          '# base field is searchBaseURL (dsh-web-deepseek-api/lib/index.js:474) and',
+          '# whose endpoint is `${baseURL}${CAPABILITY.search.path}` = `<base>/search`',
+          '# (:497, :391). The legacy arm\'s `web-search-deepseek` row is not written',
+          '# on this shape: it patches a plugin that never serves the call here —',
+          '# measured red in b2fix-c (search POST went to the model provider\'s',
+          '# base, HTTP 400).',
+          '# The seed mirrors the mount\'s documented default base',
+          '# (`https://api.deepseek.com/v1/tools`, :327): double origin + `/v1/tools`.',
+          '# No searchApiKeyEnv row: the own-arm fallback ref is DEEPSEEK_API_KEY',
+          '# (:580), the credential the harness always exports.',
+          '- id: web-deepseek-api',
+          '  config:',
+          `    searchBaseURL: ${double.baseUrl}${WEB_FIXTURE_SEARCH_BASE_SUFFIX_RC2}`,
+          '',
+        ].join('\n')
+        : [
+          '',
+          '# P6-T8: point the search provider at the hermetic double. config.baseURL is',
+          '# the first arm of the resolution order (dsh-web-search-deepseek lib:318),',
+          '# so this row, not the environment, selects the fixture backend.',
+          '- id: web-search-deepseek',
+          '  config:',
+          `    baseURL: ${double.baseUrl}/v1`,
+          '',
+        ].join('\n'))
     },
     env: () => ({
       // Pinned, not inherited. The search provider fetches bare (`lib:132`, no
@@ -31010,16 +31499,36 @@ const SCENARIOS = [
     prompt: WEB_SEARCH_CREDENTIAL_PROMPT,
     roles: ['sisyphus'],
     seed: (sandbox) => {
-      appendFileSync(join(sandbox.root, 'e2e.patch.yml'), [
-        '',
-        '# P6-T8: aim the credential reference at a variable that does not exist.',
-        '# DEEPSEEK_API_KEY=MOCK_KEY is always exported by the harness, so leaving',
-        '# the default in place would make this failure unreachable (lib:278/:303/:313).',
-        '- id: web-search-deepseek',
-        '  config:',
-        `    apiKeyEnv: ${WEB_FIXTURE_MISSING_KEY_ENV}`,
-        '',
-      ].join('\n'))
+      // T12a-B2 shape arm. The mechanism is identical on both shapes — own
+      // `apiKeyEnv` pointing at a variable that does not exist — but the
+      // MOUNTED provider differs: legacy answers through `web-search-deepseek`
+      // (its lib:278/:303/:313), rc.2 selects `web-deepseek-api` (measured:
+      // dump-config `searchProvider: deepseek-search-api`; the legacy row then
+      // patches a plugin that never serves the call), whose own-ref field is
+      // `searchApiKeyEnv` (dsh-web-deepseek-api lib:475) and whose own-base
+      // field `searchBaseURL` (:474) stays on the dead loopback so a leaked
+      // credential could not turn this into a real network call.
+      appendFileSync(join(sandbox.root, 'e2e.patch.yml'), E2E_SHAPE === E2E_SHAPE_ACTIVATION
+        ? [
+          '',
+          '# T12a-B2 shape arm: rc.2 mounts web-deepseek-api (dump: searchProvider:',
+          '# deepseek-search-api); its credential-ref field is searchApiKeyEnv.',
+          '- id: web-deepseek-api',
+          '  config:',
+          '    searchBaseURL: http://127.0.0.1:1',
+          `    searchApiKeyEnv: ${WEB_FIXTURE_MISSING_KEY_ENV}`,
+          '',
+        ].join('\n')
+        : [
+          '',
+          '# P6-T8: aim the credential reference at a variable that does not exist.',
+          '# DEEPSEEK_API_KEY=MOCK_KEY is always exported by the harness, so leaving',
+          '# the default in place would make this failure unreachable (lib:278/:303/:313).',
+          '- id: web-search-deepseek',
+          '  config:',
+          `    apiKeyEnv: ${WEB_FIXTURE_MISSING_KEY_ENV}`,
+          '',
+        ].join('\n'))
     },
     env: () => ({
       // A dead endpoint as well, so a leaked credential could not turn this into a
@@ -31039,6 +31548,24 @@ const SCENARIOS = [
     name: 'web-search-endpoint-unreachable',
     prompt: WEB_SEARCH_ENDPOINT_PROMPT,
     roles: ['sisyphus'],
+    // T12a-B2 shape arm: on rc.2 the search base is the mounted provider's
+    // own `searchBaseURL` field (dsh-web-deepseek-api lib:474; the legacy
+    // DEEPSEEK_SEARCH_BASE_URL env below stays as the legacy mechanism and is
+    // inert on rc.2 — measured: the rc.2 refusal names the config field, not
+    // the env). The ref is NOT patched here: the key must be PRESENT so the
+    // failure the scenario names is the endpoint, not the credential — the
+    // differentiator the two honesty scenarios exist for.
+    seed: (sandbox) => {
+      if (E2E_SHAPE !== E2E_SHAPE_ACTIVATION) return
+      appendFileSync(join(sandbox.root, 'e2e.patch.yml'), [
+        '',
+        '# T12a-B2 shape arm: dead search base on the provider rc.2 mounts.',
+        '- id: web-deepseek-api',
+        '  config:',
+        '    searchBaseURL: http://127.0.0.1:1',
+        '',
+      ].join('\n'))
+    },
     env: () => ({
       // Port 1 is the canonical dead port: nothing listens, so the connect fails in
       // milliseconds with ECONNREFUSED — no timeout, no network, no key needed.
@@ -31332,6 +31859,10 @@ async function runScenario(def, baseRoutes) {
     writeFileSync(readExpectPath, JSON.stringify({
       rows: DELEGATION_ENTRIES.map((entry) => ({
         id: entry.id,
+        // T12a-B2FIX-C: the bound child preset id, so the validator can assert
+        // the DENY semantics on the face that actually carries them 新形
+        // (`child-read/<presetId>.json` tool-fs knobs); additive on legacy.
+        presetId: entry.presetId,
         deny: denyToolNamesFor(entry) ?? null,
         allow: allowToolNamesFor(entry) ?? null,
         maxDepth: entry.maxDepth,

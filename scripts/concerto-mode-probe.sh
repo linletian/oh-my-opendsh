@@ -482,6 +482,12 @@ ROUTES_ENV="$(node --input-type=module -e "
     console.log('DISTINCT_PROVIDER_COUNT=' + String(seenProviders.size))
     for (const entry of roster.DELEGATION_ENTRIES) {
       console.log('DELEGATION_ID=' + entry.id)
+      // T12a-B2FIX-C: the roster's authored bound-child presetId, per delegation
+      // row. The shared read-face validator asserts DENY semantics 新形 on the
+      // BOUND CHILD document (tool-fs knobs, the only referent rc.2 has — the
+      // conductor row carries no toolFilter), so the expectation JSON must name
+      // the preset it points at. Additive on legacy (the validator ignores it).
+      console.log('DELEGATION_PRESETID=' + entry.id + '=' + entry.presetId)
       console.log('DELEGATION_MAXDEPTH=' + entry.id + '=' + String(entry.maxDepth))
       const deny = roster.denyToolNamesFor(entry)
       const allow = roster.allowToolNamesFor(entry)
@@ -523,6 +529,7 @@ DISTINCT_PROVIDER_COUNT="$(env_lines DISTINCT_PROVIDER_COUNT)"
 ROUTE_FIELDS="$(env_lines ROUTE_FIELD)"
 ROUTE_PROVIDERS="$(env_lines ROUTE_PROVIDER)"
 DELEGATION_IDS="$(env_lines DELEGATION_ID)"
+DELEGATION_PRESETIDS="$(env_lines DELEGATION_PRESETID)"
 DELEGATION_MAXDEPTHS="$(env_lines DELEGATION_MAXDEPTH)"
 DELEGATION_DENIES="$(env_lines DELEGATION_DENY)"
 DELEGATION_ALLOWS="$(env_lines DELEGATION_ALLOW_PLAIN)"
@@ -557,7 +564,7 @@ echo "concerto-probe: P2-T20 roster: $ROSTER_SIZE routes, $DELEGATION_COUNT dele
 ROSTER_EXPECTATIONS_JSON="$SANDBOX/roster-expectations.json"
 node -e '
   const fs = require("node:fs")
-  const [outFile, idsBlob, denyBlob, allowBlob, depthBlob, uniform] = process.argv.slice(1)
+  const [outFile, idsBlob, denyBlob, allowBlob, depthBlob, presetIdBlob, uniform] = process.argv.slice(1)
   const lines = (blob) => String(blob).split("\n").filter((l) => l.length > 0)
   const byId = (blob) => {
     const map = new Map()
@@ -571,8 +578,14 @@ node -e '
   const denies = byId(denyBlob)
   const allows = byId(allowBlob)
   const depths = byId(depthBlob)
+  const presetIds = byId(presetIdBlob)
   const rows = lines(idsBlob).map((id) => ({
     id,
+    // T12a-B2FIX-C: the bound child presetId, so the shared validator can assert
+    // the DENY semantics 新形 on the face that carries them (child-read tool-fs
+    // knobs). Additive on legacy. A deny-bearing row with no presetId would make
+    // that assertion vacuous, so it is REQUIRED to be present here.
+    presetId: presetIds.has(id) ? presetIds.get(id) : null,
     deny: denies.has(id) ? JSON.parse(denies.get(id)) : null,
     allow: allows.has(id) ? allows.get(id).split(", ").filter((n) => n.length > 0) : null,
     maxDepth: Number(depths.get(id)),
@@ -584,7 +597,7 @@ node -e '
   // scripts/verify-concerto-static.mjs c24 asserts exactly that, so this empty
   // list is a checked fact here, not a claim of convenience.
   fs.writeFileSync(outFile, JSON.stringify({ rows, uniformMaxDepth: Number(uniform), sandboxEdits: [] }, null, 2))
-' "$ROSTER_EXPECTATIONS_JSON" "$DELEGATION_IDS" "$DELEGATION_DENIES" "$DELEGATION_ALLOWS" "$DELEGATION_MAXDEPTHS" "$UNIFORM_MAXDEPTH" \
+' "$ROSTER_EXPECTATIONS_JSON" "$DELEGATION_IDS" "$DELEGATION_DENIES" "$DELEGATION_ALLOWS" "$DELEGATION_MAXDEPTHS" "$DELEGATION_PRESETIDS" "$UNIFORM_MAXDEPTH" \
   || fail "could not serialize the roster-derived expectations for the read face"
 [[ -s "$ROSTER_EXPECTATIONS_JSON" ]] \
   || fail "the roster expectation file is empty: $ROSTER_EXPECTATIONS_JSON"

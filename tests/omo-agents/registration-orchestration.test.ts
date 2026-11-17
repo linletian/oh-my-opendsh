@@ -449,6 +449,15 @@ describe('waitShape() — the three legs, one of them through the REAL apply() (
     // hermetic (same discipline as tests/omo-agents/boot-markers.test.ts).
     const sandbox = mkdtempSync(join(tmpdir(), 'omo-b1b-waitshape.'))
     vi.stubEnv('DSH_HOME', sandbox)
+    // B2FIX-A: this test pins the PROBE leg — it asserts the settle marker
+    // `runtime shape=child-preset (source=probe)`, so the shape env must be
+    // UNSET or the explicit answer skips the probe entirely (no parking,
+    // registration at once — the B2 g2 red was exactly that leak from the
+    // rc.2 leg's exported OMO_RUNTIME_SHAPE). Unsetting here is what makes
+    // the park-at-settle window observable; the explicit-env leg is
+    // load-bearing at boot-markers' shape-stubbed tests and the real-boot
+    // probe, and the pure explicit reader is pinned above this describe.
+    vi.stubEnv('OMO_RUNTIME_SHAPE', undefined)
     const lines: string[] = []
     const presets = fakePresets()
     let injectCb: ((injected: never) => unknown) | undefined

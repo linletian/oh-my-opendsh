@@ -653,6 +653,16 @@ describe('P4.5-T5 apply() wiring — registration outlet', () => {
   })
 
   it('0.2.x shape: outlet registers inside the inject callback and returns the disposer', async () => {
+    // B2FIX-A: this test pins the LEGACY outlet form its title names (0.2.x
+    // single-concerto byte path, P4.5-T5/⑥). The rc.2 gate leg exports
+    // OMO_RUNTIME_SHAPE=child-preset for the whole run; left to leak, apply()
+    // would answer the ORCHESTRATION form (11 registers, reverse release) and
+    // the pin below would measure a different product face. The env is unset
+    // HERE so the host face decides (this fake ctx has no provide/get →
+    // stated legacy, q12/q15). NOT a deletion: the child-preset outlet is
+    // load-bearing at registration-orchestration.test.ts (park-at-settle +
+    // 11-order + disposer) and on the real-boot probe face (drive).
+    vi.stubEnv('OMO_RUNTIME_SHAPE', undefined)
     const definitions: any[] = []
     let released = 0
     const service = {
@@ -689,6 +699,14 @@ describe('P4.5-T5 apply() wiring — registration outlet', () => {
   })
 
   it('0.1.5 shape: face absent → face-absent marker, no register, roster line unchanged', async () => {
+    // B2FIX-A: same leak discipline as the test above — this fixture IS the
+    // 0.1.5 host (a service WITHOUT the register face; 0.1.5 predates the
+    // shape token), so the shape env is unset HERE and apply() states the
+    // legacy form through the sanctioned face rule (no provide/get → stated
+    // legacy, q12/q15). Leaked child-preset would run the orchestration arm
+    // against a face that cannot register and answer the orchestrator's
+    // blanket disposer — a different product face than this pin names.
+    vi.stubEnv('OMO_RUNTIME_SHAPE', undefined)
     const service = {
       async list() {
         return [{ id: 'standard', trust: 'system' }, { id: 'concerto', trust: 'user' }]

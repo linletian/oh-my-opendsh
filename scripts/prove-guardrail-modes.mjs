@@ -43,6 +43,8 @@
 //   node scripts/prove-guardrail-modes.mjs <dsh-node_modules>
 // Exit 0 = PASS, exit 1 = FAIL (with every failed assertion printed).
 
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 const [nm] = process.argv.slice(2)
@@ -107,6 +109,23 @@ const manifestRow = (id) => {
 const ctx = new Context()
 await ctx.plugin(SystemPrompt, {})
 await ctx.plugin(ToolRuntime)
+// rc.2 dispatches every `ctx.tools.execute` through a SELECTED EXECUTOR
+// (`selectExecutor` → ToolExecutorUnavailableError without one,
+// dsh-tools/lib/index.js:624-633), so on the rc.2 tree this leg mounts the
+// REAL native executor the base composition mounts — the exact move of the
+// gate-8 precedent scripts/prove-explore-toolfilter.mjs:215-218. The pin
+// this leg stands for is unchanged and still shape-neutral: SystemPrompt,
+// ToolRuntime, the guarded hooks and the post-execute waterfall are all
+// mounted from THIS same installed tree; the executor only closes rc.2's
+// dispatch layer (the B2 g8 run died at exactly that selection). Guarded by
+// existsSync: the 0.2.0 legacy tree has no such face, never needed one, and
+// keeps its pre-mount bytes untouched.
+const EXECUTOR_NATIVE = '@deepseek-ai/dsh-tool-executor-native/lib/index.js'
+const EXECUTOR_MOUNTED = existsSync(join(nm, EXECUTOR_NATIVE))
+if (EXECUTOR_MOUNTED) {
+  await ctx.plugin(await imp(EXECUTOR_NATIVE))
+  note(`executor: REAL dsh-tool-executor-native mounted (${nm} — rc.2 dispatch face, T12 precedent); listener-pattern pin unchanged`)
+}
 
 const bodyCalls = new Map()
 const stubTool = (name) => ({
@@ -128,8 +147,31 @@ await ctx.plugin(Object.assign(
 for (const name of ['read', 'bash']) parentScope.ctx.tools.register(stubTool(name))
 
 async function execAsChild(name, args) {
+  const signal = new AbortController().signal
+  if (EXECUTOR_MOUNTED) {
+    // rc.2 batch face (measured, T12 precedent prove-explore-toolfilter.mjs:
+    // 278-291): input carries `calls:[{type:'tool-call',id,name,arguments}]`,
+    // the answer is { results: [{ callId, result }], additionalContexts }.
+    // The advisory container MOVED from the flat result to the batch answer —
+    // the assertion below still demands the SAME fact (exactly ONE advisory,
+    // byte-equal WARNING_MESSAGE, source omo-hooks/notice), it just reads the
+    // carrier the waterfall actually ferries it in on this face.
+    const batch = await ctx.tools.execute({
+      signal,
+      calls: [{ type: 'tool-call', id: `p3t19-modes-${name}-${Math.random().toString(36).slice(2)}`, name, arguments: args }],
+      agent: parentKey,
+    })
+    const entry = (batch.results ?? [])[0]
+    const res = entry?.result ?? entry
+    const first = res?.content?.[0]
+    return {
+      text: first?.type === 'text' ? first.text : JSON.stringify(res?.content ?? res),
+      isError: res?.isError === true,
+      contexts: batch.additionalContexts ?? res?.additionalContexts,
+    }
+  }
   const result = await ctx.tools.execute({
-    signal: new AbortController().signal,
+    signal,
     callId: CallIdCtor(`p3t19-modes-${name}-${Math.random().toString(36).slice(2)}`),
     name,
     arguments: args,

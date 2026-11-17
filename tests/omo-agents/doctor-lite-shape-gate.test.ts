@@ -388,9 +388,19 @@ const GATE_SCRIPT = join(REPO_ROOT, 'scripts', 'doctor-lite.mjs')
  *  `subagent-config` PASS line — the text the fix round is about. Throws on a
  *  non-zero exit, so a red gate is a loud test failure, never a silent one. */
 function runGate(env: Record<string, string>): string {
+  // B2FIX-A: the map argument is the FULL shape statement for THIS run.
+  // Plain `...process.env` inheritance let the rc.2 leg's exported
+  // OMO_RUNTIME_SHAPE=child-preset leak into the `runGate({})` 'absent'
+  // case, so the gate printed its explicit child-preset label where this
+  // test pins the honest default label. Deleting the token when the caller
+  // does not name it makes 'absent' mean ABSENT on every leg — nothing is
+  // relaxed: the gate still prints whatever it really decided from the env
+  // it was given, and the explicit/auto runs pass their token through.
+  const childEnv: Record<string, string | undefined> = { ...process.env, ...env }
+  if (!('OMO_RUNTIME_SHAPE' in env)) delete childEnv.OMO_RUNTIME_SHAPE
   const out = execFileSync(process.execPath, [GATE_SCRIPT, '--json'], {
     cwd: REPO_ROOT,
-    env: { ...process.env, ...env },
+    env: childEnv as NodeJS.ProcessEnv,
     encoding: 'utf8',
     timeout: 120_000,
     maxBuffer: 32 * 1024 * 1024,
