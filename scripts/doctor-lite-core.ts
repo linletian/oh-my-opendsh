@@ -16,7 +16,10 @@ export interface DshVersion {
  *  (P4.5-T12b, same commit as ci.yml's DSH_VERSION: the pin and everything
  *  derived from it move together — T8d's lesson). Exact minor, not a floor
  *  (phase4.5-tasks Q1: a >= floor would let untested 0.3.x pass silently).
- *  Artifact of the target: installed dsh --version = 0.2.0-rc.2. */
+ *  Artifact of the target: installed dsh --version = 0.2.2-rc.2 — the phase 6.5
+ *  target that became the installed reality at the T12b activation flip (global
+ *  `npm i -g @deepseek-ai/dsh@0.2.2-rc.2`, verified by `dsh --version`; the
+ *  pre-flip installed artifact was 0.2.0-rc.2). Minor stays 0.2.x either way. */
 export const PINNED_MAJOR = 0
 export const PINNED_MINOR = 2
 

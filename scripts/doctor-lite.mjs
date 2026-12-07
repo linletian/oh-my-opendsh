@@ -239,7 +239,7 @@ async function checkDshVersion() {
         'dsh-version',
         'fail',
         `dsh --version returned an unrecognized version string: ${JSON.stringify(found)}`,
-        [`expected a semver like 0.2.0-rc.2 (pinned 0.2.x, decision D7), found ${JSON.stringify(found)}`],
+        [`expected a semver like 0.2.2-rc.2 (pinned 0.2.x, decision D7), found ${JSON.stringify(found)}`],
       )
     }
     if (!isPinnedDshVersion(version)) {

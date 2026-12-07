@@ -1,11 +1,22 @@
 // tests/e2e/fresh-install-drive.test.ts — P6.5-T11-B2 smoke pins for
 // scripts/fresh-install-drive.mjs (the REAL fresh-install driver). SMOKE level
-// by design: the load-bearing judgment for this task is the two-leg RAW run
-// (.omo/evidence/p65t11/b2/fresh-{legacy,rc2}/); this suite only pins that
+// by design: the load-bearing judgment for this task is the RAW run
+// (.omo/evidence/p65t11/b2/fresh-rc2/); this suite only pins that
 // (a) the driver parses and its seams resolve, (b) the shape/leg config cannot
 // drift silently, (c) the MOCKROLE stamping binds to the right anchors and
 // goes LOUD on a missing one, (d) the exit-code convention is the one the
 // header registers. ZERO boot, ZERO network, ZERO sandbox.
+//
+// T12b FLIP RETIREMENT (ACT-B): the fresh-legacy leg retired with the pin flip —
+// its premise (global dsh 0.2.0-rc.2 under TESTED_MAX=0.2.0-rc.2) vanished when
+// compat/TESTED_MAX/global all moved to 0.2.2-rc.2, and a leg that cannot run is
+// retired, never faked. TRADE-OFF REGISTERED here: the legacy-leg seam cases
+// (two-leg exit table, legacy floor, legacy registry victims, legacy→2 mapping)
+// are DELETED with the leg; the driver stays pinned single-leg (rc2→3 kept), the
+// retired 'fresh-legacy' registry is pinned EMPTY (a re-emerged leg must re-open
+// this file), and legacy-SHAPE coverage lives on hermetically in
+// verify-concerto-static's c41 legacy arm (stubbed CLI) + T12b-B1's zero census.
+// Retirement INDEX: .omo/evidence/p65t12b/act-b2/INDEX.md.
 //
 // Precedent: drive.mjs is asserted as TEXT by this repo's suites (it probes at
 // import); this driver is import-SAFE (main() is entry-guarded) so the seams
@@ -27,8 +38,9 @@
 //       PREVIOUSLY-UNREGISTERED class (exact patch-contains:* / prefix @* family)
 //       AND an unregistered emitted id, both LOUD. Raw diff=∅ at
 //       .omo/evidence/p65t11/b2-fix2/raw-registry-diff.txt.
-//   F-B/R2-04 --only single-leg RED exits BY LEG NAME (legacy→2, rc2→3); pinned
-//       as pure seam + raw e2e self-test (--only=fresh-rc2 RED → EXIT=3).
+//   F-B/R2-04 single-leg RED exits BY LEG NAME (rc2→3; 2/4 retired with the
+//       legacy leg at the T12b flip); pinned as pure seam + raw e2e self-test
+//       (--only=fresh-rc2 RED → EXIT=3).
 //   R2-01/R2-02 delegation + child-turn assertions bind persisted session JSONL
 //       EVENTS (tool/call, tool/result), never the tools[] definition face.
 //   R2-03 rc2 asserts the resolve triple on omo-explore AND concerto.
@@ -55,10 +67,8 @@ describe('fresh-install-drive (T11-B2) smoke', () => {
       const out = {
         legs: LEGS.map((l) => ({ name: l.name, version: l.version, shape: l.shape })),
         exit: {
-          allGreen: exitCodeFor([{ leg: 'fresh-legacy', pass: true }, { leg: 'fresh-rc2', pass: true }]),
-          legacyRed: exitCodeFor([{ leg: 'fresh-legacy', pass: false }, { leg: 'fresh-rc2', pass: true }]),
-          rc2Red: exitCodeFor([{ leg: 'fresh-legacy', pass: true }, { leg: 'fresh-rc2', pass: false }]),
-          bothRed: exitCodeFor([{ leg: 'fresh-legacy', pass: false }, { leg: 'fresh-rc2', pass: false }]),
+          allGreen: exitCodeFor([{ leg: 'fresh-rc2', pass: true }]),
+          rc2Red: exitCodeFor([{ leg: 'fresh-rc2', pass: false }]),
         },
         pkg: PROBE_PKG,
       }
@@ -67,13 +77,15 @@ describe('fresh-install-drive (T11-B2) smoke', () => {
     const r = spawnSync(process.execPath, ['--input-type=module', '-e', probe], { encoding: 'utf8', timeout: 30_000 })
     expect(r.status, r.stderr).toBe(0)
     const doc = JSON.parse(r.stdout.trim().split('\n').at(-1)!)
-    expect(doc.legs.map((l: { name: string }) => l.name)).toEqual(['fresh-legacy', 'fresh-rc2'])
-    expect(doc.legs[0].version).toBe('0.2.0-rc.2')
-    expect(doc.legs[0].shape).toBe('legacy')
-    expect(doc.legs[1].version).toBe('0.2.2-rc.2')
-    expect(doc.legs[1].shape).toBe('activation')
-    // The exit-code convention the header registers: 0 / 2 / 3 / 4.
-    expect(doc.exit).toEqual({ allGreen: 0, legacyRed: 2, rc2Red: 3, bothRed: 4 })
+    // SINGLE-LEG since the T12b flip: fresh-legacy retired with the pin (header +
+    // INDEX act-b2/INDEX.md) — the driver must not regrow a leg whose premise is
+    // gone; if it ever does, THIS line is the review door that reopens.
+    expect(doc.legs.map((l: { name: string }) => l.name)).toEqual(['fresh-rc2'])
+    expect(doc.legs[0].version).toBe('0.2.2-rc.2')
+    expect(doc.legs[0].shape).toBe('activation')
+    // The exit-code convention the header registers: 0 green / 3 rc2 RED (2/4
+    // retired with the legacy leg; 1 = infra, handled by main()).
+    expect(doc.exit).toEqual({ allGreen: 0, rc2Red: 3 })
     expect(doc.pkg).toBe('@omo-e2e/fresh-probe-plugin')
   })
 
@@ -238,6 +250,12 @@ describe('fresh-install-drive (T11-B2) smoke', () => {
     expect(text).toContain('NO OMO_ALLOW_UNTESTED_DSH')
     // a refusal home is its OWN throwaway HOME/DSH_HOME, never the install home:
     expect(text).toContain('guard-refuse')
+    // T12b flip adaptation: the probe stubs its CLI one rc ABOVE the flipped
+    // bound (0.2.3-rc.1 > TESTED_MAX=0.2.2-rc.2) and pins BOTH version tokens on
+    // the refusal line — the arm cannot silently slide back onto rc.2 (which now
+    // installs by itself) or onto a stale bound:
+    expect(text).toContain('0.2.3-rc.1')
+    expect(text).toMatch(/\/0\\\.2\\\.3-rc\\\.1\/\.test\(refusalLine\) && \/TESTED_MAX=0\\\.2\\\.2-rc\\\.2\//)
   })
 
   // F-3 (b2 tester): the rc.2 WARNING pair lives in raw-install.log (the installer's
@@ -270,11 +288,11 @@ describe('fresh-install-drive (T11-B2) smoke', () => {
       const withoutChild = presentAll.filter((id) => id !== 'explore-child-ran-first-turn')
       console.log(JSON.stringify({
         reqLen: req.length,
-        reqLenLegacy: requiredCheckIdsFor('fresh-legacy').length,
+        legacyRegistryLen: requiredCheckIdsFor('fresh-legacy').length,
         intactMissing: missingRequiredIds(req, presentAll),
         deletedMissing: missingRequiredIds(req, withoutChild),
         floors: LEG_CHECK_COUNT_FLOOR,
-        rc2DeletedExit: exitCodeFor([{ leg: 'fresh-legacy', pass: true }, { leg: 'fresh-rc2', pass: false }]),
+        rc2DeletedExit: exitCodeFor([{ leg: 'fresh-rc2', pass: false }]),
       }))
     `
     const r = spawnSync(process.execPath, ['--input-type=module', '-e', probe], { encoding: 'utf8', timeout: 30_000 })
@@ -285,15 +303,16 @@ describe('fresh-install-drive (T11-B2) smoke', () => {
     // the deletion the tester proved silent is now a named, leg-local RED:
     expect(doc.deletedMissing).toEqual(['explore-child-ran-first-turn'])
     expect(doc.rc2DeletedExit).toBe(3)
-    // floors are leg-local tripwires kept BELOW the RAW-measured totals (legacy
-    // 38, rc2 63 — b2-fix2 raw run) and UNCHANGED by the exhaustive registry
-    // (task book: floor 不动 — required now binds assertion IDENTITY at full
-    // 36/57; the floor is the redundant count trip under it):
-    expect(doc.floors['fresh-legacy']).toBe(32)
+    // the retired legacy registry is pinned EMPTY — the leg is gone, a re-added
+    // entry must reopen this smoke (T12b flip retirement):
+    expect(doc.legacyRegistryLen).toBe(0)
+    // floors are leg-local tripwires kept BELOW the RAW-measured total (rc2 63 —
+    // b2-fix2 raw run) and UNCHANGED by the exhaustive registry (task book: floor
+    // 不动 — required now binds assertion IDENTITY at full 57; the floor is the
+    // redundant count trip under it; the legacy floor retired with the leg):
+    expect(Object.keys(doc.floors)).toEqual(['fresh-rc2'])
     expect(doc.floors['fresh-rc2']).toBe(50)
-    expect(doc.floors['fresh-legacy']).toBeLessThan(doc.reqLenLegacy)
     expect(doc.floors['fresh-rc2']).toBeLessThan(doc.reqLen)
-    expect(doc.floors['fresh-legacy']).toBeLessThan(37)
     expect(doc.floors['fresh-rc2']).toBeLessThan(58)
     const text = readFileSync(DRIVER, 'utf8')
     expect(text).toContain('leg-required-checks-complete')
@@ -311,8 +330,8 @@ describe('fresh-install-drive (T11-B2) smoke', () => {
     const probe = `
       import { requiredCheckIdsFor, missingRequiredIds, unregisteredIds, FOOT_CHECK_IDS } from ${JSON.stringify(DRIVER)}
       const out = {}
-      const exactVictims = { 'fresh-legacy': 'patch-contains:{{cwd}}', 'fresh-rc2': 'patch-contains:disabled_true' }
-      for (const leg of ['fresh-legacy', 'fresh-rc2']) {
+      const exactVictims = { 'fresh-rc2': 'patch-contains:disabled_true' }
+      for (const leg of ['fresh-rc2']) {
         const req = requiredCheckIdsFor(leg)
         const preFoot = req.filter((r) => !FOOT_CHECK_IDS.includes(r))
         // expand the registry into the id set the leg emits (uuid tags included):
@@ -334,45 +353,45 @@ describe('fresh-install-drive (T11-B2) smoke', () => {
     const r = spawnSync(process.execPath, ['--input-type=module', '-e', probe], { encoding: 'utf8', timeout: 30_000 })
     expect(r.status, r.stderr).toBe(0)
     const doc = JSON.parse(r.stdout.trim().split('\n').at(-1)!)
-    for (const leg of ['fresh-legacy', 'fresh-rc2']) {
+    for (const leg of ['fresh-rc2']) {
       expect(doc[leg].intactMissing, `${leg}: intact registry must miss nothing`).toEqual([])
       expect(doc[leg].intactUnregistered, `${leg}: every emitted id must be covered`).toEqual([])
       expect(doc[leg].deletedExact.length).toBe(1)
       expect(doc[leg].deletedPrefix).toContain('wire-bundle-off@*')
       expect(doc[leg].foreign).toEqual(['wire-brand-new-check@conductor'])
     }
-    expect(doc['fresh-legacy'].deletedExact).toEqual(['patch-contains:{{cwd}}'])
     expect(doc['fresh-rc2'].deletedExact).toEqual(['patch-contains:disabled_true'])
     const text = readFileSync(DRIVER, 'utf8')
     expect(text).toContain('leg-emitted-ids-all-registered')
     expect(text).toContain('unregisteredIds')
   })
 
-  // F-B / R2-04 (MINOR): --only single-leg RED exits BY LEG NAME (legacy→2,
-  // rc2→3) — the blanket `: 2` fallback that made an rc2 --only RED exit 2
-  // (b2-tester2 raw-RF4) is gone; main() delegates to exitCodeFor (pinned in text,
-  // so the smoke seam IS the main path). Raw e2e proof: b2-fix2 raw-only-rc2-red.
-  it('F-B/R2-04: --only single-leg red exits by leg name (rc2→3, legacy→2)', () => {
+  // F-B / R2-04 (MINOR), single-leg caliber since the T12b flip: RED exits BY
+  // LEG NAME (rc2→3 kept; legacy→2 and both→4 retire with the leg) — the blanket
+  // `: 2` fallback that made an rc2 --only RED exit 2 (b2-tester2 raw-RF4) is
+  // gone; main() delegates to exitCodeFor (pinned in text, so the smoke seam IS
+  // the main path). Raw e2e proof: b2-fix2 raw-only-rc2-red.
+  it('F-B/R2-04: single-leg red exits by leg name (rc2→3); legacy codes retired', () => {
     const probe = `
       import { exitCodeFor } from ${JSON.stringify(DRIVER)}
       console.log(JSON.stringify({
         rc2OnlyRed: exitCodeFor([{ leg: 'fresh-rc2', pass: false }]),
-        legacyOnlyRed: exitCodeFor([{ leg: 'fresh-legacy', pass: false }]),
         rc2OnlyGreen: exitCodeFor([{ leg: 'fresh-rc2', pass: true }]),
-        legacyOnlyGreen: exitCodeFor([{ leg: 'fresh-legacy', pass: true }]),
+        emptyVerdicts: exitCodeFor([]),
       }))
     `
     const r = spawnSync(process.execPath, ['--input-type=module', '-e', probe], { encoding: 'utf8', timeout: 30_000 })
     expect(r.status, r.stderr).toBe(0)
     const doc = JSON.parse(r.stdout.trim().split('\n').at(-1)!)
     expect(doc.rc2OnlyRed).toBe(3)
-    expect(doc.legacyOnlyRed).toBe(2)
     expect(doc.rc2OnlyGreen).toBe(0)
-    expect(doc.legacyOnlyGreen).toBe(0)
+    expect(doc.emptyVerdicts).toBe(0)
     const text = readFileSync(DRIVER, 'utf8')
-    // the two-leg path is unchanged AND main() shares the SAME function:
+    // main() shares the SAME function, and exitCodeFor is the retired single-leg
+    // form — no legacy verdict may re-enter the table:
     expect(text).toMatch(/return exitCodeFor\(verdicts\)/)
-    expect(text).toMatch(/if \(legacy && rc2\) return legacy\.pass && rc2\.pass \? 0 : \(!legacy\.pass && !rc2\.pass \? 4 : \(rc2\.pass \? 2 : 3\)\)/)
+    expect(text).toMatch(/const red = verdicts\.find\(\(v\) => !v\.pass\)\s*\n\s*return red \? 3 : 0/)
+    expect(text).not.toMatch(/verdicts\.find\(\(v\) => v\.leg === 'fresh-legacy'\)/)
   })
 
   // R2-01/R2-02 (MINOR): delegation + child-turn assertions bind the PERSISTED
@@ -392,18 +411,16 @@ describe('fresh-install-drive (T11-B2) smoke', () => {
     expect(text).toContain('e.hasResult && e.isError === false')
     // the old laundered weak form is GONE (missing flag passed as success):
     expect(text).not.toMatch(/A\.check\(\s*'explore-child-executed-read',[^)]*isError !== true/)
-    // both ids registered on BOTH legs (+ the T12a partition row):
+    // the ids are registered on the single surviving leg (rc2):
     const probe = `
       import { requiredCheckIdsFor } from ${JSON.stringify(DRIVER)}
       console.log(JSON.stringify({
-        legacy: ['delegation-tool-call-invoked', 'explore-child-executed-read', 'child-read-scope-partition'].map((id) => requiredCheckIdsFor('fresh-legacy').includes(id)),
         rc2: ['delegation-tool-call-invoked', 'explore-child-executed-read', 'child-read-scope-partition'].map((id) => requiredCheckIdsFor('fresh-rc2').includes(id)),
       }))
     `
     const r = spawnSync(process.execPath, ['--input-type=module', '-e', probe], { encoding: 'utf8', timeout: 30_000 })
     expect(r.status, r.stderr).toBe(0)
     const doc = JSON.parse(r.stdout.trim().split('\n').at(-1)!)
-    expect(doc.legacy).toEqual([true, true, true])
     expect(doc.rc2).toEqual([true, true, true])
   })
 
@@ -482,7 +499,8 @@ describe('fresh-install-drive (T11-B2) smoke', () => {
   })
 
   // R2-03 (MINOR): rc2 asserts the resolve triple on BOTH probed targets
-  // (omo-explore AND concerto); legacy keeps its concerto triple.
+  // (omo-explore AND concerto); the legacy concerto-only registry retired with
+  // the leg at the T12b flip (pinned gone below).
   it('R2-03: rc2 registry covers resolve-concerto-* and the driver asserts every resolved target', () => {
     const probe = `
       import { requiredCheckIdsFor } from ${JSON.stringify(DRIVER)}
@@ -492,8 +510,7 @@ describe('fresh-install-drive (T11-B2) smoke', () => {
       console.log(JSON.stringify({
         rc2Concerto: triple('concerto').filter((id) => !rc2.includes(id)),
         rc2Explore: triple('omo-explore').filter((id) => !rc2.includes(id)),
-        legacyConcerto: triple('concerto').filter((id) => !legacy.includes(id)),
-        legacyExtraResolve: legacy.filter((id) => id.startsWith('resolve-') && !triple('concerto').includes(id)),
+        legacyRegistryLen: legacy.length,
       }))
     `
     const r = spawnSync(process.execPath, ['--input-type=module', '-e', probe], { encoding: 'utf8', timeout: 30_000 })
@@ -501,8 +518,7 @@ describe('fresh-install-drive (T11-B2) smoke', () => {
     const doc = JSON.parse(r.stdout.trim().split('\n').at(-1)!)
     expect(doc.rc2Concerto).toEqual([])
     expect(doc.rc2Explore).toEqual([])
-    expect(doc.legacyConcerto).toEqual([])
-    expect(doc.legacyExtraResolve).toEqual([])
+    expect(doc.legacyRegistryLen).toBe(0)
     const text = readFileSync(DRIVER, 'utf8')
     // every row the probe answered gets the triple (no resolved-but-unasserted target):
     expect(text).toContain('resolve-${targetId}-not-threw')

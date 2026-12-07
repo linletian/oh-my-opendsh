@@ -54,9 +54,10 @@ SET="${D}/settings.yaml"
 # refused BY NAME until it becomes a `tested` row in .omo/compat.yaml. The
 # guard lives in the compat matrix's shadow — it is the promise of that row,
 # enforced at the one place every user actually touches.
-# T12a flips this pin to "0.2.2-rc.2" in the SAME change that moves the
-# 0.2.2-rc.2 row of .omo/compat.yaml to `tested:` — never earlier, never later.
-TESTED_MAX="0.2.0-rc.2"
+# T12b FLIPPED this pin to "0.2.2-rc.2" in the SAME commit that moved the
+# 0.2.2-rc.2 row of .omo/compat.yaml to `tested:` — never earlier, never later
+# (ruling 4; pending list .omo/evidence/p65t12a/b4/pending-activation.md §2).
+TESTED_MAX="0.2.2-rc.2"
 
 # ---- install-shape pins (phase 6.5 T11-B1; plan §4.7, rulings 1/2/4) -------
 # NEW_SHAPE_PIN_EXACT — the ONE version whose install renders the NEW declarative
@@ -78,11 +79,17 @@ TESTED_MAX="0.2.0-rc.2"
 # byte-preserving (ruling 2: {{cwd}} suffix + persona/toolFilter trio until T12b).
 # An OMO_ALLOW_UNTESTED_DSH=1 override carrying an UNPINNED version installs the
 # LEGACY shape too (T13's pinned contract: the override lifts the GUARD, it does
-# not pick a shape) — with a loud WARNING, because the old form is proven broken
-# on the rc.2 family (T4-B2b: persona refused AT registration). 越界版本被具名拒绝
-# remains the guard's own arm (no override → named refusal above TESTED_MAX).
-# The TESTED_MAX flip stays with T12a in the same commit as the pin (ruling 4);
-# nothing moves here.
+# not pick a shape). 越界版本被具名拒绝 remains the guard's own arm (no override →
+# named refusal above TESTED_MAX).
+# F-3 (R2, FLIP-FIX-1, owner ruling 警告去门化): the LEGACY-form WARNING is NOT
+# an override-only signal — EVERY non-pin version that reaches the write stage on
+# shape=legacy is warned about by name, because the old form is proven broken on
+# the rc.2 family (T4-B2b: persona refused AT registration) and an in-bound
+# non-pin install (e.g. 0.2.2-rc.1) lands on that same proven-broken form. The
+# override path keeps its DOUBLE warning: guard WARNING + this legacy WARNING.
+# Face pin: tests/omo-agents/installer-declaration-face.test.ts (T33 arm).
+# The TESTED_MAX flip stayed with the pin in one commit (ruling 4) — T12b moved
+# both together, as the comment above TESTED_MAX records; nothing else moves here.
 NEW_SHAPE_PIN_EXACT="0.2.2-rc.2"
 OMO_INSTALL_SHAPE=""
 
@@ -134,13 +141,15 @@ fi
 #     "0.2" reads as "0.2.0"; leading junk ("dsh 0.2.0-rc.2") is stripped;
 #   • TESTED_MAX is the INCLUSIVE bound of its tested MAJOR.MINOR.PATCH
 #     TRIPLE (主线程裁定, plan phase6.5-tasks.md §T0 完成判定「正例（0.2.0
-#     通过）」): everything ≤ TESTED_MAX passes (0.2.0-rc.1, 0.2.0-rc.2),
-#     AND the stable release of that same triple passes too — 0.2.0 compares
-#     EQUAL to TESTED_MAX=0.2.0-rc.2, it sits ON the tested bound, not above
+#     通过）」): everything ≤ TESTED_MAX passes (0.2.0-rc.1, 0.2.0-rc.2,
+#     0.2.2-rc.1 — measured against the TESTED_MAX above, raw
+#     .omo/evidence/p65t12b/act-b2/03-cmp-truth-table-0.2.2-rc.2.raw),
+#     AND the stable release of that same triple passes too — 0.2.2 compares
+#     EQUAL to TESTED_MAX=0.2.2-rc.2, it sits ON the tested bound, not above
 #     it, and installs warning-free;
-#   • a HIGHER prerelease of the same triple still REFUSES (0.2.0-rc.3 >
-#     0.2.0-rc.2), and every cross-triple bump REFUSES (0.2.1-rc.2,
-#     0.2.2-rc.2, 1.0.0 — ahead of the whole tested triple; 0.1.x stays the
+#   • a HIGHER prerelease of the same triple still REFUSES (0.2.2-rc.3 >
+#     0.2.2-rc.2), and every cross-triple bump REFUSES (0.2.3-rc.1,
+#     0.2.9-rc.1, 1.0.0 — ahead of the whole tested triple; 0.1.x stays the
 #     lower gate's job);
 #   • two prereleases compare dot-separated identifier by identifier: digit
 #     runs numerically (rc.9 < rc.10), other text by ASCII (alpha < rc).
@@ -231,8 +240,8 @@ dsh_ver_cmp() {
   # equal core triple + A is a STABLE release → 0, not 1. TESTED_MAX bounds
   # the tested triple INCLUSIVELY, so the stable release of B's own triple
   # sits ON the bound and the gate's `-gt 0` test lets it install. A higher
-  # prerelease of that triple (0.2.0-rc.3 vs 0.2.0-rc.2) is NOT this arm —
-  # both sides carry prereleases there and _pre_cmp still answers 1 → refuse.
+  # prerelease of that triple (0.2.2-rc.3 vs 0.2.2-rc.2 on today's bound) is
+  # NOT this arm — both sides carry prereleases there and _pre_cmp answers 1 → refuse.
   # The rule is guard-directional (A=detected, B=TESTED_MAX): a prerelease
   # facing a release of the same triple still answers -1 on the next line.
   [ -z "$_ca" ] && { echo 0; return; }   # same triple: release sits ON the bound
@@ -273,8 +282,11 @@ echo "==> detected dsh ${DSH_VER} — install face: ${DSH_FACE}"
 #     other version — T13's pinned contract "OMO_ALLOW_UNTESTED_DSH=1 installs
 #     anyway": the override lifts the GUARD, it does not pick a shape, so an
 #     unpinned version gets the ONLY shape the installer shipped before T11,
-#     with a loud WARNING naming it). 越界版本被具名拒绝 stays the GUARD's job
-#     (no override → refusal above TESTED_MAX, text naming the override).
+#     with a loud WARNING naming it — on BOTH paths since FLIP-FIX-1 (F-3 警告
+#     去门化): the shape warning is a property of the SHAPE, not of the override;
+#     the override path prints the guard WARNING *and* this legacy WARNING).
+#     越界版本被具名拒绝 stays the GUARD's job (no override → refusal above
+#     TESTED_MAX, text naming the override).
 OMO_SHAPE_HEAD="$(printf '%s' "$DSH_VER" | sed -e 's/^[^0-9]*//' -e 's/[[:space:]].*$//')"
 case "$OMO_SHAPE_HEAD" in
   "$NEW_SHAPE_PIN_EXACT")
@@ -292,8 +304,21 @@ case "$OMO_SHAPE_HEAD" in
     OMO_INSTALL_SHAPE="legacy"
     ;;
 esac
-if [ "${OMO_GUARD_BYPASSED:-}" = "1" ] && [ "$OMO_INSTALL_SHAPE" = "legacy" ]; then
-  echo "WARNING: dev-override is carrying dsh '${DSH_VER}' on the LEGACY shape — the new shape is pinned to '${NEW_SHAPE_PIN_EXACT}' EXACTLY and this version is not it; the legacy form is proven broken on the rc.2 family (T4-B2b). Dev-only, not a tested combination."
+# F-3 (R2, FLIP-FIX-1 — owner ruling 警告去门化): this warning keys on the
+# SHAPE, never on the override. Any non-pin version that reaches the write stage
+# on shape=legacy gets it BY NAME — an in-bound implicit-latest install (npm
+# next/latest are 0.2.2-rc.5 since 2026-11-18, refused by the guard; the
+# tolerated in-bound non-pin lands here) rides the same proven-broken form. The
+# OMO_GUARD_BYPASSED=1 branch keeps the dev-override wording byte-for-byte —
+# that is the text c41 (verify-concerto-static, /on the LEGACY shape/) and c41.1
+# (/0.2.2-rc.1' on the LEGACY shape/) pin; the override path stays DOUBLE
+# (guard WARNING above + this legacy WARNING).
+if [ "$OMO_INSTALL_SHAPE" = "legacy" ]; then
+  if [ "${OMO_GUARD_BYPASSED:-}" = "1" ]; then
+    echo "WARNING: dev-override is carrying dsh '${DSH_VER}' on the LEGACY shape — the new shape is pinned to '${NEW_SHAPE_PIN_EXACT}' EXACTLY and this version is not it; the legacy form is proven broken on the rc.2 family (T4-B2b). Dev-only, not a tested combination."
+  else
+    echo "WARNING: dsh '${DSH_VER}' installs on the LEGACY shape — the new shape is pinned to '${NEW_SHAPE_PIN_EXACT}' EXACTLY and this version is not it; the legacy form is proven broken on the rc.2 family (T4-B2b). For the tested target, install dsh explicitly at ${NEW_SHAPE_PIN_EXACT} and rerun."
+  fi
 fi
 echo "==> install shape: ${OMO_INSTALL_SHAPE} (pin: new=${NEW_SHAPE_PIN_EXACT}, TESTED_MAX=${TESTED_MAX})"
 

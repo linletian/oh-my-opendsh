@@ -62,21 +62,28 @@ The base experience needs only the preset: the conductor persona and the explore
 > installer this page describes. (PR #12 review; the alias content is hard-gated at release.sh
 > step 7b and watched weekly by the compat-probe sentinel.)
 
-> 🧪 **Phase 6.5 T0 runtime boundary (2026-11-12).** The compat `tested` dsh upper bound remains
-> **0.2.0-rc.2**. The **0.2.2 line through 0.2.2-rc.2 inclusive is unverified**; this covers both
-> npm **`next` = `0.2.2-rc.2`** and **`latest` = `0.2.2-rc.1`** (`latest` is not rc.2). The `v0.2`
-> alias stays frozen. Until T12a flips the pin, do not run `npm i -g @deepseek-ai/dsh` for Phase 6.5.
-> Install rc.2 only in an isolated prefix/temporary install tree, explicitly naming
-> `@deepseek-ai/dsh@0.2.2-rc.2` and a fixed `--before`; every rc.2 boot, probe, and e2e run must use
-> isolated `DSH_HOME`, profile, and session store paths, never the global 0.2.0 daily environment.
+> 🧪 **Phase 6.5 activation flip (2026-12-07).** The 2026-11-12 runtime boundary is lifted: the compat
+> `tested` dsh upper bound is now **0.2.2-rc.2** (inside the tested bound means **installable**, not
+> tested: `0.2.2-rc.2` is the tested row, and a lower version inside the bound only means the guard lets
+> it through). npm **`next`** and **`latest`** — measured 2026-12-07, raw in `.omo/evidence/p65t12b/flip-fix/` —
+> are **`0.2.2-rc.5`** (`alpha` = `0.2.3-alpha.4`): both sit **above** this bound, so an implicit `latest`
+> install is **refused by name** by the tested-upper-bound guard (rc=1, nothing written). Install the tested
+> target explicitly: `npm i -g @deepseek-ai/dsh@0.2.2-rc.2`. Dist-tag drift is registered weekly by the
+> `check-compat-probes` sentinel. The `v0.2` alias stays frozen (owner ruling F-8). The global dsh **is**
+> `0.2.2-rc.2` since this flip (`npm i -g @deepseek-ai/dsh@0.2.2-rc.2`, verified by `dsh --version`).
+> Isolated `DSH_HOME`, profile, and session store paths are still required for any dual-runtime testing work.
 >
-> **Tested-upper-bound guard.** The checkout installer currently sets `TESTED_MAX=0.2.0-rc.2`; T12a
-> moves it to `0.2.2-rc.2` together with the compat `tested` transition. By default, a version above
+> **Tested-upper-bound guard.** The checkout installer sets `TESTED_MAX=0.2.2-rc.2` (same commit as the
+> compat `tested` transition). By default, a version above
 > the bound is refused by name before any download or write. The bound is inclusive for the tested
-> triple: `≤0.2.0-rc.2` (including `0.2.0-rc.1` and `0.2.0-rc.2`) and the same-triple stable release
-> `0.2.0` are allowed, while `0.2.0-rc.3+` and cross-triple versions such as `0.2.1-*` and `0.2.1+`
+> triple: `≤0.2.2-rc.2` (including `0.2.2-rc.1` and `0.2.2-rc.2`) and the same-triple stable release
+> `0.2.2` are allowed, while `0.2.2-rc.3+` and cross-triple versions such as `0.2.3-*` and `0.2.3+`
 > are refused. `OMO_ALLOW_UNTESTED_DSH=1` is a development-only override: it permits the install and
 > prints a loud `WARNING`, but does **not** move compat to `tested` or make the runtime tested.
+> Inside the bound yet off the exact shape pin — `0.2.2-rc.1`, or the stable `0.2.2` — the install goes
+> through as well, but on the **legacy** shape, and it prints a `WARNING` naming that shape: the legacy
+> form is proven broken on the rc.2 family (T4-B2b). Only the exact `0.2.2-rc.2` pin renders the new
+> **child-preset** shape.
 
 All three options run the same `scripts/install-concerto.sh`, and the script branches on your dsh
 version (`dsh --version`) before it installs anything: **dsh ≥ 0.2** gets the preset rendered as a

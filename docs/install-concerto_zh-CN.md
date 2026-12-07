@@ -53,19 +53,26 @@
 > 旧模型 id）。发版前移别名之前，请用**方式 C**——仓库 checkout 里的才是本页描述的声明式
 > 安装器。（PR #12 评审；别名内容由 release.sh step 7b 硬门把关、周哨兵盯梢。）
 
-> 🧪 **Phase 6.5 T0 运行时边界（2026-11-12）。** compat `tested` 的 dsh 已测试上界仍为
-> **0.2.0-rc.2**。**0.2.2 线在 0.2.2-rc.2 以内（含）均未验证**；这同时覆盖 npm
-> **`next` = `0.2.2-rc.2`** 与 **`latest` = `0.2.2-rc.1`**（`latest` 不是 rc.2）。`v0.2` 别名保持冻结。
-> T12a 翻 pin 之前，不得为 Phase 6.5 执行 `npm i -g @deepseek-ai/dsh`。rc.2 只能装进独立
-> prefix/临时安装树，并显式指定 `@deepseek-ai/dsh@0.2.2-rc.2` 与固定 `--before`；所有 rc.2 的
-> boot/探针/e2e 必须使用独立的 `DSH_HOME`、profile、session store 路径，不得复用全局 0.2.0 日常环境。
+> 🧪 **Phase 6.5 激活翻转（2026-12-07）。** 2026-11-12 的运行时边界已解除：compat `tested` 的 dsh
+> 已测试上界现为 **0.2.2-rc.2**（「界内」义为**可安装**，不是已测试：已测试行只有 `0.2.2-rc.2` 本身，
+> 界内更低的版本只是守卫放行）。npm
+> **`next`** 与 **`latest`**（2026-12-07 实测，raw 见 `.omo/evidence/p65t12b/flip-fix/`）均为
+> **`0.2.2-rc.5`**（`alpha` = `0.2.3-alpha.4`）：两个 dist-tag 都在本上界**之上**，隐式 `latest`
+> 安装会被已测试上界守卫**具名拒绝**（rc=1，零写盘）；安装已测试目标须显式指定
+> `npm i -g @deepseek-ai/dsh@0.2.2-rc.2`。dist-tag 漂移由周哨兵 `check-compat-probes` 登记。
+> `v0.2` 别名保持冻结（业主裁定 F-8）。全局 dsh 自本翻转起**就是** `0.2.2-rc.2`
+> （`npm i -g @deepseek-ai/dsh@0.2.2-rc.2`，`dsh --version` 亲验）。任何双运行时测试工作仍须
+> 使用独立的 `DSH_HOME`、profile、session store 路径。
 >
-> **已测试上界守卫。** checkout 安装器当前设置 `TESTED_MAX=0.2.0-rc.2`；T12a 将它与 compat `tested`
-> 迁移同步改为 `0.2.2-rc.2`。默认情况下，超出上界的版本会在任何下载或写盘之前被具名拒绝。
-> 该上界对已测试三元组采用包含式语义：允许 `≤0.2.0-rc.2`（含 `0.2.0-rc.1` 与 `0.2.0-rc.2`）及
-> 同三元组 stable `0.2.0`，拒绝 `0.2.0-rc.3+` 与 `0.2.1-*`、`0.2.1+` 等跨三元组版本。
+> **已测试上界守卫。** checkout 安装器设置 `TESTED_MAX=0.2.2-rc.2`（与 compat `tested`
+> 迁移同一 commit）。默认情况下，超出上界的版本会在任何下载或写盘之前被具名拒绝。
+> 该上界对已测试三元组采用包含式语义：允许 `≤0.2.2-rc.2`（含 `0.2.2-rc.1` 与 `0.2.2-rc.2`）及
+> 同三元组 stable `0.2.2`，拒绝 `0.2.2-rc.3+` 与 `0.2.3-*`、`0.2.3+` 等跨三元组版本。
 > `OMO_ALLOW_UNTESTED_DSH=1` 是仅供开发的覆盖：它放行安装并打印响亮的 `WARNING`，但**不会**把 compat
 > 迁为 `tested`，也不代表该运行时已通过测试。
+> 界内但不在精确 shape pin 上——例如 `0.2.2-rc.1`，或 stable `0.2.2`——同样会放行，但落在 **legacy** 形，
+> 并打印点名该形的 `WARNING`：legacy 形在 rc.2 族已被证坏（T4-B2b）。只有精确的 `0.2.2-rc.2` pin 才渲染
+> 新的 **child-preset** 形。
 
 三种方式跑的是同一个 `scripts/install-concerto.sh`，它在动手前先跑 `dsh --version` 分流：**dsh ≥ 0.2**
 把 preset 渲染成**一条声明行**写进 `${DSH_HOME:-$HOME/.dsh}/profiles/web/cordis.patch.yml`；

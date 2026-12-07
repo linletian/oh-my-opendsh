@@ -73,13 +73,14 @@ targets**, each on its own route binding.
   > never reads (silent no-op). Until then, install from a repo checkout instead (Option C in the
   > guide). PR #12 review; watched by the weekly compat-probe sentinel.
   >
-  > 🧪 **Phase 6.5 T0 runtime note (2026-11-12):** the compat `tested` dsh upper bound remains
-  > **0.2.0-rc.2**. The **0.2.2 line through 0.2.2-rc.2 inclusive is unverified**; this covers both
-  > npm **`next` = `0.2.2-rc.2`** and **`latest` = `0.2.2-rc.1`** (`latest` is not rc.2). The `v0.2`
-  > alias stays frozen. Until T12a flips the pin, do not run `npm i -g @deepseek-ai/dsh` for Phase 6.5.
-  > Install rc.2 only in an isolated prefix/temporary install tree, explicitly naming
-  > `@deepseek-ai/dsh@0.2.2-rc.2` and a fixed `--before`; every rc.2 boot, probe, and e2e run must use
-  > isolated `DSH_HOME`, profile, and session store paths, never the global 0.2.0 daily environment.
+  > 🧪 **Phase 6.5 runtime note — the T12b activation flip landed (2026-12-07):** the compat `tested`
+  > dsh upper bound is **0.2.2-rc.2**, and that `tested` row is itself the tested target. npm
+  > **`next`** and **`latest`** — measured 2026-12-07, raw in `.omo/evidence/p65t12b/flip-fix2/` — are
+  > **`0.2.2-rc.5`**, i.e. **above** this bound: an implicit `latest` install is **refused by name** by
+  > the tested-upper-bound guard (rc=1, nothing written). Install the tested target explicitly:
+  > `npm i -g @deepseek-ai/dsh@0.2.2-rc.2`. The global dsh **is** `0.2.2-rc.2` since this flip
+  > (`dsh --version` verified). The `v0.2` alias stays frozen (owner ruling F-8). Dual-runtime work still
+  > requires isolated `DSH_HOME`, profile, and session store paths.
 
 - **Let DSH install itself** — send any DSH session the copy-paste prompt from
   [docs/install-concerto.md](./docs/install-concerto.md) and it sets itself up.
@@ -132,7 +133,9 @@ rather than in code.
 
 ## Current Status
 
-🟢 **MVP v0.2 line; dsh 0.2.0-rc.2 pinned (D17 cutover — 0.1.x compatibility dropped)**
+🟢 **MVP v0.2 line; dsh 0.2.0-rc.2 pinned (D17 cutover — 0.1.x compatibility dropped)** — the pin named
+here is the **CI pin** (`DSH_VERSION` in `.github/workflows/ci.yml`); moving it is the `scripts/bump-dsh.sh`
+batch's job, not this flip's. For the runtime install guidance see the note above (tested bound `0.2.2-rc.2`).
 
 - ✅ Feasibility report complete ([`docs/feasibility-report.md`](./docs/feasibility-report.md), 16 sections: 2026-08-16 main body + 2026-08-19 follow-up research + 2026-08-29 follow-up note + 2026-09-11 OMO v5.0 errata)
 - ✅ 18 decisions confirmed + 6 risk dispositions registered (see the [decision record](./docs/decisions.md))
@@ -187,7 +190,7 @@ The version management & release process (decision D13; principles: automation f
 
 | Item | Value |
 |---|---|
-| **DSH version** | **0.2.0-rc.2** (MIT; CI-pinned since the D17 cutover, P4.5-T12b — 0.1.x compatibility dropped) — seat ids re-pinned to the 0.2.x route catalogs in the same change ([analysis](./docs/dsh-0.2.0-rc.2-review.md)). Historical pins: 0.1.5-rc.1 (verified end-to-end in the 2026-09-10 upgrade, [review](./docs/dsh-0.1.5-rc.1-review.md), [pitfalls P-20](./docs/mvp-pitfalls.md)), 0.1.0-rc.6 (MVP closeout), with 0.1.2-alpha.1 reviewed but never pinned |
+| **DSH version** | **0.2.0-rc.2** (MIT; CI-pinned since the D17 cutover, P4.5-T12b — 0.1.x compatibility dropped; this row states the **CI pin**, which the `scripts/bump-dsh.sh` batch moves — the installed/tested runtime is `0.2.2-rc.2`, see the install note above) — seat ids re-pinned to the 0.2.x route catalogs in the same change ([analysis](./docs/dsh-0.2.0-rc.2-review.md)). Historical pins: 0.1.5-rc.1 (verified end-to-end in the 2026-09-10 upgrade, [review](./docs/dsh-0.1.5-rc.1-review.md), [pitfalls P-20](./docs/mvp-pitfalls.md)), 0.1.0-rc.6 (MVP closeout), with 0.1.2-alpha.1 reviewed but never pinned |
 | **OMO upstream** | 19 core packages + 4 small adapters (harness-agnostic) (SUL-1.0); **baseline frozen at v4.19.4** (D14) — v5.0 surveyed 2026-09-11, tracked for awareness only |
 | **This project's license** | **MIT OR SUL-1.0** (dual license) |
 | **OMO LICENSE (original text)** | [`LICENSES/oh-my-openagent.LICENSE.md`](./LICENSES/oh-my-openagent.LICENSE.md) |

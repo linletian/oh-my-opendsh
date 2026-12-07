@@ -69,12 +69,12 @@ preset 携带 **11-agent 名册**：指挥 **sisyphus** + **10 个委派目标**
   > 它写进 `.agent-presets/`，而 dsh ≥ 0.2 不读该目录（静默装不上）。发版前请改用仓库
   > checkout 安装（指南里的方式 C）。PR #12 评审；周哨兵盯梢中。
   >
-  > 🧪 **Phase 6.5 T0 运行时注记（2026-11-12）**：compat `tested` 的 dsh 已测试上界仍为
-  > **0.2.0-rc.2**。**0.2.2 线在 0.2.2-rc.2 以内（含）均未验证**；这同时覆盖 npm
-  > **`next` = `0.2.2-rc.2`** 与 **`latest` = `0.2.2-rc.1`**（`latest` 不是 rc.2）。`v0.2` 别名保持冻结。
-  > T12a 翻 pin 之前，不得为 Phase 6.5 执行 `npm i -g @deepseek-ai/dsh`。rc.2 只能装进独立
-  > prefix/临时安装树，并显式指定 `@deepseek-ai/dsh@0.2.2-rc.2` 与固定 `--before`；所有 rc.2 的
-  > boot/探针/e2e 必须使用独立的 `DSH_HOME`、profile、session store 路径，不得复用全局 0.2.0 日常环境。
+  > 🧪 **Phase 6.5 运行时注记——T12b 激活翻转已落地（2026-12-07）**：compat `tested` 的 dsh
+  > 已测试上界现为 **0.2.2-rc.2**，该 `tested` 行本身即已测试目标。npm **`next`** 与 **`latest`**
+  > （2026-12-07 实测，raw 见 `.omo/evidence/p65t12b/flip-fix2/`）均为 **`0.2.2-rc.5`**，在本上界
+  > **之上**：隐式 `latest` 安装会被已测试上界守卫**具名拒绝**（rc=1，零写盘）。安装已测试目标须显式指定
+  > `npm i -g @deepseek-ai/dsh@0.2.2-rc.2`。全局 dsh 自本翻转起**就是** `0.2.2-rc.2`（`dsh --version` 亲验）。
+  > `v0.2` 别名保持冻结（业主裁定 F-8）。双运行时工作仍须使用独立的 `DSH_HOME`、profile、session store 路径。
 
 - **让 DSH 自己装**——把 [docs/install-concerto_zh-CN.md](./docs/install-concerto_zh-CN.md) 里的
   复制即用 prompt 发给任意 DSH 会话即可。
@@ -120,7 +120,9 @@ env 对逐 agent 覆盖，因此模型链留在配置里，而不在代码里。
 
 ## 当前状态
 
-🟢 **MVP v0.2 线；dsh 0.2.0-rc.2 已 pin（D17 切换——放弃 0.1.x 兼容）**
+🟢 **MVP v0.2 线；dsh 0.2.0-rc.2 已 pin（D17 切换——放弃 0.1.x 兼容）**——这里的 pin 指 **CI pin**
+（`.github/workflows/ci.yml` 的 `DSH_VERSION`）；移动它归 `scripts/bump-dsh.sh` 批，不属于本次翻转。
+安装口径见上方的运行时注记（已测试上界 `0.2.2-rc.2`）。
 
 - ✅ 调研报告完成（[`docs/feasibility-report_zh-CN.md`](./docs/feasibility-report_zh-CN.md)，16 节：2026-08-16 主体 + 2026-08-19 追加调研 + 2026-08-29 follow-up note + 2026-09-11 OMO v5.0 勘误）
 - ✅ 18 项决策已确认 + 6 项风险处置已登记（详见[项目决策记录](./docs/decisions_zh-CN.md)）
@@ -175,7 +177,7 @@ MVP 产品需求文档（已采纳，决策 D11）见 [MVP PRD：协奏骨架](.
 
 | 项 | 值 |
 |---|---|
-| **DSH 版本** | **0.2.0-rc.2**（MIT；自 D17 切换（P4.5-T12b）起 CI-pinned——0.1.x 兼容性放弃）——席位 id 已在同一次变更中重钉到 0.2.x 路由目录（[分析报告](./docs/dsh-0.2.0-rc.2-review_zh-CN.md)）。历史 pin：0.1.5-rc.1（2026-09-10 升级中端到端验证，[复核报告](./docs/dsh-0.1.5-rc.1-review.md)、[踩坑 P-20](./docs/mvp-pitfalls.md)）、0.1.0-rc.6（MVP 结项）；0.1.2-alpha.1 曾复核但从未 pin |
+| **DSH 版本** | **0.2.0-rc.2**（MIT；自 D17 切换（P4.5-T12b）起 CI-pinned——0.1.x 兼容性放弃；本行说的是 **CI pin**，移动它归 `scripts/bump-dsh.sh` 批——已安装/已测试运行时为 `0.2.2-rc.2`，见上方安装注记）——席位 id 已在同一次变更中重钉到 0.2.x 路由目录（[分析报告](./docs/dsh-0.2.0-rc.2-review_zh-CN.md)）。历史 pin：0.1.5-rc.1（2026-09-10 升级中端到端验证，[复核报告](./docs/dsh-0.1.5-rc.1-review.md)、[踩坑 P-20](./docs/mvp-pitfalls.md)）、0.1.0-rc.6（MVP 结项）；0.1.2-alpha.1 曾复核但从未 pin |
 | **OMO 上游** | 19 个 core 包 + 4 个小 adapter（harness-agnostic）（SUL-1.0）；**基线冻结 v4.19.4**（D14）——v5.0 已于 2026-09-11 调研，仅作认知跟踪 |
 | **本项目 license** | **MIT OR SUL-1.0**（dual license） |
 | **OMO LICENSE 原文** | [`LICENSES/oh-my-openagent.LICENSE.md`](./LICENSES/oh-my-openagent.LICENSE.md) |

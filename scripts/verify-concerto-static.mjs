@@ -1352,12 +1352,17 @@ async function run() {
       const aGuard = runInstaller('0.2.9-rc.1', 'refuse-guard', false)
       const aShape = runInstaller('0.2.9-rc.1', 'override-unpinned', true)
       // c41.1 arm (D-P65T11-B1-01): SAME triple as the pin, one rc BELOW it
-      // (0.2.2-rc.1), carried by OMO_ALLOW_UNTESTED_DSH=1. The pin is an EXACT
-      // string (Q-8), so the correct discriminator files it LEGACY; the M2 mutation
-      // relaxes the case to a '0.2.2-rc*' PREFIX and files it NEW-shape — a violation
-      // no other c41 arm catches (0.2.0-rc.2 sits on the tested triple, 0.2.9-rc.1
-      // is a different triple; both fall to legacy under the prefix too). This is the
-      // install-level leg the four-arm census was missing.
+      // (0.2.2-rc.1). PREMISE SOFTENED AT THE T12b FLIP: with TESTED_MAX now
+      // 0.2.2-rc.2 this version is ALREADY RELEASED by the guard on its own
+      // (`dsh_ver_cmp 0.2.2-rc.1 0.2.2-rc.2` = -1, measured — raw
+      // .omo/evidence/p65t12a/b4/c41-1-cmp-under-testedmax-0.2.2-rc.2.raw), so the
+      // OMO_ALLOW_UNTESTED_DSH=1 this arm still passes is belt-and-braces, NOT what
+      // carries it any more. What the arm still proves is UNCHANGED: the pin is an
+      // EXACT string (Q-8), so the correct discriminator files it LEGACY; the M2
+      // mutation relaxes the case to a '0.2.2-rc*' PREFIX and files it NEW-shape — a
+      // violation no other c41 arm catches (0.2.0-rc.2 sits BELOW the tested triple,
+      // 0.2.9-rc.1 is a different triple above it; both fall to legacy under the
+      // prefix too). This is the install-level leg the four-arm census was missing.
       const aOverrideRc1 = runInstaller('0.2.2-rc.1', 'override-rc1', true)
       const armProblems = []
       if (aLegacy.r.status !== 0) armProblems.push(`legacy arm exited ${aLegacy.r.status}: ${aLegacy.out.slice(-300)}`)
@@ -1368,7 +1373,7 @@ async function run() {
       // therefore lands on the byte-preserved legacy shape, with the LEGACY-shape
       // WARNING naming the mismatch (T11-B1 ruling 4, aligned to the pinned test).
       if (aShape.r.status !== 0) armProblems.push(`override-unpinned arm exited ${aShape.r.status} but T13 pins the override to install-anyway (on the legacy shape): ${aShape.out.slice(-300)}`)
-      if (!/above TESTED_MAX=0\.2\.0-rc\.2/.test(aGuard.out)) armProblems.push('refuse-guard: named refusal (above TESTED_MAX) not printed')
+      if (!/above TESTED_MAX=0\.2\.2-rc\.2/.test(aGuard.out)) armProblems.push('refuse-guard: named refusal (above TESTED_MAX) not printed')
       if (!/on the LEGACY shape/.test(aShape.out)) armProblems.push('override-unpinned: the LEGACY-shape WARNING is missing — the override lifts the guard, it never picks the new shape for an unpinned version')
       if (existsSync(join(TMP, 'home-refuse-guard', '.dsh', 'profiles', 'web', 'cordis.patch.yml'))) armProblems.push('refuse-guard wrote cordis.patch.yml — refusal must write nothing')
       if (existsSync(join(TMP, 'home-override-unpinned', '.dsh', 'profiles', 'web', 'cordis.patch.yml'))) {
@@ -1396,10 +1401,16 @@ async function run() {
           : armProblems.join('; ').slice(0, 800)))
 
       // c41.1 — the EXACT-PIN negative leg at the install level (D-P65T11-B1-01).
-      // 0.2.2-rc.1 shares the pin's triple but is NOT the pin; carried by the
-      // override it must land on the byte-preserved LEGACY form (rc=0). The whole
-      // point of Q-8 is that the shape pin is an EXACT string, so relaxing it to an
-      // '0.2.2-rc*' prefix match (tester M2) makes this arm install the NEW shape.
+      // 0.2.2-rc.1 shares the pin's triple but is NOT the pin; it must land on the
+      // byte-preserved LEGACY form (rc=0). PREMISE SOFTENED AT THE T12b FLIP: the
+      // tested upper bound moved to 0.2.2-rc.2, so 0.2.2-rc.1 is ALREADY released by
+      // the guard on its own (`dsh_ver_cmp 0.2.2-rc.1 0.2.2-rc.2` = -1, measured) —
+      // the OMO_ALLOW_UNTESTED_DSH=1 this arm keeps passing is belt-and-braces, the
+      // thing that used to carry it. What stays true, and what THIS arm is for, is
+      // the shape routing: exact-pin→legacy, never exact-pin→new for a same-triple
+      // non-pin version. The whole point of Q-8 is that the shape pin is an EXACT
+      // string, so relaxing it to an '0.2.2-rc*' prefix match (tester M2) makes this
+      // arm install the NEW shape.
       // c42 is a pure IN-MEMORY leg over the already-rendered new-shape text — it
       // mutates bytes of a block that already picked a shape, so it cannot observe
       // WHICH version the installer routed to which shape; it stays silent on the M2

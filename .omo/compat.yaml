@@ -27,6 +27,25 @@ our:
   tag_alias: "v0.2"
 
 tested:
+  # P6.5-T12b ACTIVATION FLIP (chain_attempt=ACT-B-1; the T12a-B4 pending list
+  # .omo/evidence/p65t12a/b4/pending-activation.md §1/§2/§6 steps 1-2): the
+  # 0.2.2-rc.2 row moves `untested:` -> `tested:` in the SAME commit that flips
+  # the installer's tested-upper-bound guard (TESTED_MAX in
+  # scripts/install-concerto.sh) — never earlier, never later. `our:
+  # "unreleased"` is the develop line's PRE-REGISTRATION per release-process §2a
+  # (release-bump.mjs upgrades this row in place at release). `evidence:` is a
+  # SAME-DAY fresh L2 record (check-l2-evidence.mjs: exists + <=7d + a
+  # '**PASS — N passed, 0 failed' marker); the 22-vs-28 check-count difference
+  # against the older .omo/evidence/p65t12a/l2-run3/l2-rc2.md is explained in
+  # this flip's evidence INDEX.
+  - our: "unreleased"
+    dsh: "0.2.2-rc.2"
+    omo: "4.19.4"
+    date: "2026-12-06"
+    evidence: ".omo/evidence/p65t12b/l2-flip/l2-rc2.md"
+    note_en: "phase 6.5 target runtime — TESTED at the T12b activation flip. Static review report: docs/dsh-0.2.2-rc.2-review_zh-CN.md; the T0 isolated probe tree / DSH_HOME evidence: .omo/evidence/p65t0/; fresh L2 for this row: the evidence column above. The global dsh is 0.2.2-rc.2 from this flip on (npm i -g, verified by `dsh --version`), and the installer's TESTED_MAX moved to 0.2.2-rc.2 in this same commit. npm next/latest (measured 2026-12-07) are 0.2.2-rc.5 — ABOVE this bound, so an implicit-latest install is refused by name at the guard; installing this row's tested target must name it explicitly (@deepseek-ai/dsh@0.2.2-rc.2). Dist-tag drift is registered weekly by the check-compat-probes sentinel; the 0.2.2-rc.1 row below stays untested by design, watched by the same sentinel"
+    note_zh: "phase 6.5 目标运行时——在 T12b 激活翻转点转为已测试。静态复核报告：docs/dsh-0.2.2-rc.2-review_zh-CN.md；T0 的隔离安装树 / DSH_HOME 证据：.omo/evidence/p65t0/；本行的新鲜 L2 见证据列。全局 dsh 自本翻转起为 0.2.2-rc.2（npm i -g，`dsh --version` 亲验），安装器的 TESTED_MAX 在同一 commit 翻到 0.2.2-rc.2。npm next/latest（2026-12-07 实测）为 0.2.2-rc.5——在本上界之上，隐式 latest 安装会被守卫具名拒绝；安装本行已测试目标须显式指定 @deepseek-ai/dsh@0.2.2-rc.2。dist-tag 漂移由周哨兵 check-compat-probes 登记；下方 0.2.2-rc.1 行按设计保持 untested，由同一哨兵盯梢"
+
   # P4.5-T13 cross-section migration (plan §4.7, review R1-I1): the 0.2.0-rc.2 row
   # moved here from `untested:` with the {our, date, evidence} field set completed.
   # `our: "unreleased"` is the develop line's PRE-REGISTRATION per release-process
@@ -91,22 +110,18 @@ untested:
     note_zh: "静态复核已完成（docs/archived/dsh-0.1.2-review_zh-CN）；运行时探测待 scripts/compat-probe.sh；D7 的 CI pin 翻转以此行为门（PRD §12）——已被 0.1.5-rc.1 取代，保留为历史记录"
 
   # P6.5-T0-6 (plan docs/plans/phase6.5-dev/phase6.5-tasks.md §T0 第 6 条): the
-  # phase 6.5 TARGET runtime plus the auxiliary upstream versions seen at T0 —
-  # ALL untested. `omo: "4.19.4"` is the D14 frozen-baseline spelling, same as
-  # every other row. The installer's tested-upper-bound guard (TESTED_MAX in
-  # scripts/install-concerto.sh) stays at 0.2.0-rc.2 until the 0.2.2-rc.2 row
-  # below moves to `tested:` — which happens ONLY at T12a.
-  - dsh: "0.2.2-rc.2"
-    omo: "4.19.4"
-    since: "2026-11-12"
-    note_en: "phase 6.5 target runtime — NOT verified up to and including 0.2.2-rc.2 (registered at T0; turns tested only at T12a). Static review report: docs/dsh-0.2.2-rc.2-review_zh-CN.md; isolated probe tree / DSH_HOME evidence: .omo/evidence/p65t0/. The global dsh stays 0.2.0-rc.2 until T12a (no npm i -g); npm next points here while latest is still 0.2.2-rc.1"
-    note_zh: "phase 6.5 目标运行时——0.2.2-rc.2 以内未验证（T0 登记，T12a 才转 tested）。静态复核报告：docs/dsh-0.2.2-rc.2-review_zh-CN.md；隔离安装树 / DSH_HOME 证据：.omo/evidence/p65t0/。全局 dsh 在 T12a 前保持 0.2.0-rc.2（禁止 npm i -g）；npm next 指向本行而 latest 仍是 0.2.2-rc.1"
-
+  # auxiliary upstream versions seen at T0 — awareness-only registrations, NO adapt
+  # probe. `omo: "4.19.4"` is the D14 frozen-baseline spelling, same as every
+  # other row. The phase 6.5 TARGET runtime 0.2.2-rc.2 is NOT in this section any
+  # more: it moved to `tested:` at the T12b activation flip, in the same commit
+  # that moved the installer's tested-upper-bound guard (TESTED_MAX in
+  # scripts/install-concerto.sh) to 0.2.2-rc.2. The rows below stay untested by
+  # design — they are dist-tag / historical pointers, not support promises.
   - dsh: "0.2.2-rc.1"
     omo: "4.19.4"
     since: "2026-11-12"
-    note_en: "npm latest at T0 — an implicit-latest install lands HERE, not on the rc.2 target (plan §T0 第 1 条); registered for awareness, no adapt probe (T0 discipline: probe only in the isolated rc.2 tree)"
-    note_zh: "T0 时的 npm latest——隐式 latest 安装会落到本行而非 rc.2 目标（计划书 §T0 第 1 条）；仅登记感知，不做适配探针（T0 纪律：只在隔离 rc.2 树上探测）"
+    note_en: "npm latest at T0 — an implicit-latest install lands HERE, not on the rc.2 target (plan §T0 第 1 条); registered for awareness, no adapt probe (T0 discipline: probe only in the isolated rc.2 tree). HISTORICAL QUALIFIER: the present-tense 'lands HERE' was true AT T0 (2026-11-12); since 2026-11-18 — 0.2.2-rc.5 published 2026-11-18T13:17:23.604Z — latest = next = 0.2.2-rc.5, ABOVE the tested bound, so an implicit-latest install is refused by name at the guard (rc=1, nothing written) and lands nowhere; raw npm view in .omo/evidence/p65t12b/flip-fix2/fix2-npm-disttags.raw"
+    note_zh: "T0 时的 npm latest——隐式 latest 安装会落到本行而非 rc.2 目标（计划书 §T0 第 1 条）；仅登记感知，不做适配探针（T0 纪律：只在隔离 rc.2 树上探测）。历史限定：现在时的「落到本行」在 T0（2026-11-12）为真；自 2026-11-18（0.2.2-rc.5 发布于 2026-11-18T13:17:23.604Z）起 latest = next = 0.2.2-rc.5，在已测试上界之上，隐式 latest 安装被守卫具名拒绝（rc=1，零写盘）、不落任何行；npm 原始件见 .omo/evidence/p65t12b/flip-fix2/fix2-npm-disttags.raw"
 
   - dsh: "0.2.2-alpha.3"
     omo: "4.19.4"

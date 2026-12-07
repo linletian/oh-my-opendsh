@@ -7,11 +7,21 @@
 // performs ONE REAL explore delegation, and asserts the tool face + per-row
 // preset resolution POST-BOOT from an in-plugin probe (T1-B2b post-settle).
 //
-// LEGS (own mktemp HOME + DSH_HOME each; never reused):
-//   fresh-legacy  0.2.0-rc.2  = the machine's GLOBAL dsh CLI (T0 discipline→T12a)
-//   fresh-rc2     0.2.2-rc.2  = /tmp/dsh-0.2.2-rc.2/node_modules/@deepseek-ai/dsh/lib/bin.js
-//                 (verified runnable this round: --version=0.2.2-rc.2 rc=0; launched
-//                 as `node <bin.js>`, drive.mjs dshLaunch discipline — registered)
+// LEGS (own mktemp HOME + DSH_HOME each; never reused) — SINGLE-LEG since the
+// T12b activation flip (retirement INDEX: .omo/evidence/p65t12b/act-b2/INDEX.md):
+//   fresh-rc2     0.2.2-rc.2  = the machine's GLOBAL dsh CLI, resolved through the
+//                 PATH the installer sees (command -v + realpath). The global
+//                 install IS 0.2.2-rc.2 since the flip (`dsh --version` verified);
+//                 the pre-flip /tmp/dsh-0.2.2-rc.2 isolated tree is gone, so this
+//                 leg rides the global bin — never a hardcoded user path.
+//   RETIRED AT THE FLIP: fresh-legacy (the real 0.2.0-rc.2 machine leg). Its
+//   premise — a global dsh 0.2.0-rc.2 under TESTED_MAX=0.2.0-rc.2 — vanished when
+//   compat/TESTED_MAX/global all moved to 0.2.2-rc.2; a leg that CANNOT run is
+//   retired, never faked (raw of the failing premise: this tree's predecessor run
+//   .omo/evidence/p65t12b/act-b/07-fresh-two-leg.raw, version-is-0.2.0-rc.2 FAIL
+//   out='0.2.2-rc.2'). Legacy-SHAPE coverage survives hermetically: the
+//   verify-concerto-static c41 legacy arm (STUBBED `dsh --version`, byte-level
+//   legacy assertions) plus T12b-B1 driving the legacy-form census to zero.
 //
 // LLM: tests/e2e/mock-llm-server.mjs (both wire dialects), ZERO external routes
 // (real LLM = T12a L2). MOCKROLE lanes are stamped INTO the INSTALLED
@@ -32,7 +42,8 @@
 // markers (FIRST/FINDINGS/SUMMARY) across parent+child logs and counts turn/ends
 // separately, never gating one on the other.
 //
-// Evidence: .omo/evidence/p65t11/b2/fresh-{legacy,rc2}/ — raw-install.log,
+// Evidence: .omo/evidence/p65t11/b2/fresh-rc2/ (post-flip runs land under the
+// FRESH_EVIDENCE_ROOT given at launch) — raw-install.log,
 // installed-cordis.patch.yml, raw-plugin-add.log, boot.log, session.jsonl(s),
 // mock-lane.json, tool-catalog-probe.json, wire-tools-raw.json, verdict.json.
 //
@@ -47,12 +58,19 @@
 // been written/.test(stdout-before-first-banner)` on an install that CARRIED the
 // override — always true, plus a detail statically claiming "guard passed via
 // override". It is replaced by a REAL guard-refusal probe: a second installer run
-// with the same rc.2 PATH and NO override, asserting rc!=0, the named refusal line
-// taken from the actual output, the zero-write sentence case-insensitively (the
-// installer prints "Nothing has been written."), the refusal sitting in segment[0]
-// (before any `==>` write banner), and the refusal home holding NO patch file.
-// Every detail is generated from those measurements. The install leg keeps
+// with NO override, asserting rc!=0, the named refusal line taken from the actual
+// output, the zero-write sentence case-insensitively (the installer prints
+// "Nothing has been written."), the refusal sitting in segment[0] (before any
+// `==>` write banner), and the refusal home holding NO patch file. Every detail is
+// generated from those measurements. The install leg keeps
 // `installer-rc0` (M3 proven: removing the override turns this leg RED).
+// T12b FLIP ADAPTATION: the probe's CLI is now a STUB answering `dsh --version`
+// with 0.2.3-rc.1 — one rc ABOVE the flipped TESTED_MAX=0.2.2-rc.2. Pre-flip the
+// probe rode the leg's real rc.2 PATH because 0.2.2-rc.2 sat above the bound;
+// post-flip rc.2 IS the bound and installs by itself, so a real-CLI refusal probe
+// would go red without the guard changing. The guard reads `dsh --version` and
+// refuses BEFORE any download, directory or file — the real runtime is never
+// reached, so the stub answers exactly the question this arm asks.
 //
 // F-4 (p65t11 b2-tester): deleting one assertion line (explore 子会话首轮) left
 // BOTH legs green — only a shared 76<78 count tripwire noticed. Each leg now owns
@@ -74,21 +92,22 @@
 // refreshed (rm+mkdir, never appended to stale bytes). Spawned dsh/mock are
 // killed and the stray count is printed (must be 0).
 //
-// Exit codes: 0 all green; 1 infra error (no verdict); 2 fresh-legacy RED;
-// 3 fresh-rc2 RED; 4 both RED. With --only=<leg> a RED leg exits BY LEG NAME
-// too — legacy→2, rc2→3 (F-B/R2-04 fixed; single-RED never collapses to 2).
+// Exit codes (SINGLE-LEG caliber since the T12b flip): 0 all green; 1 infra
+// error (no verdict / --only matched no leg); 3 fresh-rc2 RED — the leg keeps its
+// by-leg-name code from the F-B/R2-04 convention; 2 (fresh-legacy RED) and 4
+// (both RED) retire together with the legacy leg.
 //
-// Usage: node scripts/fresh-install-drive.mjs [--only=fresh-legacy|fresh-rc2]
+// Usage: node scripts/fresh-install-drive.mjs [--only=fresh-rc2]
 //   FRESH_EVIDENCE_ROOT=<dir> redirects the evidence root (negative self-tests
 //   run there; the default .omo/evidence/p65t11/b2 is unchanged).
 
 import { spawn, spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { E2E_SHAPE_ACTIVATION, E2E_SHAPE_ENV, E2E_SHAPE_LEGACY, startMockLlmServer } from '../tests/e2e/mock-llm-server.mjs'
+import { E2E_SHAPE_ACTIVATION, E2E_SHAPE_ENV, startMockLlmServer } from '../tests/e2e/mock-llm-server.mjs' // E2E_SHAPE_LEGACY import retired with the fresh-legacy leg (T12b flip) — the mock's legacy dialect stays available in mock-llm-server.mjs for the hermetic suites
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const EVIDENCE_ROOT = process.env.FRESH_EVIDENCE_ROOT
@@ -98,7 +117,8 @@ const MOCK_KEY = 'mock-fresh-e2e'
 const BOOT_TIMEOUT_MS = Number(process.env.FRESH_BOOT_TIMEOUT_MS ?? 90_000)
 const CONTENT_TIMEOUT_MS = Number(process.env.FRESH_CONTENT_TIMEOUT_MS ?? 150_000)
 const RPC_TIMEOUT_MS = 30_000
-const RC2_BIN = '/tmp/dsh-0.2.2-rc.2/node_modules/@deepseek-ai/dsh/lib/bin.js'
+// RC2_BIN retired with the T12b flip: the pre-flip /tmp/dsh-0.2.2-rc.2 isolated
+// tree is gone and the fresh-rc2 leg rides the machine's global dsh (0.2.2-rc.2).
 
 function realpathOf(p) {
   const r = spawnSync('readlink', ['-f', p], { encoding: 'utf8' })
@@ -116,29 +136,16 @@ const GLOBAL_DSH_BINJS = GLOBAL_DSH ? realpathOf(GLOBAL_DSH) : ''
 
 const LEGS = [
   {
-    name: 'fresh-legacy',
-    version: '0.2.0-rc.2',
-    shape: E2E_SHAPE_LEGACY,
-    binJs: GLOBAL_DSH_BINJS,
-    binJsClaim: 'global dsh on PATH (resolved via command -v + realpath)',
-    pathPrepend: [],
-    installerEnv: {},
-    spawnEnv: { OMO_RUNTIME_SHAPE: 'legacy' },
-    expectPatchIncludes: ['{{cwd}}', 'id: preset-concerto'],
-    expectPatchExcludes: ['id: preset-omo-explore'],
-    mockRolePairs: [
-      { sectionAnchor: '- id: preset-concerto', header: 'prefix', lane: 'conductor' },
-      { sectionAnchor: '- id: tool-subagent-explore', header: 'persona', lane: 'explore' },
-    ],
-  },
-  {
+    // T12b FLIP RETIREMENT: the fresh-legacy leg (real 0.2.0-rc.2 machine CLI)
+    // is REMOVED here — see the LEGS header block; its registry entry, count
+    // floor, --only mapping and exit code 2/4 retired in the same edit.
     name: 'fresh-rc2',
     version: '0.2.2-rc.2',
     shape: E2E_SHAPE_ACTIVATION,
-    binJs: RC2_BIN,
-    binJsClaim: RC2_BIN,
-    pathPrepend: ['/tmp/dsh-0.2.2-rc.2/node_modules/.bin'],
-    installerEnv: { OMO_ALLOW_UNTESTED_DSH: '1' }, // TESTED_MAX=0.2.0-rc.2; dev override per task book
+    binJs: GLOBAL_DSH_BINJS, // = the machine's global dsh CLI, 0.2.2-rc.2 since the flip (command -v + realpath — never a hardcoded user path)
+    binJsClaim: 'global dsh on PATH (resolved via command -v + realpath) — 0.2.2-rc.2 since the T12b flip',
+    pathPrepend: [], // the global bin IS rc.2 now; the retired pre-flip /tmp/dsh-0.2.2-rc.2 tree is gone
+    installerEnv: { OMO_ALLOW_UNTESTED_DSH: '1' }, // M-1 dev override per task book — kept AFTER the T12b flip: at TESTED_MAX=0.2.2-rc.2 the guard passes this leg by itself, so the override is belt-and-braces, retained so the M-1 "loud WARNING, installs anyway" face stays observed on the rc.2 leg
     spawnEnv: { OMO_RUNTIME_SHAPE: 'child-preset' }, // omo-agents runtime-shape knob (rc.2 activation arm)
     expectPatchIncludes: ['id: preset-omo-explore', 'id: preset-concerto', 'disabled: true'],
     expectPatchExcludes: ['{{cwd}}'],
@@ -204,21 +211,13 @@ function wireToolName(d) {
 // check 'leg-emitted-ids-all-registered' fails the leg LOUD if an id is ever
 // emitted that no rule covers — registry lag can no longer hide uncovered checks.
 const FOOT_CHECK_IDS = ['leg-required-checks-complete', 'leg-emitted-ids-all-registered', 'leg-check-count-floor']
+// T12b FLIP RETIREMENT: the 'fresh-legacy' registry entry (and with it its
+// legacy-only ids — version-is-0.2.0-rc.2, patch-contains:{{cwd}},
+// patch-absent:id_preset-omo-explore, the concerto-only resolve triple) is
+// REMOVED with the leg; the registry is single-leg by construction now, and the
+// foot check 'leg-emitted-ids-all-registered' keeps it that way — a re-emerged
+// legacy id with no rule lands LOUD RED.
 const LEG_REQUIRED_CHECK_IDS = {
-  'fresh-legacy': [
-    'bin-resolved', 'version-is-0.2.0-rc.2', 'installer-rc0', 'installed-patch-exists',
-    'patch-contains:{{cwd}}', 'patch-contains:id_preset-concerto', 'patch-absent:id_preset-omo-explore',
-    'plugin-add:omo-agents', 'plugin-add:omo-hooks', 'plugin-add:omo-commands', 'plugin-add:omo-team',
-    'plugin-add:fresh-probe', 'mockrole-stamp', 'boot-ready', 'concerto-session-created',
-    'first-prompt-turn-completed', 'delegation-tool-call-invoked', 'explore-child-ran-first-turn',
-    'explore-child-executed-read', 'child-read-scope-partition', 'conductor-summary-closes-delegation', 'probe-fired-post-settle',
-    'resolve-concerto-not-threw', 'resolve-concerto-not-broken', 'resolve-concerto-present',
-    'wire-names-resolved-no-object-object', 'wire-names-realnames@conductor', 'wire-names-realnames@explore',
-    'wire-explore-carries-read', 'wire-conductor-carries-call_omo_explore',
-    'wire-f10-explore-no-apply_patch', 'wire-ac6b-explore-no-delegation-face',
-    'wire-f11-team_task_absent@*', 'wire-bundle-off@*',
-    ...FOOT_CHECK_IDS,
-  ],
   'fresh-rc2': [
     'bin-resolved', 'version-is-0.2.2-rc.2', 'installer-rc0', 'installed-patch-exists',
     'warning-untested-dsh-override', 'warning-local-sources',
@@ -247,8 +246,9 @@ const LEG_REQUIRED_CHECK_IDS = {
 // Floors measured on this revision's RAW run (see the leg SUMMARY line it prints);
 // they sit a few checks under the observed total so honest drift is tolerated while
 // any deleted assertion trips the leg. (UNCHANGED per task book — the exhaustive
-// registry binds assertion IDENTITY; the floor stays as the redundant count trip.)
-const LEG_CHECK_COUNT_FLOOR = { 'fresh-legacy': 32, 'fresh-rc2': 50 }
+// registry binds assertion IDENTITY; the floor stays as the redundant count trip.
+// T12b: the 'fresh-legacy' floor retired with the leg.)
+const LEG_CHECK_COUNT_FLOOR = { 'fresh-rc2': 50 }
 
 function requiredCheckIdsFor(legName) { return LEG_REQUIRED_CHECK_IDS[legName] ?? [] }
 function matchesRule(id, rule) {
@@ -615,9 +615,11 @@ async function runLeg(leg) {
   writeFileSync(readmePath, `# fresh-install fixture ${leg.name}\nmarker=${marker}\n`)
   const sentinel = join(root, 'probe-scan.touch')
   const toolPnpm = which('pnpm')
-  // PATH order is the whole version story: rc2 prepends its own .bin (its `dsh`
-  // symlink) so the installer's `command -v dsh` + the boot CLI resolve to the
-  // rc.2 tree; legacy keeps the machine's global dsh bin on PATH.
+  // PATH order is the whole version story: since the T12b flip the MACHINE'S
+  // GLOBAL dsh bin IS 0.2.2-rc.2, so the installer's `command -v dsh` + the boot
+  // CLI resolve to rc.2 straight off PATH (the retired pre-flip layout prepended
+  // the /tmp/dsh-0.2.2-rc.2/.bin of the isolated tree, and fresh-legacy took the
+  // global bin as 0.2.0-rc.2 — both gone).
   const globalDshDir = GLOBAL_DSH ? dirname(realpathOf(GLOBAL_DSH).includes('node_modules') ? GLOBAL_DSH : join(GLOBAL_DSH)) : ''
   const PATH = [...leg.pathPrepend, dirname(process.execPath), globalDshDir, toolPnpm ? dirname(realpathOf(toolPnpm)) : '', '/usr/local/bin', '/usr/bin', '/bin'].filter(Boolean).join(':')
 
@@ -650,18 +652,32 @@ async function runLeg(leg) {
     A.check('warning-local-sources', localWarn !== undefined,
       `carrier=raw-install.log (installer stdout) L${localWarn?.i ?? '-'} '${(localWarn?.l ?? '').trim().slice(0, 140)}'`)
 
-    // F-2: REAL guard-refusal probe. Same rc.2 PATH, same OMO_INSTALL_FROM_LOCAL=1,
-    // NO OMO_ALLOW_UNTESTED_DSH → the tested-upper-bound guard must refuse BY NAME
-    // before it writes a byte. Separate throwaway home; nothing on the install path
-    // depends on it. Raw mirrored to raw-guard-refuse.log.
+    // F-2: REAL guard-refusal probe. NO OMO_ALLOW_UNTESTED_DSH → the tested-upper-
+    // bound guard must refuse BY NAME before it writes a byte. Separate throwaway
+    // home; nothing on the install path depends on it. Raw mirrored to
+    // raw-guard-refuse.log.
+    // T12b FLIP ADAPTATION: this probe used to run on the leg's own rc.2 PATH,
+    // because 0.2.2-rc.2 sat ABOVE the pre-flip TESTED_MAX=0.2.0-rc.2. Post-flip
+    // 0.2.2-rc.2 IS the bound and installs by itself, so a refusal probe pinned to
+    // it would go red WITHOUT the guard changing behaviour. The probe therefore
+    // stubs the CLI it probes (the guard runs `dsh --version` and refuses BEFORE
+    // any download, directory or file — the real runtime is never reached, so a
+    // stub answers the question the arm actually asks) at one rc ABOVE the bound,
+    // 0.2.3-rc.1, and keeps every measurement identical: rc!=0, the named refusal
+    // read from real output, the zero-write sentence, refusal before the first
+    // `==>` banner, no patch file in the refusal home.
     const refuseRoot = join(root, 'guard-refuse')
     const refuseHome = join(refuseRoot, 'home')
     const refuseDsh = join(refuseRoot, 'dsh')
+    const refuseBin = join(refuseRoot, 'bin')
     mkdirSync(refuseHome, { recursive: true })
     mkdirSync(refuseDsh, { recursive: true })
+    mkdirSync(refuseBin, { recursive: true })
+    writeFileSync(join(refuseBin, 'dsh'), '#!/bin/sh\necho "0.2.3-rc.1"\n')
+    chmodSync(join(refuseBin, 'dsh'), 0o755)
     const refuse = spawnSync('bash', [join(REPO_ROOT, 'scripts', 'install-concerto.sh')], {
       cwd: REPO_ROOT,
-      env: { PATH, HOME: refuseHome, USERPROFILE: refuseHome, DSH_HOME: refuseDsh, TMPDIR: refuseRoot, OMO_INSTALL_FROM_LOCAL: '1' },
+      env: { PATH: `${refuseBin}:${PATH}`, HOME: refuseHome, USERPROFILE: refuseHome, DSH_HOME: refuseDsh, TMPDIR: refuseRoot, OMO_INSTALL_FROM_LOCAL: '1' },
       encoding: 'utf8', timeout: 120_000,
     })
     const rOut = refuse.stdout ?? ''
@@ -679,8 +695,8 @@ async function runLeg(leg) {
     writeFileSync(join(ev, 'raw-guard-refuse.log'),
       `# rc=${refuse.status}\n$ bash scripts/install-concerto.sh  (cwd=${REPO_ROOT}, HOME=${refuseHome}, DSH_HOME=${refuseDsh}, OMO_INSTALL_FROM_LOCAL=1, NO OMO_ALLOW_UNTESTED_DSH)\n--- stdout ---\n${rOut}--- stderr ---\n${rErr}--- files left under ${refuseRoot} ---\n${refuseTree.stdout ?? ''}`)
     A.check('guard-refuse-rc-nonzero', refuse.status !== 0,
-      `refusal-probe rc=${refuse.status} (install-with-override leg rc=${inst.status}; TESTED_MAX guard refuses 0.2.2-rc.2 without the override)`)
-    A.check('guard-refuse-named-message', refusalIdx !== -1 && /OMO_ALLOW_UNTESTED_DSH=1/.test(refusalLine) && /0\.2\.2-rc\.2/.test(refusalLine),
+      `refusal-probe rc=${refuse.status} (install-with-override leg rc=${inst.status}; TESTED_MAX guard refuses the 0.2.3-rc.1 stub — one rc above the flipped bound — without the override)`)
+    A.check('guard-refuse-named-message', refusalIdx !== -1 && /OMO_ALLOW_UNTESTED_DSH=1/.test(refusalLine) && /0\.2\.3-rc\.1/.test(refusalLine) && /TESTED_MAX=0\.2\.2-rc\.2/.test(refusalLine),
       `raw-guard-refuse.log L${refusalIdx} '${refusalLine.slice(0, 150)}'`)
     A.check('guard-refuse-zero-write-claim', zeroWrite,
       `segment[0] (before any '==>' banner) case-insensitive /nothing has been written\\./ → ${zeroWrite} (installer text ends 'Nothing has been written.')`)
@@ -1032,14 +1048,14 @@ async function main() {
 // file is the entrypoint, never on import from the test).
 export { LEGS, PROBE_JS, PROBE_PKG, stampLanes, exitCodeFor, wireToolName, requiredCheckIdsFor, missingRequiredIds, unregisteredIds, matchesRule, FOOT_CHECK_IDS, LEG_REQUIRED_CHECK_IDS, LEG_CHECK_COUNT_FLOOR, childSessionLogFiles, childReadExecutions }
 function exitCodeFor(verdicts) {
-  const legacy = verdicts.find((v) => v.leg === 'fresh-legacy')
-  const rc2 = verdicts.find((v) => v.leg === 'fresh-rc2')
-  if (legacy && rc2) return legacy.pass && rc2.pass ? 0 : (!legacy.pass && !rc2.pass ? 4 : (rc2.pass ? 2 : 3))
-  // F-B / R2-04 (b2-r1/b2-r2): a --only single-leg RED exit maps BY LEG NAME —
-  // legacy RED→2, rc2 RED→3 (was a blanket 2, contradicting the header convention;
-  // proven by raw-only-rc2-red-run EXIT=3 self-test + the smoke --only pins).
+  // T12b FLIP RETIREMENT — SINGLE-LEG caliber: fresh-legacy is gone (see LEGS
+  // header), so the two-leg 0/2/3/4 table collapses to the rc2 face. The leg
+  // KEEPS its by-leg-name code 3 from the F-B/R2-04 convention; codes 2 (legacy
+  // RED) and 4 (both RED) retire with it. Any RED verdict here can only be the
+  // rc2 leg — the registry + foot checks make a re-emerged legacy id LOUD before
+  // it could ever borrow a retired code.
   const red = verdicts.find((v) => !v.pass)
-  return red ? (red.leg === 'fresh-rc2' ? 3 : 2) : 0
+  return red ? 3 : 0
 }
 
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

@@ -1113,8 +1113,8 @@ describe('T12 route overrides do not rescue a refused dsh < 0.2', () => {
 // T13 — the version gate on the MAJOR > 0 branch (P6.5-T0 rewrite).
 // `[ "$DSH_MAJOR" -gt 0 ] || [ "$DSH_MINOR" -ge 2 ]` still sends every 1.x /
 // 2.x install past the lower gate — but since phase 6.5 T0-6 the tested-upper-
-// bound guard (TESTED_MAX=0.2.0-rc.2) then refuses 1.0.0 BY NAME, before any
-// write. So this case now pins BOTH halves of that route: ① 1.0.0 is refused
+// bound guard (TESTED_MAX=0.2.2-rc.2 since the T12b flip) then refuses 1.0.0
+// BY NAME, before any write. So this case now pins BOTH halves of that route: ① 1.0.0 is refused
 // by the upper bound (a flipped LOWER comparison would still land here, and a
 // flipped UPPER comparison turns this red), and ② under the dev override the
 // MAJOR > 0 branch really reaches the declaration face — never file discovery.
@@ -1129,7 +1129,7 @@ describe('T13 the version gate routes MAJOR > 0 past the lower gate and into the
     expect(r.status, `stdout:\n${r.stdout}\nstderr:\n${r.stderr}`).not.toBe(0)
     // The refusal names BOTH sides of the bound and the dev-only escape.
     expect(r.stderr).toContain('1.0.0')
-    expect(r.stderr).toContain('TESTED_MAX=0.2.0-rc.2')
+    expect(r.stderr).toContain('TESTED_MAX=0.2.2-rc.2')
     expect(r.stderr).toContain('OMO_ALLOW_UNTESTED_DSH=1')
     expect(r.stdout).not.toContain('install face:')
     expect(existsSync(join(sbx.home, '.agent-presets'))).toBe(false)
@@ -2899,20 +2899,26 @@ describe('T32 a nested target that declares itself a group is refused even disab
 // T33 — the tested-upper-bound guard (phase 6.5 T0-6; plan §T0 第 6 条, M-1).
 //
 // WHY THIS EXISTS. The version gate's own sed only extracts MAJOR.MINOR —
-// it files 0.2.1-rc.5, 0.2.2-rc.2 and 0.2.0-rc.2 on the SAME side (">= 0.2"),
+// it files 0.2.1-rc.5, 0.2.2-rc.3 and 0.2.3-rc.1 on the SAME side (">= 0.2"),
 // which is correct for the lower bound and silently WRONG for an upper bound:
-// an installer that "tested up to 0.2.0-rc.2" must NOT quietly install onto
-// 0.2.2-rc.2 the day that lands on npm (npm next already points there while
-// the compat row says untested). So the guard brings its own prerelease-aware
-// comparator, and THIS block pins every tricky pair the spec names:
-//   0.2.0-rc.1 < 0.2.0-rc.2 = TESTED_MAX              → pass
-//   0.2.0-rc.2 = TESTED_MAX                            → pass
-//   0.2.0 (RELEASE of TESTED_MAX's own triple)        → pass — 主线程裁定
+// an installer that "tested up to 0.2.2-rc.2" must NOT quietly install onto
+// 0.2.2-rc.3 the day that lands on npm. So the guard brings its own
+// prerelease-aware comparator, and THIS block pins every tricky pair the spec
+// names AT THE CURRENT BOUND (TESTED_MAX=0.2.2-rc.2 since the T12b flip — the
+// whole table moved with the pin, every row re-checked against the implementation):
+//   0.2.2-rc.1 < 0.2.2-rc.2 = TESTED_MAX              → pass
+//   0.2.2-rc.2 = TESTED_MAX                            → pass — the pinned target
+//     itself, installed warning-free, and it is the exact shape pin too
+//   0.2.2 (RELEASE of TESTED_MAX's own triple)        → pass — 主线程裁定
 //     (plan §T0 完成判定「正例（0.2.0 通过）」): TESTED_MAX bounds the
 //     tested MAJOR.MINOR.PATCH triple INCLUSIVELY; the stable release ON
 //     that triple sits on the bound, it does NOT outrank its own rc line
-//   0.2.0-rc.3 (HIGHER prerelease of the same triple)  → REFUSE
-//   0.2.1-rc.2 / 0.2.2-rc.2 / 1.0.0 (cross-triple)     → REFUSE
+//   0.2.0 / 0.2.0-rc.2 / 0.2.1-rc.2 (BELOW the tested triple) → pass — every
+//     version inside the bound installs on the LEGACY shape, and that shape now
+//     WARNS (F-3 de-gated in FLIP-FIX-1 — the warning keys on the shape, not
+//     on the override); what stays absent is the guard/override WARNING line.
+//   0.2.2-rc.3 (HIGHER prerelease of the same triple)  → REFUSE
+//   0.2.3-rc.1 / 0.2.9-rc.1 / 1.0.0 (cross-triple)      → REFUSE
 //   OMO_ALLOW_UNTESTED_DSH=1                           → install WITH a WARNING (M-1)
 // Refusals must be named (version + TESTED_MAX + the override name) and land
 // BEFORE any write — `readdir(home)` stays empty, same zero-write contract as
@@ -2922,7 +2928,7 @@ describe('T32 a nested target that declares itself a group is refused even disab
 // guard fires in reality; the sourced-block cases prove the comparator's ORDER
 // (rc.9 < rc.10 is arithmetic, not lexicographic — a string sort there puts
 // rc.10 first and flips the whole guard), padding ("0.2" = "0.2.0"), and the
-// banner tolerance ("dsh 0.2.0-rc.2" from a real `dsh --version`). The block
+// banner tolerance ("dsh 0.2.2-rc.2" from a real `dsh --version`). The block
 // between the TESTED-MAX-CMP-FUNCS markers is sourced VERBATIM over `sh -s`
 // — the markers are the contract: renaming them here and in the installer must
 // happen together, and the fixture case below goes red the moment they drift.
@@ -2965,21 +2971,23 @@ describe('T33 the tested-upper-bound guard (TESTED_MAX) refuses anything newer t
   })
 
   it('the comparator orders the pairs the spec names — arithmetic on rc numbers, release ON its own triple', { timeout: 60_000 }, () => {
-    const MAX = '0.2.0-rc.2'
+    const MAX = '0.2.2-rc.2'
     const pairs: Array<[string, string, string]> = [
-      ['0.2.0-rc.1', MAX, '-1'],   // below max → guard passes it
-      ['0.2.0-rc.2', MAX, '0'],    // equal max → guard passes it
-      ['0.2.0', MAX, '0'],         // RELEASE of the bound's own triple sits ON it — 裁定: pass
-      ['0.2.0-rc.3', MAX, '1'],    // a HIGHER prerelease of that triple is still above
-      ['0.2.1-rc.2', MAX, '1'],
-      ['0.2.2-rc.2', MAX, '1'],
+      ['0.2.2-rc.1', MAX, '-1'],   // below max → guard passes it
+      ['0.2.2-rc.2', MAX, '0'],    // equal max → guard passes it (the pinned target)
+      ['0.2.2', MAX, '0'],         // RELEASE of the bound's own triple sits ON it — 裁定: pass
+      ['0.2.2-rc.3', MAX, '1'],    // a HIGHER prerelease of that triple is still above
+      ['0.2.3-rc.1', MAX, '1'],
       ['1.0.0', MAX, '1'],
+      ['0.2.0-rc.2', MAX, '-1'],   // the PRE-FLIP bound now sits BELOW this one
+      ['0.2.1-rc.2', MAX, '-1'],
+      ['0.2.0', MAX, '-1'],
       ['0.1.9', MAX, '-1'],        // lower-bound territory — still ordered
       ['0.2.0-rc.9', '0.2.0-rc.10', '-1'], // NUMERIC, not lexicographic
       ['0.2.2-alpha.3', '0.2.2-rc.1', '-1'], // alpha < rc (ASCII tag compare)
       ['0.2', '0.2.0', '0'],       // missing PATCH pads to 0
       ['0.2-rc.2', '0.2.0-rc.2', '0'], // padded PATCH + prerelease survive
-      ['dsh 0.2.0-rc.2', MAX, '0'], // a banner prefix is stripped, not guessed
+      ['dsh 0.2.2-rc.2', MAX, '0'], // a banner prefix is stripped, not guessed
     ]
     for (const [a, b, want] of pairs) {
       const r = verCmp(a, b)
@@ -2992,7 +3000,7 @@ describe('T33 the tested-upper-bound guard (TESTED_MAX) refuses anything newer t
     expect(junk.status, `junk core must be refused, stdout was '${junk.stdout}'`).not.toBe(0)
   })
 
-  it('dsh 0.2.0-rc.1 installs — below TESTED_MAX, no warning, declaration face', { timeout: 60_000 }, () => {
+  it('dsh 0.2.0-rc.1 installs on the legacy shape (now warns, F-3 de-gated) — below TESTED_MAX, no guard WARNING, declaration face', { timeout: 60_000 }, () => {
     const sbx = makeSandbox({ dshVersion: '0.2.0-rc.1' })
     const r = runWithDsh(sbx)
     expect(r.status, `stdout:\n${r.stdout}\nstderr:\n${r.stderr}`).toBe(0)
@@ -3001,7 +3009,7 @@ describe('T33 the tested-upper-bound guard (TESTED_MAX) refuses anything newer t
     expect(existsSync(patchPath(sbx))).toBe(true)
   })
 
-  it('dsh 0.2.0-rc.2 (= TESTED_MAX) is the boundary that still installs, warning-free', { timeout: 60_000 }, () => {
+  it('dsh 0.2.0-rc.2 installs on the legacy shape (now warns, F-3 de-gated) — the PRE-FLIP bound now sits BELOW TESTED_MAX, no guard WARNING', { timeout: 60_000 }, () => {
     const sbx = makeSandbox({ dshVersion: '0.2.0-rc.2' })
     const r = runWithDsh(sbx)
     expect(r.status, `stdout:\n${r.stdout}\nstderr:\n${r.stderr}`).toBe(0)
@@ -3010,57 +3018,119 @@ describe('T33 the tested-upper-bound guard (TESTED_MAX) refuses anything newer t
     expect(countOccurrences(readFileSync(patchPath(sbx), 'utf8'), TARGET)).toBe(1)
   })
 
-  it('dsh 0.2.0 (release of TESTED_MAX\'s own triple) installs warning-free — 裁定 正例', { timeout: 60_000 }, () => {
-    // 主线程裁定 (plan §T0 完成判定「正例（0.2.0 通过）」): TESTED_MAX=
-    // 0.2.0-rc.2 bounds the tested 0.2.0 TRIPLE inclusively — the stable
-    // release ON that triple installs, warning-free (an install inside the
-    // bound is not a dev override), and it is THIS guard — not the MAJOR.
-    // MINOR sed — that answers.
-    const sbx = makeSandbox({ dshVersion: '0.2.0' })
+  it('dsh 0.2.2-rc.2 (= TESTED_MAX) is the boundary that still installs, warning-free (T12b flip)', { timeout: 60_000 }, () => {
+    // The flipped bound: 0.2.2-rc.2 is the compat `tested` row AND TESTED_MAX,
+    // so the guard passes it by itself — no OMO_ALLOW_UNTESTED_DSH anywhere in the
+    // output, warning-free. It is also the exact shape pin, so the write stage
+    // renders the NEW declarative shape (the child-preset face carries the target).
+    const sbx = makeSandbox({ dshVersion: '0.2.2-rc.2' })
     const r = runWithDsh(sbx)
     expect(r.status, `stdout:\n${r.stdout}\nstderr:\n${r.stderr}`).toBe(0)
-    expect(r.stdout).toContain('detected dsh 0.2.0 — install face: declaration')
+    expect(r.stdout).toContain('detected dsh 0.2.2-rc.2 — install face: declaration')
+    expect(r.stdout).toContain('install shape: child-preset')
     expect(r.stdout).not.toContain('WARNING: OMO_ALLOW_UNTESTED_DSH')
     expect(countOccurrences(readFileSync(patchPath(sbx), 'utf8'), TARGET)).toBe(1)
   })
 
-  it('dsh 0.2.0-rc.3, 0.2.1-rc.2 and 0.2.2-rc.2 REFUSE by name with zero writes (plan 完成判定 负例)', { timeout: 60_000 }, () => {
-    // 0.2.0-rc.3 is the same-triple case the 裁定 keeps refused: triple-
-    // inclusion admits the stable 0.2.0 ONLY, never a higher prerelease.
-    for (const v of ['0.2.0-rc.3', '0.2.1-rc.2', '0.2.2-rc.2']) {
+  it('dsh 0.2.2 (release of TESTED_MAX\'s own triple) installs on the legacy shape (now warns, F-3 de-gated) — 裁定 正例, no guard WARNING', { timeout: 60_000 }, () => {
+    // 主线程裁定 (plan §T0 完成判定「正例（0.2.0 通过）」): TESTED_MAX=
+    // 0.2.2-rc.2 bounds the tested 0.2.2 TRIPLE inclusively — the stable
+    // release ON that triple installs (an install inside the bound is not a
+    // dev override, so the GUARD/override WARNING stays absent; what it does
+    // print is the F-3 de-gated LEGACY-shape warning — the exact shape pin is
+    // 0.2.2-rc.2 alone), and it is THIS guard — not the MAJOR.
+    // MINOR sed — that answers. (At the pre-flip pin this arm was 0.2.0;
+    // the triple moved with the pin, the RULE did not.)
+    const sbx = makeSandbox({ dshVersion: '0.2.2' })
+    const r = runWithDsh(sbx)
+    expect(r.status, `stdout:\n${r.stdout}\nstderr:\n${r.stderr}`).toBe(0)
+    expect(r.stdout).toContain('detected dsh 0.2.2 — install face: declaration')
+    expect(r.stdout).not.toContain('WARNING: OMO_ALLOW_UNTESTED_DSH')
+    expect(countOccurrences(readFileSync(patchPath(sbx), 'utf8'), TARGET)).toBe(1)
+  })
+
+  it('dsh 0.2.2-rc.3, 0.2.3-rc.1 and 0.2.9-rc.1 REFUSE by name with zero writes (plan 完成判定 负例)', { timeout: 60_000 }, () => {
+    // 0.2.2-rc.3 is the same-triple case the 裁定 keeps refused: triple-
+    // inclusion admits the stable 0.2.2 ONLY, never a higher prerelease.
+    for (const v of ['0.2.2-rc.3', '0.2.3-rc.1', '0.2.9-rc.1']) {
       const sbx = makeSandbox({ dshVersion: v })
       const r = runWithDsh(sbx)
       expect(r.status, `${v}: stdout:\n${r.stdout}\nstderr:\n${r.stderr}`).not.toBe(0)
       expect(r.stderr, `${v}: refusal must name the version`).toContain(v)
-      expect(r.stderr, `${v}: refusal must name the bound`).toContain('TESTED_MAX=0.2.0-rc.2')
+      expect(r.stderr, `${v}: refusal must name the bound`).toContain('TESTED_MAX=0.2.2-rc.2')
       expect(r.stderr, `${v}: refusal must name the dev-only escape`).toContain('OMO_ALLOW_UNTESTED_DSH=1')
       expect(r.stdout).not.toContain('install face:')
       expect(readdirSync(sbx.home), `${v}: refused run must create nothing`).toEqual([])
     }
   })
 
-  it('0.2.2-rc.2 + OMO_ALLOW_UNTESTED_DSH=1 installs WITH the loud WARNING line (M-1 dev override)', { timeout: 60_000 }, () => {
-    const sbx = makeSandbox({ dshVersion: '0.2.2-rc.2' })
+  it('0.2.3-rc.1 + OMO_ALLOW_UNTESTED_DSH=1 installs WITH the loud WARNING line (M-1 dev override)', { timeout: 60_000 }, () => {
+    // Above the flipped bound, with the dev override: installs, but LOUDLY — one
+    // explicit WARNING naming itself. 0.2.2-rc.2 no longer needs this arm (it sits
+    // ON the bound now; the case above owns it), so the override face rides a
+    // version that is genuinely untested at this bound.
+    const sbx = makeSandbox({ dshVersion: '0.2.3-rc.1' })
     const r = runWithDsh(sbx, { OMO_ALLOW_UNTESTED_DSH: '1' })
     expect(r.status, `stdout:\n${r.stdout}\nstderr:\n${r.stderr}`).toBe(0)
-    // One explicit WARNING naming itself — the override never installs quietly.
     expect(r.stdout).toContain('WARNING')
     expect(r.stdout).toContain('untested dsh, dev override')
-    expect(r.stdout).toContain('TESTED_MAX=0.2.0-rc.2')
-    expect(r.stdout).toContain('0.2.2-rc.2')
+    expect(r.stdout).toContain('TESTED_MAX=0.2.2-rc.2')
+    expect(r.stdout).toContain('0.2.3-rc.1')
     // And it really installed: declaration face, exactly one target row.
     expect(r.stdout).toContain('install face: declaration')
     expect(countOccurrences(readFileSync(patchPath(sbx), 'utf8'), TARGET)).toBe(1)
   })
 
+  it('IN-BOUND non-pin version 0.2.2-rc.1 (NO override) installs with the LEGACY-form WARNING — de-gated (F-3 FLIP-FIX-1)', { timeout: 60_000 }, () => {
+    // F-3 (R2, owner ruling 警告去门化): the legacy-form WARNING keys on the
+    // SHAPE, not on OMO_GUARD_BYPASSED. npm next/latest measured 2026-12-07 are
+    // 0.2.2-rc.5 (above the bound — refused above), so the implicit-latest public
+    // cannot even reach this arm; what DOES reach it is a tolerated in-bound
+    // non-pin — an explicit `dsh 0.2.2-rc.1` — and the legacy form it lands on
+    // is proven broken on the rc.2 family (T4-B2b). If someone re-gates this
+    // warning behind the override again, THIS is the first red.
+    const sbx = makeSandbox({ dshVersion: '0.2.2-rc.1' })
+    const r = runWithDsh(sbx) // hermetic: OMO_ALLOW_UNTESTED_DSH is blanked by runInstaller
+    expect(r.status, `stdout:\n${r.stdout}\nstderr:\n${r.stderr}`).toBe(0)
+    expect(r.stdout).toContain('install shape: legacy')
+    expect(r.stdout).toContain("dsh '0.2.2-rc.1' installs on the LEGACY shape")
+    expect(r.stdout).toContain('the legacy form is proven broken on the rc.2 family (T4-B2b)')
+    // Single warning on this path: NO guard/override WARNING without the override.
+    expect(r.stdout).not.toContain('WARNING: OMO_ALLOW_UNTESTED_DSH')
+    expect(r.stdout).not.toContain('dev-override is carrying')
+    // And it really installed the legacy form: declaration face, exactly one row.
+    expect(countOccurrences(readFileSync(patchPath(sbx), 'utf8'), TARGET)).toBe(1)
+  })
+
+  it('override path stays DOUBLE-warning: guard WARNING + byte-preserved dev-override LEGACY WARNING (F-3 FLIP-FIX-1)', { timeout: 60_000 }, () => {
+    // The override path must keep BOTH warnings — the guard's own dev-override
+    // WARNING and the legacy-form WARNING in its ORIGINAL dev-override wording
+    // (the exact text c41 /on the LEGACY shape/ and c41.1 /0.2.2-rc.1' on the
+    // LEGACY shape/ pin in verify-concerto-static.mjs — a rewrite that drops or
+    // renames the dev-override phrasing turns c41.1 red; this arm keeps the
+    // double-warning semantics pinned at the face level too).
+    const sbx = makeSandbox({ dshVersion: '0.2.2-rc.1' })
+    const r = runWithDsh(sbx, { OMO_ALLOW_UNTESTED_DSH: '1' })
+    expect(r.status, `stdout:\n${r.stdout}\nstderr:\n${r.stderr}`).toBe(0)
+    expect(r.stdout).toContain('untested dsh, dev override') // guard WARNING
+    expect(r.stdout).toContain("dev-override is carrying dsh '0.2.2-rc.1' on the LEGACY shape") // legacy WARNING, original wording
+    expect(r.stdout).toContain('the legacy form is proven broken on the rc.2 family (T4-B2b)')
+    expect(r.stdout).toContain('install shape: legacy')
+    expect(countOccurrences(readFileSync(patchPath(sbx), 'utf8'), TARGET)).toBe(1)
+  })
+
   it('TESTED_MAX is declared at the top and equals the compat matrix TESTED row (pin coherence)', { timeout: 60_000 }, () => {
     // The guard's constant and .omo/compat.yaml's tested row must agree —
-    // T12a flips BOTH in one change; drift here is that flip going half-done.
+    // T12b flipped BOTH in one commit; drift here is that flip going half-done.
     const m = installerSource.match(/^TESTED_MAX="([^"]+)"/m)
     expect(m, 'installer must declare TESTED_MAX="..." at the top level').not.toBeNull()
-    expect(m![1]).toBe('0.2.0-rc.2')
+    expect(m![1]).toBe('0.2.2-rc.2')
     const compatText = readFileSync(join(REPO_ROOT, '.omo', 'compat.yaml'), 'utf8')
-    expect(compatText).toContain('dsh: "0.2.0-rc.2"')
-    expect(compatText).toContain('dsh: "0.2.2-rc.2"') // registered as UNTESTED at T0
+    // The bound must be a row of the TESTED section, not of `untested:` — the
+    // section split makes the coherence check structural, not substring luck.
+    const testedSection = compatText.split(/^untested:/m)[0] ?? ''
+    expect(testedSection, 'TESTED_MAX must be a tested row of .omo/compat.yaml').toContain(`dsh: "${m![1]}"`)
+    expect(compatText).toContain('dsh: "0.2.0-rc.2"') // the pre-flip row, still tested
+    expect(compatText).toContain('dsh: "0.2.2-rc.1"') // auxiliary rows stay registered
   })
 })
