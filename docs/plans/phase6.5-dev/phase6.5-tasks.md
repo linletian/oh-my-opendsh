@@ -4,9 +4,9 @@
 >
 > **用法**：这是**唯一**记录 Phase 6.5 进度的地方。每完成一项，勾选并把"证据"栏填上实测输出（命令 + 关键行）。计划书描述"为什么这么做"，影响评估给出"每个面断在哪"，本文描述"做什么、怎么判定做完了"。
 >
-> **状态**：🚧 未开工（`[ ]` = 未开始 · `[~]` = 进行中 · `[x]` = 完成（证据已填）· ~~删除线~~ = 仲裁取消）
+> **状态**：✅ 可关项（T0–T12b 全完成；`[ ]` = 未开始 · `[~]` = 进行中 · `[x]` = 完成（证据已填）· ~~删除线~~ = 仲裁取消；登记遗留见 T12b 关项段）
 >
-> **运行时**：开工时 `dsh --version` 必须显示 `0.2.0-rc.2`（当前 pin），**所有 0.2.2 适配证据**跑在 `0.2.2-rc.2` 的临时安装树/worktree 上（0.2.1-rc.5 为面权威历史证据，0.2.2-rc.1 为上一 target 历史证据）；T12a 才翻 pin。
+> **运行时**：开工时 `dsh --version` 必须显示 `0.2.0-rc.2`（当时 pin），**所有 0.2.2 适配证据**跑在 `0.2.2-rc.2` 的临时安装树/worktree 上（0.2.1-rc.5 为面权威历史证据，0.2.2-rc.1 为上一 target 历史证据）；T12b 激活日已完成全局 pin flip，后续 bump 批完成 CI pin 翻转，最终 HEAD 全局 dsh=`0.2.2-rc.2`。
 >
 > **修订记录**：
 >
@@ -50,6 +50,8 @@
 >
 > - **2026-11-17 T12a 收口（双版本全链/L2 证据 + 待激活 flip）**——① **同一 HEAD 双版本 8 门真跑**：legacy 腿 8/8 全绿零回归（门3 e2e 48/48、门2 全量 vitest 113 files/2559、门8 proofs 8/8、门6 static 42/42）；rc.2 腿经 A–E 修复轮，A=门2 7 红→全绿 + 门8 5/8→8/8（产品码零改动），B/C/D=门3 18 红→43P/5R，E=满载 `team-keyword-mode` flake 以锚序+quiescence+场景专属窗终修；最终 rc.2=门1/2/4/5/6/7/8 绿 + 门3 **43 PASS/5 RED**，不得改写成 8/8 全绿。② **门3 剩余 5 红=G 族 4 项产品缺口**：G-B1 fetch 无 SSRF 前置守卫（跨 `webfetch-private-target-unprobed` 与 `web-search-fetch-roundtrip` 两场景）、G-B2 空回正不覆盖 wake-splice、G-B3 凭据缺失时 rc.2 摘面使 refusal 不可达、G-B4 畸形 tool-call 丢块 + `MALFORMED_RESPONSE`；业主 2026-11-16 裁定保红登记并归 T12b。③ D20 探针=rc.2 树 `dsh-lsp*` 三面缺席绿；session store 双 `DSH_HOME` 隔离绿（store 零交集 + 0.2.0 读 v3 REJECT 由 Q-17 既有证据覆盖）。④ Q-16/Q-17 同 HEAD 收口：fresh-install 双腿 **39/39 + 64/64**，F-10/F-11/AC-6b/bundle-OFF 锚点在册；bundle-ON=业主裁定正式豁免登记，不冒称真机已测。⑤ **L2 真机 0.2.2-rc.2 最终 28/28 PASS**：canonical=`l2-run3/l2-rc2.md`，真实 DeepSeek 双路由、约 96s；三次真跑定方差——run1 needle-stale 已修且冻结日志 reanalyze=28/28，run2=lead 自发 `team_delete` 行为方差，run3 全绿；`l2-drive.mjs` rc.2 支路三处门控 + needle 双臂，文件位于 git-ignored 证据区。⑥ **flip 体原子性发现**：compat 行 + `TESTED_MAX` + `verify-concerto-static.mjs:1371` c41 臂 + tests + 文案必须同 commit；全局 dsh 仍为 0.2.0-rc.2 时无安全预落地部分。⑦ **业主三裁定**：F-8 v0.2 别名不动 / 全局 dsh 暂不升级 / bundle-ON 豁免。⑧ **待激活清单在册**：`.omo/evidence/p65t12a/b4/pending-activation.md` 登记 npm 全局升级与回滚命令、`bump-dsh.sh 0.2.2-rc.2` 完整序列、README/CHANGELOG 更新点、flip 同 commit 清单及 8 门验收前置；`dsh --version` 与 pin 一致、compat `tested` 行可被 bump 门1接受两判定项随激活日达成，本次依业主裁定以“代码/证据/判据全部交付 + 激活清单在册”口径收口，**完整 pin/compat flip 仍待激活，不冒称已完成**。⑨ T12a 期提交=`4c5c92e`（B1 遗留收口代码）+ `2579ea0`（B2 修复批）。⑩ **遗留归 T12b**：G 族 4 项、腿③ JSON 转义针脚（T11-B1 R2-F1）、腿④ 4 名硬编码假红面、fresh-install 证据根默认别名 F4、drive 负语料 activation 面跳过 + `rewriteActivationCopy` 同源两边同动（B2-R2-F2/F3）、`check-l2-evidence` 0/3 历史行处置、bump cutoff 联网复验 raw。证据锚：`.omo/evidence/p65t12a/`。
 >
+> - **2026-12-06–09 T12b 收口（激活 flip + bump + 删旧形 + 最终 HEAD）**——① **激活日（业主 2026-12-06 裁定“先激活再删旧形”）**：全局 dsh 升 `0.2.2-rc.2`（npm 拦 4 包 install 脚本登记），flip 同 commit `96c4c9c` 落 compat `tested` + `TESTED_MAX` + c41 臂 + 文案，并取当日新鲜 L2 **28/28**；R2 活体 npm 实测抓出假 dist-tag **19 天漂移**，经三轮差量收敛，F-3 警告去门化由业主裁定并加 d11 防再腐门。bump 批 `9364e36` 因门 3 G 族上游缺口无法自走 DONE，业主裁定例外收口：门 4–8 补跑归档 + 门 3 **43/5** 口径 + `continue-on-error`/机器校验步载体化（第 6 红、名单漂移、全绿伪造各自硬红；`OMO_G_FAMILY_ROSTER` tracked 自包含）；pi-ai 冻结 `1.5.2` 对齐 CI 冻结树，ci-local 门 3 采集改文件重定向防管道截尾；第 6 红 `team-create-and-message` 满载时序 flake 以 mock `anchorText`/`holdText` 锚序机制修复（D6，判据/roster 零改动）。② **删旧形 `f39b9d2`**（D17(c) 单独提交，B1a–h 七轮）：产品 legacy 层全删（**−5073 行**；composition/team 旧通道/installer 旧块/doctor-lite 形面），测试腿清理 **1923/1923**，proofs/e2e 单形化（DP-3）；场景单形改写经**仲裁 ARB-1**=19 非 G 迁 child-preset 真载体转绿、5 G 保红腿指纹 **10/4/3/2/4**、D=0 豁免口径保持；leadTurns 归属修复经**仲裁 ARB-2**=否决裸改 `>=3` 假绿，改锚序 + 同回合归属 + 上限 **3..4**；c10 legacy-trio 退役、census **49→44**，c24 识别式翻 child 载体不削门，U+0085 门移植，`check-l2-evidence` 落 DP-4（业主裁定 DP-1/DP-2/DP-3/DP-4），残留清零且 grep 完成门=**0 残留死分支**。③ **最终 HEAD 证据**（`f39b9d2`，`final-head/` 与 T12a 双形期证据区分）：ci-local 全链 **exit=0**（门 3 豁免机器校验 PASS、红集恰 G 族），fresh **64/64**；L2 真机诚实 **26/28**（2 红=真模型发送次数方差、非代码；compat 行仍指 flip 日 28/28 新鲜证据；run2 挂起未产 verdict，未伪造）。④ **Phase 6.5 关项判定**：T0–T12b 全 `[x]`，**可关项**；遗留均登记有归属——G 族 4 上游缺口（CI 豁免机械载体在册；上游修复后补跑 bump DONE + 退役豁免=业主专属）；c24 child-face 对账单向 MEDIUM 非阻断（最小修复=`writeFileSync` 枚举 >1 即红 + 横幅措辞限定，随下一触及批）；bundle-ON 真机豁免（业主）；F-8 v0.2 别名冻结（业主）；安装器渲染输入旧形=设计保留；其余 INFO=接口残名 `TeamContinuableChannel` 改名建议、过期注释、N-1/N-2 scripts 词汇专批、manual-testing 行号锚定改符号、c24-F1 settle 接线取舍、`phase1-tasks.md:290` 历史残留。⑤ T12b 期提交=`96c4c9c`（flip）+ `9364e36`（bump）+ `f39b9d2`（删旧形）+ 本台账；各批评审终局均双 APPROVE（flip 三轮/bump 五轮/删旧形一轮，中间 REQUEST_CHANGES 逐项闭环）；技术仲裁 ARB-1/ARB-2 两次（业主 2026-12-08 授权技术争议直裁）。证据锚：`.omo/evidence/p65t12b/`。
+>
 ---
 
 ## 1. 进度总表
@@ -59,7 +61,7 @@
 | T0 | 基线与守卫（compat 行 / 安装器上界 / worktree） | WP-0 | — | 0.5–1 d | [x] |
 | T1 | 钉测 Q-1…Q-17（逐 Q 独立交付，全部闭环才放行） | WP-0 | T0 | 1–1.5 d | [x] |
 | T2a | `{{cwd}}` 新形删除 + workingDirectory 代码 + 纯夹具负例 | WP-1 | T0, Q-9 | 0.5–1 d | [x] |
-| T2b | 运行时首轮 prompt 证据（concerto + 1+1） | WP-1 | T2a, T4, T7, T11 | 0.5–1 d | [ ] |
+| T2b | 运行时首轮 prompt 证据（concerto + 1+1） | WP-1 | T2a, T4, T7, T11 | 0.5–1 d | [x]（证据由 T11/T12a/T12b fresh 真跑承接，见 T2b 栏） |
 | T3 | roster builder + 10 个 child preset + restriction 元数据 | WP-2 | T1 Q-1/Q-3/Q-13 | 1.5–2 d | [x] |
 | T4 | 委派行改造 + 显式 shape + 注册编排 + post-boot 引用验证 | WP-2 | T3, Q-1/Q-2/Q-4/Q-15 | 2–2.5 d | [x] |
 | T5 | 静态门 / doctor-lite / probe 改读子 preset + global + restriction | WP-2 | T4 | 1.5–2.5 d | [x] |
@@ -68,9 +70,9 @@
 | T8 | hook 处置 + activation-name/control-tool 文案 + active skills/references 盘点与适配 | WP-4 | T1 Q-7/Q-14, T4, T7 | 2–2.5 d | [x] |
 | T9 | proofs（route logging / maxdepth / guardrail / run-proofs）迁移到 rc.2 扁平 activation | WP-4 | T2a, T4, T6, Q-12 | 1–2 d | [x] |
 | T10 | Team 双通道 + 精确 dispose/drainDescendants + stop-continuation 级联 + 原生 Team 隔离 + team e2e/L2 | WP-5 | Q-5/Q-6/Q-17, T2a, T4 | 3.5–4.5 d | [x] |
-| T11 | 安装器 1+1 child preset + 上界/dev 覆盖 + 真实 fresh install 驱动 | WP-6 | Q-8, T2a, T5, T10 | 1.5–2 d | [ ] |
-| T12a | 同一 HEAD 的 0.2.0+0.2.2-rc.2 双完整 L1（session store 隔离）+ 0.2.2-rc.2 L2 + compat `tested` + pin 翻转 | WP-6 | T2b–T11 | 2–2.5 d | [x]（待激活：完整 pin/compat flip 未落地，见修订⑧） |
-| T12b | 删旧形 + 最终 HEAD 全链/L2 + 关项 | WP-6 | T12a | 0.5–1 d | [ ] |
+| T11 | 安装器 1+1 child preset + 上界/dev 覆盖 + 真实 fresh install 驱动 | WP-6 | Q-8, T2a, T5, T10 | 1.5–2 d | [x]（证据见 T11 栏） |
+| T12a | 同一 HEAD 的 0.2.0+0.2.2-rc.2 双完整 L1（session store 隔离）+ 0.2.2-rc.2 L2 + compat `tested` + pin 翻转 | WP-6 | T2b–T11 | 2–2.5 d | [x]（已激活（T12b 激活日）；双形期证据见 T12a 栏） |
+| T12b | 删旧形 + 最终 HEAD 全链/L2 + 关项 | WP-6 | T12a | 0.5–1 d | [x]（证据见 T12b 栏及 `final-head/INDEX.md`） |
 
 ---
 
@@ -180,7 +182,9 @@
 - concerto 与 1+1 各有首轮 prompt 的真实日志证据；
 - 旧形（0.2.0）保留 suffix，新形（0.2.2-rc.2）无 suffix，二者各有断言；runtime context 断言按 `source.kind`/`source.sections` 读取，不按旧文本字面精确匹配。
 
-**证据栏**：待填。
+**证据栏**：由 T11/T12a fresh-install 真跑承接闭环，T12b 最终 HEAD 再复跑：
+- ① 双形期 concerto + 1+1 session、首轮 prompt、真实委派与工具目录证据见 `.omo/evidence/p65t11/b2/`、`b2-fix2/`（legacy **38/38**、rc2 **63/63**）；同 HEAD 刷新件 `.omo/evidence/p65t12a/fresh-samehead/` 为 legacy **39/39** + rc2 **64/64**，raw 明确含 `first-prompt-turn-completed` 两腿、legacy `patch-contains:{{cwd}}`、rc2 `patch-absent:{{cwd}}`，并以 probe/wire JSON 留结构化工具面而非 Web readiness 替代。
+- ② 删旧形后的单形最终复跑见 `.omo/evidence/p65t12b/final-head/fresh/` 与 `fresh-install-drive.raw`（rc2 **64/64**、`FRESH_RC=0`）；旧形只引用 T12a 历史证据，不倒写为最终 HEAD 双腿。
 
 ---
 
@@ -434,7 +438,7 @@
 - ③ **G 族 5 红/4 缺口**：`json-error-recovery-pi-ai-lane`=G-B4（畸形 tool-call 丢块 + `MALFORMED_RESPONSE`），`empty-task-response-corrected`=G-B2（空回正不覆盖 wake-splice），`webfetch-private-target-unprobed` + `web-search-fetch-roundtrip` 的 fetch 两腿=G-B1（rc.2 无 SSRF 前置守卫），`web-search-credential-missing`=G-B3（摘面使 refusal 不可达）。`b2fix-test2/` 两次满载红名/失败腿逐项一致，`b2fix-r2/INDEX.md` 从 rc.2 vendor 字节独立重推产品缺口；业主 2026-11-16 裁定保红，归 T12b。
 - ④ **D20/store/Q-16/Q-17/fresh-install**：`d20-probe/`=rc.2 安装树 `dsh-lsp*` 三面缺席；`store-isolation.txt`=双 `DSH_HOME` 不同路径、store 零交集、真实 `~/.dsh` 零触碰，0.2.0 对 v2/v3 REJECT 由 `.omo/evidence/p65t1/b5a-tester-raw/fixture/iso-t5a-post.out` 既有强腿覆盖。`fresh-samehead/`=同 HEAD 双腿 **39/39 + 64/64**，`q16q17/INDEX.md` 汇总 F-10 `apply_patch` 缺席、F-11 `team_task_*` 缺席、AC-6b、bundle-OFF 锚点；bundle-ON=正式豁免，未真跑。
 - ⑤ **L2 真机三跑**：run1=`l2/` 原始 marker 27P/1F（needle-stale），`b3-fix/` 修 git-ignored `.omo/evidence/p5-l2/l2-drive.mjs` 的 rc.2 三处门控 + legacy/rc.2 needle 双臂，冻结日志 reanalyze=`b3-fix/scene/rc2-green/` 28/28；run2=`l2-run2/` 27P/1F， lead 自发提前 `team_delete` 属模型行为方差（`b3-tester2/`）；run3=`l2-run3/` **28/28 PASS、约 96s、真实 DeepSeek 双路由**，canonical marker=`l2-run3/l2-rc2.md` 行首 `**PASS — 28 passed, 0 failed**`，完整 verdict/boot/session/transcript 与 `b3-tester3/` 抽验在册。
-- ⑥ **flip 待激活（不冒称完整完成）**：`b4/pending-activation.md` 是激活日唯一执行清单，含 compat + `TESTED_MAX` + `verify-concerto-static.mjs:1371` c41 臂 + tests + 文案同 commit 原子面、npm 全局升级/回滚、`bump-dsh.sh 0.2.2-rc.2` 完整序列、README/CHANGELOG 更新点与 8 门验收前置。当前全局 dsh 保持 0.2.0-rc.2、compat 0.2.2-rc.2 仍为 untested；`dsh --version` 与 pin 一致及 compat `tested` 行被 bump 门1接受均为**随激活日达成**。本次勾选仅按业主裁定的“代码/证据/判据全部交付 + 激活清单在册”口径；F-8 v0.2 别名不动、全局暂不升级、bundle-ON 豁免三裁定同栏留痕。`b4/` 另存基线 docs 10/10、renderer current、doctor-lite pass、static 42/42 + 49/49、typecheck/vitest raw。
+- ⑥ **flip 待激活（T12a 时点历史口径；T12b 已激活）**：`b4/pending-activation.md` 是激活日唯一执行清单，含 compat + `TESTED_MAX` + `verify-concerto-static.mjs:1371` c41 臂 + tests + 文案同 commit 原子面、npm 全局升级/回滚、`bump-dsh.sh 0.2.2-rc.2` 完整序列、README/CHANGELOG 更新点与 8 门验收前置。T12a 收口时全局 dsh 保持 0.2.0-rc.2、compat 0.2.2-rc.2 仍为 untested；`dsh --version` 与 pin 一致及 compat `tested` 行被 bump 门1接受均为**随激活日达成**。本次勾选仅按业主裁定的“代码/证据/判据全部交付 + 激活清单在册”口径；F-8 v0.2 别名不动、全局暂不升级、bundle-ON 豁免三裁定同栏留痕。`b4/` 另存基线 docs 10/10、renderer current、doctor-lite pass、static 42/42 + 49/49、typecheck/vitest raw。
 - ⑦ **移交 T12b**：G 族 4 项产品缺口；腿③ JSON 转义针脚（T11-B1 R2-F1）与腿④ 4 名硬编码假红面；fresh-install 默认证据根仍指 T11 别名（F4）；drive 负语料 activation 面跳过与 `rewriteActivationCopy` 同源两边同动（B2-R2-F2/F3）；`check-l2-evidence` 0/3 历史行（missing + 两 stale）处置；bump cutoff 联网 `verified_cutoff` 复验 raw。上述均非本批已修，不在证据栏倒写为关闭。
 
 ---
@@ -449,10 +453,26 @@
 **完成判定**
 
 - 旧形删除后无残留死分支（grep 证据）；
-- 最终 HEAD 的 8 门绿 + L2 证据在册（与 T12a 的 L2 区分）；
+- 最终 HEAD 全链 exit=0（门 1/2/4–8 绿；门 3 按业主登记的 G 族豁免由机器校验 PASS）+ L2 证据在册（与 T12a 的 L2 区分；真机行为方差如实保留，不伪造全绿）；
 - Phase 6.5 可关项。
 
-**证据栏**：待填。
+**证据栏**：`.omo/evidence/p65t12b/`（以下目录均经实际 `ls` 核对）：
+- ① **激活链与 flip**：`act-a/`…`act-d7`（实际为 `act-a`、`act-b`、`act-b2`、`act-c`、`act-d`、`act-d2`…`act-d7`）留全局升级、门 4–8 补跑、bump/例外载体与 D6/D7 修复 raw；`act-a/03-verify.raw`=`dsh --version 0.2.2-rc.2`，`02-upgrade.raw` 登记 npm 拦 4 包 install 脚本。flip=`96c4c9c`；评审/差量=`flip-r1/`、`flip-r1-delta/`、`flip-r2/`、`flip-r2-delta/`、`flip-r2-delta3/`、`flip-r2d/`，修复=`flip-fix/`、`flip-fix2/`。`l2-flip/` 是 flip 日新鲜真机 **28/28**，canonical=`l2-flip/l2-rc2.md`，compat tested 行继续指向此件。
+- ② **bump 与门 3 例外机械载体**：bump=`9364e36`；`bump-r1-d4/`、`bump-r2/`、`bump-r2-delta/`、`bump-r2-delta2/`、`bump-r2-delta3/` 留五轮评审与差量。最终口径=门 3 **43 PASS/5 RED/48 total/skipped 0**、红集恰 G 族五名，第 6 红/名单漂移/全绿伪造均硬红；`continue-on-error` 只作续链载体，机器校验步才给 PASS。D6 `anchorText`/`holdText` 与 D7 零行为终修见 `act-d6/`、`act-d7/`。
+- ③ **盘点、删旧形七轮与仲裁**：`b1-analysis/`；`b1a/`…`b1h/`；`b1i/`=grep 完成门独立复验（0 残留死分支），`b1j/`=fresh 复跑。删旧形提交=`f39b9d2`（D17(c) 单独提交，累计 **+2804/−5073**）；产品旧接受臂、测试/proofs/e2e/installer/doctor-lite 旧分派清理及 DP-1…DP-4 对账均在这批目录。ARB-1 根目录/原文**未落盘**，现存权威登记为 `b1f/arb-1-reconstructed-verdict.md`（明确标注二手重建摘要；19 非 G 转绿、5 G 指纹 10/4/3/2/4、D=0）；ARB-2=`arb-2/INDEX.md`（否决裸改 `>=3`，锚序 + 同回合归属 + 3..4 上限）。
+- ④ **删旧形评审**：`del-r1/reviewer1-raw.log` 与 `del-r2/REVIEW-SUMMARY.md` 终局双 APPROVE；R2 独立复跑 typecheck、vitest **2415/2415**、static **44/44**、proofs **8/8**、docs **11/11**、L2 evidence **4/4**、G 族腿指纹及 grep/变异攻击，保留 c24 child-face 单向对账 MEDIUM 非阻断与 INFO 登记。
+- ⑤ **最终 HEAD（与 T12a 明确区分）**：`final-head/INDEX.md` 钉 HEAD=`f39b9d2`、单形世界及与 `.omo/evidence/p65t12a/` 双形期证据的区分声明。`final-head/ci-local-raw.log`、`ci-local-gates-extract.txt`、`ci-local-exit.txt`=完整 8 门链 **CILOCAL_EXIT=0**（门 1/2/4–8 绿；门 3 登记豁免机器校验 PASS，43/5 红集恰 G 族）；`final-head/fresh/` + `fresh-install-drive.raw`=**64/64**；快检 static 44/44、docs 11/11、L2 evidence 4/4 另有独立 raw。
+- ⑥ **最终 HEAD L2 诚实结果**：`final-head/l2/l2-rc2.md` 原文=**FAIL — 26 passed, 2 failed**；`L2-RESULT-NOTE.md` 与 verdict/session/transcript 证明 2 红仅为真模型发送次数方差（`team.leadCalledTeamSendMessageTwice`、`messages.leadToMemberFramesBothLanes`），26 个结构/拆除/路由/凭据锚全绿。run2 真模型首回合 420s 超时挂起，未产新 verdict，早期覆写件隔离在 `run2-hung-partial/`；不得把本批写成 28/28，也不得以 run2 覆盖 run1 主件。
+
+#### Phase 6.5 可关项判定
+
+- **任务状态**：T0–T12b 总表全部 `[x]`；T2b/T11 的既有 fresh 证据已回补总表引用，T12a 已在 T12b 激活日完成实际 flip，T12b 最终 HEAD 证据独立归档。
+- **判定**：✅ **Phase 6.5 可关项**。最终 HEAD 全链 exit=0、fresh 64/64，L2 26/28 的两红已归为真模型行为方差而非代码缺陷；下列遗留均已登记且有归属，不构成本阶段阻断。
+- **遗留 1（上游/业主专属）**：G 族 4 个上游产品缺口仍以 5 场景红腿保留，CI 豁免机械载体在册；上游修复后补跑 bump 自走 DONE 并退役豁免，只能由业主裁定执行。
+- **遗留 2（下一触及批）**：c24 child-face 对账为单向，MEDIUM 非阻断；最小修复=枚举 child-lift body 内全部 `writeFileSync(`，数量 >1 即红，并把 PASS 横幅限定为“仅已识别写形双向”。
+- **遗留 3/4（业主裁定）**：bundle-ON 真机正式豁免；F-8 v0.2 别名冻结，均不得冒称已真测或擅自移动。
+- **遗留 5（设计保留）**：评审 F-2 的安装器源文件旧形字节是 `render_patch_block_child` 的渲染输入，不是挂载面/残留死分支；保留设计，完成门按“零旧形接受臂”而非“全仓零旧形字节”解释。
+- **其余 INFO（逐条归属）**：① `TeamContinuableChannel` 接口残名改名建议，随下一 team 接口触及批；② `prove-route-logging.mjs` 过期注释，随下一 proof 脚本触及批；③ N-1 read-face 双形词汇、N-2 静态门 `shape='legacy'` 标签默认参，归 scripts 单形化专批；④ manual-testing 的 `ci-local.sh` 行号锚改符号/内容锚，随下一文档触及批；⑤ c24-F1 settle 接线取舍沿 ACT-D7 零行为变更结论（当前未接线，若改须重跑门 3）；⑥ `docs/plans/phase1-dev/phase1-tasks.md:290` 为历史台账残留，保留原文，若触及仅加历史限定语、不倒写历史。
 
 ---
 
