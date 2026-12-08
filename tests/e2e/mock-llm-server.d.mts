@@ -44,23 +44,23 @@ export interface MockWireModeCounts {
 // migration rides on. The .mjs is not typechecked (no allowJs), so WITHOUT these
 // lines a dropped or renamed export would only surface at runtime.
 
-export type DelegationShape = "legacy" | "activation";
+/** T12b-B1e MONOMORPH: `activation` is the only shape; the legacy token and
+ * every legacy frame/notice/args arm are physically deleted from the .mjs. */
+export type DelegationShape = "activation";
 
-/** The two accepted shape tokens, and the ONE env var spelling the driver reads. */
-export declare const E2E_SHAPE_LEGACY: DelegationShape;
+/** The single accepted shape token, and the ONE env var spelling the driver reads. */
 export declare const E2E_SHAPE_ACTIVATION: DelegationShape;
 export declare const E2E_SHAPE_ENV: "OMO_E2E_SHAPE";
 
 /**
- * Resolve a shape LOUDLY from a map passed IN (this function never touches
- * `process.env`). Absent/empty ⇒ `legacy` (CI's 0.2.0-rc.2 default); any other
- * unrecognised value THROWS rather than silently defaulting.
+ * Resolve the shape LOUDLY from a map passed IN (this function never touches
+ * `process.env`). Absent/empty ⇒ `activation`; `legacy` and any other value
+ * THROW rather than silently defaulting (T12b-B1e monomorph).
  */
 export declare function resolveE2eShape(env: Record<string, string | undefined>): DelegationShape;
 
 /**
- * Dual-shape delegation ARGUMENTS seam. `legacy` returns the SAME reference
- * (the zero-byte guarantee gate 3 rests on); `activation` drops the legacy
+ * The delegation ARGUMENTS seam (monomorph): drops the retired
  * `run_in_background` switch, which rc.2's delegation schema does not accept.
  */
 export declare function shapeDelegationToolArgs(
@@ -72,17 +72,13 @@ export declare function shapeDelegationToolArgs(
 export interface DelegationResultFrame {
   kind: string;
   text: string;
-  /** legacy only — the id the host rendered; rc.2 carries no id on the model face. */
-  childId?: string;
   /** rc.2 — the root-absolute tree path the parent knows the child by. */
   name?: string;
 }
 
 export declare function delegationResultFrame(input: {
   shape?: DelegationShape;
-  childId?: string;
   name?: string;
-  foregroundText?: string;
 }): DelegationResultFrame;
 
 /**

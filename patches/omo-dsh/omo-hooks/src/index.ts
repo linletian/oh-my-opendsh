@@ -665,7 +665,8 @@ export function apply(ctx: HooksRegistrationContext): void {
   // own name-ified notice); the READER is a closure over the live `consumedRuntimeShape`
   // binding, so a probe that settles after apply still reaches it, and the hook
   // module stays free of a value cycle back into this file. An UNSETTLED stash reads
-  // `undefined`, which that gate documents as "legacy behaviour" — fail towards
+  // `undefined`, which that gate documents as the notify-all fail-open default (the
+  // 0.2.0 legacy arm itself was DELETED at T12b) — fail towards
   // telling the user, never towards silence.
   setRuntimeShapeReader(() => consumedRuntimeShape)
   // T4-B1b (plan §4.3 R2-H-4, q15): consume `omoRuntimeShape` — STASH +
@@ -674,8 +675,8 @@ export function apply(ctx: HooksRegistrationContext): void {
   // services — with the provider absent the callback still fires and reads
   // undefined — so absence must be LOUD (degraded marker), never silent.
   // THREE layers, each with its own named line (tester D-2/D-3):
-  //   ① terminal value (shape ∈ {legacy,child-preset} AND source ∈
-  //      {explicit,probe}) → the success marker + the stash;
+  //   ① terminal value (shape = 'child-preset', the ONLY accepted form since
+  //      T12b-B1a, AND source ∈ {explicit,probe}) → the success marker + the stash;
   //   ② a NON-terminal token ('pending'/'failed' — the producer publishes a
   //      MUTABLE holder whose first value is exactly {shape:'pending',
   //      source:'pending'}, runtime-shape.ts) or an absent service → the
@@ -691,20 +692,20 @@ export function apply(ctx: HooksRegistrationContext): void {
         const value = injected.omoRuntimeShape as { shape?: unknown; source?: unknown } | undefined
         const shape = value !== null && typeof value === 'object' ? value.shape : undefined
         const source = value !== null && typeof value === 'object' ? value.source : undefined
-        if ((shape === 'legacy' || shape === 'child-preset')
+        if (shape === 'child-preset'
           && (source === 'explicit' || source === 'probe')) {
           consumedRuntimeShape = { shape, source }
           console.log(`[omo-hooks] runtime shape=${shape} (source=${source})`)
         } else {
           console.log('[omo-hooks] runtime shape degraded: omoRuntimeShape unresolved '
             + `(shape=${String(shape)} source=${String(source)}) — nothing consumed; `
-            + 'set OMO_RUNTIME_SHAPE=legacy|child-preset or await the settled probe')
+            + 'set OMO_RUNTIME_SHAPE=child-preset or await the settled probe')
         }
       })
     } else {
       console.warn('[omo-hooks] omoRuntimeShape NOTE: this host exposes no ctx.inject; '
         + 'the runtime shape is NOT consumed by omo-hooks and no probe runs here — '
-        + 'state it explicitly with OMO_RUNTIME_SHAPE=legacy|child-preset (plan §4.3)')
+        + 'state it explicitly with OMO_RUNTIME_SHAPE=child-preset (plan §4.3)')
     }
   } catch (err) {
     console.log(`[omo-hooks] runtime shape degraded: ${err instanceof Error ? err.message : String(err)}`)
@@ -810,18 +811,12 @@ function readTeamQueryService(ctx: HooksRegistrationContext): StopContinuationTe
  * `jobs` 同一扇门，不声明 inject（guard 的读取发生在 stop() 时刻，全部服务
  * 早已就位；apply 期抢依赖反而会把本纤 parked）。
  *
- * **T10-B2-③ 准入双形（改造点，tasks :356 点名）**：旧判据 `interrupt &&
- * drainContinuableChildren` 在 0.2.2-rc.2 上**整面拒入**——rc.2 的 face 没有
- * `drainContinuableChildren`（types/index.d.ts:224 是 `drainDescendants`），
- * 于是 guard 的 team 分支只看见降级 NOTE，级联在真 rc.2 上静默失效。新准入
- * 面按 shape 分派：**`interrupt` 必备**（两形同在），drain 半边只要**任一臂**
- * 在场即可准入——
- *   * `drainContinuableChildren` 在场 = legacy（0.2.0）准入面；
- *   * `drainDescendants` 在场 = child-preset（rc.2）准入面（句柄账经
- *     `omoTeamMemberQuery.retainedActivationHandles` 同扇门取，guard 现场核）。
- * 两臂都不在场 = 这面 face 连一条收摊路都没有，维持原样 `undefined`（降级
- * NOTE，不猜）。**臂的最终选择在 guard 里**（run 的 durable `activationName`
- * 判据，stop-continuation-guard.ts T10-B2-③）；这里只保证「有臂就准入」。
+ * **T12b-B1a 准入单形**：T10-B2-③ 的准入双形里 `drainContinuableChildren`
+ * 这条 legacy 准入臂已随 0.2.0 旧形删除——准入面只剩
+ * `interrupt && drainDescendants`（rc.2 face，types/index.d.ts:224；句柄账
+ * 经 `omoTeamMemberQuery.retainedActivationHandles` 同扇门取，guard 现场核）。
+ * `drainDescendants` 不在场 = 这面 face 连一条收摊路都没有，维持原样
+ * `undefined`（降级 NOTE，不猜）。
  *
  * EXPORTED for the T10-B2 admission pin（`readJobsService` 的同类先例，
  * tests/omo-hooks/background-notification.test.ts:181）；生产调用方只有
@@ -832,9 +827,7 @@ export function readSubagentsService(ctx: HooksRegistrationContext): StopContinu
   if (typeof subagents !== 'object' || subagents === null) return undefined
   const candidate = subagents as Partial<StopContinuationSubagentsLike>
   if (typeof candidate.interrupt !== 'function') return undefined
-  const legacyArm = typeof candidate.drainContinuableChildren === 'function'
-  const activationArm = typeof candidate.drainDescendants === 'function'
-  if (!legacyArm && !activationArm) return undefined
+  if (typeof candidate.drainDescendants !== 'function') return undefined
   return candidate as StopContinuationSubagentsLike
 }
 

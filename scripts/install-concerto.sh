@@ -74,19 +74,15 @@ TESTED_MAX="0.2.2-rc.2"
 # assert-absent — the B2 driver asserts, this installer states).
 # Discriminator = the T1 Q-8 pinning (.omo/evidence/p65t1/q8-installer-probe.md):
 # semver-shaped head AND the ORIGINAL STRING equals the pin — no range logic, no
-# prefix matching ("0.2.2-rc.2+build" / "0.2.2-rc20" are NOT this shape).
-# Every other version that reaches the write stage installs the LEGACY shape,
-# byte-preserving (ruling 2: {{cwd}} suffix + persona/toolFilter trio until T12b).
-# An OMO_ALLOW_UNTESTED_DSH=1 override carrying an UNPINNED version installs the
-# LEGACY shape too (T13's pinned contract: the override lifts the GUARD, it does
-# not pick a shape). 越界版本被具名拒绝 remains the guard's own arm (no override →
-# named refusal above TESTED_MAX).
-# F-3 (R2, FLIP-FIX-1, owner ruling 警告去门化): the LEGACY-form WARNING is NOT
-# an override-only signal — EVERY non-pin version that reaches the write stage on
-# shape=legacy is warned about by name, because the old form is proven broken on
-# the rc.2 family (T4-B2b: persona refused AT registration) and an in-bound
-# non-pin install (e.g. 0.2.2-rc.1) lands on that same proven-broken form. The
-# override path keeps its DOUBLE warning: guard WARNING + this legacy WARNING.
+# prefix matching ("0.2.2-rc.2+build" / "0.2.2-rc20" are NOT the pin).
+# T12b-B1a (DP-1, 业主裁定 2026-12-08): the LEGACY shape is DELETED — the
+# pin no longer SELECTS between two forms; child-preset is the ONLY form the
+# installer can render. The pin now marks the TESTED combination: head == pin
+# installs silently (tested); every other version that reaches the write stage
+# (in-bound non-pin, or an OMO_ALLOW_UNTESTED_DSH=1 passthrough) installs
+# child-preset too, but gets a loud UNTESTED-version WARNING naming itself
+# (建议显式 pin). 越界版本被具名拒绝 remains the guard's own arm (no override
+# → named refusal above TESTED_MAX) — the single guard, unchanged.
 # Face pin: tests/omo-agents/installer-declaration-face.test.ts (T33 arm).
 # The TESTED_MAX flip stayed with the pin in one commit (ruling 4) — T12b moved
 # both together, as the comment above TESTED_MAX records; nothing else moves here.
@@ -146,7 +142,10 @@ fi
 #     .omo/evidence/p65t12b/act-b2/03-cmp-truth-table-0.2.2-rc.2.raw),
 #     AND the stable release of that same triple passes too — 0.2.2 compares
 #     EQUAL to TESTED_MAX=0.2.2-rc.2, it sits ON the tested bound, not above
-#     it, and installs warning-free;
+#     it; T12b-B1a (DP-1): only the EXACT pin installs warning-free — a
+#     stable release of the tested triple lands in-bound as an UNTESTED
+#     child-preset install and IS warned by name (the legacy-form warning
+#     that once covered this row died with the legacy renderer);
 #   • a HIGHER prerelease of the same triple still REFUSES (0.2.2-rc.3 >
 #     0.2.2-rc.2), and every cross-triple bump REFUSES (0.2.3-rc.1,
 #     0.2.9-rc.1, 1.0.0 — ahead of the whole tested triple; 0.1.x stays the
@@ -276,15 +275,12 @@ echo "==> detected dsh ${DSH_VER} — install face: ${DSH_FACE}"
 # (_ver_head: strip leading junk, cut at whitespace — "dsh 0.2.2-rc.2" tolerates
 # the real `dsh --version` banner), then apply the ORIGINAL-STRING pin test.
 # Arms, exhaustively:
-#   head == NEW_SHAPE_PIN_EXACT                     → shape=child-preset (new form)
-#   everything else that reaches the write stage     → shape=legacy (byte-preserving
-#     default path: 0.2.0 / 0.2.0-rc.*, AND the dev-override passthrough of any
-#     other version — T13's pinned contract "OMO_ALLOW_UNTESTED_DSH=1 installs
-#     anyway": the override lifts the GUARD, it does not pick a shape, so an
-#     unpinned version gets the ONLY shape the installer shipped before T11,
-#     with a loud WARNING naming it — on BOTH paths since FLIP-FIX-1 (F-3 警告
-#     去门化): the shape warning is a property of the SHAPE, not of the override;
-#     the override path prints the guard WARNING *and* this legacy WARNING).
+#   head == NEW_SHAPE_PIN_EXACT  → child-preset, TESTED combination, silent
+#   everything else reaching write  → child-preset + UNTESTED-version WARNING
+#     (DP-1 ruling 2026-12-08: the legacy form is DELETED — non-pin in-bound
+#     versions (e.g. 0.2.2-rc.1) and the OMO_ALLOW_UNTESTED_DSH=1 passthrough
+#     alike install the ONLY remaining shape, warned BY NAME with the advice
+#     to pin exactly; 警告 keyed on the VERSION, never on the override).
 #     越界版本被具名拒绝 stays the GUARD's job (no override → refusal above
 #     TESTED_MAX, text naming the override).
 OMO_SHAPE_HEAD="$(printf '%s' "$DSH_VER" | sed -e 's/^[^0-9]*//' -e 's/[[:space:]].*$//')"
@@ -301,173 +297,34 @@ case "$OMO_SHAPE_HEAD" in
     fi
     ;;
   *)
-    OMO_INSTALL_SHAPE="legacy"
+    # DP-1 (业主裁定 2026-12-08): EVERY version that reaches the write stage
+    # installs the CHILD-PRESET shape — the legacy renderer is DELETED, there
+    # is no other form to render. In-bound non-pin (and override-passthrough)
+    # versions get the loud UNTESTED-version WARNING below; 越界版本被具名拒绝
+    # stays the GUARD's own arm above (TESTED_MAX + OMO_ALLOW_UNTESTED_DSH).
+    OMO_INSTALL_SHAPE="child-preset"
     ;;
 esac
-# F-3 (R2, FLIP-FIX-1 — owner ruling 警告去门化): this warning keys on the
-# SHAPE, never on the override. Any non-pin version that reaches the write stage
-# on shape=legacy gets it BY NAME — an in-bound implicit-latest install (npm
-# next/latest are 0.2.2-rc.5 since 2026-11-18, refused by the guard; the
-# tolerated in-bound non-pin lands here) rides the same proven-broken form. The
-# OMO_GUARD_BYPASSED=1 branch keeps the dev-override wording byte-for-byte —
-# that is the text c41 (verify-concerto-static, /on the LEGACY shape/) and c41.1
-# (/0.2.2-rc.1' on the LEGACY shape/) pin; the override path stays DOUBLE
-# (guard WARNING above + this legacy WARNING).
-if [ "$OMO_INSTALL_SHAPE" = "legacy" ]; then
+# T12b-B1a (DP-1, 业主裁定 2026-12-08): the SHAPE can never be legacy any
+# more — the legacy renderer was deleted. What remains warned BY NAME is the
+# VERSION: every non-pin version that reaches the write stage installs the
+# child-preset shape UNTESTED on that exact version, so the warning advises an
+# explicit pin. 界内非 pin 照常安装（单一 TESTED_MAX 守卫已放行）；越界版本
+# 被具名拒绝 stays the GUARD's own arm（无 override → named refusal above
+# TESTED_MAX）。The OMO_GUARD_BYPASSED=1 branch keeps its own dev-override
+# first clause — that is the text installer-declaration-face.test.ts pins.
+if [ "$OMO_SHAPE_HEAD" != "$NEW_SHAPE_PIN_EXACT" ]; then
   if [ "${OMO_GUARD_BYPASSED:-}" = "1" ]; then
-    echo "WARNING: dev-override is carrying dsh '${DSH_VER}' on the LEGACY shape — the new shape is pinned to '${NEW_SHAPE_PIN_EXACT}' EXACTLY and this version is not it; the legacy form is proven broken on the rc.2 family (T4-B2b). Dev-only, not a tested combination."
+    echo "WARNING: dev-override is carrying dsh '${DSH_VER}' on the child-preset shape WITHOUT an exact-pin test — the tested pin is '${NEW_SHAPE_PIN_EXACT}' EXACTLY and this version is not it; this combination is untested. Dev-only, not a tested combination."
   else
-    echo "WARNING: dsh '${DSH_VER}' installs on the LEGACY shape — the new shape is pinned to '${NEW_SHAPE_PIN_EXACT}' EXACTLY and this version is not it; the legacy form is proven broken on the rc.2 family (T4-B2b). For the tested target, install dsh explicitly at ${NEW_SHAPE_PIN_EXACT} and rerun."
+    echo "WARNING: dsh '${DSH_VER}' is not the exact-tested pin '${NEW_SHAPE_PIN_EXACT}' — it installs the child-preset shape UNTESTED on this version (in-bound per TESTED_MAX=${TESTED_MAX}, but never proven on it). ACTION: install dsh explicitly at ${NEW_SHAPE_PIN_EXACT} and rerun for the tested combination."
   fi
 fi
 echo "==> install shape: ${OMO_INSTALL_SHAPE} (pin: new=${NEW_SHAPE_PIN_EXACT}, TESTED_MAX=${TESTED_MAX})"
 
-# render_patch_block — prints the `insert:` patch declaration block that mounts
-# the concerto preset inside a host composition. Args: <agent.cordis.yml>
-# <preset.yml>. Output goes to stdout only; nothing is written to disk.
-#
-# The composition is re-indented by exactly 8 spaces: `plugins:` is emitted at
-# column 8 of the block above, and a nested block sequence must sit DEEPER than
-# its parent key — re-indenting by only 4 puts the sequence left of `plugins:`,
-# so YAML resolves `plugins: null` without any error: an empty preset, installed
-# silently.
-render_patch_block() { # <agent.cordis.yml 路径> <preset.yml 路径>
-  [ "$#" -eq 2 ] || { echo "error: render_patch_block <agent.cordis.yml> <preset.yml>" >&2; return 2; }
-  python3 - "$1" "$2" <<'PYRENDER' || exit $?
-import json
-import sys
-
-import yaml
-
-# The Cordis Loader dialect carries raw JS through `!!js <expr>` tags (e.g.
-# `disabled: !!js process.platform === 'win32'`). PyYAML has no constructor for
-# that tag, so parse it into an opaque marker instead of dying with
-# "could not determine a constructor for the tag tag:yaml.org,2002:js".
-class _JsLoader(yaml.SafeLoader):
-    pass
-
-def _js_expr(loader, node):
-    if isinstance(node, yaml.ScalarNode):
-        return {'__jsExpr': node.value}
-    if isinstance(node, yaml.SequenceNode):
-        return {'__jsExpr': loader.construct_sequence(node)}
-    return {'__jsExpr': loader.construct_mapping(node)}
-
-_JsLoader.add_constructor('tag:yaml.org,2002:js', _js_expr)
-
-def _load(text):
-    return yaml.load(text, Loader=_JsLoader)
-
-comp_path, preset_path = sys.argv[1], sys.argv[2]
-
-try:
-    with open(comp_path, encoding='utf-8') as f:
-        comp_text = f.read()
-    with open(preset_path, encoding='utf-8') as f:
-        preset_text = f.read()
-except OSError as e:
-    print('render_patch_block: cannot read input: %s' % e, file=sys.stderr)
-    sys.exit(1)
-
-preset = _load(preset_text) or {}
-if not isinstance(preset, dict):
-    # A list/scalar preset is legal YAML and worthless here — without this
-    # guard the next line dies on `list' object has no attribute 'get'`,
-    # a bare traceback out of the one-liner (PR #12, kimi round 1).
-    print('error: render_patch_block: %s must parse to a mapping carrying '
-          'name: and description:, but YAML parsed it as %s — fix preset.yml '
-          'and re-run.' % (preset_path, type(preset).__name__), file=sys.stderr)
-    sys.exit(1)
-name = preset.get('name')
-desc = preset.get('description')
-if name is None or desc is None:
-    print('render_patch_block: %s must define both name: and description:' % preset_path,
-          file=sys.stderr)
-    sys.exit(1)
-
-# A legal YAML 1.1 preset.yml may write `description: 2026-10-05`, which parses
-# to datetime.date, not str. json.dumps would then raise a bare TypeError out of
-# the middle of this block — exit 1 with a raw traceback leaking through the
-# one-liner. Name the key and its type loudly instead.
-for _key, _val in (('name', name), ('description', desc)):
-    if not isinstance(_val, str):
-        print('error: render_patch_block: %s must define %s: as a string, but YAML '
-              'parsed it as %s (%r) — quote the value in preset.yml and re-run.'
-              % (preset_path, _key, type(_val).__name__, _val), file=sys.stderr)
-        sys.exit(1)
-
-# `plugins:` sits at column 8 of the block above, so every composition line —
-# including its top-level `- ` sequence dashes — moves 8 columns right. Blank
-# lines stay blank; a row of 8 spaces would be noise, not YAML.
-body = '\n'.join(ln if ln.strip() == '' else '        ' + ln
-                 for ln in comp_text.split('\n'))
-
-# name/description MUST be quoted, never bare-concatenated: a perfectly legal
-# preset.yml whose description contains an ASCII ': ' (colon+space) would render
-# `description: contains: an ASCII colon ...` — not valid YAML; PyYAML dies with
-# ScannerError "mapping values are not allowed here" and the installer exits 1.
-# The shipped preset.yml dodges this only by using fullwidth '：'.
-#
-# The quoted BOUNDARY this covers, stated exactly: json.dumps escapes the
-# double-quote, the backslash, and every C0 control below U+0020 (\n, \t, ...),
-# so the rendered value stays ONE double-quoted YAML scalar against exactly
-# those characters. It does NOT escape the YAML 1.1 line-break characters JSON
-# has no opinion about — U+0085 (NEL), U+2028 and U+2029 pass through as raw
-# bytes with ensure_ascii=False, and PyYAML then folds NEL to a space inside
-# the quoted scalar: a silent description rewrite no quoting can prevent. So
-# correctness here is not claimed from the quoting at all — it is PROVEN by
-# the round-trip self-check below, which compares the re-parsed name AND
-# description character-for-character against the parsed input. ensure_ascii=False
-# is only about readability: CJK stays readable instead of \uXXXX noise.
-patch_text = (
-    '- insert:\n'
-    "    - id: preset-concerto\n"
-    "      name: '@deepseek-ai/dsh-agent-preset'\n"
-    '      config:\n'
-    '        id: concerto\n'
-    '        name: ' + json.dumps(name, ensure_ascii=False) + '\n'
-    '        description: ' + json.dumps(desc, ensure_ascii=False) + '\n'
-    '        plugins:\n'
-) + body
-if not patch_text.endswith('\n'):
-    patch_text += '\n'
-
-# Hard self-check: the rendered block must round-trip back to exactly the
-# composition that was pasted in under `plugins:` — AND the quoted name/
-# description must survive their own quoting. The name/description comparison
-# is what gives the check teeth against the quoting boundary above: a raw
-# U+0085 inside the double-quoted scalar folds to a space on re-parse, and
-# only a character-for-character compare of the RE-PARSED values can see it.
-try:
-    rendered = _load(patch_text)
-    original = _load(comp_text)
-    got = json.dumps(rendered[0]['insert'][0]['config']['plugins'],
-                     sort_keys=True, ensure_ascii=False)
-    want = json.dumps(original, sort_keys=True, ensure_ascii=False)
-    got_name = rendered[0]['insert'][0]['config']['name']
-    got_desc = rendered[0]['insert'][0]['config']['description']
-except (TypeError, KeyError, IndexError, yaml.YAMLError) as e:
-    print('render_patch_block: self-check could not parse the rendered block: %s: %s'
-          % (e.__class__.__name__, e), file=sys.stderr)
-    sys.exit(1)
-if got != want:
-    print('render_patch_block: SELF-CHECK FAILED — rendered config.plugins != %s\n'
-          '  rendered: %s\n  original: %s' % (comp_path, got[:400], want[:400]),
-          file=sys.stderr)
-    sys.exit(1)
-if got_name != name or got_desc != desc:
-    print('render_patch_block: SELF-CHECK FAILED — the quoted name/description did '
-          'not round-trip character-for-character through the rendered patch.\n'
-          '  name       rendered: %r\n  name       original: %r\n'
-          '  description rendered: %r\n  description original: %r\n'
-          '  A YAML 1.1 line-break character (e.g. U+0085 NEL) inside the quoted '
-          'value was folded to a space. Re-save preset.yml without it.'
-          % (got_name, name, got_desc, desc), file=sys.stderr)
-    sys.exit(1)
-
-sys.stdout.write(patch_text)
-PYRENDER
-}
+# T12b-B1a: render_patch_block (the LEGACY renderer: persona/toolFilter/
+# {{cwd}}/8-space re-indent) is DELETED — render_patch_block_child below is
+# the ONLY renderer of the patch declaration block.
 
 # CHILD_PRESET_ID — the explore child preset id, single source of the reference.
 # T3-B1 裁定① pins `omo-<seatId>` (roster.ts presetId 'omo-explore' is the
@@ -475,10 +332,12 @@ PYRENDER
 # reference check and the post-boot resolve see ONE name.
 CHILD_PRESET_ID="omo-explore"
 
-# render_patch_block_child — NEW-SHAPE twin of render_patch_block (T11-B1 ruling 1;
+# render_patch_block_child — THE renderer since T12b-B1a (render_patch_block
+# deleted; T11-B1 ruling 1;
 # plan §4.7 "declarative 块改为 explore child preset 行 + concerto 行，顺序 child 先").
-# Same two inputs as the legacy renderer — the SAME downloaded legacy template, no
-# new yml carrier (ruling 1: 模板由安装器按 shape 渲染) — re-shaped at render time:
+# Same two inputs as the deleted legacy renderer — the SAME downloaded
+# template, no new yml carrier (ruling 1: 模板由安装器渲染) — re-shaped at
+# render time:
 #   • concerto row: the delegation row loses `persona:` (moved verbatim into the
 #     child preset, §4.9 署名头不变), `toolFilter:` and `backgroundMode:` and gains
 #     `agentPreset: omo-explore`; the `{{cwd}}` suffix line is removed EXACTLY once
@@ -763,6 +622,25 @@ except (TypeError, KeyError, IndexError) as e:
 if got_c != want_c:
     _fail('self-check FAILED — rendered concerto config.plugins != transformed template\n'
           '  rendered: %s\n  original: %s' % (got_c[:400], want_c[:400]))
+# T12b-B1d NAME/DESCRIPTION ROUND-TRIP GATE — the deleted legacy renderer's
+# U+0085 gate, PORTED to the child renderer (closes the B1b REGISTERED GAP,
+# installer-declaration-face T22: a raw U+0085 (NEL) rides json.dumps literally
+# into a YAML double-quoted scalar, and PyYAML FOLDS it to a space on re-parse —
+# measured teeth, see the T22 PY_NEL_PROBE. Only this round-trip can see the
+# corruption, so EVERY rendered name/description (child row AND concerto row)
+# must equal its source string exactly, or the install refuses.
+_NEL_GATE_PAIRS = (
+    ('concerto', ins[1]['config'], {'name': name, 'description': desc}),
+    ('child preset ' + CHILD, ins[0]['config'],
+     {'name': CHILD_NAME, 'description': CHILD_DESC}),
+)
+for _label, _cfg_row, _src_row in _NEL_GATE_PAIRS:
+    for _k in ('name', 'description'):
+        if _cfg_row.get(_k) != _src_row[_k]:
+            _fail('SELF-CHECK FAILED — rendered %s %s does not round-trip U+0085-safe: '
+                  'source %r re-parses to %r (a raw NEL U+0085 in a double-quoted scalar '
+                  'folds to a space — refusing to ship a corrupted %s)'
+                  % (_label, _k, _src_row[_k], _cfg_row.get(_k), _k))
 exp_cfg = None
 for g in ins[1]['config']['plugins']:
     if isinstance(g, dict) and isinstance(g.get('config'), list):
@@ -836,7 +714,7 @@ MANAGED_SET = set(MANAGED_IDS)
 # deleting it would eat rows the installer does not own, T4-B2b loud-skip).
 PRESET_IDS = [x for x in MANAGED_IDS if x not in OVERLAY_IDS]
 
-# Same `!!js` constructor as render_patch_block above: the Cordis Loader dialect
+# The `!!js` constructor (Cordis Loader dialect — same discipline the deleted
 # carries raw JS through `!!js <expr>` tags and PyYAML has no constructor for
 # tag:yaml.org,2002:js, so parse it into an opaque marker instead of dying.
 class _JsLoader(yaml.SafeLoader):
@@ -955,7 +833,7 @@ def _prune_backups(target_path, keep=3):
 
 # Form ①: a top-level target row `- id: preset-concerto`.
 # Form ②: our patch row `- insert:` holding `    - id: preset-concerto` at
-# column 4 (the depth render_patch_block emits).
+# column 4 (the depth render_patch_block_child emits).
 # A quoted id — `- id: 'preset-concerto'` or `- id: "preset-concerto"` — is
 # the same YAML scalar, and dsh-web-app's editor round-trip plausibly writes
 # ids quoted, so both rows' patterns accept all three spellings. Quoted
@@ -1648,7 +1526,7 @@ PYROW
 #
 # The override MUST run on the freshly downloaded, NOT YET INDENTED source
 # text: the rewriter below matches `agentOptions:` / `provider:` / `model:` at
-# the indentation the source files themselves use. render_patch_block shifts the
+# the indentation the source files themselves use. render_patch_block_child shifts the
 # whole composition 8 columns right, after which those rows no longer match —
 # so rewrite first, render second. Both install faces download through this one
 # function, which is also why the Python block exists exactly once.
@@ -1739,7 +1617,7 @@ PY
 # (dsh-app-boot/lib/index.js:972-975), and :589 keeps that bootstrap from ever
 # overwriting the cordis.patch.yml we just wrote.
 # Dependency guards up front, BEFORE any directory or file is created:
-# render_patch_block and write_patch_row both need python3 plus PyYAML,
+# render_patch_block_child and write_patch_row both need python3 plus PyYAML,
 # and without these lines a missing yaml module surfaces as a bare
 # traceback after the target directory already exists.
 need mktemp
@@ -1808,10 +1686,11 @@ stage_sources "${TMP_SRC}"
 # mkdir only AFTER the downloads succeeded, so a failed curl leaves no
 # empty profiles/web/ behind.
 mkdir -p "${D}/profiles/web"
-if [ "${OMO_INSTALL_SHAPE}" = "child-preset" ]; then
-  # NEW SHAPE (T11-B1 ruling 1): explore child preset row FIRST, concerto row
-  # second, plus the two MANAGED native-team overlay rows (ruling 3). The SAME
-  # staged legacy template is re-shaped at render time — no new yml carrier.
+# T12b-B1a 单形：child-preset 是唯一渲染形（render_patch_block 已删）。
+# explore child preset row FIRST, concerto row second, plus the two MANAGED
+# native-team overlay rows (ruling 3). The staged template is re-shaped at
+# render time — no new yml carrier.
+{
   render_patch_block_child "${TMP_SRC}/agent.cordis.yml" "${TMP_SRC}/preset.yml" > "${TMP_SRC}/block.yml"
   write_patch_row "${DECL_PATCH}" "${TMP_SRC}/block.yml" "preset-concerto,preset-omo-explore,agent-team,tool-agent-team"
   echo "==> declared preset-omo-explore + preset-concerto (child BEFORE concerto) + MANAGED native-team overlay (agent-team/tool-agent-team disabled:true) in ${DECL_PATCH}"
@@ -1820,10 +1699,7 @@ if [ "${OMO_INSTALL_SHAPE}" = "child-preset" ]; then
   echo "    - apply_patch ABSENT: child preset tool-fs config sets applyPatch:false EXPLICITLY (rc.2 F-10, default-false is not trusted). The post-boot tool-schema assertion of its absence is the fresh-install driver's (B2) leg."
   echo "    - native agent-team / tool-agent-team NOT adopted: MANAGED disabled:true overlay rows carry the boundary (D18/F-11); post-boot tool-catalog verification that team_task_* do not clash with the omo-team surface is the B2 driver's leg."
   echo "    - bundle composition: bundle OPEN = NOT SUPPORTED on this line (named warning right here); bundle CLOSED = delegation tools must be assert-absent (B2 driver assertion)."
-else
-  render_patch_block "${TMP_SRC}/agent.cordis.yml" "${TMP_SRC}/preset.yml" > "${TMP_SRC}/block.yml"
-  write_patch_row "${DECL_PATCH}" "${TMP_SRC}/block.yml"
-fi
+}
 echo "==> declared preset-concerto in ${DECL_PATCH}; previous content (if any) backed up to ${DECL_PATCH}.bak.<timestamp> (newest 3 kept); the FIRST pre-install original is also kept as ${DECL_PATCH}.bak.first (never pruned)"
 
 if [ -n "${NO_PIAI:-}" ]; then

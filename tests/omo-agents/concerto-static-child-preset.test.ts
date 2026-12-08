@@ -322,11 +322,12 @@ describe('T5-B3 R2-F-01: the INDEPENDENT name ledger re-pins ROW_TOOL_FACE', () 
     // source and THIS turns red — measured green now.
     // `loadYamlDialect` is declared `Promise<unknown>` in scripts/doctor-lite.d.mjs
     // (a file outside this batch's write list), so the row-array cast lives HERE —
-    // a type-face annotation, no judgement change: the bytes still come from the
-    // tracked legacy composition and the derivation is still the gate's own.
-    const legacyRows = (await loadYamlDialect(join(REPO_ROOT, 'patches/omo-dsh/omo-agents/concerto/agent.cordis.yml'))) as unknown[]
+    // a type-face annotation, no judgement change. T12b-B1a: the legacy composition
+    // was DELETED — the bytes now come from the shipped child-preset template (the
+    // only composition carrier) and the derivation is still the gate's own.
+    const childRows = (await loadYamlDialect(join(REPO_ROOT, 'patches/omo-dsh/omo-agents/concerto/agent.cordis.child-preset.yml'))) as unknown[]
     const derived = gate.collectScopedToolNames(
-      [...legacyRows, ...buildChildPresetDefinitions({}).flatMap((d: any) => d.plugins)], 'pin',
+      [...childRows, ...buildChildPresetDefinitions({}).flatMap((d: any) => d.plugins)], 'pin',
     )
     for (const n of gate.INDEPENDENT_MODEL_FACING_NAMES) expect(derived.names.has(n)).toBe(true)
   })
@@ -339,26 +340,37 @@ describe('T5-B3 R2-F-02/NG01: census + non-emptiness are non-vacuous', () => {
     // mutable 1-tuple that TypeScript could not feed from a readonly pair — TS2345.
     const ids = gate.C31_ASSERTIONS.map(([id]) => id)
     expect(ids).toEqual(['c31.1', 'c31.2', 'c31.3', 'c31.4', 'c31.5', 'c31.6'])
-    // The gate census钉 (T5-B3; totals moved by T11-B1 +2: c41 + c42 ride BOTH
-    // shapes — the legacy arm of c41 IS ruling 2's byte-preservation guard):
-    // totals 42 legacy / 49 child-preset are written
-    // into verify-concerto-static.mjs; deleting any push prints CENSUS FAIL.
-    // D-P65T11-B1-01 (B1 fix): +1 on both shapes = c41.1, the exact-pin override
-    // leg (0.2.2-rc.1 + OMO_ALLOW_UNTESTED_DSH=1 stays byte-preserved legacy).
-    // c42 is NOT extended — it mutates the already-rendered new-shape text IN
-    // MEMORY, so it cannot observe WHICH version the installer routed to WHICH
-    // shape and stays silent on the discriminator-relaxation mutation; c41.1 owns
-    // that install-level face. The census total is therefore 42/49, not 41/48.
+    // The gate census钉. T12b-B1d SINGLE-FORM re-pin: the legacy shape is
+    // gone, so the old dual total 42 legacy / 49 child-preset collapsed to a
+    // single pin 44 = 49 minus c10's five RETIRED legacy-trio legs
+    // (c10.3/c10.4/c10.5/c10.6/c10.8 — DP-1 (b); their faces live on in
+    // c30 + c31.1…c31.6 + c32). c41/c41.1/c42 stay (c41.1 = the exact-pin
+    // override leg of D-P65T11-B1-01, rewritten child-only in B1c). The
+    // retired ids are NAMED at the census, so a half-revert that re-emits
+    // one is CENSUS FAIL by name, not green-by-silence. Deleting any push
+    // still prints CENSUS FAIL.
     const src = readFileSync(join(REPO_ROOT, 'scripts/verify-concerto-static.mjs'), 'utf8')
     expect(src).toContain('census pins ${expectedTotal}')
-    expect(src.match(/expectedTotal = RUNTIME_SHAPE === 'child-preset' \? 49 : 42/)).not.toBeNull()
-    // Companion pin (registered reason above): the c41.1 exact-pin leg must exist
-    // in the gate source, run the same-triple override installer, and bite on the
-    // Q-8 violation. If someone deletes the arm the census (42/49) already reddens
-    // the gate; this names WHY, so a future 'fix' cannot silently drop it.
+    expect(src.match(/expectedTotal = 44\b/)).not.toBeNull()
+    // T12b-B1d retirement pin: the retired-id list is structurally present,
+    // names exactly the five legacy-trio legs, and none of them survives in
+    // the surviving C10_ASSERTIONS roster.
+    expect(gate.C10_RETIRED_IDS).toEqual(['c10.3', 'c10.4', 'c10.5', 'c10.6', 'c10.8'])
+    const liveC10 = gate.C10_ASSERTIONS.map(([id]) => id)
+    expect(liveC10).toEqual(['c10.1', 'c10.2', 'c10.7', 'c10.9', 'c10.10'])
+    for (const id of gate.C10_RETIRED_IDS) expect(liveC10).not.toContain(id)
+    expect(src).toContain('RE-T10-RETIRED')
+    // Companion pin (registered reason above): the c41.1 leg must exist in the
+    // gate source, run the same-triple override installer, and bite. T12b-B1d
+    // re-pin (the stale pre-flip phrase 'a relaxed 0.2.2-rc* prefix match' died
+    // with the legacy exact-pin routing in the B1c rewrite — full-suite first
+    // run caught it HERE): the leg now pins the child-preset non-exact-pin
+    // WARNING — 'the override installs the child shape and says it is untested'.
+    // If someone deletes the arm the census (44) already reddens the gate; this
+    // names WHY, so a future 'fix' cannot silently drop it.
     expect(src).toContain("runInstaller('0.2.2-rc.1', 'override-rc1', true)")
     expect(src).toContain("check('c41.1'")
-    expect(src).toContain('a relaxed 0.2.2-rc* prefix match')
+    expect(src).toContain('child-preset shape WITHOUT an exact-pin test')
   })
   it('NG01-class non-emptiness: the roster binds more than zero child presets (tracked, not evidence-dir)', () => {
     // The probe's 新形 child fetch refuses an EMPTY child-id list; the static

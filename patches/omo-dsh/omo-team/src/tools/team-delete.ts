@@ -38,8 +38,8 @@
 // index.js:843-855 的 lineage 校验 + `cancel({kind:'parent'},
 // { keepInbox: true })`——**保 inbox** 是这条原生边的固有语义（keepInbox
 // 由宿主在 index.js:855 写死，本仓不传也不改），成员已收的询问帧/消息帧
-// 不随 interrupt 抹除）+ 一把 `drainContinuableChildren(lead, childIds)`
-// 释放驻留句柄（index.js:2957）。
+// 不随 interrupt 抹除）+ 一把 `drainDescendants([lead])`
+// 释放驻留句柄（rc.2 面；T12b-B1a 删 drainContinuableChildren 旧臂）。
 // 调用序钉死（单测）：**逐成员 interrupt → 一次 drain**（与 T5 回滚同序——
 // 先停火再收柄，反序会让 drain 等一个还在烧的会话）。
 //
@@ -76,25 +76,21 @@
 // strip-only 纪律（T5 NOTES-6）：本文件不用参数属性；零 @deepseek-ai
 // import（TeamContinuableChannel/TeamLiveAgents/TeamAgent 复用既有声明）。
 //
-// ── P6.5-T10-B2 · 拆除双形（主线程裁定 T10-B2-①）───────────────────────────
-// 本文件的 ④ 段（资源拆除）自 T10-B2 起按 **run 自身的形态**分派两条臂：
-//   * **legacy 臂（0.2.0，保留到 T12b）**：`drainContinuableChildren(lead,
-//     interruptedSessionIds)` 旧路**逐字节不动**——逐成员 interrupt（尝试全集
-//     语义 :227-241：先 push 后开火，interrupt 抛了的成员照样进 drain 批次）
-//     + 一把 drain；这条臂的每个字节、每种失败语义都是 T7 评审轮的成品。
-//   * **activation 臂（0.2.2-rc.2）**：逐成员 interrupt（**成功开火集**才进
-//     `interruptedSessionIds`——新形的清单要精确，冒报不留）→ **逐成员精确
-//     dispose**（清单唯一来源 = `store.retainedActivationHandles(teamRunId)`，
-//     B1 的进程内句柄账；`dispose()` 只释放该枚 activation 的驻留 epoch，
-//     Q-6 幂等，绝不指后续 resume）→ **整树兜底 `drainDescendants([lead])`
-//     恰一次**（rc.2 面替代 drainContinuableChildren 的第二道闸）。
-// 形态判定（钉死裁定 T10-B2-①b：**run 自带的 durable 标记优先于全局 verdict**）：
-// `member.activationName`（B1 落 sidecar 的持久标记）在场 = 这支队伍生在
-// child-preset 上；缺席 = 生在 legacy 上。全局 shape reader（`deps.runtimeShape`，
-// 与 team_create 同一个组装点）只做**交叉核对**：reader 与 durable 冲突时
-// durable 赢并打 NOTE（reader 说的是"这台 boot 现在是什么形"，而跨重启的旧队
-// 可能有另一形的账——拆它的必须是它自己的形）。两者都指不了臂（durable 空 +
-// 通道无 legacy 臂）= 具名 fail-loud，不猜。
+// ── P6.5-T12b-B1a · 拆除单形（T10-B2 双形只剩 activation 臂）────────────────
+// 本文件的 ④ 段（资源拆除）自 T12b 起只有 **activation 臂**（0.2.2-rc.2）：
+// 逐成员 interrupt（**成功开火集**才进 `interruptedSessionIds`——清单要精确，
+// 冒报不留）→ **逐成员精确 dispose**（清单唯一来源 =
+// `store.retainedActivationHandles(teamRunId)`，B1 的进程内句柄账；`dispose()`
+// 只释放该枚 activation 的驻留 epoch，Q-6 幂等，绝不指后续 resume）→
+// **整树兜底 `drainDescendants([lead])` 恰一次**（第二道闸）。
+// legacy 臂（`drainContinuableChildren` + 尝试全集 interrupt 语义）已随 0.2.0
+// 旧通道整体删除。
+// 形态判定（钉死裁定 T10-B2-①b 的单形延续：**run 自带的 durable 标记为准**）：
+// `member.activationName`（B1 落 sidecar 的持久标记）在场 = activation 拆除；
+// 缺席 = legacy lineage 的回落拆除已随 T12b 删除——**具名 fail-loud**，不猜、
+// 不回落（DP-2 裁定 2026-12-08）。全局 shape reader（`deps.runtimeShape`，与
+// team_create 同一个组装点）只做**交叉核对**：reader 与 durable 冲突时 durable
+// 赢并打 NOTE（保留的冲突面 = reader 非终态而 durable 已指 activation）。
 // **OBS-1 落地（B1 遗留验收条目：违约句柄不入账）**：activation 臂里凡是有
 // sessionId、账上应有 activation（activationName 在册）却在句柄账中缺席的成员
 // = 违约句柄——它没有任何精确 dispose 覆盖，因此整树兜底 `drainDescendants
@@ -163,7 +159,7 @@ export interface TeamDeleteDeps {
  * durable 缺席时才看通道的臂；两者都指不了 = `TEARDOWN_SHAPE_UNRESOLVED`。
  */
 export interface TeamTeardownShape {
-  readonly teardownShape: 'legacy' | 'activation'
+  readonly teardownShape: 'activation'
   readonly conflictNote?: string
 }
 
@@ -172,44 +168,36 @@ export function resolveTeamTeardownShape(
   run: { members: readonly { sessionId?: string; activationName?: string }[] },
   // 两枚都是 OPTIONAL 入参：判定的对象正是"这面 face 有没有这条收摊路"，
   // 声明成必填就等于把待测的缺席预先补上（那才是假绿的温床）。
-  channel: { drainContinuableChildren?: TeamContinuableChannel['drainContinuableChildren']; drainDescendants?: TeamContinuableChannel['drainDescendants'] },
+  channel: { drainDescendants?: TeamContinuableChannel['drainDescendants'] },
   reader: (() => ResolvedTeamRuntimeShape | undefined) | undefined,
 ): TeamTeardownShape {
   const durableActivation = run.members.some((member) => member.activationName !== undefined)
-  const hasLegacyArm = typeof channel.drainContinuableChildren === 'function'
   const hasActivationArm = typeof channel.drainDescendants === 'function'
   const verdict = typeof reader === 'function' ? reader() : undefined
-  const globalShape = verdict !== null && typeof verdict === 'object'
-    && (verdict.shape === 'legacy' || verdict.shape === 'child-preset')
-    ? verdict.shape
-    : undefined
+  const globalTerminal = verdict !== null && typeof verdict === 'object'
+    && verdict.shape === 'child-preset'
+    && (verdict.source === 'explicit' || verdict.source === 'probe')
   if (durableActivation) {
-    // run 生在 child-preset：拆它的必须是 activation 臂，全局 verdict 说 legacy
-    // 只打 NOTE 不改道（跨重启的旧账按自己的形收摊）。
     if (!hasActivationArm) {
       throw new TeamDeleteError(
-        `${TEAM_DELETE_TOOL_NAME}: team run carries activation names (child-preset lineage) but the subagents channel has no drainDescendants arm — cannot tear down a child-preset run on a legacy face; the run stays in 'deleting'`,
+        `${TEAM_DELETE_TOOL_NAME}: team run carries activation names (child-preset lineage) but the subagents channel has no drainDescendants arm — the channel is misassembled for the only supported form; the run stays in 'deleting'`,
         'TEARDOWN_SHAPE_UNRESOLVED',
       )
     }
-    const conflictNote = globalShape === 'legacy'
-      ? `global runtime shape says 'legacy' but this run's durable activationName ledger says child-preset — the durable ledger wins for this teardown`
-      : undefined
+    // 保留的冲突面（T10-B2-①b durable 赢）：全局 reader 非终态而 durable 已
+    // 指 activation——durable ledger 赢，具名 NOTE。
+    const conflictNote = globalTerminal
+      ? undefined
+      : `global runtime shape reader has no terminal child-preset verdict (returned ${JSON.stringify(verdict ?? null)}) but this run's durable activationName ledger says child-preset — the durable ledger wins for this teardown`
     return { teardownShape: 'activation', ...(conflictNote !== undefined ? { conflictNote } : {}) }
   }
-  // durable 缺席 = legacy  lineage：旧臂逐字节。
-  if (!hasLegacyArm) {
-    throw new TeamDeleteError(
-      `${TEAM_DELETE_TOOL_NAME}: no member of this run carries an activationName (legacy lineage) and the subagents channel has no drainContinuableChildren arm — the teardown shape is unresolved; nothing was interrupted`,
-      'TEARDOWN_SHAPE_UNRESOLVED',
-    )
-  }
-  const conflictNote = globalShape === 'child-preset'
-    ? `global runtime shape says 'child-preset' but this run's ledger has no activationName (legacy lineage) — the durable ledger wins and the legacy drain arm tears this run down`
-    : undefined
-  return { teardownShape: 'legacy', ...(conflictNote !== undefined ? { conflictNote } : {}) }
+  // durable 缺席（T12b-B1a，DP-2）：legacy lineage 的回落拆除臂已删——
+  // 具名 fail-loud，不猜、不回落。
+  throw new TeamDeleteError(
+    `${TEAM_DELETE_TOOL_NAME}: no member of this run carries an activationName — the legacy-lineage teardown (drainContinuableChildren) was deleted at T12b; this run cannot be torn down by the retained activation arm and nothing was interrupted`,
+    'TEARDOWN_SHAPE_UNRESOLVED',
+  )
 }
-
 /** execute 的第二参（同族工具同一形状）。 */
 interface TeamDeleteToolExec {
   readonly agent?: TeamAgent
@@ -320,39 +308,25 @@ export async function executeTeamDelete(
   }
   const interruptedSessionIds: string[] = []
   const interruptFaults: string[] = []
-  if (teardown.teardownShape === 'legacy') {
-    // ── legacy 臂（0.2.0）：旧路逐字节（尝试全集语义，T7 成品不动）────────
-    for (const member of current.members) {
-      if (member.sessionId === undefined) continue
+  // ── activation 单臂（T12b-B1a）：逐成员 interrupt（成功开火集）───────────
+  // 集合语义如实分账：只有 interrupt 成功签发的成员进 `interruptedSessionIds`
+  // ——返回清单要给精确事实，不冒报未停的成员（失败者进 fault 桶并随
+  // TEARDOWN_FAULT 一起点名）。
+  for (const member of current.members) {
+    if (member.sessionId === undefined) continue
+    try {
+      deps.subagents.interrupt(member.sessionId, { kind: 'ancestor', agent: interruptAgent })
       interruptedSessionIds.push(member.sessionId)
-      try {
-        deps.subagents.interrupt(member.sessionId, { kind: 'ancestor', agent: interruptAgent })
-      } catch (err) {
-        // 响亮不吞（T5 回滚同纪律）：fault 进错误文本，其余成员继续拆。
-        interruptFaults.push(`${member.name}: ${err instanceof Error ? err.message : String(err)}`)
-      }
-    }
-  } else {
-    // ── activation 臂（0.2.2-rc.2）：逐成员 interrupt（成功开火集）─────────
-    // 与 legacy 的集合语义**不同且如实分账**：只有 interrupt 成功签发的成员
-    // 进 `interruptedSessionIds`——新形的返回清单要给精确事实，不冒报未停的
-    // 成员（失败者进 fault 桶并随 TEARDOWN_FAULT 一起点名）。
-    for (const member of current.members) {
-      if (member.sessionId === undefined) continue
-      try {
-        deps.subagents.interrupt(member.sessionId, { kind: 'ancestor', agent: interruptAgent })
-        interruptedSessionIds.push(member.sessionId)
-      } catch (err) {
-        interruptFaults.push(`${member.name}: ${err instanceof Error ? err.message : String(err)}`)
-      }
+    } catch (err) {
+      interruptFaults.push(`${member.name}: ${err instanceof Error ? err.message : String(err)}`)
     }
   }
-  // ── activation 臂专属：精确 dispose + 整树兜底（legacy 臂一个都不碰）────
+  // ── 精确 dispose + 整树兜底 ────
   let disposeFaults: string[] = []
   let disposedMemberNames: string[] = []
   let gapMemberNames: string[] = []
   let drainFault: string | undefined
-  if (teardown.teardownShape === 'activation') {
+  {
     // OBS-1（B1 遗留验收条目）：账上应有 activation（activationName 在册）、
     // 会话可寻址，句柄账里却没有这枚句柄 = 违约句柄——精确 dispose 覆盖不到
     // 它，兜底闸必须为它开。点名，不静默。
@@ -378,7 +352,7 @@ export async function executeTeamDelete(
     // 因此不受"dispose 全成功"门约束；零成员的 run 不调（真相是"没树可 drain"）。
     if (current.members.some((member) => member.sessionId !== undefined)) {
       try {
-        await deps.subagents.drainDescendants!([interruptAgent])
+        await deps.subagents.drainDescendants([interruptAgent])
       } catch (err) {
         drainFault = err instanceof Error ? err.message : String(err)
       }
@@ -389,13 +363,6 @@ export async function executeTeamDelete(
       )
     }
     if (disposeFaults.length === 0) deps.store.forgetActivationHandles(teamRunId)
-  } else {
-    // legacy 臂的 drain：旧路一把（drainFault 语义逐字节保留）。
-    try {
-      await deps.subagents.drainContinuableChildren(interruptAgent, interruptedSessionIds)
-    } catch (err) {
-      drainFault = err instanceof Error ? err.message : String(err)
-    }
   }
 
   // P5-T16（评审 MAJOR-1 更正）：**任一拆解 fault ⇒ 账不收口**。
@@ -440,9 +407,7 @@ export async function executeTeamDelete(
     await deps.store.transition(teamRunId, 'deleted')
   }
   deps.store.retireRunIndexes(teamRunId)
-  const teardownClause = teardown.teardownShape === 'activation'
-    ? `activation arm: ${interruptedSessionIds.length} interrupted + ${disposedMemberNames.length} activation(s) disposed precisely + whole-tree drainDescendants([lead]) backstop${gapMemberNames.length > 0 ? ` (OBS-1 gap covered: ${gapMemberNames.join(', ')})` : ''}`
-    : 'legacy arm: interrupt + drainContinuableChildren'
+  const teardownClause = `activation arm: ${interruptedSessionIds.length} interrupted + ${disposedMemberNames.length} activation(s) disposed precisely + whole-tree drainDescendants([lead]) backstop${gapMemberNames.length > 0 ? ` (OBS-1 gap covered: ${gapMemberNames.join(', ')})` : ''}`
   console.log(
     `${LOG_PREFIX} team ${teamRunId} deleted (${teardownClause}, forced=${forced}${forceCompletedMembers.length > 0 ? `, force-completed: ${forceCompletedMembers.join(', ')}` : ''})`,
   )

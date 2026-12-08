@@ -97,7 +97,7 @@
 //   * teamRunIdByLeadSession：lead sessionId → teamRunId（lead 参与账）。
 //   * participationByMemberSession：member sessionId → 参与行（成员参与账，
 //     按角色分发的身份来源；boot 时随 rebuildIndexes() 从磁盘重建——
-//     startContinuable 之前以预留 childId 入册的 T5 纪律不变）。
+//     startActivation 之前以预留 childId 入册的 T5 纪律不变）。
 //
 // 本文件不 import 任何其他 omo 包（边界纪律，index.ts 头部成文）；T8b 起
 // import 依赖边上的 vendored 件（@oh-my-opencode/team-core/*，铁律允许）与
@@ -213,7 +213,7 @@ export const TEAM_MESSAGE_PAYLOAD_MAX_BYTES = 32768
  * 在档）——「active」在上游是成员注册账语义。(B) 形态没有独立成员注册账，
  * 活跃判定落在本状态骨架的 phase 上：**running（在途 turn）与 idle（turn 间
  * 驻留/离线，Q-5b：原生 coldResume 把缺席成员原样唤醒）两态可收件**；
- * pending（startContinuable 未竟，无稳定收件身份）、errored / completed /
+ * pending（startActivation 未竟，无稳定收件身份）、errored / completed /
  * shutdown_approved（终态或准终态）拒收——`unknown or inactive team
  * recipient: <name>` 具名（上游 InvalidRecipientError 语义逐字承载，
  * send.ts:46-51）。**idle 写入方待 T9**：当前无生产者写 idle（v1 的 phase
@@ -310,7 +310,7 @@ export interface TeamRuntimeStateMember {
    * 回报的 `activation.name`（`list_agents` 所示树路径名的本仓承载）。
    * *只作模型面/诊断*，内部寻址仍用 `sessionId`（Session id），两路径不混用
    * （T1-B5a/Q-17：service `sendMessage` 按 id、模型面按 name）。
-   * legacy 形态（0.2.0 `startContinuable`）无此面 ⇒ 键缺席（不落盘、不伪造空串）。
+   * T12b-B1a 单形：activation name 由 startActivation 落账；未落账 ⇒ 键缺席（不落盘、不伪造空串；旧 legacy 形态连同其无此面的注记一起退役）。
    * 落盘位 = sidecar 的 `memberActivationNames`，**不在** state.json（上游成员
    * schema `.strict()`，多余键即拒——与 `seat` 同一待遇）。
    */
@@ -520,7 +520,7 @@ export interface OmoTeamRunLedger {
   readonly memberCategories: Readonly<Record<string, string>>
   /**
    * T10-B1（tasks :359）：memberName → **模型面 activation name**。新形（rc.2
-   * `startActivation`）由通道句柄回报写入；legacy 形永不写入 ⇒ 空表。
+   * `startActivation`）由通道句柄回报写入；未落账 ⇒ 空表（T12b-B1a 单形）。
    * sidecar 承载的理由与 `memberSeats` 同一：上游 state.json 成员 schema
    * `.strict()`，多余键即拒。诊断面（team_status）读它，寻址面不读它。
    */
@@ -642,7 +642,7 @@ function toOmoMember(row: RuntimeState['members'][number], seat: string, categor
     name: row.name,
     seat,
     ...(row.sessionId !== undefined ? { sessionId: row.sessionId } : {}),
-    // T10-B1：模型面 name（sidecar 补；legacy 形 / 未落账 ⇒ 键缺席，不伪造空串）。
+    // T10-B1：模型面 name（sidecar 补；未落账 ⇒ 键缺席，不伪造空串——T12b-B1a 单形）。
     ...(typeof activationName === 'string' && activationName.length > 0 ? { activationName } : {}),
     phase: row.status,
     agentType: row.agentType,
@@ -924,7 +924,7 @@ export class TeamStateStore {
   /**
    * 创建 run：vendored createRuntimeState 落 state.json（status='creating'，
    * teamRunId/createdAt 上游自产），seat 账随 sidecar 落盘，成员索引**先于**
-   * 任何 startContinuable 在场（按角色分发不竞态的 T5 前提不变）。
+   * 任何 startActivation 在场（按角色分发不竞态的 T5 前提不变）。
    * @throws TeamStateError TEAM_NAME_REQUIRED / MEMBERS_EMPTY / BOUNDS_VIOLATION /
    *         ALREADY_PARTICIPANT（嵌套闸；上游 hook.ts:102-108 文案）。
    */

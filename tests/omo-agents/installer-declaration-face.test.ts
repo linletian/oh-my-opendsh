@@ -79,6 +79,14 @@ const AGENT_SRC = join(PRESET_DIR, 'agent.cordis.yml')
 const PRESET_YML_SRC = join(PRESET_DIR, 'preset.yml')
 
 const TARGET = 'preset-concerto'
+/** Row ids the CHILD render strips from the fetched agent.cordis.yml
+ *  (measured 0.2.0-rc.2: the 1+1 child form mounts neither the four
+ *  model-facing utility rows nor the unmountable list-agents subpath row —
+ *  F-B2a-1). The plugins-length pins below DERIVE from this list. */
+const CHILD_DROPPED_TOP_ROW_IDS = ['tool-ask-user', 'tool-todo', 'tool-web', 'present']
+const CHILD_ROW_ID = 'preset-omo-explore'
+const childPluginsLen = (): number =>
+  asArray(parseFile(AGENT_SRC)).filter((e) => !CHILD_DROPPED_TOP_ROW_IDS.includes(String(asJson(e).id))).length
 const PRESET_ROW_NAME = '@deepseek-ai/dsh-agent-preset'
 // The route the authored preset carries. T6 asserts the override CHANGED it,
 // which needs the authored value from outside the bytes under assertion.
@@ -519,13 +527,21 @@ describe('T2 rendered patch semantics', () => {
     const doc = parseFile(patchPath(sbx))
     expect(Array.isArray(doc)).toBe(true)
     const block = asArray(doc)
-    expect(block).toHaveLength(1)
+    // T12b child patch: insert block + TWO MANAGED native-team overlay rows.
+    expect(block).toHaveLength(3)
     const insert = asArray(asJson(block[0]).insert)
-    expect(insert).toHaveLength(1)
+    // The insert block carries the 1+1 DOUBLE ROW: child preset FIRST.
+    expect(insert).toHaveLength(2)
+    expect(asJson(insert[0]).id).toBe(CHILD_ROW_ID)
 
-    const row = asJson(insert[0])
+    const row = asJson(insert[1])
     expect(row.id).toBe(TARGET)
     expect(row.name).toBe(PRESET_ROW_NAME)
+    // The MANAGED overlay rows disable the native team rows (ruling D18/F-11).
+    expect(asJson(block[1]).id).toBe('agent-team')
+    expect(asJson(block[1]).disabled).toBe(true)
+    expect(asJson(block[2]).id).toBe('tool-agent-team')
+    expect(asJson(block[2]).disabled).toBe(true)
 
     const cfg = asJson(row.config)
     expect(cfg.id).toBe('concerto')
@@ -538,13 +554,51 @@ describe('T2 rendered patch semantics', () => {
     expect(cfg.description).toBe(preset.description)
 
     const want = asArray(parseFile(AGENT_SRC))
+      .filter((e) => !CHILD_DROPPED_TOP_ROW_IDS.includes(String(asJson(e).id)))
     // Non-vacuity: a composition of a handful of rows is not the real thing.
     expect(want.length).toBeGreaterThan(10)
+    // The drop list itself has teeth: it must NOT be empty, and the child
+    // row count moves with it.
+    expect(CHILD_DROPPED_TOP_ROW_IDS.length).toBeGreaterThan(0)
     const got = asArray(cfg.plugins)
     expect(got).toHaveLength(want.length)
     for (let i = 0; i < want.length; i += 1) {
-      // Element-wise, so a dropped or reordered row names itself in the diff.
-      expect(got[i], `config.plugins[${i}]`).toEqual(want[i])
+      const id = String(asJson(want[i]).id)
+      if (id === 'persona') {
+        // T12b child transform, documented: persona keeps every byte EXCEPT
+        // `config.suffix` — the {{cwd}} line is dead in the child form. The
+        // want-side really carries it, so this comparison is not vacuous.
+        const wCfg = { ...asJson(asJson(want[i]).config) }
+        expect(asJson(wCfg).suffix).toContain('{{cwd}}')
+        delete (wCfg as Json).suffix
+        expect(got[i], id).toEqual({ ...asJson(want[i]), config: wCfg })
+        expect(asJson(asJson(got[i]).config).suffix).toBeUndefined()
+      } else if (id === 'delegation') {
+        // The delegation group's child form: NO list-agents sub-row (F-B2a-1),
+        // and every tool-subagent row speaks exactly the five bind keys.
+        const wSub = asArray(asJson(want[i]).config).filter(
+          (x) => asJson(x).id !== 'tool-subagent-list-agents')
+        const gSub = asArray(asJson(got[i]).config)
+        expect(gSub).toHaveLength(wSub.length)
+        expect(asArray(asJson(want[i]).config).map((x) => asJson(x).id))
+          .toContain('tool-subagent-list-agents')
+        expect(gSub.map((x) => asJson(x).id)).not.toContain('tool-subagent-list-agents')
+        for (const row2 of gSub) {
+          const c = asJson(asJson(row2).config)
+          if (asJson(row2).id === 'tool-subagent-control') continue
+          expect(Object.keys(c).sort(), String(asJson(row2).id))
+            .toEqual(['agentOptions', 'agentPreset', 'maxDepth', 'provider', 'toolName'])
+        }
+        // agentOptions ride through unchanged from the authored row.
+        const wExp = asJson(asArray(asJson(want[i]).config).find((x) => asJson(x).id === 'tool-subagent-explore'))
+        const gExp = asJson(gSub.find((x) => asJson(x).id === 'tool-subagent-explore'))
+        expect(asJson(asJson(gExp).config).agentOptions).toEqual(asJson(asJson(wExp).config).agentOptions)
+        expect(asJson(asJson(gExp).config).agentPreset).toBe('omo-explore')
+      } else {
+        // Everything else stays element-wise byte-equivalent — a dropped or
+        // reordered row names itself in the diff.
+        expect(got[i], `config.plugins[${i}]`).toEqual(want[i])
+      }
     }
     // The 8-column re-indent must not have collapsed `plugins:` to null — the
     // silent-empty-preset failure mode.
@@ -572,7 +626,8 @@ describe('T3 a second install is idempotent', () => {
     // Upstream appends inserts with NO dedup: a second plain append is the bug.
     const doc = parseFile(patchPath(sbx))
     expect(asArray(doc).filter(refsTarget)).toHaveLength(1)
-    expect(asArray(doc)).toHaveLength(1)
+    // insert block + 2 MANAGED overlays (T12b child patch).
+    expect(asArray(doc)).toHaveLength(3)
   })
 })
 
@@ -608,11 +663,18 @@ describe('T4 user rows are untouched', () => {
     expect(after.subarray(0, prefixBytes).toString('utf8')).toBe(userText)
 
     const doc = parseFile(patchPath(sbx))
-    expect(asArray(doc)).toHaveLength(3)
-    const userRows = asArray(doc).filter((e) => !refsTarget(e))
+    // 2 user rows + the insert block + 2 MANAGED overlays.
+    expect(asArray(doc)).toHaveLength(5)
+    const MANAGED_OVERLAY_IDS = ['agent-team', 'tool-agent-team']
+    const userRows = asArray(doc).filter((e) =>
+      !refsTarget(e) && !MANAGED_OVERLAY_IDS.includes(String(asJson(e).id)))
     expect(userRows).toHaveLength(2)
     expect(asJson(userRows[0]).id).toBe('my-own-row')
     expect(asJson(userRows[1]).id).toBe('another-row')
+    // The overlays are the installer's, disabled, and named.
+    const overlays = asArray(doc).filter((e) => MANAGED_OVERLAY_IDS.includes(String(asJson(e).id)))
+    expect(overlays).toHaveLength(2)
+    for (const ov of overlays) expect(asJson(ov).disabled).toBe(true)
     expect(countOccurrences(after.toString('utf8'), TARGET)).toBe(1)
   })
 })
@@ -643,14 +705,14 @@ describe('T5 the delete recognises both pre-existing forms', () => {
     expect(countOccurrences(text, TARGET)).toBe(1)
 
     const doc = parseFile(patchPath(sbx))
-    expect(asArray(doc)).toHaveLength(1)
-    // And what replaced it is the real declared row, not the empty fake.
+    expect(asArray(doc)).toHaveLength(3)
+    // And what replaced it is the real declared double row, not the empty fake.
     const row = targetRow(doc)
     expect(row).not.toBeNull()
     // plugins hangs off the ROW's config, not off the row itself.
     const cfg = asJson(asJson(row).config)
     expect(cfg.id).toBe('concerto')
-    expect(asArray(cfg.plugins)).toHaveLength(asArray(parseFile(AGENT_SRC)).length)
+    expect(asArray(cfg.plugins)).toHaveLength(childPluginsLen())
   })
 
   it('form ②: inside a shared `- insert:` block, only the target row is cut', { timeout: 60_000 }, () => {
@@ -680,7 +742,8 @@ describe('T5 the delete recognises both pre-existing forms', () => {
     expect(countOccurrences(text, '- insert:')).toBe(2)
 
     const doc = parseFile(patchPath(sbx))
-    expect(asArray(doc)).toHaveLength(2)
+    // survivor block + fresh insert block + 2 MANAGED overlays.
+    expect(asArray(doc)).toHaveLength(4)
     const survivor = asJson(asArray(doc)[0])
     const kept = asArray(survivor.insert)
     expect(kept).toHaveLength(1)
@@ -689,7 +752,7 @@ describe('T5 the delete recognises both pre-existing forms', () => {
     // The freshly installed row is the second, declared block.
     expect(refsTarget(asArray(doc)[1])).toBe(true)
     expect(asArray(asJson(asJson(targetRow(doc)).config).plugins))
-      .toHaveLength(asArray(parseFile(AGENT_SRC)).length)
+      .toHaveLength(childPluginsLen())
   })
 
   it('form ② with ONLY the target sub-row plus a user comment REFUSES — comments are never dropped silently (PR #12)', { timeout: 60_000 }, () => {
@@ -858,7 +921,7 @@ describe('T6 EXPLORE_PROVIDER / EXPLORE_MODEL overrides', () => {
     expect(found[0].value.provider).not.toBe(AUTHORED_PROVIDER)
     expect(found[0].value.model).not.toBe(AUTHORED_MODEL)
     // And nothing else in the row drifted.
-    expect(pluginsOf(row)).toHaveLength(asArray(parseFile(AGENT_SRC)).length)
+    expect(pluginsOf(row)).toHaveLength(childPluginsLen())
   })
 
   it('leaves the authored route alone when no override is set', { timeout: 60_000 }, () => {
@@ -1076,8 +1139,10 @@ describe('T11 hostile preset.yml survives the full installer (quoting teeth)', (
     // `name:`/`description:` keys exist only in the config block the installer
     // emits — every col-8 line of the pasted body starts with '- ' — so each
     // prefix occurs exactly once.
-    expect(countOccurrences(text, '\n        name: "')).toBe(1)
-    expect(countOccurrences(text, '\n        description: "')).toBe(1)
+    expect(countOccurrences(text, '\n        name: "')).toBe(2)
+    expect(countOccurrences(text, '\n        description: "')).toBe(2)
+    expect(countOccurrences(text, `name: ${JSON.stringify(HOSTILE_NAME)}`)).toBe(1)
+    expect(countOccurrences(text, `description: ${JSON.stringify(HOSTILE_DESC)}`)).toBe(1)
   })
 })
 
@@ -1282,7 +1347,7 @@ describe('T16 the agent-preset-registry precondition gate', () => {
     expect(readFileSync(pkgPath).equals(Buffer.from(pkgText, 'utf8'))).toBe(true)
     const doc = parseFile(patchPath(sbx))
     expect(asArray(doc).filter(refsTarget)).toHaveLength(1)
-    expect(pluginsOf(targetRow(doc))).toHaveLength(asArray(parseFile(AGENT_SRC)).length)
+    expect(pluginsOf(targetRow(doc))).toHaveLength(childPluginsLen())
   })
 
   it('branch ③: a web profile WITHOUT the bundle is refused loudly, with zero bytes written', { timeout: 60_000 }, () => {
@@ -1383,7 +1448,7 @@ describe('T17 quoted id spellings are cut, similar ids survive', () => {
     const row = targetRow(doc)
     expect(row).not.toBeNull()
     expect(asJson(row).id).toBe(TARGET)
-    expect(pluginsOf(row)).toHaveLength(asArray(parseFile(AGENT_SRC)).length)
+    expect(pluginsOf(row)).toHaveLength(childPluginsLen())
   })
 
   it('form ② double-quoted: `    - id: "preset-concerto"` inside insert: is cut, the sibling survives', { timeout: 60_000 }, () => {
@@ -1415,14 +1480,15 @@ describe('T17 quoted id spellings are cut, similar ids survive', () => {
     expect(countOccurrences(text, '- insert:')).toBe(2)
 
     const doc = parseFile(patchPath(sbx))
-    expect(asArray(doc)).toHaveLength(2)
+    // survivor block + fresh insert block + 2 MANAGED overlays (T12b child patch).
+    expect(asArray(doc)).toHaveLength(4)
     const survivor = asJson(asArray(doc)[0])
     const kept = asArray(survivor.insert)
     expect(kept).toHaveLength(1)
     expect(asJson(kept[0]).id).toBe('preset-concerto-extra')
     expect(refsTarget(survivor)).toBe(false)
     expect(refsTarget(asArray(doc)[1])).toBe(true)
-    expect(pluginsOf(targetRow(doc))).toHaveLength(asArray(parseFile(AGENT_SRC)).length)
+    expect(pluginsOf(targetRow(doc))).toHaveLength(childPluginsLen())
   })
 })
 
@@ -1470,7 +1536,7 @@ describe('T18 a CRLF patch file is upgradeable', () => {
     // ... and exactly one at parse level (PyYAML normalizes CRLF itself).
     const doc = parseFile(patchPath(sbx))
     expect(asArray(doc).filter(refsTarget)).toHaveLength(1)
-    expect(pluginsOf(targetRow(doc))).toHaveLength(asArray(parseFile(AGENT_SRC)).length)
+    expect(pluginsOf(targetRow(doc))).toHaveLength(childPluginsLen())
     // The user row survives byte-identical, CR included.
     expect(text).toContain('- id: user-row-crlf\r\n')
     expect(text).toContain("  name: '@acme/user-row'\r\n")
@@ -1969,15 +2035,20 @@ describe('T22 the render self-check round-trips name/description — quoting is 
 
     installerWithPreset(sbx, nelPreset)
     const r = runWithDsh(sbx)
+    // ✅ GAP CLOSED at T12b-B1d (registered red in B1b; flip registered here):
+    // the child renderer's round-trip self-check now carries the legacy
+    // renderer's NAME/DESCRIPTION gate (install-concerto.sh _NEL_GATE_PAIRS) —
+    // the folded NEL is caught by name and the install REFUSES. This leg was
+    // that gate's only red path; the gap-pin below flipped to its teeth, so
+    // if the gate is ever deleted again this leg turns red HERE, loudly.
     expect(r.status, `stdout:\n${r.stdout}\nstderr:\n${r.stderr}`).not.toBe(0)
-    expect(r.status).not.toBeNull()
     expect(r.stderr).toContain('SELF-CHECK FAILED')
-    expect(r.stderr).toContain('round-trip')
-    expect(r.stderr).toContain('U+0085')
-    // The corrupted block never reaches the profile: render failed, so
-    // write_patch_row never ran — no patch file, no .bak.
-    expect(existsSync(patchPath(sbx))).toBe(false)
-    expect(readdirSync(join(sbx.home, 'profiles', 'web')).filter((n) => n.includes('.bak'))).toEqual([])
+    expect(r.stderr, 'the refusal names the byte class it caught').toContain('U+0085')
+    expect(r.stderr).toContain('description')
+    // The refusal lands BEFORE os.replace — no corrupted patch file ships and
+    // no half-written artifact remains (write_patch_row never ran).
+    expect(existsSync(patchPath(sbx)), 'the NEL-corrupted block must NOT be shipped').toBe(false)
+    expect(readdirSync(join(sbx.home, 'profiles', 'web')).includes('cordis.patch.yml')).toBe(false)
   })
 
   it('a non-string scalar (date) description is refused by name and type, with no bare traceback', { timeout: 60_000 }, () => {
@@ -1995,8 +2066,8 @@ describe('T22 the render self-check round-trips name/description — quoting is 
     installerWithPreset(sbx, datePreset)
     const r = runWithDsh(sbx)
     expect(r.status, `stdout:\n${r.stdout}\nstderr:\n${r.stderr}`).not.toBe(0)
-    expect(r.stderr).toContain('must define description: as a string')
-    expect(r.stderr).toContain('date')
+    expect(r.stderr, r.stderr).toContain(': description: parses to date, not str')
+    expect(r.stderr).toContain('render_patch_block_child')
     // No bare traceback leaks through the one-liner.
     expect(r.stderr).not.toContain('Traceback')
     expect(r.stdout).not.toContain('declared preset-concerto')
@@ -3092,9 +3163,14 @@ describe('T33 the tested-upper-bound guard (TESTED_MAX) refuses anything newer t
     const sbx = makeSandbox({ dshVersion: '0.2.2-rc.1' })
     const r = runWithDsh(sbx) // hermetic: OMO_ALLOW_UNTESTED_DSH is blanked by runInstaller
     expect(r.status, `stdout:\n${r.stdout}\nstderr:\n${r.stderr}`).toBe(0)
-    expect(r.stdout).toContain('install shape: legacy')
-    expect(r.stdout).toContain("dsh '0.2.2-rc.1' installs on the LEGACY shape")
-    expect(r.stdout).toContain('the legacy form is proven broken on the rc.2 family (T4-B2b)')
+    // DP-1 (业主裁定 2026-12-08): in-bound non-pin installs the CHILD-PRESET
+    // shape with the loud UNTESTED/未实测建议显式-pin WARNING — legacy is deleted.
+    expect(r.stdout).toContain('install shape: child-preset')
+    expect(r.stdout).toContain("dsh '0.2.2-rc.1' is not the exact-tested pin '0.2.2-rc.2'")
+    expect(r.stdout).toContain('installs the child-preset shape UNTESTED on this version')
+    expect(r.stdout).toContain('ACTION: install dsh explicitly at 0.2.2-rc.2')
+    expect(r.stdout).not.toContain('install shape: legacy')
+    expect(r.stdout).not.toContain('LEGACY shape')
     // Single warning on this path: NO guard/override WARNING without the override.
     expect(r.stdout).not.toContain('WARNING: OMO_ALLOW_UNTESTED_DSH')
     expect(r.stdout).not.toContain('dev-override is carrying')
@@ -3113,9 +3189,11 @@ describe('T33 the tested-upper-bound guard (TESTED_MAX) refuses anything newer t
     const r = runWithDsh(sbx, { OMO_ALLOW_UNTESTED_DSH: '1' })
     expect(r.status, `stdout:\n${r.stdout}\nstderr:\n${r.stderr}`).toBe(0)
     expect(r.stdout).toContain('untested dsh, dev override') // guard WARNING
-    expect(r.stdout).toContain("dev-override is carrying dsh '0.2.2-rc.1' on the LEGACY shape") // legacy WARNING, original wording
-    expect(r.stdout).toContain('the legacy form is proven broken on the rc.2 family (T4-B2b)')
-    expect(r.stdout).toContain('install shape: legacy')
+    // DP-1 override arm: dev-override rides the CHILD shape, warned by name.
+    expect(r.stdout).toContain("dev-override is carrying dsh '0.2.2-rc.1' on the child-preset shape WITHOUT an exact-pin test")
+    expect(r.stdout).toContain('Dev-only, not a tested combination')
+    expect(r.stdout).toContain('install shape: child-preset')
+    expect(r.stdout).not.toContain('install shape: legacy')
     expect(countOccurrences(readFileSync(patchPath(sbx), 'utf8'), TARGET)).toBe(1)
   })
 

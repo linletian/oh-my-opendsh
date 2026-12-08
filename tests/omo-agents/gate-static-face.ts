@@ -30,6 +30,14 @@ export type GateStaticFace = {
   LEGACY_FS_DEFAULT_KNOBS: readonly string[]
   C31_ASSERTIONS: readonly (readonly [string, string])[]
   /**
+   * T12b-B1d: the five SURVIVING c10 records (the legacy-trio legs were
+   * retired with the legacy shape) plus the five RETIRED ids the census
+   * names — pinned name-by-name by the census companion test so a
+   * half-revert of the c10 retirement cannot hide.
+   */
+  C10_ASSERTIONS: readonly (readonly [string, string])[]
+  C10_RETIRED_IDS: readonly string[]
+  /**
    * T5-B3 R2-F-01 close-out: the gate exports this independent name ledger
    * (`scripts/verify-concerto-static.mjs`:584, `Object.freeze([...])` ⇒ a
    * readonly string tuple/array) and `tests/omo-agents/`-side test
@@ -54,6 +62,7 @@ const GATE_MODULE = '../../scripts/verify-concerto-static.mjs'
 const REQUIRED_EXPORTS = [
   'HOST_GLOBAL_TOOL_NAMES', 'HOST_GLOBAL_TOOL_NAMES_NOTE', 'HOST_GLOBAL_SOURCE_PACKAGE',
   'FS_KNOB_TO_TOOL', 'MUTATION_FS_KNOBS', 'LEGACY_FS_DEFAULT_KNOBS', 'C31_ASSERTIONS',
+  'C10_ASSERTIONS', 'C10_RETIRED_IDS',
   'INDEPENDENT_MODEL_FACING_NAMES', 'SANCTIONED_LEDGER_EXTRAS',
   'collectScopedToolNames', 'deriveVisibleToolFace', 'childSeatFaceProblems',
   'newShapeCompositionProblems', 'newShapeAgentPresetProblems',

@@ -1,5 +1,8 @@
 // T4-B1b — runtime-shape.ts unit tests (fake, zero boot).
-// Pins: mutually exclusive discrimination (三态), explicit-config免探测, the
+// T12b-B1a (DP-1/DP-2): discrimination is SINGLE-ARM — startActivation →
+// 'child-preset'; everything else (including a startContinuable-only 0.2.0
+// face) → undefined → loud FAILED + zero registration. Pins: the single-arm
+// discriminator, explicit-config免探测 with a NAMED 'legacy' rejection, the
 // marker contract, and the bounded settled probe's fail-loud branches.
 import { describe, expect, it, vi } from 'vitest'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
@@ -15,26 +18,28 @@ import {
   formatChildPresetRegisteredLine,
   formatRuntimeShapeFailedLine,
   formatRuntimeShapeLine,
+  explicitLegacyRequested,
   resolveExplicitRuntimeShape,
+  RUNTIME_SHAPE_LEGACY_REJECTED_LINE,
 } from '../../patches/omo-dsh/omo-agents/src/runtime-shape'
 // The render outlet the SCRIPTS call (doctor-lite.mjs / run-proofs.sh). The
 // slot discipline below is the tester D-1 fix: `shape` is the 5th parameter.
 import { syncConcertoPreset } from '../../patches/omo-dsh/omo-agents/src/concerto-preset'
 
-describe('discriminateRuntimeShape — 三态互斥判别 (q15)', () => {
-  it('startActivation only → child-preset', () => {
+describe('discriminateRuntimeShape — 单臂判别 (T12b-B1a, q15 收窄)', () => {
+  it('startActivation present → child-preset', () => {
     expect(discriminateRuntimeShape({ startActivation: () => {} })).toBe('child-preset')
   })
 
-  it('startContinuable only → legacy', () => {
-    expect(discriminateRuntimeShape({ startContinuable: () => {} })).toBe('legacy')
+  it('startContinuable only → undefined (the legacy arm is DELETED, a 0.2.0 host is NOT mountable)', () => {
+    expect(discriminateRuntimeShape({ startContinuable: () => {} })).toBeUndefined()
   })
 
-  it('both present → undefined (discrimination failed, never a guess)', () => {
+  it('both present → child-preset (startActivation answers; the co-resident legacy face changes no verdict)', () => {
     expect(discriminateRuntimeShape({
       startActivation: () => {},
       startContinuable: () => {},
-    })).toBeUndefined()
+    })).toBe('child-preset')
   })
 
   it('both absent → undefined', () => {
@@ -51,9 +56,15 @@ describe('discriminateRuntimeShape — 三态互斥判别 (q15)', () => {
 })
 
 describe('resolveExplicitRuntimeShape — explicit 免探测', () => {
-  it('accepts the two real shapes from config', () => {
-    expect(resolveExplicitRuntimeShape({ runtimeShape: 'legacy' }, {})).toBe('legacy')
+  it('accepts the ONE real shape; an explicit legacy is PROBE-bound (undefined) and named separately', () => {
     expect(resolveExplicitRuntimeShape({ runtimeShape: 'child-preset' }, {})).toBe('child-preset')
+    // 'legacy' 已删：resolver 不再放行（undefined = 走探测/FAILED），但调用点
+    // 必须用 explicitLegacyRequested + RUNTIME_SHAPE_LEGACY_REJECTED_LINE 具名拒。
+    expect(resolveExplicitRuntimeShape({ runtimeShape: 'legacy' }, {})).toBeUndefined()
+    expect(explicitLegacyRequested({ runtimeShape: 'legacy' }, {})).toBe(true)
+    expect(explicitLegacyRequested(undefined, { OMO_RUNTIME_SHAPE: 'legacy' })).toBe(true)
+    expect(explicitLegacyRequested({ runtimeShape: 'child-preset' }, {})).toBe(false)
+    expect(RUNTIME_SHAPE_LEGACY_REJECTED_LINE).toContain('explicit legacy REJECTED')
   })
 
   it("config 'auto' / garbage means PROBE (undefined), not silent legacy", () => {
@@ -145,15 +156,18 @@ describe('settled probe — arm() branches (T4-B2a: BOUNDED POLL)', () => {
     }
     expect(orch.service.source).toBe('pending')
     expect(lines.filter((l) => l.startsWith('[omo-agents] runtime shape='))).toHaveLength(0)
-    face.current = { startContinuable: () => {} }
+    face.current = { startActivation: () => {} }
     queue.shift()!.fn()
     ticks += 1
-    expect(orch.service.shape).toBe('legacy')
+    expect(orch.service.shape).toBe('child-preset')
     expect(queue).toHaveLength(0)
     // 13 polls × 250ms = 3250ms — inside the measured 3.1–3.3s ready window,
     // i.e. ~4.7s earlier than the old single read at the 8000ms ceiling.
     expect(ticks * RUNTIME_SHAPE_POLL_MS).toBeLessThan(8000)
-    expect(lines).toContain('[omo-agents] runtime shape=legacy (source=probe)')
+    expect(lines).toContain('[omo-agents] runtime shape=child-preset (source=probe)')
+    // A startContinuable face that appears LATER cannot drag the settled verdict back.
+    face.current = { startContinuable: () => {} }
+    expect(orch.service.shape).toBe('child-preset')
   })
 
   it('unreachable face for the WHOLE window → FAILED at the ceiling, shape never registered-any', () => {
@@ -193,23 +207,24 @@ describe('settled probe — arm() branches (T4-B2a: BOUNDED POLL)', () => {
     expect(failed[0]).toContain('ceiling 8000ms')
   })
 
-  it('non-exclusive face → re-armed, FAILED at the ceiling naming the discriminator', () => {
+  it('an activation-absent face re-arms and FAILS at the ceiling naming the single discriminator', () => {
     const h2 = harness()
-    // A face that answers but never discriminates is NOT a guess candidate:
-    // the window runs out and the FAILED marker names the discriminator.
-    h2.face.current = { startActivation: () => {}, startContinuable: () => {} }
+    // 0.2.0-style face（只有 startContinuable）判别永无答案：NOT a guess
+    // candidate——窗口耗尽，FAILED 具名单臂判别。
+    h2.face.current = { startContinuable: () => {} }
     h2.orch.arm()
     const polls = h2.drain()
     expect(h2.orch.service.shape).toBe(RUNTIME_SHAPE_FAILED)
     expect(polls).toBe(Math.ceil(8000 / RUNTIME_SHAPE_POLL_MS))
-    expect(h2.lines.some((l) => l.includes('mutually exclusive'))).toBe(true)
+    expect(h2.lines.some((l) => l.includes('startActivation face absent'))).toBe(true)
+    expect(h2.lines.some((l) => l.includes('legacy arm was deleted at T12b'))).toBe(true)
   })
 
-  it('a face that turns exclusive mid-window settles at that tick (no stale FAILED)', () => {
+  it('a face that grows the activation arm mid-window settles at that tick (no stale FAILED)', () => {
     const { lines, queue, face, orch } = harness()
     orch.arm()
-    // 4 ambiguous ticks, then a clean rc.2 face.
-    face.current = { startActivation: () => {}, startContinuable: () => {} }
+    // 4 activation-absent ticks, then the activation arm appears.
+    face.current = { startContinuable: () => {} }
     for (let i = 0; i < 4; i += 1) queue.shift()!.fn()
     expect(orch.service.shape).toBe(RUNTIME_SHAPE_PENDING)
     face.current = { startActivation: () => {} }
@@ -226,9 +241,9 @@ describe('settled probe — arm() branches (T4-B2a: BOUNDED POLL)', () => {
       log: () => {},
       readSubagents: () => { throw new Error('probe must not run') },
       schedule: () => { throw new Error('schedule must not run') },
-      explicitShape: 'legacy',
+      explicitShape: 'child-preset',
     })
-    expect(orch.service).toEqual({ shape: 'legacy', source: 'explicit' })
+    expect(orch.service).toEqual({ shape: 'child-preset', source: 'explicit' })
     expect(() => orch.arm()).not.toThrow()
     expect(scheduled).toHaveLength(0)
   })
@@ -250,12 +265,12 @@ describe('settled probe — arm() branches (T4-B2a: BOUNDED POLL)', () => {
       const lines: string[] = []
       const orch = createShapeRegistrationOrchestrator({
         log: (l) => lines.push(l),
-        readSubagents: () => ({ startContinuable: () => {} }),
+        readSubagents: () => ({ startActivation: () => {} }),
       })
       orch.arm()
       vi.advanceTimersByTime(RUNTIME_SHAPE_POLL_MS)
-      expect(orch.service.shape).toBe('legacy')
-      expect(lines).toContain('[omo-agents] runtime shape=legacy (source=probe)')
+      expect(orch.service.shape).toBe('child-preset')
+      expect(lines).toContain('[omo-agents] runtime shape=child-preset (source=probe)')
       // Nothing scheduled after the verdict: the window never runs to 8000ms.
       expect(vi.getTimerCount()).toBe(0)
     } finally {
@@ -339,15 +354,14 @@ describe('script call-site — the EXPLICIT shape rides the FIFTH slot (tester D
     expect(fixed.trio).toBe(0)
   })
 
-  it('the 4-slot form is the FALSE GREEN it was: the request lands in `inputs` and renders legacy', () => {
-    // Diagnostic companion to the test above: it pins WHY the fix was needed,
-    // so nobody "simplifies" the call back to four arguments. `shape` in the
-    // 4th slot lands in ConcertoRenderInputs (no such key), `opts` defaults,
-    // and the render stays legacy — the exact defect tester D-1 registered at
-    // scripts/doctor-lite.mjs and scripts/run-proofs.sh.
+  it('the 4-slot misuse is NEUTRALIZED at T12b: child-preset is the ONLY renderer (slot no longer decides)', () => {
+    // The tester D-1 defect died with the shape selector: after T12b-B1a the
+    // renderer has ONE form, so `shape` landing in the 4th slot (no such key
+    // on ConcertoRenderInputs) renders the SAME child bytes. The slot guard
+    // below stays: the STATED form in slot 5 remains the contract scripts owe.
     const buggy = renderCount('buggy')
-    expect(buggy.agentPreset).toBe(0)
-    expect(buggy.trio).toBeGreaterThan(0)
+    expect(buggy.agentPreset).toBe(10)
+    expect(buggy.trio).toBe(0)
   })
 
   it('both scripts state the shape in the 5th slot (call-site guard, red on a slot regression)', () => {

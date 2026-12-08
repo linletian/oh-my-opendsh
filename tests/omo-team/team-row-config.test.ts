@@ -126,9 +126,9 @@ describe('P5-T14 row Config — the live consumption chain', () => {
 })
 
 // ── P6.5-T10-B1 · runtimeShape（显式 shape 声明词汇）─────────────────────────
-describe('P6.5-T10 team row Config runtimeShape — 双形显式声明', () => {
-  it('accepts the two terminal tokens verbatim and keeps the key ABSENT when unset (缺省=不声明)', () => {
-    expect(validateTeamRowConfig({ runtimeShape: 'legacy' })).toEqual({ ok: true, value: { maxMembers: MAX_TEAM_MEMBERS, runtimeShape: 'legacy' } })
+describe('P6.5-T12b team row Config runtimeShape — 单形显式声明（legacy 已删）', () => {
+  it('accepts the ONE terminal token verbatim and keeps the key ABSENT when unset (缺省=不声明)', () => {
+    // T12b-B1a：'legacy' 不再是合法 token——给了就是具名 issue（见下一条腿）。
     expect(validateTeamRowConfig({ runtimeShape: 'child-preset' })).toEqual({ ok: true, value: { maxMembers: MAX_TEAM_MEMBERS, runtimeShape: 'child-preset' } })
     const unset = validateTeamRowConfig({})
     expect(unset.ok).toBe(true)
@@ -140,10 +140,11 @@ describe('P6.5-T10 team row Config runtimeShape — 双形显式声明', () => {
   })
 
   it('rejects every non-terminal token with a named issue (unknown-token laundering is the anti-pattern)', () => {
-    for (const bad of ['auto', 'pending', 'failed', 'LEGACY', 'Child-Preset', '', 1, null, true, {}]) {
+    // 'legacy' 在 T12b 随旧形删除——与大小写变体/占位同列具名拒，不放行。
+    for (const bad of ['auto', 'pending', 'failed', 'legacy', 'LEGACY', 'Child-Preset', '', 1, null, true, {}]) {
       const out = validateTeamRowConfig({ runtimeShape: bad })
       expect(out.ok, `token ${JSON.stringify(bad)} must be rejected`).toBe(false)
-      if (!out.ok) expect(out.issues[0]!.message).toContain("must be 'legacy' | 'child-preset'")
+      if (!out.ok) expect(out.issues[0]!.message).toContain("must be 'child-preset'")
     }
     // 构造面同判（doctor-lite 臂）：非法 token 构造即 TypeError。
     expect(() => new Config({ runtimeShape: 'auto' })).toThrow(TypeError)
@@ -153,8 +154,8 @@ describe('P6.5-T10 team row Config runtimeShape — 双形显式声明', () => {
   })
 
   it('setTeamRowConfig/currentTeamRowConfig round-trip the explicit shape through the singleton', () => {
-    setTeamRowConfig({ runtimeShape: 'legacy' })
-    expect(currentTeamRowConfig().runtimeShape).toBe('legacy')
+    setTeamRowConfig({ runtimeShape: 'child-preset' })
+    expect(currentTeamRowConfig().runtimeShape).toBe('child-preset')
     setTeamRowConfig({})
     expect('runtimeShape' in currentTeamRowConfig()).toBe(false)
   })

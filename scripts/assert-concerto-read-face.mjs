@@ -24,9 +24,12 @@ const [nm, contentPath, expectPath, expectedProvider, expectedModel, expectedJsC
 // (rc.2 rejects the first two; the third is statically banned — child-presets.ts:252-260).
 // The shape arrives through the ENVIRONMENT (OMO_READ_FACE_SHAPE), the same variable that
 // selects the shape at boot — c23 pins one argv arity across every consumer of this file, so a
-// trailing optional argv here would silently break the OTHER consumer (drive.mjs). ABSENT =
-// legacy: every pre-T5-B3 caller keeps byte-identical behaviour.
-const READ_FACE_SHAPE = process.env.OMO_READ_FACE_SHAPE === 'child-preset' ? 'child-preset' : 'legacy'
+// trailing optional argv here would silently break the OTHER consumer (drive.mjs). T12b-B1d
+// SINGLE-FORM default flip: ABSENT = child-preset (the only live face since the T12b flip);
+// `OMO_READ_FACE_SHAPE=legacy` is still ACCEPTED for the probe's FACE A legacy leg
+// (concerto-mode-probe.sh:2754 names it explicitly), but it is no longer the default — a
+// caller that forgot to name the shape audits the LIVE face, not the retired one.
+const READ_FACE_SHAPE = process.env.OMO_READ_FACE_SHAPE === 'legacy' ? 'legacy' : 'child-preset'
 // The expected number of `!!js` gates comes from OUTSIDE this face — the
 // probe passes the count it greps off the materialized file, which both faces
 // are rendered from. Self-counting cannot catch silent degradation: dropping a

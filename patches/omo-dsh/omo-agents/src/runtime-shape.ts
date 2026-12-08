@@ -13,15 +13,17 @@
 //     8s late; the poll decides at the first tick that answers (measured
 //     3.1–3.4s), and still fails loud at the ceiling when nothing ever
 //     discriminates.
-//   * The discriminator is the mutually exclusive face pair
-//     `startActivation` ↔ `startContinuable` (q15: rc.2 answers
-//     child-preset, 0.2.0 answers legacy, exclusivity reproduced on both).
-//     BOTH present or BOTH absent = discrimination failure → we NEVER
-//     register a wrong shape: loud FAILED marker, zero registration.
-//   * An EXPLICIT `runtimeShape` ('legacy' | 'child-preset', via plugin
-//     config or OMO_RUNTIME_SHAPE) skips the probe entirely (source
-//     ='explicit'); 'auto'/absent means probe. "探测不可得时必须显式配置"
-//     (plan §4.3) is the FAILED branch, never a silent default.
+//   * T12b-B1a (DP-1/DP-2 ruling): the discriminator is the SINGLE face
+//     `startActivation` → 'child-preset'. Its absence — including a 0.2.0
+//     host carrying only `startContinuable` — is discrimination failure:
+//     loud FAILED marker, zero registration. The legacy arm is DELETED; an
+//     old host is not mountable and never silently rides a wrong shape.
+//   * An EXPLICIT `runtimeShape` ('child-preset', via plugin config or
+//     OMO_RUNTIME_SHAPE) skips the probe entirely (source ='explicit');
+//     an explicit 'legacy' is NAMED-rejected (RUNTIME_SHAPE_LEGACY_REJECTED
+//     _LINE) and lands on the FAILED branch; 'auto'/absent means probe.
+//     "探测不可得时必须显式配置" (plan §4.3) is the FAILED branch, never a
+//     silent default.
 //
 // REGISTRATION ORDER (mainline ruling T4-B1b ②): leaf presets in roster
 // order → atlas (the orchestrator seat, registered after the leaves it
@@ -91,25 +93,46 @@ export interface RuntimeShapeService {
 type RuntimeShapePendingToken = typeof RUNTIME_SHAPE_PENDING | typeof RUNTIME_SHAPE_FAILED
 
 /**
- * The mutually exclusive discriminator (q15): `startActivation` present AND
- * `startContinuable` absent → 'child-preset'; `startContinuable` present AND
- * `startActivation` absent → 'legacy'; both or neither → undefined (the
- * caller must fail loud, NEVER pick a default).
+ * T12b-B1a single-shape discriminator (DP-1/DP-2 ruling 2026-12-08):
+ * `startActivation` present → 'child-preset'; anything else — including a
+ * 0.2.0 host whose face only carries `startContinuable` — → undefined, which
+ * ends in the loud FAILED marker with ZERO registration. The legacy
+ * startContinuable arm is DELETED: an old host is NOT mountable any more,
+ * and an old host must never silently ride a wrong shape.
  */
 export function discriminateRuntimeShape(face: unknown): RuntimeShape | undefined {
   if (face === null || typeof face !== 'object') return undefined
   const f = face as Record<string, unknown>
-  const activation = typeof f.startActivation === 'function'
-  const continuable = typeof f.startContinuable === 'function'
-  if (activation === continuable) return undefined
-  return activation ? 'child-preset' : 'legacy'
+  return typeof f.startActivation === 'function' ? 'child-preset' : undefined
+}
+
+/** The named rejection line for an explicit `legacy` statement after T12b. */
+export const RUNTIME_SHAPE_LEGACY_REJECTED_LINE
+  = '[omo-agents] runtimeShape explicit legacy REJECTED: the 0.2.0 legacy form '
+  + 'was deleted at T12b — configure runtimeShape: child-preset'
+
+/**
+ * True when config/env explicitly states the deleted 'legacy' shape — the
+ * caller names the rejection (RUNTIME_SHAPE_LEGACY_REJECTED_LINE) instead of
+ * letting it drift into the probe.
+ */
+export function explicitLegacyRequested(
+  config: unknown,
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  const raw = (config !== null && typeof config === 'object'
+    && typeof (config as { runtimeShape?: unknown }).runtimeShape === 'string')
+    ? (config as { runtimeShape: string }).runtimeShape
+    : env.OMO_RUNTIME_SHAPE
+  return raw === 'legacy'
 }
 
 /**
  * The explicit-config reader: a plugin config `runtimeShape` field or the
- * OMO_RUNTIME_SHAPE env var, ONLY accepting the two real shapes. 'auto' or
- * anything else means "probe" (undefined) — an unrecognized explicit value
- * is NOT silently legacy, the probe (or its FAILED marker) owns the call.
+ * OMO_RUNTIME_SHAPE env var, ONLY accepting the ONE real shape
+ * 'child-preset'. 'auto', 'legacy' (deleted) or anything else means "probe"
+ * (undefined) — an explicit 'legacy' is named by explicitLegacyRequested +
+ * RUNTIME_SHAPE_LEGACY_REJECTED_LINE at the call site, never silently auto.
  */
 export function resolveExplicitRuntimeShape(
   config: unknown,
@@ -119,7 +142,7 @@ export function resolveExplicitRuntimeShape(
     && typeof (config as { runtimeShape?: unknown }).runtimeShape === 'string')
     ? (config as { runtimeShape: string }).runtimeShape
     : env.OMO_RUNTIME_SHAPE
-  return raw === 'legacy' || raw === 'child-preset' ? raw : undefined
+  return raw === 'child-preset' ? raw : undefined
 }
 
 /** Success marker: `[omo-agents] runtime shape=<shape> (source=<source>)`. */
@@ -160,6 +183,12 @@ export interface ShapeOrchestratorDeps {
    * `settleMs`, and a window that never discriminates still ends in the
    * loud FAILED marker with zero registration. */
   pollMs?: number
+  /** T12b-B1a (DP-2): when set, the orchestrator is born FAILED with this
+   * reason — fail-loud, zero registration, no probe. This is how a host
+   * without the provide/get faces, a catch-branch shape-undetermined state,
+   * and an explicit deleted-'legacy' statement all express "NOT mountable":
+   * the legacy fallback arm is DELETED, never a silent default. */
+  initialFailureReason?: string
   /** Timer seam for fake-timer tests (default: setTimeout). */
   schedule?: (fn: () => void, ms: number) => unknown
   /** Definitions seam (default: the real pure builder; tests may substitute). */
@@ -174,8 +203,9 @@ export interface ShapeOrchestrator {
   /** Arm the settled probe (no-op when an explicit shape already resolved). */
   arm(): void
   /** Resolves when the shape settles; FAILED/unreachable ⇒ undefined. The
-   * inject callback awaits this ONLY on probe-armed hosts — hosts lacking
-   * the probe face fall back to 'legacy' synchronously and never wait. */
+   * inject callback awaits this ONLY on probe-armed hosts — hosts whose
+   * shape cannot settle end in FAILED with zero registration (T12b-B1a
+   * deleted the legacy synchronous fallback). */
   waitShape(): Promise<RuntimeShape | undefined>
   /** Hand the inject-held `agentPresets` handle over; runs orchestration
    * once BOTH shape and handle are present. */
@@ -202,9 +232,13 @@ export function createShapeRegistrationOrchestrator(deps: ShapeOrchestratorDeps)
   const orchestratorSeatId = deps.orchestratorSeatId ?? 'atlas'
 
   const service: RuntimeShapeService
-    = deps.explicitShape !== undefined
-      ? { shape: deps.explicitShape, source: 'explicit' }
-      : { shape: RUNTIME_SHAPE_PENDING, source: RUNTIME_SHAPE_PENDING }
+    = deps.initialFailureReason !== undefined
+      // T12b-B1a (DP-2): born FAILED — fail-loud, zero registration. The
+      // caller logs the reason; arm/attach never move it off FAILED.
+      ? { shape: RUNTIME_SHAPE_FAILED, source: RUNTIME_SHAPE_FAILED }
+      : deps.explicitShape !== undefined
+        ? { shape: deps.explicitShape, source: 'explicit' }
+        : { shape: RUNTIME_SHAPE_PENDING, source: RUNTIME_SHAPE_PENDING }
 
   const disposers: PresetDisposer[] = []
   let presets: AgentPresetsRegisterLike | undefined
@@ -272,26 +306,22 @@ export function createShapeRegistrationOrchestrator(deps: ShapeOrchestratorDeps)
   }
 
   async function orchestrate(handle: AgentPresetsRegisterLike): Promise<void> {
-    if (service.shape === 'child-preset') {
-      // NEW shape: 10 leaf presets in roster order → atlas (its delegation
-      // group references the leaves) → concerto. 11 disposers, ordered.
-      const defs = buildChildDefs()
-      const indexBySeat = new Map(DELEGATION_ENTRIES.map((entry, i) => [entry.id, i]))
-      const atlasIndex = indexBySeat.get(orchestratorSeatId) ?? -1
-      const ordered: ChildPresetDefinition[] = []
-      defs.forEach((def, i) => {
-        if (i !== atlasIndex) ordered.push(def)
-      })
-      if (atlasIndex >= 0 && defs[atlasIndex] !== undefined) ordered.push(defs[atlasIndex])
-      for (const def of ordered) await registerChild(handle, def)
-      const disposer = await registerConcertoPreset(handle, log, CONCERTO_TEMPLATE_DIR, undefined, {}, { shape: 'child-preset' })
-      if (disposer !== undefined) disposers.push(disposer)
-    } else {
-      // LEGACY shape: the pre-T4-B1b byte path — one concerto register
-      // (default opts), then the settled roster line. Zero behaviour change.
-      const disposer = await registerConcertoPreset(handle, log, CONCERTO_TEMPLATE_DIR)
-      if (disposer !== undefined) disposers.push(disposer)
-    }
+    // T12b-B1a single-form orchestration: 10 leaf presets in roster order →
+    // atlas (its delegation group references the leaves) → concerto. 11
+    // disposers, ordered. The legacy else arm (single byte-path register) is
+    // DELETED — shape can only be 'child-preset' once it settles at all;
+    // anything else never reaches orchestration (FAILED = zero registration).
+    const defs = buildChildDefs()
+    const indexBySeat = new Map(DELEGATION_ENTRIES.map((entry, i) => [entry.id, i]))
+    const atlasIndex = indexBySeat.get(orchestratorSeatId) ?? -1
+    const ordered: ChildPresetDefinition[] = []
+    defs.forEach((def, i) => {
+      if (i !== atlasIndex) ordered.push(def)
+    })
+    if (atlasIndex >= 0 && defs[atlasIndex] !== undefined) ordered.push(defs[atlasIndex])
+    for (const def of ordered) await registerChild(handle, def)
+    const disposer = await registerConcertoPreset(handle, log, CONCERTO_TEMPLATE_DIR, undefined, {}, { shape: 'child-preset' })
+    if (disposer !== undefined) disposers.push(disposer)
     try {
       const roster: RosterRowLike[] = await handle.list()
       if (roster.length === 0) {
@@ -327,7 +357,7 @@ export function createShapeRegistrationOrchestrator(deps: ShapeOrchestratorDeps)
       })
     },
     arm() {
-      if (armed || service.source === 'explicit') return
+      if (armed || service.source === 'explicit' || service.source === RUNTIME_SHAPE_FAILED) return
       armed = true
       let attempts = 0
       // BOUNDED POLL (T4-B2a fix round): the face is re-read every `pollMs`;
@@ -353,7 +383,9 @@ export function createShapeRegistrationOrchestrator(deps: ShapeOrchestratorDeps)
               void maybeOrchestrate()
               return
             }
-            reason = 'discriminator not mutually exclusive: startActivation/startContinuable both present or both absent'
+            reason = 'discriminator has no answer: startActivation face absent — '
+              + 'child-preset is the only mountable form (the 0.2.0 startContinuable '
+              + 'legacy arm was deleted at T12b)'
           }
         } catch (err) {
           reason = `subagents poll read FAILED: ${describeError(err)}`

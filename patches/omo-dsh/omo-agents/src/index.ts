@@ -104,8 +104,6 @@
 import {
   CONCERTO_TEMPLATE_DIR,
   concertoPresetDir,
-  formatConcertoRosterLine,
-  registerConcertoPreset,
   syncConcertoPreset,
   type ConcertoSyncOutcome,
   type PresetDisposer,
@@ -136,9 +134,11 @@ import {
 } from './child-restriction.ts'
 import {
   RUNTIME_SHAPE_FAILED,
+  RUNTIME_SHAPE_LEGACY_REJECTED_LINE,
   RUNTIME_SHAPE_PENDING,
   RUNTIME_SHAPE_SERVICE,
   createShapeRegistrationOrchestrator,
+  explicitLegacyRequested,
   resolveExplicitRuntimeShape,
   type RuntimeShapeService,
   type ShapeOrchestrator,
@@ -256,17 +256,34 @@ export function apply(ctx: InjectingContext, config?: unknown): void {
   // orchestration runs only once shape AND handle are both present.
   let shapeOrchestrator: ShapeOrchestrator
   try {
-    // A host WITHOUT the provide/get faces can only ever mount the legacy
-    // form (child presets are an rc.2 face — q12/q15 inventories), so the
-    // resolution there is a stated legacy, not a guess: recorded explicit.
+    // T12b-B1a (DP-2 ruling 2026-12-08): a host WITHOUT the provide/get
+    // faces can no longer express ANY mountable form — the legacy fallback
+    // that used to live here is DELETED. Such a host (and an explicit
+    // deleted-'legacy' statement, and this catch branch) is born FAILED:
+    // loud marker, zero registration, never a silent default.
     const serviceFaceAvailable =
       typeof ctx.get === 'function' && typeof ctx.provide === 'function'
-    shapeOrchestrator = createShapeRegistrationOrchestrator({
-      log: console.log,
-      readSubagents: () => (typeof ctx.get === 'function' ? ctx.get('subagents') : undefined),
-      explicitShape: resolveExplicitRuntimeShape(config)
-        ?? (serviceFaceAvailable ? undefined : 'legacy'),
-    })
+    if (explicitLegacyRequested(config)) {
+      console.log(RUNTIME_SHAPE_LEGACY_REJECTED_LINE)
+      shapeOrchestrator = createShapeRegistrationOrchestrator({
+        log: console.log,
+        readSubagents: () => undefined,
+        initialFailureReason: RUNTIME_SHAPE_LEGACY_REJECTED_LINE,
+      })
+    } else if (!serviceFaceAvailable) {
+      shapeOrchestrator = createShapeRegistrationOrchestrator({
+        log: console.log,
+        readSubagents: () => undefined,
+        initialFailureReason: 'host without provide/get faces — no probe is possible '
+          + '(the legacy fallback was deleted at T12b; zero registration)',
+      })
+    } else {
+      shapeOrchestrator = createShapeRegistrationOrchestrator({
+        log: console.log,
+        readSubagents: () => ctx.get('subagents'),
+        explicitShape: resolveExplicitRuntimeShape(config),
+      })
+    }
     if (typeof ctx.provide === 'function') {
       ctx.provide(RUNTIME_SHAPE_SERVICE, shapeOrchestrator.service)
     }
@@ -277,13 +294,15 @@ export function apply(ctx: InjectingContext, config?: unknown): void {
     }
     shapeOrchestrator.arm()
   } catch (err) {
-    // Loud-but-non-fatal: the rest of apply() keeps its pre-T4-B1b
-    // behaviour; a missing service face must never take the boot down.
+    // Loud-but-non-fatal for the BOOT; loud-and-terminal for the shape:
+    // shape undetermined = zero registration (the old 'legacy' fallback in
+    // this branch is DELETED — DP-2), the SKIPPED line below names it.
     console.log(`[omo-agents] runtime shape service FAILED: ${describeError(err)}`)
     shapeOrchestrator = createShapeRegistrationOrchestrator({
       log: console.log,
       readSubagents: () => undefined,
-      explicitShape: 'legacy',
+      initialFailureReason: `runtime shape service FAILED: ${describeError(err)} `
+        + '(shape undetermined = zero registration)',
     })
   }
 
@@ -423,36 +442,14 @@ export function apply(ctx: InjectingContext, config?: unknown): void {
         }
         return () => shapeOrchestrator.releaseAllRegistrations()
       }
-      if (shape !== 'legacy') {
-        console.log(
-          '[omo-agents] concerto preset register SKIPPED: runtime shape unresolved '
-          + '(zero registration — configure runtimeShape explicitly, plan §4.3)',
-        )
-        return undefined
-      }
-      // LEGACY byte path (P4.5-T5/⑥ zero behaviour change): register the
-      // single concerto preset, then the settled roster readback.
-      let disposer: PresetDisposer | undefined
-      try {
-        disposer = await registerConcertoPreset(
-          injected.agentPresets,
-          console.log,
-          CONCERTO_TEMPLATE_DIR,
-        )
-      } catch (err) {
-        console.log(`[omo-agents] concerto preset register FAILED: ${describeError(err)}`)
-      }
-      try {
-        let roster = await injected.agentPresets.list()
-        if (roster.length === 0) {
-          await new Promise((resolve) => setTimeout(resolve, 0))
-          roster = await injected.agentPresets.list()
-        }
-        console.log(formatConcertoRosterLine(roster))
-      } catch (err) {
-        console.log(`[omo-agents] concerto roster FAILED: ${describeError(err)}`)
-      }
-      return disposer
+      // T12b-B1a: this is now the ONLY non-child exit — the legacy byte
+      // path (single concerto register + roster readback) is DELETED. Any
+      // unresolved shape registers NOTHING and says so by name (DP-2).
+      console.log(
+        '[omo-agents] concerto preset register SKIPPED: runtime shape unresolved '
+        + '(zero registration — configure runtimeShape explicitly, plan §4.3)',
+      )
+      return undefined
     })
   } catch (err) {
     console.log(`[omo-agents] agentPresets inject FAILED: ${describeError(err)}`)

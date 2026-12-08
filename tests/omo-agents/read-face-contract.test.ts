@@ -153,10 +153,15 @@ function runValidator(content: string, sandboxEdits: Edit[] | undefined): { stat
   }
   if (sandboxEdits !== undefined) expectations.sandboxEdits = sandboxEdits
   writeFileSync(expectPath, JSON.stringify(expectations, null, 2))
+  // T12b-B1d: the validator's ABSENT default flipped to child-preset (the only
+  // live face). This suite's fixture is the LEGACY face (persona: |- delegation
+  // rows, toolFilter vocabulary) — the new contract says legacy only when named,
+  // so the shape is stated EXPLICITLY here; the flip itself stays pinned red if
+  // anyone re-ambients the default (there is no implicit legacy call left).
   const result = spawnSync(
     process.execPath,
     [VALIDATOR, NM_DIR, contentPath, expectPath, EXPLORE_PROVIDER, EXPLORE_MODEL, String(EXPECTED_JS_GATES)],
-    { encoding: 'utf8', timeout: 60_000 },
+    { encoding: 'utf8', timeout: 60_000, env: { ...process.env, OMO_READ_FACE_SHAPE: 'legacy' } },
   )
   rmSync(dir, { recursive: true, force: true })
   return { status: result.status ?? -1, out: `${result.stdout ?? ''}${result.stderr ?? ''}` }

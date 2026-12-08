@@ -32,18 +32,21 @@
 //       source-side dash SHAPE guard landed in FIX-C09-R2 (review B MAJOR-1 /
 //       its B11 + B12 legs); see D19-REVIEW §3 行 A 尾注 + §5c ⑤)
 //   c10 live path roster integrity (P2-T15; generalized into per-class
-//       assertion records by P2-T20 — the template under
-//       patches/omo-dsh/omo-agents/, still the build/e2e/cold-start load
-//       target, carries the FULL 12-row delegation roster derived from
-//       roster.ts). ONE record per DoD-c assertion class (c10.1 … c10.10):
-//       ①a no generic spawn/fork rows, ①b no product-provider rows,
-//       ② delegation group == 12-row census in roster order, ②/③ per-row
-//       binding to the roster entry, ③a read-only class filter shape,
-//       ③b worker class filter shape, ③c orchestrator (atlas) NO toolFilter
-//       key, ③d allowlist (multimodal-looker) allow == entry.allowTools,
-//       ③e per-class row census, ④ uniform roster maxDepth on every row
-//       (target-row semantics, D-2026-09-13-01). Every expectation is derived
-//       from roster.ts + the renderer's sentinel naming, never restated.)
+//       assertion records by P2-T20; T12b-B1d single-form retirement of the
+//       LEGACY trio legs — see the c10 block): the child-preset live template
+//       patches/omo-dsh/omo-agents/concerto/agent.cordis.child-preset.yml,
+//       still the build/e2e/cold-start load target. FIVE records remain
+//       (c10.1/.2/.7/.9/.10): ①a no generic spawn/fork rows, ①b no
+//       product-provider rows, ③c orchestrator (atlas) NO toolFilter key,
+//       ③e per-class row census over the roster-bound rows, ④ uniform roster
+//       maxDepth on every row (target-row semantics, D-2026-09-13-01).
+//       RETIRED at T12b (DP-1 (b), the block's own 'until T12b' banner):
+//       c10.3 the 12-row legacy group census, c10.4 the per-row
+//       backgroundMode/persona/agentOptions trio binding, c10.5/c10.6/c10.8
+//       the legacy per-class deny/deny/allow filter shapes — the child
+//       template carries no such trio, and the child composition face is
+//       audited by c30 + c31.1…c31.6 + c32. Every expectation still derived
+//       from roster.ts, never restated.)
 //   c11 root cordis.yml mounts EXACTLY the plugin insert rows (P3-T19; two at
 //       P3-T3 — omo-agents + omo-hooks; three since P4-T3 — plus omo-commands;
 //       four since P5-T3 — plus omo-team; five since P6-T4 — plus omo-lsp,
@@ -152,9 +155,9 @@ import { collectModuleSpecifiers } from './ast-grep-module-specifiers.mjs'
 /** T4-B1b: EXPLICIT runtime shape for the static gates — default 'legacy'
  * (the 0.2.0 behaviour, zero change). OMO_RUNTIME_SHAPE=child-preset makes
  * the NEW-shape census the live one; until T12b both forms are accepted
- * (plan §4.3): c10 keeps auditing the legacy live template, c30 the new
- * shape. Never probed here — the environment statement is the input. */
-const RUNTIME_SHAPE = process.env.OMO_RUNTIME_SHAPE === 'child-preset' ? 'child-preset' : 'legacy'
+ * shape. T12b-B1c: single form — child-preset is the only shape; legacy is
+ * deleted, so RUNTIME_SHAPE is a constant, never probed from the environment. */
+const RUNTIME_SHAPE = 'child-preset'
 
 const PATCH_DIR = join(REPO_ROOT, 'patches', 'omo-dsh', 'omo-agents-current')
 const AGENT_YML = join(PATCH_DIR, 'preset', 'agent.cordis.yml')
@@ -1041,25 +1044,30 @@ function comparePolicyBullets(want, got, site, blockIndex, blockTotal) {
 }
 
 /**
- * The ten c10 assertion records (P2-T20): ONE result per DoD-c assertion
- * class, so the gate's assertion count is enumerable and the pre-Phase-2
- * 4-class baseline (generic rows / single explore row / explore deny /
- * explore maxDepth, all lumped into one record) can be compared record by
- * record. Every record below is at least as strict as its baseline peer.
+ * The FIVE surviving c10 assertion records (P2-T20; T12b-B1d single-form
+ * retirement): ONE result per DoD-c assertion class that survives the legacy
+ * trio removal. RETIRED here as a batch, with the census re-pinned to prove
+ * the deletion intentional (the census FAILs if a retired id re-emits, and
+ * RE-T10-RETIRED below names each retired id at the census): c10.3 (12-row
+ * legacy group census — the child group is 11 rows by design, audited by
+ * c31.1), c10.4 (per-row backgroundMode=continuable / persona / agentOptions
+ * trio binding — no child row carries that trio; agentPreset binding is c30),
+ * c10.5 / c10.6 / c10.8 (legacy per-class deny/deny/allow filter shapes —
+ * the child restriction face is c31.2…c31.5). The block's own pre-T12b
+ * banner read 'until T12b'; T12b is now.
  */
-const C10_ASSERTIONS = [
+export const C10_ASSERTIONS = [
   ['c10.1', 'live roster ①a: no generic delegation rows'],
   ['c10.2', 'live roster ①b: no product-provider rows'],
-  ['c10.3', 'live roster ②: delegation group == 12-row census in roster order'],
-  ['c10.4', 'live roster ②/③: one roster-bound row per delegation entry'],
-  ['c10.5', 'live roster ③a: read-only class filter shape'],
-  ['c10.6', 'live roster ③b: worker class filter shape'],
   ['c10.7', 'live roster ③c: orchestrator row carries NO toolFilter key'],
-  ['c10.8', 'live roster ③d: allowlist row allow == entry.allowTools'],
   ['c10.9', 'live roster ③e: per-class row census matches the roster'],
   ['c10.10', 'live roster ④: uniform roster maxDepth on every delegation row'],
 ]
 const C10_NAMES = new Map(C10_ASSERTIONS)
+// T12b-B1d: ids retired with the legacy trio. The census below FAILs if any
+// of them re-appears in the emitted records — a half-revert cannot hide.
+// Exported so the census companion test pins the list by name.
+export const C10_RETIRED_IDS = Object.freeze(['c10.3', 'c10.4', 'c10.5', 'c10.6', 'c10.8'])
 
 async function run() {
   const results = []
@@ -1347,47 +1355,25 @@ async function run() {
         if ((text.match(/# OMO-INSTALLER:MANAGED native-team-disable/g) || []).length !== 2) problems.push('MANAGED overlay markers must number exactly 2')
         return problems
       }
-      const aLegacy = runInstaller('0.2.0-rc.2', 'legacy', false)
       const aNew = runInstaller('0.2.2-rc.2', 'new', true)
       const aGuard = runInstaller('0.2.9-rc.1', 'refuse-guard', false)
       const aShape = runInstaller('0.2.9-rc.1', 'override-unpinned', true)
-      // c41.1 arm (D-P65T11-B1-01): SAME triple as the pin, one rc BELOW it
-      // (0.2.2-rc.1). PREMISE SOFTENED AT THE T12b FLIP: with TESTED_MAX now
-      // 0.2.2-rc.2 this version is ALREADY RELEASED by the guard on its own
-      // (`dsh_ver_cmp 0.2.2-rc.1 0.2.2-rc.2` = -1, measured — raw
-      // .omo/evidence/p65t12a/b4/c41-1-cmp-under-testedmax-0.2.2-rc.2.raw), so the
-      // OMO_ALLOW_UNTESTED_DSH=1 this arm still passes is belt-and-braces, NOT what
-      // carries it any more. What the arm still proves is UNCHANGED: the pin is an
-      // EXACT string (Q-8), so the correct discriminator files it LEGACY; the M2
-      // mutation relaxes the case to a '0.2.2-rc*' PREFIX and files it NEW-shape — a
-      // violation no other c41 arm catches (0.2.0-rc.2 sits BELOW the tested triple,
-      // 0.2.9-rc.1 is a different triple above it; both fall to legacy under the
-      // prefix too). This is the install-level leg the four-arm census was missing.
-      const aOverrideRc1 = runInstaller('0.2.2-rc.1', 'override-rc1', true)
       const armProblems = []
-      if (aLegacy.r.status !== 0) armProblems.push(`legacy arm exited ${aLegacy.r.status}: ${aLegacy.out.slice(-300)}`)
       if (aNew.r.status !== 0) armProblems.push(`new-shape arm exited ${aNew.r.status}: ${aNew.out.slice(-300)}`)
       if (aGuard.r.status === 0) armProblems.push('refuse-guard arm INSTALLS but must REFUSE')
-      // T13's pinned contract: OMO_ALLOW_UNTESTED_DSH=1 INSTALLS ANYWAY — the
-      // override lifts the GUARD, it never picks a shape. An unpinned version
-      // therefore lands on the byte-preserved legacy shape, with the LEGACY-shape
-      // WARNING naming the mismatch (T11-B1 ruling 4, aligned to the pinned test).
-      if (aShape.r.status !== 0) armProblems.push(`override-unpinned arm exited ${aShape.r.status} but T13 pins the override to install-anyway (on the legacy shape): ${aShape.out.slice(-300)}`)
+      // T13's pinned contract (T12b-B1c, DP-1=b): OMO_ALLOW_UNTESTED_DSH=1
+      // INSTALLS ANYWAY and now renders the CHILD-PRESET shape (legacy is deleted)
+      // WITH a WARNING that the version is not the exact-tested pin. The override
+      // lifts the GUARD, it never picks a shape other than the single child form.
+      if (aShape.r.status !== 0) armProblems.push(`override-unpinned arm exited ${aShape.r.status} but T13 pins the override to install-anyway: ${aShape.out.slice(-300)}`)
       if (!/above TESTED_MAX=0\.2\.2-rc\.2/.test(aGuard.out)) armProblems.push('refuse-guard: named refusal (above TESTED_MAX) not printed')
-      if (!/on the LEGACY shape/.test(aShape.out)) armProblems.push('override-unpinned: the LEGACY-shape WARNING is missing — the override lifts the guard, it never picks the new shape for an unpinned version')
       if (existsSync(join(TMP, 'home-refuse-guard', '.dsh', 'profiles', 'web', 'cordis.patch.yml'))) armProblems.push('refuse-guard wrote cordis.patch.yml — refusal must write nothing')
       if (existsSync(join(TMP, 'home-override-unpinned', '.dsh', 'profiles', 'web', 'cordis.patch.yml'))) {
         const overText = readFileSync(join(TMP, 'home-override-unpinned', '.dsh', 'profiles', 'web', 'cordis.patch.yml'), 'utf8')
-        if (overText.includes('preset-omo-explore')) armProblems.push('override-unpinned emitted the NEW shape for an unpinned version — the new form is pinned to 0.2.2-rc.2 EXACTLY')
-        if (!overText.includes('suffix: Your working directory is {{cwd}}.')) armProblems.push('override-unpinned did not fall back to the byte-preserved legacy shape (T13 install-anyway = legacy)')
+        if (!overText.includes('preset-omo-explore')) armProblems.push('override-unpinned did NOT render the single child-preset shape — the only form shipped is child-preset')
+        if (/^[ \t]*toolFilter:/m.test(overText)) armProblems.push('override-unpinned carried the deleted legacy toolFilter trio')
+        if (!/child-preset shape WITHOUT an exact-pin test/.test(aShape.out)) armProblems.push('override-unpinned: the child-shape-not-tested-pin WARNING is missing')
       } else if (aShape.r.status === 0) armProblems.push('override-unpinned installed successfully (T13) but wrote no cordis.patch.yml')
-      if (existsSync(aLegacy.patchPath)) {
-        const legacyText = readFileSync(aLegacy.patchPath, 'utf8')
-        if (!legacyText.includes('suffix: Your working directory is {{cwd}}.')) armProblems.push('legacy arm lost the {{cwd}} suffix (ruling 2 byte-preservation)')
-        if (!/^[ \t]*toolFilter:/m.test(legacyText)) armProblems.push('legacy arm lost the toolFilter trio (ruling 2 byte-preservation)')
-        if (legacyText.includes('preset-omo-explore')) armProblems.push('legacy arm wrote a child preset row — old shape stays single-row until T12b')
-        if (/^- id: agent-team\b/m.test(legacyText)) armProblems.push('legacy arm wrote native-team overlay rows — the overlay belongs to the new shape only')
-      } else armProblems.push('legacy arm produced no cordis.patch.yml')
       if (existsSync(aNew.patchPath)) {
         newShapeText = readFileSync(aNew.patchPath, 'utf8')
         armProblems.push(...newShapeProblems(newShapeText).map((p) => `new-shape: ${p}`))
@@ -1395,44 +1381,35 @@ async function run() {
           if (!aNew.out.includes(clause)) armProblems.push(`boundary clause missing from installer output: "${clause}"`)
         }
       } else armProblems.push('new-shape arm produced no cordis.patch.yml')
-      results.push(check('c41', 'installer dual-shape render', armProblems.length === 0,
+      results.push(check('c41', 'installer child-preset render (single form)', armProblems.length === 0,
         armProblems.length === 0
-          ? '4 arms green: legacy byte-preserved / child-before-concerto + applyPatch:false + overlay disabled ×2 + boundary clauses / guard refusal by name / shape-undetermined refusal by name'
+          ? 'arms green: child-before-concerto + applyPatch:false + overlay disabled ×2 + boundary clauses / guard refusal by name / override-unpinned renders child + not-tested-pin WARNING'
           : armProblems.join('; ').slice(0, 800)))
 
-      // c41.1 — the EXACT-PIN negative leg at the install level (D-P65T11-B1-01).
-      // 0.2.2-rc.1 shares the pin's triple but is NOT the pin; it must land on the
-      // byte-preserved LEGACY form (rc=0). PREMISE SOFTENED AT THE T12b FLIP: the
-      // tested upper bound moved to 0.2.2-rc.2, so 0.2.2-rc.1 is ALREADY released by
-      // the guard on its own (`dsh_ver_cmp 0.2.2-rc.1 0.2.2-rc.2` = -1, measured) —
-      // the OMO_ALLOW_UNTESTED_DSH=1 this arm keeps passing is belt-and-braces, the
-      // thing that used to carry it. What stays true, and what THIS arm is for, is
-      // the shape routing: exact-pin→legacy, never exact-pin→new for a same-triple
-      // non-pin version. The whole point of Q-8 is that the shape pin is an EXACT
-      // string, so relaxing it to an '0.2.2-rc*' prefix match (tester M2) makes this
-      // arm install the NEW shape.
-      // c42 is a pure IN-MEMORY leg over the already-rendered new-shape text — it
-      // mutates bytes of a block that already picked a shape, so it cannot observe
-      // WHICH version the installer routed to which shape; it stays silent on the M2
-      // discriminator relaxation. Hence c42 does not extend; this install-level arm
-      // carries the discriminator-relaxation mutation face.
-      // 旧形字节 = {{cwd}} suffix IN · preset-omo-explore ABSENT · MANAGED overlay = 0
-      // rows · the dev-override LEGACY-shape WARNING printed BY NAME (version + face).
+      // c41.1 — the non-pin same-triple leg at the install level, T12b-B1c
+      // REWRITTEN to the single child-preset form (was 'exact-pin→legacy'). Its
+      // former mission ("exact-pin→legacy, prefix→new") died with legacy; what the
+      // leg still guards is the shape ROUTING at install level for a version that is
+      // NOT the exact pin but dev-overrides through the guard: it must render the
+      // single CHILD-PRESET shape WITH the not-tested-pin WARNING — never the
+      // deleted legacy bytes. 旧形字节 now = {{cwd}} suffix ABSENT · preset-omo-
+      // explore PRESENT · MANAGED overlay rows = 2 · the child-shape WARNING named.
+      const aOverrideRc1 = runInstaller('0.2.2-rc.1', 'override-rc1', true)
       const rc1Problems = []
-      if (aOverrideRc1.r.status !== 0) rc1Problems.push(`override-rc1 arm exited ${aOverrideRc1.r.status} but the override installs anyway (legacy): ${aOverrideRc1.out.slice(-300)}`)
+      if (aOverrideRc1.r.status !== 0) rc1Problems.push(`override-rc1 arm exited ${aOverrideRc1.r.status} but the override installs anyway (child-preset): ${aOverrideRc1.out.slice(-300)}`)
       if (/above TESTED_MAX/.test(aOverrideRc1.out)) rc1Problems.push('override-rc1 hit the TESTED_MAX refusal — OMO_ALLOW_UNTESTED_DSH=1 must lift the guard, not refuse')
-      if (!/0\.2\.2-rc\.1' on the LEGACY shape/.test(aOverrideRc1.out)) rc1Problems.push("override-rc1: the LEGACY-shape WARNING naming 0.2.2-rc.1 is missing — the override lifts the guard, it never picks the new shape for a version that is not the exact pin")
+      if (!/child-preset shape WITHOUT an exact-pin test/.test(aOverrideRc1.out)) rc1Problems.push("override-rc1: the child-shape-not-tested-pin WARNING is missing — a non-exact-pin dev override installs the child-preset shape and must say it is untested on this version")
       if (existsSync(aOverrideRc1.patchPath)) {
         const rc1Text = readFileSync(aOverrideRc1.patchPath, 'utf8')
-        if (!rc1Text.includes('suffix: Your working directory is {{cwd}}.')) rc1Problems.push('override-rc1 lost the {{cwd}} suffix — an unpinned same-triple version must be byte-preserved legacy')
-        if (rc1Text.includes('preset-omo-explore')) rc1Problems.push('override-rc1 emitted the NEW shape for 0.2.2-rc.1 — the pin is EXACT (0.2.2-rc.2); a same-triple rc-prefix is NOT the pin (Q-8 violation via a relaxed discriminator)')
-        if (/^- id: agent-team\b/m.test(rc1Text)) rc1Problems.push('override-rc1 wrote native-team overlay rows — the overlay belongs to the new shape only')
+        if (/Your working directory is \{\{cwd\}\}\./.test(rc1Text)) rc1Problems.push('override-rc1 carried the deleted legacy {{cwd}} suffix')
+        if (!rc1Text.includes('preset-omo-explore')) rc1Problems.push('override-rc1 did NOT render the child-preset shape — child-preset is the only shipped form')
+        if (!/^- id: agent-team\b/m.test(rc1Text)) rc1Problems.push('override-rc1 missing the child-preset native-team overlay')
         const rc1Managed = (rc1Text.match(/# OMO-INSTALLER:MANAGED native-team-disable/g) || []).length
-        if (rc1Managed !== 0) rc1Problems.push(`override-rc1 MANAGED overlay rows = ${rc1Managed}, must be 0 (legacy shape carries no overlay)`)
+        if (rc1Managed !== 2) rc1Problems.push(`override-rc1 MANAGED overlay rows = ${rc1Managed}, must be 2 (child-preset overlay)`)
       } else if (aOverrideRc1.r.status === 0) rc1Problems.push('override-rc1 installed (rc=0) but wrote no cordis.patch.yml')
-      results.push(check('c41.1', 'installer override same-triple stays legacy (exact-pin)', rc1Problems.length === 0,
+      results.push(check('c41.1', 'installer non-pin same-triple renders child-preset + WARNING (single form)', rc1Problems.length === 0,
         rc1Problems.length === 0
-          ? '0.2.2-rc.1 + OMO_ALLOW_UNTESTED_DSH=1 -> rc=0 + byte-preserved legacy ({{cwd}} IN, preset-omo-explore ABSENT, MANAGED overlay = 0) + LEGACY-shape WARNING named by version — pins the exact-pin discriminator against a relaxed 0.2.2-rc* prefix match'
+          ? '0.2.2-rc.1 + OMO_ALLOW_UNTESTED_DSH=1 -> rc=0 + child-preset ({​{cwd}} ABSENT, preset-omo-explore PRESENT, MANAGED overlay = 2) + child-shape not-tested-pin WARNING named by version — the exact-pin→legacy routing retired with legacy at T12b'
           : rc1Problems.join('; ').slice(0, 800)))
 
       // c42 — negative legs IN MEMORY (ruling 5). Each mutation must light the
@@ -1470,73 +1447,57 @@ async function run() {
   }
 
   // c10 — LIVE path roster integrity (P2-T15; per-class records by P2-T20;
-  // origin: PR #1 review F1 hardening, 2026-09-04): the template under
-  // patches/omo-dsh/omo-agents/ (still the load target of build / e2e /
-  // cold-start / manual-testing) must carry the FULL roster-derived
-  // delegation group. All expectations below are DERIVED from roster.ts and
-  // from the renderer's own sentinel naming — never restated literals — so
-  // this check cannot drift from the single source. See C10_ASSERTIONS for
-  // the record-per-class mapping.
+  // origin: PR #1 review F1 hardening, 2026-09-04; T12b-B1d single-form
+  // retirement): the child-preset live template (still the load target of
+  // build / e2e / cold-start / manual-testing) is audited for the FIVE faces
+  // no other arm covers — ①a/①b generic + product row refusal, ③c atlas
+  // carries NO toolFilter, ③e per-class bound-row census, ④ uniform maxDepth.
+  // The LEGACY trio legs (c10.3 12-row group census / c10.4 per-row
+  // backgroundMode+persona+agentOptions binding / c10.5+c10.6+c10.8 per-class
+  // deny/deny/allow filter shapes) are RETIRED here at T12b, the deadline the
+  // block's own banner named ('until T12b'): the child template carries no
+  // such trio, and the child composition + restriction faces are audited by
+  // c30 (agentPreset binding) + c31.1…c31.6 (derived seat restriction sets)
+  // + c32 (independent ledger). The census below re-pins the record count and
+  // FAILs by name if a retired id re-emits — the deletion is intentional and
+  // a half-revert is red, not green-by-silence.
   try {
-    const {
-      DELEGATION_ENTRIES,
-      MUTATION_TOOL_NAMES,
-      DELEGATION_TOOL_NAMES,
-      denyToolNamesFor,
-      allowToolNamesFor,
-    } = await import(
+    const { DELEGATION_ENTRIES } = await import(
       pathToFileURL(join(REPO_ROOT, 'patches', 'omo-dsh', 'omo-agents', 'src', 'roster.ts')).href
-    )
-    const { agentSentinelName } = await import(
-      pathToFileURL(join(REPO_ROOT, 'patches', 'omo-dsh', 'omo-agents', 'src', 'concerto-preset.ts')).href
     )
     const c10 = (id, pass, detail) => results.push(check(id, C10_NAMES.get(id), pass, detail))
 
-    // T4-B1b: this gate audits the LEGACY form of the live template — the
-    // shape is EXPLICIT (RUNTIME_SHAPE defaults 'legacy'; a child-preset env
-    // statement does not silently re-point this gate, c30 owns the new form).
-    const legacyPath = join(REPO_ROOT, 'patches', 'omo-dsh', 'omo-agents', 'concerto', 'agent.cordis.yml')
-    const legacyRows = await loadYamlDialect(legacyPath)
-    const legacyFlat = flatten(legacyRows)
-    const delegation = legacyRows.find((r) => r && r.id === 'delegation')
-    const groupIds = delegation && Array.isArray(delegation.config)
-      ? delegation.config.map((r) => r && r.id)
-      : []
-    const wantGroupIds = [
-      'tool-subagent-control',
-      'tool-subagent-list-agents',
-      ...DELEGATION_ENTRIES.map((entry) => `tool-subagent-${entry.id}`),
-    ]
+    // T12b-B1c/B1d: single form — c10 audits the CHILD-PRESET live template
+    // (the legacy template file is deleted; the child group is 11 rows —
+    // control + the 10 roster agents — by design, pinned by c31.1).
+    const childTemplatePath = join(REPO_ROOT, 'patches', 'omo-dsh', 'omo-agents', 'concerto', 'agent.cordis.child-preset.yml')
+    const childRows = await loadYamlDialect(childTemplatePath)
+    const childFlat = flatten(childRows)
 
     // ①a — no generic spawn/fork delegation tools anywhere (F1 hardening).
-    const legacyToolNames = legacyFlat.map((r) => r && r.config && r.config.toolName).filter(Boolean)
-    const legacyBanned = legacyToolNames.filter((t) => t === 'subagent' || t === 'subagent_fork')
-    c10('c10.1', legacyBanned.length === 0,
-      legacyBanned.length === 0
-        ? 'no `subagent`/`subagent_fork` toolName anywhere in the live template'
-        : `generic delegation tools present: ${legacyBanned.join(', ')}`)
+    const childToolNames = childFlat.map((r) => r && r.config && r.config.toolName).filter(Boolean)
+    const childBanned = childToolNames.filter((t) => t === 'subagent' || t === 'subagent_fork')
+    c10('c10.1', childBanned.length === 0,
+      childBanned.length === 0
+        ? 'no `subagent`/`subagent_fork` toolName anywhere in the live child-preset template'
+        : `generic delegation tools present: ${childBanned.join(', ')}`)
 
     // ①b — no product-provider delegation rows (codex / claude-code).
-    const legacyProduct = legacyFlat
+    const childProduct = childFlat
       .map((r) => r && r.id)
       .filter((i) => i === 'tool-subagent-codex' || i === 'tool-subagent-claude-code')
-    c10('c10.2', legacyProduct.length === 0,
-      legacyProduct.length === 0
-        ? 'no tool-subagent-codex / tool-subagent-claude-code row in the live template'
-        : `product rows present: ${legacyProduct.join(', ')}`)
+    c10('c10.2', childProduct.length === 0,
+      childProduct.length === 0
+        ? 'no tool-subagent-codex / tool-subagent-claude-code row in the live child-preset template'
+        : `product rows present: ${childProduct.join(', ')}`)
 
-    // ② — the delegation group IS the 12-row roster, in roster order.
-    const censusOk = JSON.stringify(groupIds) === JSON.stringify(wantGroupIds)
-    c10('c10.3', censusOk,
-      censusOk
-        ? `delegation group = ${wantGroupIds.length} rows `
-          + `(control + list-agents + ${DELEGATION_ENTRIES.length} roster agents, roster order)`
-        : `delegation group rows=${JSON.stringify(groupIds)} `
-          + `(want ${wantGroupIds.join(', ')} — roster order, no generic/product rows)`)
-
-    // Per-row traversal shared by the ②/③/④ records below.
+    // Per-row traversal shared by the ③c/③e/④ records below. Binding here is
+    // what the child form actually carries: a @deepseek-ai/dsh-tool-subagent
+    // row per roster entry, its row id, provider=spawn and its maxDepth. The
+    // retired trio (backgroundMode/persona/agentOptions/toolFilter) is NOT
+    // re-audited here — that surface no longer exists in the live template.
     const rowsByTool = new Map(
-      legacyFlat
+      childFlat
         .filter((r) => r && r.name === '@deepseek-ai/dsh-tool-subagent' && r.config && r.config.toolName)
         .map((r) => [r.config.toolName, r]),
     )
@@ -1564,56 +1525,11 @@ async function run() {
       if (row.id !== `tool-subagent-${entry.id}`) {
         bindingProblems.push(`${label}: row id=${JSON.stringify(row.id)} (want tool-subagent-${entry.id})`)
       }
-      if (row.name !== '@deepseek-ai/dsh-tool-subagent') {
-        bindingProblems.push(`${label}: row name=${JSON.stringify(row.name)} (want @deepseek-ai/dsh-tool-subagent)`)
-      }
       if (cfg.provider !== 'spawn') {
         bindingProblems.push(`${label}: provider=${JSON.stringify(cfg.provider)} (want spawn)`)
       }
-      if (cfg.backgroundMode !== 'continuable') {
-        bindingProblems.push(`${label}: backgroundMode=${JSON.stringify(cfg.backgroundMode)} (want continuable)`)
-      }
-      if (cfg.persona !== agentSentinelName(entry.id, 'PERSONA')) {
-        bindingProblems.push(
-          `${label}: persona sentinel=${JSON.stringify(cfg.persona)} (want ${agentSentinelName(entry.id, 'PERSONA')})`,
-        )
-      }
-      if (cfg.agentOptions !== agentSentinelName(entry.id, 'AGENT_OPTIONS')) {
-        bindingProblems.push(
-          `${label}: agentOptions sentinel=${JSON.stringify(cfg.agentOptions)} `
-          + `(want ${agentSentinelName(entry.id, 'AGENT_OPTIONS')})`,
-        )
-      }
-      // ③ per-class filter shape. The template value is the row's own DENY
-      // sentinel; the list the renderer substitutes for it is computed by the
-      // SAME roster function and must equal the DoD-c class shape built from
-      // roster.ts's own constants — so neither half can drift silently.
-      const deny = denyToolNamesFor(entry)
-      if (deny !== undefined) {
-        const wantSentinel = agentSentinelName(entry.id, 'DENY')
-        if (cfg.toolFilter === undefined || cfg.toolFilter.deny !== wantSentinel) {
-          classProblems.push(
-            `${label}: toolFilter=${JSON.stringify(cfg.toolFilter)} (want deny: ${wantSentinel} — class ${entry.class})`,
-          )
-        }
-        const wantDeny = entry.class === 'read-only'
-          ? [...MUTATION_TOOL_NAMES, ...DELEGATION_TOOL_NAMES]
-          : [...DELEGATION_TOOL_NAMES]
-        if (JSON.stringify(deny) !== JSON.stringify(wantDeny)) {
-          classProblems.push(
-            `${label}: denyToolNamesFor=${JSON.stringify(deny)} `
-            + `(want ${JSON.stringify(wantDeny)} — class ${entry.class})`,
-          )
-        }
-      } else if (entry.class === 'allowlist') {
-        const wantAllow = allowToolNamesFor(entry)
-        if (JSON.stringify(cfg.toolFilter) !== JSON.stringify({ allow: wantAllow })) {
-          classProblems.push(
-            `${label}: toolFilter=${JSON.stringify(cfg.toolFilter)} `
-            + `(want static allow ${JSON.stringify(wantAllow)})`,
-          )
-        }
-      } else if (cfg.toolFilter !== undefined) {
+      // ③c — an orchestrator row carries NO filter key of any shape.
+      if (entry.class === 'orchestrator' && cfg.toolFilter !== undefined) {
         classProblems.push(
           `${label}: toolFilter present (${JSON.stringify(cfg.toolFilter)}) — an orchestrator row carries NO filter key`,
         )
@@ -1627,51 +1543,21 @@ async function run() {
       }
     }
 
-    // ②/③ — one roster-bound row per delegation entry.
-    c10('c10.4', DELEGATION_ENTRIES.length > 0 && bindingProblems.length === 0,
-      bindingProblems.length === 0
-        ? `each of the ${DELEGATION_ENTRIES.length} roster entries has exactly one dsh-tool-subagent row `
-          + '(id / name / provider=spawn / backgroundMode=continuable / persona + agentOptions sentinels)'
-        : bindingProblems.join('; '))
-
-    // ③a — read-only class: per-row deny sentinel + the class deny list.
-    const readOnly = classOf('read-only')
-    const readOnlyProblems = filterProblems.get('read-only') ?? []
-    const readOnlyShape = `${readOnly.length} rows: per-row deny sentinel; class deny list == `
-      + `[${[...MUTATION_TOOL_NAMES, ...DELEGATION_TOOL_NAMES].join(', ')}] `
-      + `(write/edit + all ${DELEGATION_TOOL_NAMES.length} roster delegation names)`
-    c10('c10.5', readOnly.length > 0 && readOnlyProblems.length === 0,
-      readOnlyProblems.length > 0 ? readOnlyProblems.join('; ') : readOnlyShape)
-
-    // ③b — worker class: per-row deny sentinel + the class deny list.
-    const worker = classOf('worker')
-    const workerProblems = filterProblems.get('worker') ?? []
-    const workerShape = `${worker.length} rows: per-row deny sentinel; class deny list == `
-      + `[${[...DELEGATION_TOOL_NAMES].join(', ')}] (all ${DELEGATION_TOOL_NAMES.length} roster delegation names)`
-    c10('c10.6', worker.length > 0 && workerProblems.length === 0,
-      workerProblems.length > 0 ? workerProblems.join('; ') : workerShape)
-
     // ③c — orchestrator: NO filter key at all.
     const orchestrator = classOf('orchestrator')
     const orchestratorProblems = filterProblems.get('orchestrator') ?? []
-    c10('c10.7', orchestrator.length > 0 && orchestratorProblems.length === 0,
+    c10('c10.7', orchestrator.length > 0 && orchestratorProblems.length === 0 && bindingProblems.length === 0,
       orchestratorProblems.length > 0
         ? orchestratorProblems.join('; ')
-        : `${orchestrator.map((entry) => entry.id).join(', ')} carr${orchestrator.length === 1 ? 'ies' : 'y'} `
-          + 'NO toolFilter key (delegation tools kept; maxDepth is the structural cap)')
-
-    // ③d — allowlist: the static allow list IS the roster entry's allowTools.
-    const allowlist = classOf('allowlist')
-    const allowlistProblems = filterProblems.get('allowlist') ?? []
-    c10('c10.8', allowlist.length > 0 && allowlistProblems.length === 0,
-      allowlistProblems.length > 0
-        ? allowlistProblems.join('; ')
-        : `${allowlist.map((entry) => `${entry.id} allow == ${JSON.stringify(entry.allowTools)}`).join(', ')}`)
+        : bindingProblems.length > 0
+          ? bindingProblems.join('; ')
+          : `${orchestrator.map((entry) => entry.id).join(', ')} carr${orchestrator.length === 1 ? 'ies' : 'y'} `
+            + 'NO toolFilter key (delegation tools kept; maxDepth is the structural cap)')
 
     // ③e — class census: every class the roster declares has exactly its own
-    // number of bound live rows (a silently dropped row, or a whole class, is
-    // loud here even before the per-class record above).
-    const censusProblems = []
+    // number of roster-bound live rows (a silently dropped row, or a whole
+    // class, is loud here; a mis-bound row is named by bindingProblems).
+    const censusProblems = [...bindingProblems]
     for (const [cls, entries] of entriesByClass) {
       const observed = liveRowsByClass.get(cls) ?? 0
       if (observed !== entries.length) {
@@ -1682,7 +1568,7 @@ async function run() {
       censusProblems.length > 0
         ? censusProblems.join('; ')
         : `${[...entriesByClass].map(([cls, entries]) => `${cls}=${entries.length}`).join(', ')} `
-          + `(all ${entriesByClass.size} roster classes present, each fully bound)`)
+          + `(all ${entriesByClass.size} roster classes present, each row bound id/name/provider=spawn to its roster entry)`)
 
     // ④ — uniform roster maxDepth on every delegation row. The uniform maxDepth=2 binding is DELIBERATE design (arbiter decision D-2026-09-13-01), not an accident a future edit should casually relax: the dsh depth gate reads the INVOKED row's config.maxDepth → request.maxDepth → resolveChildDepth (childDepth = parent.depth + 1 > maxDepth → SubagentDepthError), so a uniform 2 caps every delegation chain at 2 levels and makes depth-3 structurally impossible.
     const uniformDepths = [...new Set(DELEGATION_ENTRIES.map((entry) => entry.maxDepth))]
@@ -3682,7 +3568,6 @@ async function run() {
     // FIX-C24-D2: which fixtures answered ZERO behind a recognised shape gate —
     // named in the PASS banner, because "green" must never hide how many zeros it
     // accepted and on which face.
-    const c24ShapeZeros = []
     for (const fixtureName of fixtureNames) {
       // stripJs FIRST: an apostrophe in a comment (`dsh's`) otherwise opens a
       // phantom string, the brace counter loses the function's real close, and
@@ -3724,30 +3609,9 @@ async function run() {
           out.push({
             at: k,
             falseGuard: /\b(?:if|while)\s*\(\s*(?:false|0|null|undefined|NaN)\s*\)\s*$/.test(prefix),
-            // FIX-C24-D2 (T8-B4, tester D2) — the SECOND recognised guard form: a
-            // SHAPE gate. `enableOneShotBackgroundExplore` answers ZERO on the
-            // activation face because it touches NOTHING there (no delegation dispatches
-            // on rc.2, so no `subagent` Job exists to re-point at the one-shot path —
-            // the T8-B2 ruling, recorded in the fixture's own comment). Declaring zero
-            // when nothing was edited IS the contract: declaredSandboxEdits states
-            // verbatim that "`[]` is a legal answer and means the scenario edits nothing
-            // on the face". c24 refused the answer, not the drift, so the arm now
-            // recognises ONE spelling: a guard comparing drive's SINGLE shape source
-            // `E2E_SHAPE` (:4942) against a constant of its own shape dispatch (:4932)
-            // — `=== E2E_SHAPE_ACTIVATION` or `!== E2E_SHAPE_LEGACY`, nothing else. An
-            // alias, a helper call, a reworded condition or a NON-empty array under the
-            // gate stays unrecognised and FAILs, so this is a narrowing of an existing
-            // honest site, not a new exit. Chosen over restructuring drive (option b):
-            // every honest zero-edit form still needs gate awareness — a named sentinel
-            // fails the `starts with '['` arm, a nested return fails the top-level arm,
-            // and a ternary at the scenario key is invisible to fixtureNames discovery
-            // while leaving the fixture's own edit undeclared on the other face; the
-            // only gate-free shape would be NOT attaching the fixture at all, which
-            // loses the fixture's loud anchor-drift throws on the legacy face. PRECEDENT
-            // for shape-awareness in this file: c30's green-by-shape / red-if-relabeled
-            // census and c10's gate-shaped censuses (census 门控), which take the shape
-            // as an explicit input instead of pretending one face serves both.
-            shapeZeroGuard: /\bif\s*\(\s*E2E_SHAPE\s*(?:===\s*E2E_SHAPE_ACTIVATION|!==\s*E2E_SHAPE_LEGACY)\s*\)\s*$/.test(prefix),
+            // T12b-B1e MONOMORPH: the FIX-C24-D2 shape gate is DELETED with the
+            // shape dispatch it served — there is no second face to answer ZERO on.
+            // The only recognised live return is the top-level editing triple.
           })
           k += 'return'.length - 1
         }
@@ -3755,6 +3619,8 @@ async function run() {
       }
       const topReturns = topReturnSitesOf(body)
       const liveReturns = topReturns.filter((r) => !r.falseGuard)
+      // T12b-B1e: every live top-level return MUST declare triples — the
+      // shape-gated ZERO split (FIX-C24-D2) is deleted with the shape.
       // FIX-C24-D2 — split the live returns into SHAPE-GATED ZERO answers and the
       // EDITING returns. A gated zero counts ONLY when (i) its expression is exactly
       // `[]` (a non-empty array behind a "this face edits nothing" gate is a lie),
@@ -3769,35 +3635,9 @@ async function run() {
         const tail = body.slice(r.at + 'return'.length).replace(/^[ \t]*/, '')
         return /^\[\s*\](?=$|[;\n])/.test(tail) ? tail.slice(0, tail.indexOf(']') + 1) : null
       }
-      const shapeZeros = []
-      const editingReturns = []
-      for (const r of liveReturns) {
-        if (r.shapeZeroGuard && zeroExpression(r) !== null) shapeZeros.push(r)
-        else editingReturns.push(r)
-      }
-      if (shapeZeros.length > 0) {
-        const guardTextOf = (r) => {
-          const i = body.lastIndexOf('if', r.at)
-          return i < 0 ? 'shape gate' : body.slice(i, r.at).trim()
-        }
-        c24ShapeZeros.push(`${fixtureName}: ${shapeZeros.map(guardTextOf).join(' + ')} → \`[]\``)
-        const lastGate = shapeZeros[shapeZeros.length - 1].at
-        const WRITE_RES = [
-          /\.splice\s*\(/g,
-          /(?:writeFileSync|appendFileSync|writeFile|appendFile|createWriteStream|openSync)\s*\(/g,
-          /lines\[[^\]]*\]\s*=[^=]/g,
-        ]
-        let firstWrite = -1
-        for (const re of WRITE_RES) {
-          const m = re.exec(body)
-          if (m !== null && (firstWrite === -1 || m.index < firstWrite)) firstWrite = m.index
-        }
-        if (firstWrite !== -1 && firstWrite < lastGate) {
-          c24Problems.push(`fixture \`${fixtureName}\` WRITES the face ${firstWrite} byte(s) BEFORE its shape gate at +${lastGate} and then returns \`[]\` under that gate — on the gated face the write happens and nothing is declared, which is the undeclared-edit coin toss this contract removed; move every write below the gate or declare the edit`)
-        }
-        if (editingReturns.length === 0) {
-          c24Problems.push(`fixture \`${fixtureName}\` returns \`[]\` behind a shape gate and has NO other top-level return — the face that does edit would declare nothing; return the \`[{ row, key, after }]\` triples at the body's top level`)
-        }
+      const editingReturns = liveReturns
+      if (editingReturns.some((r) => zeroExpression(r) !== null)) {
+        c24Problems.push(`fixture \`${fixtureName}\` returns \`[]\` at the top level — T12b-B1e monomorph deleted the shape-gated zero: a fixture attached to a scenario MUST declare its \`[{ row, key, after }]\` triples`)
       }
       if (liveReturns.length === 0) {
         if (topReturns.length > 0) {
@@ -3878,6 +3718,21 @@ async function run() {
       for (const m of body.matchAll(/lines\[[^\]]*\]\s*=\s*'([^']*)'/g)) {
         const asgn = m[1].match(/^\s*([A-Za-z_][\w.]*):\s*(.*)$/)
         if (asgn) writes.push({ key: asgn[1], after: asgn[2].trim() })
+      }
+      // T12b-B1e CHILD-CARRIER LIFT shape (monomorph): the fixture rewires the
+      // `toolFsRow(entry.class)` call of the sandbox copy's child-presets.ts to
+      // `entry.id === 'prometheus' ? 'worker' : entry.class` — for prometheus the
+      // read-only deny set disappears (worker knobs write/edit=true). The write is
+      // the replace()+writeFileSync PAIR spelled exactly; it maps 1:1 onto the
+      // declared `prometheus.toolFilter.deny → null`. Nothing else counts.
+      if (/child-presets\.ts/.test(body)
+          && /writeFileSync\s*\(/.test(body)
+          && /toolFsRow\(entry\.class\)/.test(body)
+          && /entry\.id === 'prometheus' \? 'worker' : entry\.class/.test(body)) {
+        writes.push({ key: 'toolFilter.deny', after: null })
+      } else if (/child-presets\.ts/.test(body)
+          && (/writeFileSync\s*\(/.test(body) || /toolFsRow\(/.test(body))) {
+        c24Problems.push(`fixture \`${fixtureName}\` touches child-presets.ts / toolFsRow without the exact recognised worker-lift spelling — an unrecognized child-face write cannot be reconciled against a declaration`)
       }
       const leafWrites = writes.filter((w) => !writes.some((other) => other !== w && other.key.startsWith(`${w.key}.`)))
       if (leafWrites.length === 0) {
@@ -3974,7 +3829,7 @@ async function run() {
       c24Problems.length === 0,
       c24Problems.length > 0
         ? c24Problems.join('; ')
-        : `validator REQUIRES expectations.sandboxEdits over a parsed LEAF vocabulary [${(c24Vocab ?? []).join(', ')}] with no container key; drive captures \`def.augmentMaterialized(sandbox)\` and passes \`sandboxEdits: declaredEdits\`; ${fixtureNames.length} fixture(s) (${fixtureNames.join(', ')}) each parsed to a non-empty \`return [{ row, key, after }]\` AT THE TOP LEVEL of its body — no \`return\` under a literal-false guard, none nested in a block — whose keys sit inside that vocabulary AND whose \`after\` matches what the body writes, in both directions; the probe declares [] and of the ${touching.length} line(s) that touch the materialized face (aliases [${[...probeAlias].join(', ')}]) 0 match any write shape. RESIDUAL BOUNDARY, not claimed closed: c24 reads TEXT, it does not execute — a \`return\` guarded by a runtime condition that happens never to hold is not evaluated here (it fails closed at gate 3, where declaredSandboxEdits throws), and the write net is this fixed pattern set over the lines that name the face, so a write performed inside a helper the probe calls, or by a command whose name arrives through a variable, is not a shape matched here${c24ShapeZeros.length === 0 ? '' : `. FIX-C24-D2 — the ${c24ShapeZeros.length} SHAPE-GATED ZERO accepted here, named so this banner never hides an accepted zero: ${c24ShapeZeros.join('; ')}; each was accepted only because its expression is exactly \`[]\`, the fixture STILL returns \`[{ row, key, after }]\` at its top level for the face that edits, and every write of its body sits BELOW the gate, so a face that short-circuits here has written nothing; the recognised guard is \`E2E_SHAPE===E2E_SHAPE_ACTIVATION\` / \`E2E_SHAPE!==E2E_SHAPE_LEGACY\` and nothing else — an alias, a helper, a reworded condition, a non-empty array behind the gate, or a write above it all FAIL here`}`))
+        : `validator REQUIRES expectations.sandboxEdits over a parsed LEAF vocabulary [${(c24Vocab ?? []).join(', ')}] with no container key; drive captures \`def.augmentMaterialized(sandbox)\` and passes \`sandboxEdits: declaredEdits\`; ${fixtureNames.length} fixture(s) (${fixtureNames.join(', ')}) each parsed to a non-empty \`return [{ row, key, after }]\` AT THE TOP LEVEL of its body — no \`return\` under a literal-false guard, none nested in a block — whose keys sit inside that vocabulary AND whose \`after\` matches what the body writes, in both directions; the probe declares [] and of the ${touching.length} line(s) that touch the materialized face (aliases [${[...probeAlias].join(', ')}]) 0 match any write shape. RESIDUAL BOUNDARY, not claimed closed: c24 reads TEXT, it does not execute — a \`return\` guarded by a runtime condition that happens never to hold is not evaluated here (it fails closed at gate 3, where declaredSandboxEdits throws), and the write net is this fixed pattern set over the lines that name the face, so a write performed inside a helper the probe calls, or by a command whose name arrives through a variable, is not a shape matched here. T12b-B1e MONOMORPH: the shape-gated ZERO (FIX-C24-D2) is DELETED — there is one face, and a fixture that edits declares triples or fails closed here.`))
   } catch (e) {
     results.push(check('c24', 'sandboxEdits declaration contract holds across validator, drive and probe', false,
       `the sandboxEdits contract check could not run: ${String(e.message ?? e)}`))
@@ -4595,9 +4450,11 @@ async function run() {
         c30Problems.push(`rendered row ${entry.id}: agentPreset=${JSON.stringify(row.config.agentPreset)} (want roster presetId ${entry.presetId})`)
       }
     }
-    // ③ legacy input must NOT trigger the guard — and the same rows under
-    // 'child-preset' MUST (anti-vacuous shape gate).
-    const legacyPath2 = join(REPO_ROOT, 'patches', 'omo-dsh', 'omo-agents', 'concerto', 'agent.cordis.yml')
+    // ③ legacy-shaped input (the shipped archive, trio-bearing, no agentPreset)
+    // must NOT trigger the guard — and the same rows under 'child-preset' MUST
+    // (anti-vacuous shape gate). T12b-B1c: the shipped archive is the legacy-
+    // bytes carrier now that the legacy template file is deleted.
+    const legacyPath2 = AGENT_YML
     const legacyRowsForGuard = await loadYamlDialect(legacyPath2)
     if (newShapeAgentPresetProblems(legacyRowsForGuard, 'legacy').length !== 0) {
       c30Problems.push('the guard fired on LEGACY-shaped input — 0.2.0 status quo must stay untouched until T12b')
@@ -4782,7 +4639,7 @@ async function run() {
       const childPresets = await import(
         pathToFileURL(join(REPO_ROOT, 'patches', 'omo-dsh', 'omo-agents', 'src', 'child-presets.ts')).href
       )
-      const legacyRows = await loadYamlDialect(join(REPO_ROOT, 'patches', 'omo-dsh', 'omo-agents', 'concerto', 'agent.cordis.yml'))
+      const legacyRows = await loadYamlDialect(join(REPO_ROOT, 'patches', 'omo-dsh', 'omo-agents', 'concerto', 'agent.cordis.child-preset.yml')) // conductor+delegation live template (single form)
       const derived = collectScopedToolNames(
         [...(Array.isArray(legacyRows) ? legacyRows : []), ...childPresets.buildChildPresetDefinitions({}).flatMap((d) => d.plugins)],
         'c32 ledger face',
@@ -4808,28 +4665,28 @@ async function run() {
   // R2-F-02 (T5-B2 review; pinned T5-B3): RECORD-COUNT + NAME CENSUS. Every
   // assertion above emits its record, but nothing counted them — deleting a
   // `results.push` (measured: dropping the c31.6 emit) shrank the tally and the
-  // gate printed n/n PASS anyway. The census is the count钉: the total emitted
-  // record count is pinned per shape (42 legacy = the 39 + c41 + c41.1 + c42 of
-  // T11-B1, which run in BOTH shapes on purpose — the legacy arm of c41 IS the
-  // byte-preservation guard of ruling 2, and c41.1 is the exact-pin override leg
-  // that pins 'the override lifts the GUARD, never picks a SHAPE' for a same-triple
-  // rc-prefix version (D-P65T11-B1-01); 49 child-preset = the 42 + c31.1…c31.6
-  // + c32), ids must be unique, and on the new shape every c31.N name of
-  // C31_ASSERTIONS must appear EXACTLY once.
+  // gate printed n/n PASS anyway. The census is the count钉.
+  // T12b-B1d single-form re-pin: 44 = the pre-T12b 49 minus the five RETIRED
+  // legacy-trio legs of c10 (c10.3/c10.4/c10.5/c10.6/c10.8, DP-1 (b) — their
+  // faces live on in c30 + c31.1…c31.6 + c32, and c41/c41.1 stay as the
+  // child-only installer legs of rulings 2 / D-P65T11-B1-01). The retired ids
+  // are named at the census: if any re-emits, this FAILs HERE — the deletion
+  // was intentional and a half-revert cannot hide green.
   // A missing record fails here BEFORE the report, exit 1, by name.
   {
     const census = []
-    const expectedTotal = RUNTIME_SHAPE === 'child-preset' ? 49 : 42
+    const expectedTotal = 44
     if (results.length !== expectedTotal) {
-      census.push(`emitted ${results.length} record(s), census pins ${expectedTotal} for shape ${JSON.stringify(RUNTIME_SHAPE)} — a results.push was deleted or duplicated`)
+      census.push(`emitted ${results.length} record(s), census pins ${expectedTotal} for the single child-preset form — a results.push was deleted or duplicated`)
     }
     const idCounts = new Map()
     for (const r of results) idCounts.set(r.id, (idCounts.get(r.id) ?? 0) + 1)
     for (const [id, n] of idCounts) if (n !== 1) census.push(`record id ${id} emitted ${n}× (must be exactly once)`)
-    if (RUNTIME_SHAPE === 'child-preset') {
-      for (const [id] of C31_ASSERTIONS) {
-        if ((idCounts.get(id) ?? 0) !== 1) census.push(`${id} ${idCounts.has(id) ? `emitted ${idCounts.get(id)}×` : 'MISSING'} — the c31 family census names c31.1…c31.6, each exactly once`)
-      }
+    for (const id of C10_RETIRED_IDS) {
+      if (idCounts.has(id)) census.push(`${id} RE-T10-RETIRED — the id was retired at T12b with the legacy trio (see the c10 block); it re-emitted — this census names the deletion so a half-revert is LOUD, not silently green`)
+    }
+    for (const [id] of C31_ASSERTIONS) {
+      if ((idCounts.get(id) ?? 0) !== 1) census.push(`${id} ${idCounts.has(id) ? `emitted ${idCounts.get(id)}×` : 'MISSING'} — the c31 family census names c31.1…c31.6, each exactly once`)
     }
     if (census.length > 0) {
       console.error(`verify-concerto-static: CENSUS FAIL — ${census.join('; ')}`)

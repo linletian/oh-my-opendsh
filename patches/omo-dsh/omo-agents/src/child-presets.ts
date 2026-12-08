@@ -44,8 +44,8 @@
 // (corrected fact, same net — mirrored at verify-concerto-static.mjs T5B2-O01).
 //
 // The conductor's own preset (`concerto`) is NOT built here: its persona is the
-// assembled omo-sisyphus prompt and its delegation rows are the legacy
-// toolFilter shape until T12b (plan §4.3 过渡期双形态).
+// assembled omo-sisyphus prompt and its delegation rows ride the child-preset
+// agentPreset shape (T12b-B1c: single form — the legacy toolFilter form is deleted).
 
 import {
   DELEGATION_ENTRIES,
@@ -143,10 +143,10 @@ const SHARED_ROWS: readonly ChildPresetRow[] = [
       },
     ],
   },
-  // Control-plane parity (plan §4.3 控制/列席工具): the legacy form inherited
-  // these through the parent composition, so the child presets mount them
-  // explicitly — the ONLY way a child keeps them once it stops inheriting.
-  // multimodal-looker is excluded by its allowlist (restrictionFor → allow).
+  // Control-plane parity (plan §4.3 控制/列席工具): the child presets mount
+  // these explicitly — the ONLY way a child keeps them once it stops
+  // inheriting. multimodal-looker is excluded by its allowlist
+  // (restrictionFor → allow).
   //
   // F-B2a-1 (T4-B2a REAL BOOT, HIGH): the subpath row
   // `tool-subagent-list-agents / @deepseek-ai/dsh-tool-subagent-control/list-agents`
@@ -157,9 +157,9 @@ const SHARED_ROWS: readonly ChildPresetRow[] = [
   // which took down 9/10 leaf presets plus concerto at real boot. The parent
   // row above already registers `list_agents` / `wait_agent` /
   // `interrupt_agent` / `send_message` (ISO-A healthy), so the child keeps
-  // the function with ZERO loss. LEGACY-ONLY DIFF: the row STAYS in
-  // `concerto/agent.cordis.yml` — byte-unchanged, mountable on 0.2.0, the
-  // retained legacy behaviour until T12b. Sanctioned in
+  // the function with ZERO loss. T12b-B1a: the former LEGACY-ONLY DIFF
+  // disappeared with the deleted `concerto/agent.cordis.yml` — this child
+  // table is now the only carrier. Sanctioned in
   // tests/omo-agents/child-presets.test.ts (F block) by name.
   { id: 'tool-subagent-control', name: '@deepseek-ai/dsh-tool-subagent-control' },
   { id: 'tool-ask-user', name: '@deepseek-ai/dsh-tool-ask-user' },

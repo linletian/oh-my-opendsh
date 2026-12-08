@@ -1048,8 +1048,11 @@ if (validated.toolName !== 'explore') problems.push(`toolName=${validated.toolNa
 // less: the same row keeps provider/toolName/maxDepth/route, plus agentPreset
 // equality against the roster's authored presetId, plus the banned-trio absence.
 // Shape travels through the ENVIRONMENT (never argv: c23 pins one arity per validator across
-// every consumer, and the legacy FACE A call must keep its 6-argv contract). ABSENT = legacy.
-const rowShape = process.env.OMO_READ_FACE_SHAPE === 'child-preset' ? 'child-preset' : 'legacy'
+// every consumer, and the legacy FACE A call must keep its 6-argv contract). T12b-B1d
+// SINGLE-FORM default flip: ABSENT = child-preset (the live face; legacy only when named —
+// the FACE A leg at :2754 names it explicitly). Same default as its external twin
+// assert-concerto-read-face.mjs:29.
+const rowShape = process.env.OMO_READ_FACE_SHAPE === 'legacy' ? 'legacy' : 'child-preset'
 const expectedAgentPreset = process.env.B3_EXPLORE_CHILD_PRESET_ID ?? ''
 if (rowShape === 'child-preset') {
   if (validated.agentPreset !== expectedAgentPreset) {

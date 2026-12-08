@@ -113,7 +113,7 @@
 //     persona with no marker in it → the mock's 400.
 //   * 0.1.5 (the RETIRED pin — CI has been pinned to 0.2.0-rc.2 since the
 //     D17 cutover, P4.5-T12b; 0.1.x support is dropped) answers the preset
-//     from FILE DISCOVERY, so appendMockRoleMarker keeps stamping the
+//     from FILE DISCOVERY — that post-boot stamp machinery retired at T12b-B1e;
 //     MATERIALIZED preset
 //     ($DSH_HOME/.agent-presets/concerto/agent.cordis.yml) after boot sync and
 //     before session.create — the pre-T8b delivery, kept verbatim because on
@@ -121,7 +121,7 @@
 //     readFile(preset.path), lib/index.js:334; ensureStanding re-stamps it on
 //     every use, :1130-1160 — citations inherited from this header pre-T8b,
 //     not re-measured here, since this machine runs 0.2.0-rc.2). On 0.2.x the
-//     materialized file IS still written — but NOT by appendMockRoleMarker: its
+//     materialized file IS still written by the boot sync — NOTHING stamps it:
 //     line-anchored guard (`if (markerPattern.test(text)) return // idempotent`)
 //     returns BEFORE that function's only `writeFileSync`, and it returns on
 //     0.2.x precisely because the copy's stamp already put the marker on the
@@ -579,7 +579,6 @@ import { fileURLToPath } from 'node:url'
 import {
   E2E_SHAPE_ACTIVATION,
   E2E_SHAPE_ENV,
-  E2E_SHAPE_LEGACY,
   activationShapeProblems,
   completionNoticeText,
   delegationResultFrame,
@@ -3014,14 +3013,11 @@ function seatResolverSelfTest(problems) {
     ] } }
     const barePin = TEST_ONLY_SEAT_PINS['explore@deepseek']
     const seamProblems = []
-    // Helper truth, BOTH faces, without touching the env: a namespaced key and the bare written id
-    // name the same model on activation and do NOT on legacy, and the strip never turns one model
-    // into another (`chat:deepseek-v4-pro` is not `deepseek-flash`).
+    // Helper truth on the monomorphic activation face (T12b-B1e): a namespaced
+    // key and the bare written id name the same model, and the strip never turns
+    // one model into another (`chat:deepseek-v4-pro` is not `deepseek-flash`).
     if (seatModelIdsMatch('chat:deepseek-flash', barePin, E2E_SHAPE_ACTIVATION) !== true) {
       seamProblems.push('activation must read the map key `chat:<id>` and the written `<id>` as one model')
-    }
-    if (seatModelIdsMatch('chat:deepseek-flash', barePin, E2E_SHAPE_LEGACY) !== false) {
-      seamProblems.push('legacy must stay byte-strict — normalizing there moves the 48/48 baseline')
     }
     if (seatModelIdsMatch('chat:deepseek-v4-pro', barePin, E2E_SHAPE_ACTIVATION) !== false) {
       seamProblems.push('the namespace strip must not rename one model into another')
@@ -4132,7 +4128,7 @@ async function awaitNotificationAnchor(boot, timeoutMs = 10_000) {
 //    `jobs.start({kind: "subagent", label: args.description, owner: parent, …})`).
 //    This scenario therefore flips ITS OWN SANDBOX COPY of the materialized
 //    preset's `explore` row to `backgroundMode: one-shot`
-//    (`enableOneShotBackgroundExplore` below, run before the session is
+//    (`enableOneShotBackgroundExplore` — retired with the 0.2.0 template face at
 //    created): the repo template and every other scenario keep `continuable`.
 //    The job label is the delegation's own `description`, which the script pins
 //    to `explore`, so the anchor contract under test is exactly
@@ -4185,80 +4181,6 @@ function nativeJobsNoticeDelivered(events) {
 function parentSessionLog(sandbox, sessionId) {
   return findSessionLogs(join(sandbox.dshHome, 'sessions'))
     .find((candidate) => String(candidate.header.id) === String(sessionId))
-}
-
-/**
- * Flip THIS scenario's sandbox plugin-copy TEMPLATE `explore` delegation row
- * from `backgroundMode: continuable` to `one-shot`.
- *
- * WHY A FIXTURE EDIT IS REQUIRED (see fact 2 in the section comment): only the
- * one-shot background path registers a `ctx.jobs` entry, and every shipped
- * concerto row is `continuable`.
- *
- * WHY THE TEMPLATE AND NOT THE MATERIALIZED FILE (P4.5-T12a): the same edit
- * made post-boot to `$DSH_HOME/.agent-presets/concerto/agent.cordis.yml` is
- * INVISIBLE to the 0.2.x runtime — measured on dsh 0.2.0-rc.2 (the machine's
- * installed npm package), the materialized row read `one-shot` while the child's
- * durable `subagent/descriptor` still read `mode=continuable`, so no JobRegistry
- * entry existed, no settlement was delivered, and all five notification checks went
- * red together. The template is the face BOTH generations descend from — see
- * `pluginTemplateCompositionPath()` — so the edit is made there, BEFORE boot.
- *
- * SCENARIO-LOCAL: the file is the sandbox's own plugin copy (the same copy
- * `stampMockRoleMarkersIntoPluginCopy` stamps before boot), never the repo
- * template, so no other scenario and no shipped artifact changes. Loud on drift:
- * a template change that moves the row or its `backgroundMode` line throws here
- * instead of silently turning the scenario vacuous.
- */
-function enableOneShotBackgroundExplore(sandbox) {
-  // T8-B2 SHAPE GATE: on the activation face this edit is MEANINGLESS and its
-  // absence is the point — no delegation dispatches here, so no `subagent` Job
-  // exists to be re-pointed at the one-shot path, and the row's `backgroundMode`
-  // is not the face a `bash` Job descends from (`dsh-tool-bash` registers its own
-  // `kind:'bash'` job at `lib/index.js:408-418`). Declaring ZERO edits keeps the
-  // read-face gate honest: nothing was touched, nothing is claimed.
-  if (E2E_SHAPE === E2E_SHAPE_ACTIVATION) return []
-  const compositionPath = pluginTemplateCompositionPath(sandbox)
-  const text = readFileSync(compositionPath, 'utf8')
-  const lines = text.split('\n')
-  const rowAnchor = `    - id: tool-subagent-${BACKGROUND_NOTIFICATION_EXPECTED_LABEL}`
-  const anchors = lines
-    .map((line, index) => (line === rowAnchor ? index : -1))
-    .filter((index) => index >= 0)
-  if (anchors.length !== 1) {
-    throw new Error(
-      `background-notification scenario: the sandbox plugin-copy template must carry `
-      + `\`${rowAnchor}\` exactly once; found ${anchors.length}`,
-    )
-  }
-  const rowIndex = anchors[0]
-  const rowIndent = rowAnchor.length - rowAnchor.trimStart().length
-  let modeIndex = -1
-  for (let index = rowIndex + 1; index < lines.length; index++) {
-    const line = lines[index]
-    if (/^\s*- id: /.test(line) && line.length - line.trimStart().length <= rowIndent) break
-    if (line === '        backgroundMode: continuable') {
-      modeIndex = index
-      break
-    }
-  }
-  if (modeIndex < 0) {
-    throw new Error(
-      `background-notification scenario: the template `
-      + `'${BACKGROUND_NOTIFICATION_EXPECTED_LABEL}' row carries no `
-      + '`        backgroundMode: continuable` line to flip to one-shot',
-    )
-  }
-  lines[modeIndex] = '        backgroundMode: one-shot'
-  writeFileSync(compositionPath, lines.join('\n'))
-  // WP2 MAJOR-1: an `augmentMaterialized` fixture RETURNS what it changed. The
-  // key name is the historical one c24 pins (scripts/verify-concerto-static.mjs
-  // :2165 pins the call expression, :2243 the `augmentMaterialized:` scenario
-  // key); the FACE it names is now the pre-boot template, which is the mounted
-  // face on 0.2.x and the source of the mounted file on 0.1.5. The declaration is
-  // how the read-face assertion knows which value is legitimately its own — see
-  // `declaredSandboxEdits`.
-  return [{ row: BACKGROUND_NOTIFICATION_EXPECTED_LABEL, key: 'backgroundMode', after: 'one-shot' }]
 }
 
 // ── T8-B2 — THE rc.2 (activation / child-preset) LEG OF THIS SCENARIO ───────
@@ -4930,11 +4852,12 @@ const FAKE_SG_PATH = join(REPO_ROOT, 'tests', 'e2e', 'fixtures', 'fake-sg.sh')
 //
 // This block lays the four channels the T7 migration runs on and changes NO
 // scenario's assertion semantics (that starts at B2). Its one behavioural
-// commitment: on the default `legacy` shape every pre-existing byte stays as it
+// commitment: every pre-existing byte stays as it
 // is, so gate 3's current green is not a claim about new code but a measurement.
 //
-// SHAPE DISPATCH — `OMO_E2E_SHAPE=legacy|activation`, default `legacy`, invalid
-// value THROWS (T5-B2 fail-loud precedent; `resolveE2eShape` lives in
+// SHAPE DISPATCH — MONOMORPH since T12b-B1e: `OMO_E2E_SHAPE` resolves ONLY to
+// `activation` (unset → activation; `legacy` and any invalid value THROW by name
+// — T5-B2 fail-loud precedent kept; `resolveE2eShape` lives in
 // mock-llm-server.mjs so the mock and the driver resolve from ONE function over
 // ONE string, and the mock receives the value as an argument instead of reading
 // the environment a second time — T5 ruling ④: an explicit input is honoured,
@@ -5109,7 +5032,6 @@ export function scenarioShapeProblems({
   toolResult = undefined,
   noticeText = undefined,
 } = {}) {
-  if (shape === E2E_SHAPE_LEGACY) return []
   const problems = []
   const delegationNames = delegations.map((d) => d.tool)
   const calls = events.filter((event) => event?.type === 'tool/call'
@@ -5166,25 +5088,7 @@ export function scenarioShapeChecks(input = {}) {
   const delegationNames = delegations.map((d) => d.tool)
   const calls = events.filter((event) => event?.type === 'tool/call'
     && delegationNames.includes(event?.data?.name))
-  if (shape === E2E_SHAPE_LEGACY) {
-    // LEGACY 面原样: the authored bytes stay on the wire, and the shape channel
-    // must be SILENT here — silence is the T12b 对照, not an absence of rules.
-    // LEGACY 面原样 = the shape channel is INERT here. It must not ADD the switch
-    // to a call the author did not spell it on, not DROP it where the author did,
-    // and not coerce its type. (Measured: the agent-usage fabricated fixture authors
-    // its explore call WITHOUT the switch, drive.mjs:11191, while the live script
-    // authors it at :4600 — an assertion of PRESENCE would be a fiction about the
-    // fixture, so the rule is INERTIA and the strict ABSENCE test lives on the
-    // activation face, where rc.2 really does forbid the parameter.)
-    const touched = calls.filter((event) => {
-      const args = parsedToolArgs(event) ?? {}
-      return 'run_in_background' in args && typeof args.run_in_background !== 'boolean'
-    })
-    return {
-      shapeLegacyArgsUntouched: touched.length === 0,
-      shapeLegacyChannelSilent: scenarioShapeProblems({ ...input, shape: E2E_SHAPE_LEGACY }).length === 0,
-    }
-  }
+  // T12b-B1e monomorph: the legacy inert arm is deleted — one shape, one rule.
   const problems = scenarioShapeProblems({ ...input, shape: E2E_SHAPE_ACTIVATION })
   return {
     // A scenario that declares no delegation (e.g. `hello`) has nothing to see —
@@ -5248,8 +5152,8 @@ function scenarioEnv(sandbox, overrides = {}) {
   // at drive.mjs:29436 (the line R2 cited as :29276 before this batch's insertions),
   // which hands the resolved shape to the mock that answers the scenario. This seal
   // stays because a reserved, uniformly-spelled channel costs nothing and a future
-  // child-side consumer needs the one resolution point; it stays INERT, because on the
-  // default `legacy` value the shipped 0.2.0-rc.2 product reads no such key, so every
+  // child-side consumer needs the one resolution point; it stays INERT, because the
+  // shipped product reads no such key, so every
   // pre-existing scenario's bytes are untouched. B4: if a real child-side consumer is
   // added, it must arrive with a leg that observes the value IN THE CHILD — until then
   // no report may say the env hop has behavioural evidence, only that the channel is
@@ -5261,7 +5165,7 @@ function scenarioEnv(sandbox, overrides = {}) {
   // `.omo/evidence/p65t10/b4/act-team-6.raw` / sandbox bmv1iR lead log):
   //   `team_create: runtime shape unresolved (reader returned null) — set the row
   //    Config \`runtimeShape\` … or await the settled omoRuntimeShape probe
-  //    (OMO_RUNTIME_SHAPE=legacy|child-preset)` —
+  //    (OMO_RUNTIME_SHAPE=child-preset)` —
   // the product fail-louds by the T4 contract (no arm is picked on a non-terminal
   // verdict) because the post-boot probe had not settled when the lead's FIRST
   // team_create fired. The e2e face is DECLARED, never guessed: on `activation` the
@@ -5284,13 +5188,11 @@ function scenarioEnv(sandbox, overrides = {}) {
   // fired before settle returns the non-terminal pending token
   // (`shape=pending source=pending`, boot.log:46/47/71 in all three red sandboxes)
   // and the lead's first team_create fail-louds by the T4 contract (never pick an
-  // arm on a non-terminal verdict). Fix DECLARED, never guessed — the SAME product
-  // knob as the activation arm, `OMO_RUNTIME_SHAPE='legacy'` (source='explicit'
-  // skips the probe wait; it SELECTS the arm the legacy analysis pins, it cannot
-  // relax one: legacy bytes stay byte-checked). Observation leg: the child boot
-  // carries `[omo-team] runtime shape=legacy (source=explicit)` and the
-  // pending-degraded / null-verdict fail-loud is ABSENT.
-  env.OMO_RUNTIME_SHAPE = E2E_SHAPE === E2E_SHAPE_ACTIVATION ? 'child-preset' : 'legacy'
+  // arm on a non-terminal verdict). The LEGACY-lane fix of that round (declaring
+  // `OMO_RUNTIME_SHAPE='legacy'` to skip the probe wait) was RETIRED at T12b when
+  // the legacy arm was deleted — the knob above now always declares 'child-preset',
+  // the single settled form. The boot-log quotes above stay as measurement record.
+  env.OMO_RUNTIME_SHAPE = 'child-preset'
   return env
 }
 
@@ -6333,41 +6235,6 @@ function teamCopyDir(sandbox) {
  * lanes: the marker is spliced in right after the opening backtick so the persona
  * string STARTS with `MOCKROLE=<seat>` and the mock's system-row scan routes it.
  */
-const OMO_TEAM_SEAT_PERSONA_CONST = {
-  hephaestus: 'OMO_TEAM_SEAT_PERSONA_HEPHAESTUS',
-  'sisyphus-junior': 'OMO_TEAM_SEAT_PERSONA_SISYPHUS_JUNIOR',
-}
-
-/**
- * The sandbox plugin copy's concerto TEMPLATE — the file the running plugin
- * reads as `CONCERTO_TEMPLATE_DIR` (src/concerto-preset.ts:122, read at :381 by
- * `renderConcertoComposition`), because `dsh plugin add` installs this copy as a
- * `link:` symlink and Node realpaths the module to it.
- *
- * THIS is the pre-boot face a delegation row can still be changed on, on BOTH
- * generations:
- *   * dsh 0.2.x mounts `register()`'s rendered composition, and `register()`
- *     renders THIS file at apply() time (src/concerto-preset.ts:845-880 —
- *     `renderConcertoComposition(templateDir, …)` → `parseCompositionInLoaderDialect`
- *     → `svc.register({ plugins: rows })`); nothing reads
- *     `$DSH_HOME/.agent-presets/…` afterwards (the shipped
- *     dsh-agent-preset-registry has no `.agent-presets` reader).
- *   * dsh 0.1.5 answers `agentPresets/read` from FILE DISCOVERY of that
- *     materialized file, and the plugin WRITES that file at boot FROM this
- *     template (`syncConcertoPreset`, :420). An edit made here before boot is
- *     therefore in the mounted face on that generation too.
- *
- * `materializedCompositionPath()` is the post-boot OUTPUT of this file on both
- * generations and the mounted face on 0.1.5 only — editing it after readiness is
- * a stamp nothing mounts on 0.2.x. Measured on dsh 0.2.0-rc.2 (the machine's
- * installed npm package): the materialized explore row read `backgroundMode:
- * one-shot` while the child's `subagent/descriptor` read `mode=continuable`, and
- * the materialized prometheus row had no `toolFilter` while the child's
- * `request/header` advertised no `write`.
- */
-function pluginTemplateCompositionPath(sandbox) {
-  return join(pluginCopyDir(sandbox), CONCERTO_PRESET_ID, 'agent.cordis.yml')
-}
 
 function installPlugin(sandbox, env, def) {
   // One `plugin add` per @oh-my-opendsh cordis.yml insert row (four such rows
@@ -6942,6 +6809,31 @@ const TEAM_KEYWORD_SETTLE_TIMEOUT_MS = 300_000
  *  On timeout it still returns `reached:false`, so the named check STAYS RED — the
  *  wait buys a stable durable state, never a green: the byte assertions (verbatim
  *  injection, `completed == 3`) live untouched in `analyzeTeamKeywordMode`. */
+/** P6.5-T12b B1h (ARB-2 §Q1「follow-up 等自己 summary 完成后再提交下一 prompt」) —
+ *  this scenario's OWN serialisation park, referenced ONLY by `team-keyword-mode`'s
+ *  `actions` below. The generic prompt loop waits on a ROW COUNT
+ *  (`drive.mjs:31791-31805`), and a row count is exactly what the child's completion
+ *  notice satisfies early — that is how the retained red log handed the NOTICE turn
+ *  the PASTE turn's script. So the scenario waits on the durable fact instead: the
+ *  turn that spoke THIS summary has CLOSED. Nothing global moves: `awaitTurnEnd`,
+ *  `ACTIVATION_SETTLE_*` and the scenario ceiling above keep their bytes. */
+const TEAM_KEYWORD_TURN_PARK_TIMEOUT_MS = 120_000
+
+async function awaitTeamKeywordTurnOwned(sandbox, sessionId, summaryText) {
+  const deadline = Date.now() + TEAM_KEYWORD_TURN_PARK_TIMEOUT_MS
+  for (;;) {
+    const logs = findSessionLogs(join(sandbox.dshHome, 'sessions'))
+    const found = logs.find((log) => String(log.header.id) === String(sessionId))
+    for (const [, turn] of teamKeywordTurnLedger(found?.events ?? [])) {
+      if (turn.completed === true && turn.texts.some((text) => text.includes(summaryText))) {
+        return true
+      }
+    }
+    if (Date.now() >= deadline) return false
+    await sleep(250)
+  }
+}
+
 async function awaitTeamKeywordLeadTurnCompleted(sandbox, sessionId) {
   const deadline = Date.now() + TEAM_KEYWORD_SETTLE_TIMEOUT_MS
   let lastTurnEnds = null
@@ -7099,13 +6991,13 @@ async function awaitActivationChildSettle(sandbox, parentId, mock) {
 }
 
 
-// ── MOCKROLE delivery (see header): TWO faces, one per generation ───────────
-// 0.2.x mounts what omo-agents handed to register(), so the marker is stamped
-// into the SANDBOX COPY's persona markdown BEFORE boot
-// (stampMockRoleMarkersIntoPluginCopy); 0.1.5 mounts the MATERIALIZED file, so
-// appendMockRoleMarker keeps stamping it AFTER boot sync and BEFORE
-// session.create. Both run on every scenario; the copy's stamp lands first and
-// makes the materialized one a line-anchored no-op (see the header).
+// ── MOCKROLE delivery (see header): ONE face, monomorphic since T12b-B1e ────
+// The driver mounts what omo-agents handed to register(), so the marker is
+// stamped into the SANDBOX COPY's persona markdown BEFORE boot
+// (stampMockRoleMarkersIntoPluginCopy) and asserted on the READ face. The
+// post-boot materialized-file stamp helpers (appendMockRoleMarker /
+// verifyMockRoleMarkerLanding) are PHYSICALLY DELETED: that file is written by
+// the boot sync and never read.
 
 /** The materialized preset every scenario edits after boot (T6 apply-time sync). */
 function materializedCompositionPath(sandbox) {
@@ -7143,127 +7035,6 @@ function escapeRegExp(literal) {
   return literal.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
-/**
- * Locate one role's block scalar in the materialized composition: the exact
- * anchor line and the header line belonging to THAT row (the scan stops at the
- * next row, so a missing header can never silently bind to the following row's
- * persona scalar). `lines` = the file split on '\n'; returns 0-based indices.
- */
-function locateRoleBlockScalar(lines, spec, role) {
-  const anchors = []
-  for (const [index, line] of lines.entries()) {
-    if (line === spec.rowAnchor) anchors.push(index)
-  }
-  if (anchors.length !== 1) {
-    throw new Error(
-      `materialized concerto preset must carry the row anchor \`${spec.rowAnchor}\` `
-      + `for role '${role}' exactly once; found ${anchors.length}`,
-    )
-  }
-  const rowIndex = anchors[0]
-  const rowIndent = spec.rowAnchor.length - spec.rowAnchor.trimStart().length
-  for (let index = rowIndex + 1; index < lines.length; index++) {
-    const line = lines[index]
-    // A sibling/next row ends this row's body (any row at the same or a
-    // shallower indent — delegation rows nest at 4, top-level rows at 0).
-    if (/^\s*- id: /.test(line) && line.length - line.trimStart().length <= rowIndent) break
-    if (line === spec.header) return { rowIndex, headerIndex: index }
-  }
-  throw new Error(
-    `materialized concerto preset row '${role}' carries no \`${spec.header}\` block scalar`,
-  )
-}
-
-/**
- * P2-T18 MOCKROLE injection, 0.1.5 FACE: idempotently stamp `MOCKROLE=<role>`
- * as the FIRST content line of that role's persona block scalar in the
- * materialized composition. Throws loudly on an unknown role, a missing/duplicated
- * row anchor, a missing block scalar, or a missing materialized file (sync did
- * not run). Idempotence is LINE-ANCHORED: `MOCKROLE=sisyphus` is not satisfied
- * by the `MOCKROLE=sisyphus-junior` line.
- *
- * P4.5-T8b scope note, so this comment does not lie about the runtime: on
- * 0.2.x this file is WRITTEN and NOT READ — the preset the loader mounts comes
- * from register(), rendered from the plugin package's own template directory —
- * so this stamp alone cannot reach the mock. stampMockRoleMarkersIntoPluginCopy
- * is the 0.2.x face and runs BEFORE boot; it makes this call a no-op on both
- * generations, because the copy's stamped markdown already puts the marker on
- * the first content line the guard below looks for. Both stay in the driver
- * until the version pin flips: on 0.1.5 the materialized file IS the mounted
- * face, and there the copy's stamp is what becomes redundant.
- */
-export function appendMockRoleMarker(sandbox, role) {
-  const spec = MOCKROLE_BLOCK_SCALARS.get(role)
-  if (spec === undefined) {
-    throw new Error(
-      `no MOCKROLE block-scalar mapping for role '${role}' `
-      + `(roster delegation ids: ${DELEGATION_ENTRIES.map((entry) => entry.id).join(', ')})`,
-    )
-  }
-  const compositionPath = materializedCompositionPath(sandbox)
-  if (!existsSync(compositionPath)) {
-    throw new Error(`materialized concerto preset missing at ${compositionPath} (sync did not run?)`)
-  }
-  const text = readFileSync(compositionPath, 'utf8')
-  const markerPattern = new RegExp(`^${spec.indent}MOCKROLE=${escapeRegExp(role)}$`, 'm')
-  if (markerPattern.test(text)) return // idempotent
-  const lines = text.split('\n')
-  const { headerIndex } = locateRoleBlockScalar(lines, spec, role)
-  lines.splice(headerIndex + 1, 0, `${spec.indent}MOCKROLE=${role}`)
-  writeFileSync(compositionPath, lines.join('\n'))
-}
-
-/**
- * Verify where a role's marker actually LANDED (P2-T18 acceptance: the grep /
- * line-number check, automated). Returns the 1-based line numbers of the row
- * anchor, the persona header and the marker, plus whether the marker is the
- * FIRST content line under that row's header and appears exactly once.
- * Never throws: a layout failure is returned as `{ok:false, reason}` so the
- * verdict can report it instead of collapsing into a driver error.
- *
- * SCOPE, stated so it cannot be over-read (P4.5-T8b review): this reads the
- * MATERIALIZED preset, i.e. the WRITE face. On 0.1.5 that file is also the
- * mounted face, so `ok:true` here means "the model will see the marker". On
- * 0.2.x it is written by `syncConcertoPreset` and then NEVER READ, so
- * `ok:true` here proves only the RENDER contract — the copy's markdown reached
- * the composition the plugin renders — and says NOTHING about what the model
- * received. That claim belongs to `verifyMockRoleMarkersOnReadFace`, which
- * reads the face the runtime actually mounts. Keeping the two apart is the
- * whole lesson of this slice; collapsing them is how the pre-T8b break hid.
- */
-export function verifyMockRoleMarkerLanding(sandbox, role) {
-  const spec = MOCKROLE_BLOCK_SCALARS.get(role)
-  if (spec === undefined) return { role, ok: false, reason: `unknown role '${role}'` }
-  const compositionPath = materializedCompositionPath(sandbox)
-  let lines
-  try {
-    lines = readFileSync(compositionPath, 'utf8').split('\n')
-  } catch (error) {
-    return { role, ok: false, reason: `cannot read materialized preset: ${error.message}` }
-  }
-  let location
-  try {
-    location = locateRoleBlockScalar(lines, spec, role)
-  } catch (error) {
-    return { role, ok: false, reason: error.message }
-  }
-  const expected = `${spec.indent}MOCKROLE=${role}`
-  const markerLineIndex = location.headerIndex + 1
-  const markerCount = lines.filter((line) => line === expected).length
-  const actual = lines[markerLineIndex]
-  return {
-    role,
-    ok: actual === expected && markerCount === 1,
-    rowAnchor: spec.rowAnchor,
-    rowAnchorLine: location.rowIndex + 1,
-    personaHeaderLine: location.headerIndex + 1,
-    markerLine: markerLineIndex + 1,
-    markerCount,
-    expected,
-    actual: actual ?? null,
-  }
-}
-
 /** Where the scenario archives the `agentPresets/read` content it captured. */
 function readFaceContentPath(sandbox) {
   return join(sandbox.root, 'read-face', 'agentPresets-read-content.yml')
@@ -7273,8 +7044,8 @@ function readFaceContentPath(sandbox) {
  * P4.5-T8b — gate the MOCKROLE markers on the READ face, the face this
  * generation actually mounts.
  *
- * `verifyMockRoleMarkerLanding` above reads the MATERIALIZED preset; on 0.2.x
- * that file is written and never read, so nothing in the suite previously
+ * T12b-B1e monomorph: the write-face `verifyMockRoleMarkerLanding` is DELETED —
+ * the materialized preset is written at boot and never read, so nothing else
  * proved that the marker reached the composition the runtime serves to the
  * model — which is the entire point of the copy+stamp delivery. This closes
  * that hole: it reads the archived `agentPresets/read` content (the bytes the
@@ -7537,78 +7308,6 @@ export async function stampMockRoleMarkersIntoPluginCopy(sandbox, roles) {
       markerLine: 1,
       reStamped: before.startsWith(`${marker}\n`),
     })
-  }
-  return landing
-}
-
-/**
- * P5-T5 — the SECOND MOCKROLE face: stamp `MOCKROLE=<seat>` into the STAGED omo-
- * team copy's roster-seats.ts persona literals, BEFORE boot, then SELF-VERIFY on
- * the READ face (import the stamped copy's resolveTeamSeat and assert each seat's
- * trio.persona STARTS with the marker). The conductor lanes use
- * stampMockRoleMarkersIntoPluginCopy (the concerto template); the MEMBER lanes live
- * inside omo-team's own shipped persona bytes, so they need this second stamp — the
- * two faces are independent and both must land.
- *
- * The marker is spliced right after the persona constant's opening backtick, so the
- * persona string BEGINS with `MOCKROLE=<seat>\n`. Idempotent and byte-anchored: a
- * second run finds the marker already there and writes nothing.
- */
-export async function stampTeamSeatPersonasIntoOmoTeamCopy(sandbox, seats) {
-  const rosterSeatsPath = join(teamCopyDir(sandbox), 'src', 'team', 'roster-seats.ts')
-  if (!existsSync(rosterSeatsPath)) {
-    throw new Error(
-      `the staged omo-team copy has no roster-seats.ts at ${rosterSeatsPath} `
-      + '(installPlugin did not stage the omo-team copy — is def.stageOmoTeamCopy set?)',
-    )
-  }
-  const landing = []
-  for (const seat of seats) {
-    const constName = OMO_TEAM_SEAT_PERSONA_CONST[seat]
-    if (constName === undefined) {
-      throw new Error(
-        `no omo-team seat persona constant is mapped for seat '${seat}' `
-        + `(OMO_TEAM_SEAT_PERSONA_CONST knows: ${Object.keys(OMO_TEAM_SEAT_PERSONA_CONST).join(', ')})`,
-      )
-    }
-    const marker = `MOCKROLE=${seat}`
-    const before = readFileSync(rosterSeatsPath, 'utf8')
-    const stampedHead = new RegExp(`export const ${constName} = \\\`${marker}\\n`)
-    if (stampedHead.test(before)) {
-      landing.push({ seat, file: rosterSeatsPath, reStamped: true })
-      continue
-    }
-    const anchor = new RegExp(`(export const ${constName} = \`)(<!-- Source:)`)
-    if (!anchor.test(before)) {
-      throw new Error(
-        `roster-seats.ts has no stampable persona literal for '${constName}' — `
-        + 'the persona constant moved or no longer opens with its source comment',
-      )
-    }
-    writeFileSync(rosterSeatsPath, before.replace(anchor, `$1${marker}\n$2`))
-    landing.push({ seat, file: rosterSeatsPath, reStamped: false })
-  }
-  // SELF-VERIFY on the READ face: import the COPY's roster-seats.ts by absolute
-  // file URL (cache-busted so we read the bytes just written, not a prior module)
-  // and assert each seat's resolveTeamSeat().trio.persona STARTS with its marker.
-  // The repo's own module resolves to UNSTAMPED bytes, so the COPY must be read
-  // directly — this is the face the child's startContinuable consumes; if the stamp
-  // did not reach it, abort loudly instead of failing later as a mock 400.
-  const copyModule = await import(
-    `file://${rosterSeatsPath}?stamp=${Date.now()}`
-  )
-  for (const seat of seats) {
-    const marker = `MOCKROLE=${seat}`
-    const resolution = copyModule.resolveTeamSeat(seat)
-    if (resolution.ok !== true) {
-      throw new Error(`the stamped copy's resolveTeamSeat('${seat}') failed: ${resolution.reason}`)
-    }
-    if (!String(resolution.trio.persona).startsWith(`${marker}\n`)) {
-      throw new Error(
-        `MOCKROLE stamp for seat '${seat}' did not reach the head of the persona the omo-team `
-        + `copy assembles: ${JSON.stringify(String(resolution.trio.persona).slice(0, 60))}`,
-      )
-    }
   }
   return landing
 }
@@ -10652,7 +10351,7 @@ export function analyzeSessionNotificationLog(
  * uses Jobs; continuable children have no Task, no per-message result, and no
  * Task cancellation." Every shipped concerto row is `continuable`, so the
  * delegation this scenario drives had to be re-pointed at the one-shot path
- * (`enableOneShotBackgroundExplore`; see the scenario section's fact 2).
+ * (`enableOneShotBackgroundExplore`, retired at T12b-B1e; see fact 2).
  *
  * THE ASSERTIONS (the POSITIVE form this scenario was flipped to in P3-T13; the
  * fix is `ctx.inject(['jobs'])` in the registrar — see the module header's WHY
@@ -12540,103 +12239,6 @@ function fabricatedBackgroundNotificationInput(routes) {
 }
 
 /**
- * P2-T18 MOCKROLE landing self-test (hermetic, no spawn). Renders the REAL
- * concerto template through the REAL renderers (concerto-preset.ts
- * renderAgentSentinels + system-prompt.ts renderPersonaIntoComposition),
- * materializes it into a throwaway sandbox, injects all 11 markers, and
- * verifies BY LINE NUMBER that each marker is the first content line under its
- * OWN row's block scalar — the exact failure R-6 predicted (a marker stamped
- * into a neighbouring persona row). Also pins idempotence and the loud
- * unknown-role throw. Async only because the plugin modules are imported
- * lazily (the driver's hot path does not need them).
- */
-async function runMockRoleLandingSelfTest() {
-  const problems = []
-  const sandbox = createSandbox()
-  try {
-    const template = readFileSync(join(PLUGIN_DIR, 'concerto', 'agent.cordis.yml'), 'utf8')
-    const preset = await import(
-      new URL('../../patches/omo-dsh/omo-agents/src/concerto-preset.ts', import.meta.url).href
-    )
-    const systemPrompt = await import(
-      new URL('../../patches/omo-dsh/omo-agents/src/system-prompt.ts', import.meta.url).href
-    )
-    const rendered = systemPrompt.renderPersonaIntoComposition(
-      preset.renderAgentSentinels(template),
-      systemPrompt.buildSisyphusSystemPrompt(),
-    )
-    const compositionPath = materializedCompositionPath(sandbox)
-    mkdirSync(dirname(compositionPath), { recursive: true })
-    writeFileSync(compositionPath, rendered)
-
-    const roles = [CONDUCTOR_ID, ...PARADE_AGENTS]
-    for (const role of roles) appendMockRoleMarker(sandbox, role)
-    const once = readFileSync(compositionPath, 'utf8')
-    for (const role of roles) appendMockRoleMarker(sandbox, role)
-    if (readFileSync(compositionPath, 'utf8') !== once) {
-      problems.push('appendMockRoleMarker is not idempotent (a second pass changed the file)')
-    }
-    for (const role of roles) {
-      const landing = verifyMockRoleMarkerLanding(sandbox, role)
-      if (landing.ok !== true) {
-        problems.push(`MOCKROLE landing for '${role}' is wrong: ${JSON.stringify(landing)}`)
-      }
-    }
-    const markerLines = once.split('\n').filter((line) => /^\s*MOCKROLE=/.test(line))
-    if (markerLines.length !== roles.length) {
-      problems.push(`expected ${roles.length} MOCKROLE lines, found ${markerLines.length}`)
-    }
-    // The idempotence guard must be line-anchored, not substring-based:
-    // `MOCKROLE=sisyphus` must NOT be satisfied by `MOCKROLE=sisyphus-junior`
-    // (still present in the file when the shorter role's own line is removed).
-    for (const role of [CONDUCTOR_ID, 'explore']) {
-      const markerLine = `${MOCKROLE_BLOCK_SCALARS.get(role).indent}MOCKROLE=${role}`
-      const stripped = once.split('\n').filter((line) => line !== markerLine).join('\n')
-      writeFileSync(compositionPath, stripped)
-      appendMockRoleMarker(sandbox, role)
-      const reLanding = verifyMockRoleMarkerLanding(sandbox, role)
-      if (reLanding.ok !== true) {
-        problems.push(`re-injection of '${role}' after removal landed wrong: ${JSON.stringify(reLanding)}`)
-      }
-      writeFileSync(compositionPath, once)
-    }
-    try {
-      appendMockRoleMarker(sandbox, 'not-a-roster-agent')
-      problems.push('appendMockRoleMarker must throw for an unknown role')
-    } catch {
-      // expected: loud unknown-role failure
-    }
-
-    // MUTATION QA for the R-6 failure mode itself: reproduce the OLD
-    // implementation's `String.replace('persona: |-', …)` — since that header is
-    // no longer unique (ten delegation rows), the marker lands under the FIRST
-    // persona row (explore's), not the intended role's. The verifier MUST
-    // report that as a failed landing, otherwise the landing check could not
-    // catch the very bug it exists for.
-    const naiveRole = 'oracle'
-    writeFileSync(
-      compositionPath,
-      once.replace('persona: |-\n', `persona: |-\n          MOCKROLE=${naiveRole}\n`),
-    )
-    const naiveLanding = verifyMockRoleMarkerLanding(sandbox, naiveRole)
-    if (naiveLanding.ok !== false) {
-      problems.push(
-        'the landing verifier missed the R-6 wrong-row injection (first-hit needle) '
-        + `for '${naiveRole}': ${JSON.stringify(naiveLanding)}`,
-      )
-    }
-    if (!verifyMockRoleMarkerLanding(sandbox, 'explore').actual?.includes(naiveRole)) {
-      problems.push('the R-6 mutation fixture did not actually land oracle\'s marker in explore\'s row')
-    }
-  } catch (error) {
-    problems.push(`MOCKROLE landing self-test crashed: ${error.message}`)
-  } finally {
-    rmSync(sandbox.root, { recursive: true, force: true })
-  }
-  return problems
-}
-
-/**
  * P4.5-T8b — hermetic self-test (NO spawn) for the 0.2.x delivery half:
  * `stampMockRoleMarkersIntoPluginCopy` and `verifyMockRoleMarkersOnReadFace`.
  *
@@ -13062,37 +12664,9 @@ function t7b2ShapeSelfTest(problems, routes) {
   if (!mergeRuleProblems.some((problem) => problem.startsWith('activation-arg-face'))) {
     problems.push(`T7-B2 merge-layer-red-named: the forged run_in_background did not name itself (got ${JSON.stringify(mergeRuleProblems).slice(0, 200)}) — a SurfaceClean=false that names nothing is not a red`)
   }
-  // ③ LEGACY CONTRAST: the SAME forged bytes through the same merge layer answer
-  // with two TRUE legacy keys and no activation key. The switch is the legacy
-  // product's own parameter, so inertness here is the T12b 对照, not a gap.
-  const legacyChecks = scenarioShapeChecks({
-    shape: E2E_SHAPE_LEGACY,
-    events: forgedBackgroundCall(),
-    delegations: mergeDelegations,
-    legacyBackground: true,
-  })
-  if (JSON.stringify(keyNames(legacyChecks)) !== JSON.stringify(LEGACY_KEYS)) {
-    problems.push(`T7-B2 merge-layer-legacy-keys: the legacy face returned ${JSON.stringify(keyNames(legacyChecks))}, expected exactly ${JSON.stringify(LEGACY_KEYS)}`)
-  }
-  if (legacyChecks.shapeLegacyArgsUntouched !== true || legacyChecks.shapeLegacyChannelSilent !== true) {
-    problems.push(`T7-B2 merge-layer-legacy-true-keys: the legacy face must answer BOTH legacy keys TRUE for an authored boolean run_in_background (got ${JSON.stringify(legacyChecks).slice(0, 160)})`)
-  }
-  // ④ INERTIA, not coercion: the merge layer never invents the switch, and a
-  // non-boolean authored value is the red its own rule names.
-  const coercedChecks = scenarioShapeChecks({
-    shape: E2E_SHAPE_LEGACY,
-    events: [{ type: 'tool/call', data: { name: MERGE_TOOL, arguments: JSON.stringify({ run_in_background: 'yes' }) } }],
-    delegations: mergeDelegations,
-  })
-  if (coercedChecks.shapeLegacyArgsUntouched !== false) {
-    problems.push('T7-B2 merge-layer-legacy-coercion-red: a NON-boolean run_in_background passed shapeLegacyArgsUntouched — the rule reads the authored type, it does not coerce it')
-  }
-  // And the two faces keep differing by NOTICE SUBJECT, not by the notice's absence
-  // (D3): legacy names the child by id, activation by name.
-  const mergeLegacyNotice = completionNoticeText({ shape: E2E_SHAPE_LEGACY, childId: MERGE_CHILD_ID })
-  if (!mergeLegacyNotice.startsWith(NOTICE_SUBJECT_PREFIX) || !mergeLegacyNotice.includes(MERGE_CHILD_ID) || mergeLegacyNotice.includes(MERGE_SEED)) {
-    problems.push(`T7-B2 merge-layer-notice-subjects: the legacy notice is the ID-subject sentence on 0.2.0 (dsh-subagent/lib/index.js:613-616 + :1253-1265), got ${JSON.stringify(mergeLegacyNotice)}`)
-  }
+  // ③/④ T12b-B1e monomorph: the LEGACY CONTRAST and the legacy INERTIA legs die
+  // with the legacy face — there is no second face for these bytes to pass on, and
+  // the activation refusal (① + ② above) is the whole law now.
 
   // ── T7-B3 legs — the DORMANT capture face and the FORGER get REAL callers ─────
   // R1-F1 (ARBITRATION 8, LOW→B3): `scenarioShapeProblems` accepted `toolResult`
@@ -13104,7 +12678,10 @@ function t7b2ShapeSelfTest(problems, routes) {
   // activation; the identical bytes stay SILENT on legacy (the T12b 对照); and a
   // clean rc.2-shaped capture stays clean, so the leg cannot pass by being broken.
   const CAPTURED_ID_FACE = { kind: 'activation', childId: MERGE_CHILD_ID, name: MERGE_SEED }
-  const CAPTURED_ID_NOTICE = completionNoticeText({ shape: E2E_SHAPE_LEGACY, childId: MERGE_CHILD_ID })
+  // T12b-B1e: the id-subject sentence is a FORGED literal now — the mock no
+  // longer authors it (the legacy notice arm is deleted); the teeth stay in the
+  // activation rule refusing an id-naming notice.
+  const CAPTURED_ID_NOTICE = `${NOTICE_SUBJECT_PREFIX}${MERGE_CHILD_ID} finished and will do no further work unless you send it more.`
   const passthroughActivation = scenarioShapeProblems({
     shape: E2E_SHAPE_ACTIVATION,
     events: forgedBackgroundCall(),
@@ -13118,17 +12695,6 @@ function t7b2ShapeSelfTest(problems, routes) {
   }
   if (!passthroughActivation.some((problem) => problem.startsWith('notice-id'))) {
     problems.push('T7-B3 dormant-face-passthrough-notice-id: a captured completion notice naming an id passed the activation rule — the forwarded noticeText is decorative (R1-F1)')
-  }
-  const passthroughLegacy = scenarioShapeProblems({
-    shape: E2E_SHAPE_LEGACY,
-    events: forgedBackgroundCall(),
-    delegations: mergeDelegations,
-    legacyBackground: true,
-    toolResult: CAPTURED_ID_FACE,
-    noticeText: CAPTURED_ID_NOTICE,
-  })
-  if (passthroughLegacy.length !== 0) {
-    problems.push(`T7-B3 dormant-face-passthrough-legacy-silent: the legacy face reddened on the SAME captured id-bearing face (${JSON.stringify(passthroughLegacy).slice(0, 160)}) — the id face is the 0.2.0 truth until T12b, a shape-blind rule is a decorative rule`)
   }
   const passthroughClean = scenarioShapeProblems({
     shape: E2E_SHAPE_ACTIVATION,
@@ -13158,13 +12724,6 @@ function t7b2ShapeSelfTest(problems, routes) {
   }
   if (!forgedActivation.problems.some((problem) => problem.startsWith('forged-foreground-frame'))) {
     problems.push(`T7-B3 forged-foreground-named: a forged mode:'foreground' row passed the activation face (${JSON.stringify(forgedActivation.problems).slice(0, 160)}) — the two shapes are indistinguishable, so the channel is decorative (R1-F3)`)
-  }
-  const forgedLegacy = injectForgedForeground(
-    { log: { events: forgeOnce() }, delegations: mergeDelegations, legacyBackground: true },
-    { shape: E2E_SHAPE_LEGACY, types: ['tool/call'], match: (event) => event?.data?.name === MERGE_TOOL },
-  )
-  if (forgedLegacy.forged !== 1 || forgedLegacy.problems.length !== 0) {
-    problems.push(`T7-B3 forged-foreground-legacy-contrast: forged=${forgedLegacy.forged} with ${forgedLegacy.problems.length} problem(s) on the legacy face — the forgery must LAND (a 0 here means the override did not reach the forger) and must stay SILENT (the foreground 对照 lives here until T12b)`)
   }
 
   // ── T7-B2 leg — the SHAPE LANE is WIRED into the migrated scenarios ─────────
@@ -13213,23 +12772,18 @@ function t7b2ShapeSelfTest(problems, routes) {
     // (registered, not done here); live `OMO_E2E_SHAPE=activation` runs read REAL
     // mock-frame captures, not these fixtures.
     const laneInput = makeInput()
-    if (E2E_SHAPE === E2E_SHAPE_LEGACY) {
-      const laneVerdict = analyze(laneInput, laneRoutes)
-      if (laneVerdict.result !== 'PASS') {
-        problems.push(`T7-B2 legacy-positive-${name}: the migrated scenario FAILs its own fabricated GOOD input on the legacy face: ${laneVerdict.failed.join(', ')}`)
-      }
-    } else {
-      const legacyShapedEvidence = JSON.stringify(laneInput?.log?.events ?? '')
-        .includes('run_in_background')
-      const ruleProblems = scenarioShapeProblems({
-        shape: E2E_SHAPE_ACTIVATION,
-        events: laneInput?.log?.events ?? [],
-        delegations,
-        legacyBackground: true,
-      })
-      if (legacyShapedEvidence && ruleProblems.length === 0) {
-        problems.push(`T7-B2 legacy-fixture-rejected-on-activation-${name}: a fabricated capture that still spells run_in_background passed the activation face — the two shapes are indistinguishable, so the channel is decorative`)
-      }
+    // T12b-B1e monomorph: the fabricated corpus's legacy-face PASS leg dies with
+    // the legacy face; a capture that still spells run_in_background is REJECTED.
+    const legacyShapedEvidence = JSON.stringify(laneInput?.log?.events ?? '')
+      .includes('run_in_background')
+    const ruleProblems = scenarioShapeProblems({
+      shape: E2E_SHAPE_ACTIVATION,
+      events: laneInput?.log?.events ?? [],
+      delegations,
+      legacyBackground: true,
+    })
+    if (legacyShapedEvidence && ruleProblems.length === 0) {
+      problems.push(`T7-B2 legacy-fixture-rejected-on-activation-${name}: a fabricated capture that still spells run_in_background passed the activation face — the two shapes are indistinguishable, so the channel is decorative`)
     }
     // Forge the scenario's OWN delegation rows, on BOTH levels where it has two.
     // CLONED, never aliased: `forgeForegroundMode` mutates in place, and these
@@ -13268,9 +12822,6 @@ function t7b2ShapeSelfTest(problems, routes) {
       }
       if (!activationProblems.some((problem) => problem.startsWith('forged-foreground-frame'))) {
         problems.push(`T7-B2 negative-named-${name}: the forged foreground did not name itself (got ${JSON.stringify(activationProblems).slice(0, 180)})`)
-      }
-      if (scenarioShapeProblems({ shape: E2E_SHAPE_LEGACY, events: lane.events, delegations, legacyBackground: true }).length !== 0) {
-        problems.push(`T7-B2 negative-legacy-silent-${name}: the legacy face reddened on a foreground row — that row is the T12b 对照, the two shapes are indistinguishable`)
       }
     }
     if (forgedTotal === 0) {
@@ -13368,8 +12919,17 @@ async function runAnalysisSelfTest(routes) {
   // Leg 1 — dispatch: default, explicit, LOUD on garbage. The loud leg is the
   // load-bearing one: a typo in CI must not run 49 scenarios against the wrong
   // runtime face and still print green.
-  if (resolveE2eShape({}) !== E2E_SHAPE_LEGACY) {
-    problems.push('T7-B1 shape-default: an unset OMO_E2E_SHAPE must be the legacy face — CI pins 0.2.0-rc.2 until T12a')
+  if (resolveE2eShape({}) !== E2E_SHAPE_ACTIVATION) {
+    problems.push('T7-B1 shape-default: an unset OMO_E2E_SHAPE must be the activation face (T12b-B1e monomorph)')
+  }
+  let legacyTokenRefused = false
+  try {
+    resolveE2eShape({ [E2E_SHAPE_ENV]: 'legacy' })
+  } catch {
+    legacyTokenRefused = true
+  }
+  if (!legacyTokenRefused) {
+    problems.push('T7-B1 shape-legacy-refused: OMO_E2E_SHAPE=legacy was ACCEPTED — the retired token must THROW by name (T12b-B1e monomorph)')
   }
   if (resolveE2eShape({ [E2E_SHAPE_ENV]: E2E_SHAPE_ACTIVATION }) !== E2E_SHAPE_ACTIVATION) {
     problems.push('T7-B1 shape-explicit: OMO_E2E_SHAPE=activation was not honoured — an explicit input must never be re-decided')
@@ -13415,53 +12975,42 @@ async function runAnalysisSelfTest(routes) {
       problems.push(`T7-B1 id-map-reason-missing: ${field} has no named reason — retained fields must say WHY they keep the id`)
     }
   }
-  // Leg 4 — the frame helpers produce TWO distinguishable faces from the same
-  // input. If both shapes returned the same frame the channel would be
-  // decorative, so the contrast is what this leg pins.
-  const legacyFrame = delegationResultFrame({ shape: E2E_SHAPE_LEGACY, childId: 'ses-self-test-child-1' })
+  // Leg 4 — MONOMORPH (T12b-B1e): the frame helper answers the activation face
+  // and THROWS the retired token by name; the id-frame contrast leg dies with the
+  // legacy arm it exercised, the refusal pin replaces it.
   const activationFrame = delegationResultFrame({ shape: E2E_SHAPE_ACTIVATION, name: 'lead/self-test-child-1' })
-  if (legacyFrame.childId !== 'ses-self-test-child-1' || legacyFrame.text !== 'started subagent ses-self-test-child-1') {
-    problems.push(`T7-B1 frame-legacy: the legacy delegation frame must keep the id and the 0.2.0 render (got ${JSON.stringify(legacyFrame).slice(0, 160)})`)
-  }
   if (activationFrame.kind !== 'activation' || activationFrame.name !== 'lead/self-test-child-1'
       || activationFrame.text !== 'started subagent lead/self-test-child-1'
       || activationFrame.childId !== undefined) {
     problems.push(`T7-B1 frame-activation: the rc.2 frame must be {kind:'activation', name} + "started subagent <name>" and carry NO id (got ${JSON.stringify(activationFrame).slice(0, 160)})`)
   }
-  // LEGACY NOWHERE-NOTICE WAS A FACT ERROR (ARBITRATION D3 / R2-F3): installed
-  // 0.2.0 @deepseek-ai/dsh-subagent/lib/index.js:613-616 builds the parent notice
-  // from ${childId} (`function settlementSummary(childId, stopReason)` at :613, the
-  // subject at :614, the completed arm at :616), and :1253-1265 `notifySettlement()`
-  // DELIVERS it to the durable parent — `parent.inject(message)`, else
-  // `sendWaking(parent, message, parent.status === "idle" ? "queue" : "steer")`;
-  // lib/types/continuation-messages.js:58 spells the same sentence with ${childId}.
-  // The leg this replaces pinned `undefined`, so a REAL 0.2.0 legacy capture would
-  // have gone FALSELY RED at T12b the moment it asserted the notice it really gets.
-  const legacyNotice = completionNoticeText({ shape: E2E_SHAPE_LEGACY, childId: 'ses-self-test-child-1' })
-  if (legacyNotice !== 'Background subagent ses-self-test-child-1 finished and will do no further work unless you send it more.') {
-    problems.push(`T7-B1 notice-legacy-id-subject: the 0.2.0 parent notice is the ID-subject whole sentence (dsh-subagent/lib/index.js:613-616, delivered at :1253-1265), got ${JSON.stringify(legacyNotice)}`)
-  }
-  let legacyNoticeThrew = false
+  let legacyFrameRefused = false
   try {
-    completionNoticeText({ shape: E2E_SHAPE_LEGACY })
+    delegationResultFrame({ shape: 'legacy', childId: 'ses-self-test-child-1' })
   } catch {
-    legacyNoticeThrew = true
+    legacyFrameRefused = true
   }
-  if (!legacyNoticeThrew) {
-    problems.push('T7-B1 notice-legacy-keyed-by-id: completionNoticeText(legacy) accepted a call with no childId — an unkeyed legacy notice cannot be pinned against a real capture, so it must THREW')
+  if (!legacyFrameRefused) {
+    problems.push('T7-B1 frame-legacy-refused: delegationResultFrame served the retired legacy token (T12b-B1e monomorph)')
+  }
+  // T12b-B1e MONOMORPH: the ID-subject legacy notice legs die with the legacy
+  // arm (the 0.2.0 ${childId} sentence they pinned no longer exists in the mock);
+  // the refusal-by-name is the retained tooth.
+  let legacyNoticeRefused = false
+  try {
+    completionNoticeText({ shape: 'legacy', childId: 'ses-self-test-child-1' })
+  } catch {
+    legacyNoticeRefused = true
+  }
+  if (!legacyNoticeRefused) {
+    problems.push('T7-B1 notice-legacy-refused: completionNoticeText served the retired legacy token (T12b-B1e monomorph)')
   }
   const activationNotice = completionNoticeText({ shape: E2E_SHAPE_ACTIVATION, name: 'lead/self-test-child-1' })
-  // THE CONTRAST IS THE SUBJECT, NOT THE PRESENCE: same prefix, same predicate,
-  // id versus name. A helper that made both arms identical, or that dropped the
-  // legacy arm back to `undefined`, fails one of these two by name.
-  if (activationNotice === legacyNotice) {
-    problems.push(`T7-B1 notice-shape-contrast: the two shapes rendered the same notice ${JSON.stringify(activationNotice)} — rc.2 names the child, 0.2.0 names the id`)
-  }
-  // The legacy subject is the ID it was keyed by, and never the rc.2 seed name:
-  // the same helper call with the OTHER key must produce the OTHER sentence.
-  if (!legacyNotice.startsWith(`${NOTICE_SUBJECT_PREFIX}ses-self-test-child-1 `)
-      || legacyNotice.includes('lead/self-test-child-1')) {
-    problems.push(`T7-B1 notice-legacy-subject-token: the legacy notice must name the childId and never the rc.2 name (got ${JSON.stringify(legacyNotice)})`)
+  // THE SUBJECT IS THE NAME, NOT AN ID (monomorph, T12b-B1e): the activation
+  // sentence names the child by its rc.2 tree path and never carries an id.
+  if (!activationNotice.startsWith(`${NOTICE_SUBJECT_PREFIX}lead/self-test-child-1 `)
+      || activationNotice.includes('ses-self-test-child-1')) {
+    problems.push(`T7-B1 notice-activation-subject-token: the notice must name the rc.2 child and never an id (got ${JSON.stringify(activationNotice)})`)
   }
   // T7B1-T-01 (tester, major): the pinned string is the host's WHOLE sentence,
   // read off the installed 0.2.2-rc.2 tree — `const subject = \`Background subagent
@@ -13500,12 +13049,14 @@ async function runAnalysisSelfTest(routes) {
   if (!activationRed.some((problem) => problem.startsWith('forged-foreground-frame'))) {
     problems.push(`T7-B1 negative-red-named: the forged foreground did not name its own problem (got ${JSON.stringify(activationRed).slice(0, 200)})`)
   }
-  const legacySameForgery = forgeForegroundMode([
+  // T12b-B1e monomorph: the forgery must LAND on the only face, and that face
+  // must REDDEN — the legacy silence leg died with its face.
+  const sameForgery = forgeForegroundMode([
     { type: 'subagent/descriptor', data: { version: 3, mode: 'continuable' } },
   ])
-  if (legacySameForgery !== 1
-      || activationShapeProblems({ shape: E2E_SHAPE_LEGACY, events: [{ type: 'subagent/descriptor', data: { mode: 'foreground' } }] }).length !== 0) {
-    problems.push('T7-B1 negative-legacy-contrast: the legacy face must stay silent on a foreground frame (it is the T12b 对照), activation must redden — the shapes are indistinguishable')
+  if (sameForgery !== 1
+      || activationShapeProblems({ shape: E2E_SHAPE_ACTIVATION, events: [{ type: 'subagent/descriptor', data: { mode: 'foreground' } }] }).length === 0) {
+    problems.push('T7-B1 negative-foreground-red: a forged foreground descriptor must land (count 1) and redden the activation face — there is no second face to stay silent (T12b-B1e)')
   }
   // Leg 6 — the T8-owned clusters carry their isolation markers, and the shape
   // token must NOT have leaked into their scripts.
@@ -15465,18 +15016,35 @@ async function runAnalysisSelfTest(routes) {
     if (goodTeam.result !== 'PASS') {
       problems.push(`fabricated GOOD team-keyword-mode must PASS, got FAIL on: ${goodTeam.failed.join(', ')}`)
     }
+    // B1h: the two lead projections are found BY PREDICATE (splice + kind-scoped
+    // claim), never by array index — the GOOD fixture now carries turn numbers and
+    // the legal notice wake, and a leg that punched at a hardcoded index would
+    // mutate whatever happened to sit there instead of the injection it means to
+    // break.
+    const teamKeywordFabricatedCarriers = (input) => [
+      ...input.log.events
+        .filter((event) => event.type === 'agent/inbox/spliced')
+        .flatMap((event) => event.data.inserted ?? []),
+      ...input.log.events
+        .filter((event) => event.type === 'user/message' && isTeamInjectionSource(event.data))
+        .map((event) => event.data),
+    ]
     // Mutate BOTH lead projections of the one injection (same discipline as
     // mutateComboCarrierText — the model may read either copy).
     const mutateTeamCarrierText = (input, rewrite) => {
-      for (const message of [input.log.events[3].data.inserted[0], input.log.events[6].data]) {
+      for (const message of teamKeywordFabricatedCarriers(input)) {
         if (message?.content?.[0]?.text !== undefined) {
           message.content[0].text = rewrite(message.content[0].text)
         }
       }
     }
+    // ARB-2 §验收: the original seven legs keep their own named reds, and the six
+    // B1h legs fix the MIS-ASSIGNMENT shape of the retained red sandbox as a
+    // regression fixture — each one reds on turn OWNERSHIP, which a bare `>= 3`
+    // would have waved through.
     const teamDefectCases = [
       ['member-side leak: the child log carries the team injection', (input) => {
-        const hijacked = fabricatedTeamKeywordInjection(input.log.events[3].data.inserted[0].content[0].text)
+        const hijacked = fabricatedTeamKeywordInjection(input.log.events.find((event) => event.type === 'agent/inbox/spliced').data.inserted[0].content[0].text)
         input.childLog.events.push({ seq: 6, type: 'agent/inbox/spliced', data: { target: 'next-step', inserted: [hijacked] } })
         input.childLog.events.push({ ...fabricatedKeywordInjectedEvent(hijacked.content[0].text, hijacked.source, hijacked.id), seq: 7 })
       }, 'childSessionNotReleasedForTeam'],
@@ -15487,7 +15055,7 @@ async function runAnalysisSelfTest(routes) {
         mutateTeamCarrierText(input, (text) => text.replace('[team-mode]', '[team-mode-rewritten]'))
       }, 'injectionTextIsVerbatimVendorText'],
       ['the team face collapsed onto the detector kind', (input) => {
-        for (const message of [input.log.events[3].data.inserted[0], input.log.events[6].data]) {
+        for (const message of teamKeywordFabricatedCarriers(input)) {
           message.source = { ...message.source, kind: OMO_KEYWORD_DETECTOR_KIND }
         }
       }, 'injectionIsFullTeamUserMessage'],
@@ -15496,22 +15064,81 @@ async function runAnalysisSelfTest(routes) {
         first.data.content[0].text = first.data.content[0].text.replace('team mode', 'plain prose')
       }, 'childSessionRanWithTeamText'],
       ['the history claim never materialised', (input) => {
-        input.log.events = input.log.events.filter((e) => e.seq !== 7)
+        input.log.events = input.log.events.filter(
+          (event) => !(event.type === 'user/message' && isTeamInjectionSource(event.data)))
       }, 'singleTeamHistoryClaim'],
-      ['a lead turn never completed', (input) => {
-        input.log.events = input.log.events.filter((e) => !(e.type === 'turn/end' && e.seq === 14))
+      ['a lead turn never completed (the wake turn stayed open)', (input) => {
+        const noticeTurn = input.log.events.find((event) => event.type === 'user/message'
+          && event.data?.source?.kind === TEAM_KEYWORD_NOTICE_KIND).data.turn
+        input.log.events = input.log.events.filter(
+          (event) => !(event.type === 'turn/end' && event.data?.turn === noticeTurn))
       }, 'leadTurnsCompleted'],
+      // ── B1h / ARB-2 ①②③ — the retained mis-assignment, frozen as a fixture ──
+      ['THE retained mis-assignment: the NOTICE turn spoke the PASTE turn (and the control line twice)', (input) => {
+        const rewriteAssistant = (turn, text) => {
+          for (const event of input.log.events) {
+            if (event.type === 'assistant/message' && event.data?.turn === turn) event.data.text = text
+          }
+        }
+        rewriteAssistant(2, TEAM_KEYWORD_PASTE_SUMMARY)
+        rewriteAssistant(3, TEAM_KEYWORD_CONTROL_SUMMARY)
+      }, ['pasteTurnCarriesItsOwnCompletedTurn', 'controlTurnCarriesItsOwnCompletedTurn',
+        'extraCompletedTurnIsInertNoticeWake', 'leadTurnsCompleted']],
+      ['the paste prompt was answered in the CONTROL turn (cross-turn summary)', (input) => {
+        const row = input.log.events.find((event) => event.type === 'assistant/message'
+          && event.data?.text === TEAM_KEYWORD_PASTE_SUMMARY)
+        row.data.turn = 4
+      }, 'pasteTurnCarriesItsOwnCompletedTurn'],
+      ['a business summary was spoken TWICE', (input) => {
+        input.log.events.splice(input.log.events.length, 0,
+          { seq: 25, type: 'assistant/message', data: { turn: 4, text: TEAM_KEYWORD_CONTROL_SUMMARY } })
+      }, ['controlTurnCarriesItsOwnCompletedTurn', 'leadTurnsCompleted']],
+      ['the follow-up prompts arrived OUT OF ORDER (control before paste)', (input) => {
+        // PHYSICAL reposition, not a seq relabel: the durable log is read in the
+        // order its rows were written, and a prompt belongs to the turn OPEN around
+        // it — so the rows move, they are not renamed.
+        const rowOf = (anchor) => input.log.events.find((event) => event.type === 'user/message'
+          && event.data?.source?.kind === 'user'
+          && messageContentText(event.data).includes(anchor))
+        const pasteRow = rowOf(TEAM_KEYWORD_PASTE_ANCHOR)
+        const controlRow = rowOf(TEAM_KEYWORD_CONTROL_ANCHOR)
+        input.log.events = input.log.events.filter(
+          (event) => event !== pasteRow && event !== controlRow)
+        const insertAfter = (anchorType, turn, row) => {
+          const at = input.log.events.findIndex(
+            (event) => event.type === anchorType && event.data?.turn === turn)
+          input.log.events.splice(at + 1, 0, row)
+        }
+        insertAfter('turn/start', 3, controlRow)
+        insertAfter('turn/start', 4, pasteRow)
+      }, ['businessTurnsStrictlyIncreasing', 'pasteTurnCarriesItsOwnCompletedTurn',
+        'controlTurnCarriesItsOwnCompletedTurn']],
+      ['a 5th completed turn appeared with nothing to explain it', (input) => {
+        input.log.events.push(
+          { seq: 25, type: 'turn/start', data: { turn: 5 } },
+          { seq: 26, type: 'assistant/message', data: { turn: 5, text: TEAM_KEYWORD_HOLD_CONTROL } },
+          { seq: 27, type: 'turn/end', data: { turn: 5, reason: { kind: 'completed' } } },
+        )
+      }, ['leadTurnsCompleted', 'extraCompletedTurnIsInertNoticeWake']],
+      ['the THIRD business turn never closed (the count alone would still read 3)', (input) => {
+        input.log.events = input.log.events.filter(
+          (event) => !(event.type === 'turn/end' && event.data?.turn === 4))
+      }, 'controlTurnCarriesItsOwnCompletedTurn'],
+      ['the driver submitted a follow-up on an EXPIRED park', (input) => {
+        input.actionObservations[1] = { note: 'paste', reached: false }
+      }, 'promptParksReachedBeforeNextPrompt'],
     ]
-    if (teamDefectCases.length !== 7) {
-      problems.push(`P5-T12 team-keyword-mode: the defect list must hold exactly 7 legs, got ${teamDefectCases.length}`)
+    if (teamDefectCases.length !== 13) {
+      problems.push(`P5-T12 team-keyword-mode: the defect list must hold exactly 13 legs (the original 7 + the 6 B1h ownership legs), got ${teamDefectCases.length}`)
     }
-    for (const [label, mutate, expectedCheck] of teamDefectCases) {
+    for (const [label, mutate, expectedChecks] of teamDefectCases) {
       TEAM_KEYWORD_SELF_TEST_ATTESTATION.push(['team-keyword-mode', label])
       const input = fabricatedTeamKeywordGoodInput(routes)
       mutate(input)
       const verdict = analyzeTeamKeywordMode(input, routes)
-      if (verdict.result !== 'FAIL' || !verdict.failed.includes(expectedCheck)) {
-        problems.push(`fabricated team-keyword-mode defect "${label}" must FAIL with ${expectedCheck}, got ${verdict.result} (${verdict.failed.join(', ')})`)
+      const missing = [].concat(expectedChecks).filter((name) => !verdict.failed.includes(name))
+      if (verdict.result !== 'FAIL' || missing.length > 0) {
+        problems.push(`fabricated team-keyword-mode defect "${label}" must FAIL with ${[].concat(expectedChecks).join(' + ')}, got ${verdict.result} (${verdict.failed.join(', ')})`)
       }
     }
   }
@@ -15723,11 +15350,6 @@ async function runAnalysisSelfTest(routes) {
     if (goodHgr.result !== 'PASS') {
       problems.push(`fabricated GOOD ${hgrScenarioName} (${E2E_SHAPE}) must PASS, got FAIL on: ${goodHgr.failed.join(', ')}`)
     }
-    const otherShape = E2E_SHAPE === E2E_SHAPE_ACTIVATION ? E2E_SHAPE_LEGACY : E2E_SHAPE_ACTIVATION
-    const goodOtherHgr = analyzeHostGlobalRestriction(fabricatedHostGlobalInput(otherShape), routes)
-    if (goodOtherHgr.result !== 'PASS') {
-      problems.push(`fabricated GOOD ${hgrScenarioName} (${otherShape}) must PASS, got FAIL on: ${goodOtherHgr.failed.join(', ')}`)
-    }
     const hgrCases = hostGlobalRestrictionDefectCases()
     if (hgrCases.length !== 8) {
       problems.push(`fabricated ${hgrScenarioName}: the defect list must hold exactly 8 legs, got ${hgrCases.length}`)
@@ -15771,7 +15393,7 @@ async function runAnalysisSelfTest(routes) {
         return p
       }],
     ]) {
-      const input = fabricatedHostGlobalNoCarrierInput(E2E_SHAPE_LEGACY)
+      const input = fabricatedHostGlobalNoCarrierInput(E2E_SHAPE_ACTIVATION)
       mutateHgrProbe(input, breakIt)
       const verdict = analyzeHostGlobalRestriction(input, routes)
       const red = verdict.failed.slice().sort().join(',')
@@ -16281,8 +15903,8 @@ async function runAnalysisSelfTest(routes) {
       : 'HERMETIC-SG-SEAL-BROKEN'])
   }
 
-  // ── P2-T18 MOCKROLE landing (hermetic, real template + real renderers).
-  problems.push(...await runMockRoleLandingSelfTest())
+  // T12b-B1e: the P2-T18 materialized-face landing self-test is deleted WITH its
+  // helpers (post-boot stamp is legacy-write-face machinery, physically gone).
   // ── P4.5-T8b the 0.2.x delivery half (hermetic): the plugin-copy stamp and
   // the read-face gate. Both shipped unexercised; a new path nothing drives is
   // a hole, not a feature.
@@ -17423,112 +17045,41 @@ const PROMETHEUS_CONDUCTOR_CONTENT = 'MOCK-CONDUCTOR-NOTES-BODY-6d1c48\n'
 const PROMETHEUS_ROW_ID = 'prometheus'
 
 /**
- * Lift THIS scenario's prometheus `toolFilter` from the SANDBOX plugin-copy
- * TEMPLATE, BEFORE boot. WHY A FIXTURE EDIT IS REQUIRED: the row is
- * `class: 'read-only'`, whose rendered `deny` list hides `write`/`edit` from the
- * child, so the listener under test would never see a write call. The edit is
- * SCENARIO-LOCAL (the sandbox's own plugin copy, the same file
- * `stampMockRoleMarkersIntoPluginCopy` stamps) and touches NOTHING else: the
- * persona, the route and `maxDepth` stay as shipped, which is what keeps the
- * identity gate meaningful. Loud on drift: a template change that moves the row or
- * its `toolFilter`/`deny` lines throws here instead of silently turning the
- * scenario vacuous.
+ * Lift the prometheus child's tool-fs KNOBS on the ONLY carrier this monomorphic
+ * shape has — the sandbox copy's child-presets.ts call site — BEFORE boot.
+ * WHY A FIXTURE EDIT IS REQUIRED: the seat's class is `read-only`, whose rendered
+ * tool-fs config hides `write`/`edit` from the child, so the listener under test
+ * would never see a write call. The old conductor-template splice is PHYSICALLY
+ * DELETED (T12b-B1e monomorph — B1a deleted the old `concerto/agent.cordis.yml`
+ * and the child-preset conductor rows carry NO `toolFilter`; the child's tool face
+ * is rendered by CLASS_TOOL_FS_CONFIG from child-presets.ts into the BOUND child
+ * preset — read-RPC-verified: prometheus=read-only ⇒ write:false/edit:false).
+ * The lift swaps ONLY the prometheus row's tool-fs CLASS to `worker`
+ * (knobs write/edit=true; the read-only and worker knob SETS are otherwise
+ * isomorphic, only the knob FACE changes), scenario-local to the sandbox copy,
+ * touching NOTHING else: persona, route and `maxDepth` stay as shipped, which is
+ * what keeps the identity gate meaningful. Loud on drift: a moved anchor throws.
  *
- * WHY THE PAIR IS COMMENTED OUT RATHER THAN DELETED (P4.5-T12a): the shipped
- * renderer replaces this row's deny sentinel with
- * `replaceSentinelOnce` (src/concerto-preset.ts:194-203), which THROWS when the
- * sentinel occurs zero times — so a fixture that spliced the two lines away would
- * fail the boot with `concerto template must carry the sentinel
- * __OMO_PROMETHEUS_DENY__ exactly once; found 0`. Keeping the sentinel on a
- * commented line satisfies that guard, leaves the row with no `toolFilter` key
- * after the parse, and keeps the post-render residue check clean. The rendered
- * comment therefore reads `# deny: ["write", "edit", …]` — the list the shipped
- * roster computed, visibly not applied.
- *
- * WHY THE TEMPLATE AND NOT THE MATERIALIZED FILE: editing the materialized file
- * after readiness reached no face on dsh 0.2.0-rc.2 (the machine's installed npm
- * package) — measured, its prometheus row had no `toolFilter` while the child's
- * `request/header` advertised no `write`/`edit` and both allowed `.omo` writes
- * came back `Error: unknown tool "write"`. See `pluginTemplateCompositionPath()`
- * for the citations on both generations.
+ * The declaration below stays the honest one: `toolFilter.deny → null` is the
+ * LEAF key the lifted deny maps to on this face (the row's deny list is gone,
+ * the knobs flipped) — c24 reconciles it against THIS body's actual write.
  */
 function enablePrometheusWriteTools(sandbox) {
-  const compositionPath = pluginTemplateCompositionPath(sandbox)
-  const lines = readFileSync(compositionPath, 'utf8').split('\n')
-  const rowAnchor = `    - id: tool-subagent-${PROMETHEUS_ROW_ID}`
-  const anchors = lines
-    .map((line, index) => (line === rowAnchor ? index : -1))
-    .filter((index) => index >= 0)
-  if (anchors.length !== 1) {
+  // T12a-B2FIX-C carrier (0.2.2-rc.2 measured, 轮 B INDEX #10,
+  // .omo/evidence/p65t12a/b2fix-c/repro-prometheus-red.log): the lift lives at
+  // the child-presets.ts `toolFsRow(entry.class)` call site of the sandbox copy.
+  const childPresetsCopy = join(pluginCopyDir(sandbox), 'src', 'child-presets.ts')
+  const tsText = readFileSync(childPresetsCopy, 'utf8')
+  const tsAnchor = "    toolFsRow(entry.class),"
+  const tsHits = tsText.split(tsAnchor).length - 1
+  if (tsHits !== 1) {
     throw new Error(
-      `prometheus-md-only scenario: the sandbox plugin-copy template must carry `
-      + `\`${rowAnchor}\` exactly once; found ${anchors.length}`,
+      `prometheus-md-only scenario: the sandbox-copy child-presets.ts must carry `
+      + '`    toolFsRow(entry.class),` exactly once; found ' + tsHits,
     )
   }
-  const rowIndex = anchors[0]
-  const rowIndent = rowAnchor.length - rowAnchor.trimStart().length
-  let filterIndex = -1
-  for (let index = rowIndex + 1; index < lines.length; index++) {
-    const line = lines[index]
-    if (/^\s*- id: /.test(line) && line.length - line.trimStart().length <= rowIndent) break
-    if (line === '        toolFilter:') {
-      filterIndex = index
-      break
-    }
-  }
-  if (filterIndex < 0 || !lines[filterIndex + 1]?.startsWith('          deny: ')) {
-    throw new Error(
-      'prometheus-md-only scenario: the template prometheus row carries no '
-      + '`        toolFilter:` + `          deny: […]` pair to lift',
-    )
-  }
-  lines.splice(filterIndex, 2,
-    '        # toolFilter lifted by this scenario before boot (e2e sandbox copy only)',
-    '        # deny: __OMO_PROMETHEUS_DENY__')
-  writeFileSync(compositionPath, lines.join('\n'))
-  // T12a-B2FIX-C — activation 形的 deny 抬升位置（0.2.2-rc.2 实测，轮 B INDEX #10、
-  // .omo/evidence/p65t12a/b2fix-c/repro-prometheus-red.log）：新形 conductor 行没有
-  // `toolFilter`，child 的工具面由 child-presets.ts 的 CLASS_TOOL_FS_CONFIG 渲染进
-  // 被绑定 child preset（prometheus=read-only ⇒ write:false/edit:false，read RPC
-  // 活体字节亲验 /tmp/omo-dsh-e2e-Dr2qAJ/read-face/child-read/omo-prometheus.json）。
-  // 上面的模板抬升在新形抬不动任何东西，H-26 门因此结构性不可达——写调用到不了
-  // prometheus-md-only hook，只会撞 unknown-tool。本臂在同一沙盒副本的 child-presets
-  // 调用点上把 prometheus 一行的 tool-fs 类换成 worker（knobs write/edit=true，
-  // 其余行的集合对 read-only/worker 同构，唯 knob 面变），legacy 字节路径零改动。
-  // 声明仍是那一条诚实声明：prometheus.toolFilter.deny→null（键没了，knobs 翻真，
-  // validator 在新形指涉物上逐 knob 判定）。
-  if (E2E_SHAPE === E2E_SHAPE_ACTIVATION) {
-    const childPresetsCopy = join(pluginCopyDir(sandbox), 'src', 'child-presets.ts')
-    const tsText = readFileSync(childPresetsCopy, 'utf8')
-    const tsAnchor = "    toolFsRow(entry.class),"
-    const tsHits = tsText.split(tsAnchor).length - 1
-    if (tsHits !== 1) {
-      throw new Error(
-        `prometheus-md-only scenario: the sandbox-copy child-presets.ts must carry `
-        + '`    toolFsRow(entry.class),` exactly once; found ' + tsHits,
-      )
-    }
-    writeFileSync(childPresetsCopy, tsText.replace(tsAnchor,
-      "    toolFsRow(entry.id === 'prometheus' ? 'worker' : entry.class),"))
-  }
-  // WP2 MAJOR-1 — THE declaration, not a comment. This is the edit that turned
-  // gate 3 red on dsh 0.1.5: that runtime answers `agentPresets/read` from FILE
-  // DISCOVERY of the materialized file the plugin wrote at boot FROM this
-  // template, so the face the assertion reads is prometheus without `toolFilter`
-  // while the expectation kept coming from the untouched src/roster.ts. Returning
-  // `{ row, key, after }` is how the fixture tells the assertion the fact it
-  // cannot infer; `after: null` means the key is gone.
-  //
-  // LEAF KEY, not the container (review B attack 2 / review A A1j): naming
-  // `toolFilter` would exempt BOTH `toolFilter.deny` and `toolFilter.allow` on
-  // one `after`, so a single sloppy value would silently cover half of what the
-  // declaration claims. The splice above takes away `toolFilter:` plus its
-  // `deny:` line and puts nothing in their place but two comment lines (the
-  // sentinel lives on one of them, see the header), and src/roster.ts gives
-  // prometheus no allow list, so the only compared cell this edit can move on any
-  // face is `toolFilter.deny`. If the roster ever hands prometheus an allow list,
-  // this splice leaves an orphan `allow:` line and c24's declared-vs-written
-  // reconciliation goes red — which is the right place to discover that.
+  writeFileSync(childPresetsCopy, tsText.replace(tsAnchor,
+    "    toolFsRow(entry.id === 'prometheus' ? 'worker' : entry.class),"))
   return [{ row: PROMETHEUS_ROW_ID, key: 'toolFilter.deny', after: null }]
 }
 
@@ -18863,6 +18414,15 @@ export function analyzeComboKeywordInjected(input, routes) {
 //   turn 2 — idempotence: paste the FULL injected body back (keyword included);
 //     the message-level gate must swallow it, no second splice.
 //   turn 3 — control: plain prose, no keyword at all.
+//
+// P6.5-T12b B1h (ARB-2): the scenario's ONE child settles on its own clock and its
+// rc.2 completion notice may open ONE extra lead turn between the business turns.
+// That wake is legal and stays (suppressing it would be testing a product that does
+// not exist); what is NOT legal is it consuming a scripted business turn. So every
+// prompt owns its turn by ANCHOR (the prompt's own bytes park the mock's cursor),
+// the driver submits the next prompt only after its own summary closed the previous
+// turn, and the analyzer settles ownership before it relaxes the count: 3 owned
+// completed turns, plus at most that ONE inert notice wake, nothing beyond.
 
 const OMO_TEAM_KEYWORD_KIND = 'omo-team-keyword'
 // The producer-kind tripwire rides the existing loop's discipline: pin the
@@ -18901,10 +18461,61 @@ const TEAM_KEYWORD_SUMMARY =
 const TEAM_KEYWORD_PASTE_SUMMARY = 'MOCK-TEAM-KEYWORD-PASTE-4e7c2d: paste turn ran, no second injection'
 const TEAM_KEYWORD_CONTROL_SUMMARY = 'MOCK-TEAM-KEYWORD-CONTROL-3a9f6b: control turn ran without arming'
 const TEAM_CHILD_FINDINGS = 'MOCK-TEAM-KEYWORD-CHILD-7b5d1c: member probe ran; no team-mode instruction ever arrived here'
+
+// ── P6.5-T12b B1h / ARB-2 Q1 锚序钉（team-keyword-mode ONLY）────────────────────
+// MEASURED red (`.omo/evidence/p65t12b/b1g/gate3-rerun-team-keyword-mode.log`, the
+// retained sandbox `/tmp/omo-dsh-e2e-KzVhal`, independent recompute in
+// `arb-2/timeline-recompute.txt`): the lead's ONE child settles 195 ms after turn 1
+// closes, its rc.2 completion notice opens turn 2, and the positional per-role mock
+// cursor hands that NOTICE turn the scripted PASTE turn (`turn 2 = NOTICE, output =
+// PASTE_SUMMARY`), shifting every later turn by one (`turn 3 = PASTE_PROMPT, output
+// = CONTROL_SUMMARY`, `turn 4 = CONTROL_PROMPT, output = CONTROL_SUMMARY` again).
+// A bare `completed >= 3` turns THAT log green — a demonstrable false green
+// (ARB-2 §Q1/④). The fix is the SAME family as T12b-D6 (`drive.mjs:24438-24493`,
+// `mock-llm-server.mjs:508-541`) and touches NO mock infrastructure: the paste and
+// control steps carry `anchorText` = their OWN turn's prompt, so a notice-only
+// request replays a neutral `holdText` and the cursor does NOT advance; the scripted
+// turn releases exactly once, in the turn that really carries its prompt.
+//
+// ⚠️ SINGLE-LINE DERIVED ANCHORS, and why: the mock compares its anchor against the
+// RAW JSON body (`mock-llm-server.mjs:467` + `:533`), so a needle carrying a newline
+// can never match — a real newline arrives as the two-character escape `\n` on the
+// wire (measured: `TEAM_KEYWORD_PASTE_PROMPT` is 1835 bytes and DOES contain
+// newlines; retained red log line 59). Each anchor below is therefore the prompt's
+// OWN first line, derived at declaration time and never restated: verbatim prompt
+// bytes, single-line, quote-free, and unique to that turn.
+const TEAM_KEYWORD_PASTE_ANCHOR = TEAM_KEYWORD_PASTE_PROMPT.split('\n')[0]
+const TEAM_KEYWORD_CONTROL_ANCHOR = TEAM_KEYWORD_CONTROL_PROMPT.split('\n')[0]
+if (!TEAM_KEYWORD_PASTE_ANCHOR.length || TEAM_KEYWORD_PASTE_ANCHOR.includes('\n')
+  || TEAM_KEYWORD_PASTE_ANCHOR.includes('"') || TEAM_KEYWORD_PASTE_ANCHOR.includes('\\')) {
+  throw new Error('P6.5-T12b B1h anchor pin: the paste anchor must stay a single-line, quote-free verbatim prefix of the paste prompt')
+}
+if (!TEAM_KEYWORD_CONTROL_ANCHOR.length || TEAM_KEYWORD_CONTROL_ANCHOR.includes('\n')
+  || TEAM_KEYWORD_CONTROL_ANCHOR.includes('"') || TEAM_KEYWORD_CONTROL_ANCHOR.includes('\\')) {
+  throw new Error('P6.5-T12b B1h anchor pin: the control anchor must stay a single-line, quote-free verbatim prefix of the control prompt')
+}
+// The held replies are inert by construction: no keyword trigger phrase, no scenario
+// summary, no tool call — the text a parked turn is allowed to say while the mock
+// refuses to advance its cursor (`mock-llm-server.mjs:779-787` refuses an
+// `anchorText` that carries no `holdText` of its own).
+const TEAM_KEYWORD_HOLD_PASTE =
+  'MOCK-TEAM-KEYWORD-HOLD-PASTE-2f81: this turn of the lead carries nothing to answer yet.'
+const TEAM_KEYWORD_HOLD_CONTROL =
+  'MOCK-TEAM-KEYWORD-HOLD-CONTROL-5c97: this turn of the lead carries nothing to answer yet.'
 /** Derived body anchor: only the vendored team.md can put this on the wire. */
 const TEAM_BODY_ANCHOR = KEYWORD_TEXTS.team.slice(0, 120)
 
-/** Lead script: 3 turns (arm w/ delegation / paste / control); child: 2 steps. */
+/** Lead script: 3 turns (arm w/ delegation / paste / control); child: 2 steps.
+ *
+ *  P6.5-T12b B1h (ARB-2 Q1): the two FOLLOW-UP turns' steps are anchor-parked —
+ *  the step-boundary echo and the PASTE summary release only on the turn whose
+ *  request carries `TEAM_KEYWORD_PASTE_ANCHOR` (the paste prompt's own first line),
+ *  and the CONTROL summary only on the turn carrying `TEAM_KEYWORD_CONTROL_ANCHOR`.
+ *  A spurious wake (the child's rc.2 completion notice) therefore replays a neutral
+ *  hold and leaves the cursor where it stands, instead of consuming the next
+ *  scripted turn (measured mis-assignment in the header comment above). Turn 1's
+ *  three steps stay byte-for-byte unanchored: the mis-assignment never starts
+ *  there, and an unanchored step replays exactly as it always has. */
 function teamKeywordModeScript() {
   return {
     sisyphus: [
@@ -18928,14 +18539,32 @@ function teamKeywordModeScript() {
       { type: 'text', text: TEAM_KEYWORD_SUMMARY },
       {
         type: 'tool_call',
+        // B1h 锚序钉 ①: the paste turn's step-boundary echo releases only once the
+        // paste prompt itself is on this lane's request body.
+        anchorText: TEAM_KEYWORD_PASTE_ANCHOR,
+        holdText: TEAM_KEYWORD_HOLD_PASTE,
         name: 'bash',
         arguments: {
           command: KEYWORD_STEP_COMMAND,
           description: 'Echo the step marker again so the paste turn really ran',
         },
       },
-      { type: 'text', text: TEAM_KEYWORD_PASTE_SUMMARY },
-      { type: 'text', text: TEAM_KEYWORD_CONTROL_SUMMARY },
+      {
+        type: 'text',
+        // B1h 锚序钉 ②: same turn, same anchor — the paste summary is the turn's own
+        // output, so it parks on the same prompt as the step ahead of it.
+        anchorText: TEAM_KEYWORD_PASTE_ANCHOR,
+        holdText: TEAM_KEYWORD_HOLD_PASTE,
+        text: TEAM_KEYWORD_PASTE_SUMMARY,
+      },
+      {
+        type: 'text',
+        // B1h 锚序钉 ③: the control summary answers the negative-control prompt and
+        // nothing else — a wake that did not carry it holds instead of replying.
+        anchorText: TEAM_KEYWORD_CONTROL_ANCHOR,
+        holdText: TEAM_KEYWORD_HOLD_CONTROL,
+        text: TEAM_KEYWORD_CONTROL_SUMMARY,
+      },
     ],
     explore: [
       {
@@ -18960,7 +18589,100 @@ function isTeamInjectionSource(message) {
     && message.source.form === 'instructions'
 }
 
-export function analyzeTeamKeywordMode({ log, childLog, requests, providersJson, bootLog }, routes) {
+/** The producer kind the rc.2 child-completion notice lands as on the durable log
+ *  (measured, retained sandbox `/tmp/omo-dsh-e2e-KzVhal`: `user/message` seq 43
+ *  `source.kind=subagent-settled`, "Background subagent agent-1 finished…"). */
+const TEAM_KEYWORD_NOTICE_KIND = 'subagent-settled'
+
+/** The turn's OWN spoken line, read off the durable message — NOT `eventText`'s
+ *  JSON of the whole row: a real `assistant/message` also carries its `stream`
+ *  replay (measured, retained sandbox seq 52/60), so the loose blob would still
+ *  match a line the turn STOLE and never answered, and the ownership check would
+ *  green-light exactly the mis-assignment it exists to catch. Both durable shapes
+ *  are read: the live nested `data.message.content` and this file's own flat
+ *  fixture rows. */
+function teamKeywordAssistantText(event) {
+  const data = event?.data
+  if (data?.message !== undefined) return messageContentText(data.message)
+  if (typeof data?.text === 'string') return data.text
+  return messageContentText(data)
+}
+
+/**
+ * P6.5-T12b B1h (ARB-2 Q1) — the turn ledger this scenario's归属 checks read.
+ *
+ * Every `turn/start` carries its turn number on this format (measured: retained red
+ * log seq 5/39/56/65), every `assistant/message` carries the turn it answered, while
+ * `user/message` rows carry NONE — a prompt that arrives while no turn is open simply
+ * belongs to the NEXT turn that opens. So the walk keeps one open turn and parks
+ * unmatched user rows until it opens, which is the only attribution the durable bytes
+ * actually support. Nothing here invents a boundary: a turn with no `turn/start`
+ * degrades to the next free number, and a check that then cannot resolve its prompt
+ * reports FALSE rather than guessing.
+ */
+function teamKeywordTurnLedger(events) {
+  const ledger = new Map()
+  const ensure = (turn) => {
+    if (!ledger.has(turn)) {
+      ledger.set(turn, { prompts: [], notices: [], texts: [], ends: [], completed: false })
+    }
+    return ledger.get(turn)
+  }
+  let open = null
+  let pending = []
+  for (const event of events ?? []) {
+    if (event.type === 'turn/start') {
+      open = Number(event.data?.turn ?? ledger.size + 1)
+      const turn = ensure(open)
+      for (const row of pending) turn.prompts.push(row)
+      pending = []
+      continue
+    }
+    if (event.type === 'turn/end') {
+      const turn = ensure(Number(event.data?.turn ?? open ?? ledger.size + 1))
+      const kind = event.data?.reason?.kind ?? event.data?.reason
+      turn.ends.push(String(kind ?? 'unknown'))
+      if (kind === 'completed') turn.completed = true
+      open = null
+      continue
+    }
+    const row = {
+      seq: event.seq,
+      kind: String(event.data?.source?.kind ?? ''),
+      text: messageContentText(event.data),
+    }
+    if (event.type === 'user/message') {
+      if (open === null) pending.push(row)
+      else ensure(open).prompts.push(row)
+      continue
+    }
+    if (event.type === 'assistant/message') {
+      const turn = Number(event.data?.turn ?? open ?? NaN)
+      if (Number.isFinite(turn)) ensure(turn).texts.push(teamKeywordAssistantText(event))
+    }
+  }
+  for (const turn of ledger.values()) {
+    turn.notices = turn.prompts.filter((row) => row.kind === TEAM_KEYWORD_NOTICE_KIND)
+  }
+  return ledger
+}
+
+/** The turn numbers whose open turn really carried this prompt (verbatim bytes). */
+function teamKeywordTurnsOfPrompt(ledger, promptAnchor) {
+  return [...ledger.entries()]
+    .filter(([, turn]) => turn.prompts.some(
+      (row) => row.kind === 'user' && row.text.includes(promptAnchor)))
+    .map(([turn]) => turn)
+}
+
+/** The turn numbers whose assistant output carries this summary. */
+function teamKeywordTurnsOfSummary(ledger, summaryText) {
+  return [...ledger.entries()]
+    .filter(([, turn]) => turn.texts.some((text) => text.includes(summaryText)))
+    .map(([turn]) => turn)
+}
+
+export function analyzeTeamKeywordMode({ log, childLog, requests, providersJson, bootLog, actionObservations }, routes) {
   const events = log?.events ?? []
   const childEvents = childLog?.events ?? []
   const sisyphusRequests = requests.filter((request) => request.role === 'sisyphus')
@@ -18984,6 +18706,91 @@ export function analyzeTeamKeywordMode({ log, childLog, requests, providersJson,
     .map((event) => messageContentText(event.data))
   const childCarriers = keywordInjectedCarriers(childEvents, expectedText.slice(0, 240))
     .filter((entry) => isTeamInjectionSource(entry.message))
+
+  // ── P6.5-T12b B1h (ARB-2 Q1) — TURN OWNERSHIP, not a row count ──────────────
+  // The scenario's business chain is three prompts, and each prompt owes ONE closed
+  // turn holding ITS OWN summary. The old predicate counted `turn/end` rows
+  // (`=== 3`), which the retained mis-assigned log answers with FOUR rows while
+  // turn 2 = NOTICE speaks the PASTE turn's line — a bare `>= 3` there is the false
+  // green ARB-2 §Q1/④否决. So ownership is settled first: a prompt's turn must be
+  // the SAME completed turn as its summary, the three turns strictly increasing, and
+  // ONLY then does the count relax to `>= 3` — with an UPPER bound, because this
+  // scenario asks three things and its single child may wake the lead exactly once
+  // (rc.2: one completion notice per child), so 3 business turns + at most 1 inert
+  // notice wake is the whole legal shape; a 5th completed turn has no referent.
+  const ledger = teamKeywordTurnLedger(events)
+  const completedTurns = [...ledger.entries()]
+    .filter(([, turn]) => turn.completed)
+    .map(([turn]) => turn)
+  const businessLegs = [
+    ['arm', TEAM_KEYWORD_PROMPT, TEAM_KEYWORD_SUMMARY],
+    ['paste', TEAM_KEYWORD_PASTE_ANCHOR, TEAM_KEYWORD_PASTE_SUMMARY],
+    ['control', TEAM_KEYWORD_CONTROL_ANCHOR, TEAM_KEYWORD_CONTROL_SUMMARY],
+  ]
+  // Each business leg resolves to the ONE turn that carried its prompt; the leg is
+  // green only when that turn is unique, CLOSED, and is the ONE turn that spoke its
+  // own summary. A summary answered in someone else's turn (the measured NOTICE theft),
+  // a prompt that never got its own turn, and a summary spoken twice are all red HERE
+  // — they are never forgiven by a relaxed count.
+  const legResolved = businessLegs.map(([label, promptAnchor, summaryText]) => {
+    const promptTurns = teamKeywordTurnsOfPrompt(ledger, promptAnchor)
+    const summaryTurns = teamKeywordTurnsOfSummary(ledger, summaryText)
+    // Once, and only once: the retained red log answered the control prompt TWICE
+    // (turns 3 and 4 both spoke `CONTROL_SUMMARY`) because the tail of the script
+    // replayed — a line spoken twice is not one turn owning its own output. Read off
+    // the durable MESSAGE, not the row blob (see teamKeywordAssistantText).
+    const summaryOccurrences = events.filter((event) => event.type === 'assistant/message'
+      && teamKeywordAssistantText(event).includes(summaryText)).length
+    const turnNumber = promptTurns.length === 1 ? promptTurns[0] : undefined
+    return {
+      label,
+      turnNumber,
+      summaryOccurrences,
+      ownTurnCompleted: promptTurns.length === 1 && summaryTurns.length === 1
+        && summaryOccurrences === 1
+        && summaryTurns[0] === promptTurns[0]
+        && ledger.get(promptTurns[0]).completed === true,
+    }
+  })
+  const legCheck = (label) => legResolved.find((leg) => leg.label === label)?.ownTurnCompleted === true
+  const resolvedTurnNumbers = legResolved.map((leg) => leg.turnNumber)
+  const noticeTurns = [...ledger.entries()]
+    .filter(([, turn]) => turn.notices.length > 0)
+    .map(([turn]) => turn)
+  const businessSummaryTexts = [TEAM_KEYWORD_SUMMARY, TEAM_KEYWORD_PASTE_SUMMARY, TEAM_KEYWORD_CONTROL_SUMMARY]
+  // Completed turns OUTSIDE the three business turns: every one of them must be the
+  // ONE wake this scenario legitimately produces — opened by the child's completion
+  // notice and carrying NO business summary of its own (a turn that stole a scripted
+  // business turn is not an inert wake, it is the mis-assignment itself).
+  const noticeRows = [...ledger.values()].flatMap((turn) => turn.notices)
+  // Completed turns OUTSIDE the three business turns: every one of them must be the
+  // ONE wake this scenario legitimately produces — opened by the child's completion
+  // notice and carrying NO business summary of its own (a turn that stole a scripted
+  // business turn is not an inert wake, it is the mis-assignment itself).
+  //
+  // ⚠️ The notice does not owe a turn of its own. Measured on the fixed run: with
+  // the driver serialised the notice landed INSIDE the paste turn's span —
+  // `.omo/evidence/p65t12b/b1h/single-1.log` (sandbox `/tmp/omo-dsh-e2e-w3NZlm`,
+  // `noticeTurns=[2]`, `extraCompletedTurns=[]`, `completed=[1,2,3]`, every business
+  // leg GREEN; red only on this rule's first, too-strict form) and green on the same
+  // bytes-shape in `single-2.log` (sandbox `/tmp/omo-dsh-e2e-udxJ0Y`). The host
+  // folds a notice into whichever turn is open; each business turn still owned its
+  // own line. A rule that demanded one turn per notice would report THAT correct run
+  // red, which is the same class of invented bar ARB-2 否决 on the count side. What
+  // stays钉: at most ONE extra completed turn, each explained BY a notice row, no
+  // business summary in it, and at most the ONE notice this ONE child may announce.
+  const extraCompletedTurns = completedTurns.filter((turn) => !ledger.get(turn).prompts
+    .some((row) => row.kind === 'user' && (
+      row.text.includes(TEAM_KEYWORD_PROMPT)
+      || row.text.includes(TEAM_KEYWORD_PASTE_ANCHOR)
+      || row.text.includes(TEAM_KEYWORD_CONTROL_ANCHOR))))
+  const extraTurnsAreInertNoticeWakes = extraCompletedTurns.length <= 1
+    && noticeRows.length <= 1
+    && extraCompletedTurns.every((turn) => {
+      const row = ledger.get(turn)
+      return row.notices.length === 1
+        && !businessSummaryTexts.some((text) => row.texts.some((t) => t.includes(text)))
+    })
 
   const checks = {
     pluginLoaded: pluginsLoaded(bootLog),
@@ -19019,8 +18826,32 @@ export function analyzeTeamKeywordMode({ log, childLog, requests, providersJson,
     teamBodyAbsentFromFirstRequest: anchorRequestIndex > 0,
     stepToolCallExecuted: events.some((event) =>
       event.type === 'tool/result' && eventTextFlat(event).includes(KEYWORD_STEP_MARKER)),
-    leadTurnsCompleted: events.filter((event) =>
-      event.type === 'turn/end' && (event.data?.reason?.kind ?? event.data?.reason) === 'completed').length === 3,
+    // 下限+上限钉（ARB-2 §Q1 末条「上限必须钉」）：三问三答是下限，唯一的合法
+    // 加项是那一条 child completion notice 的 inert wake；第 5 枚 completed 无指涉
+    // = 红。裸 `>= 3` 单独是绿在已错位日志上的假绿，所以它必须和归属、上限同判。
+    leadTurnsCompleted: completedTurns.length >= 3 && completedTurns.length <= 4
+      && extraTurnsAreInertNoticeWakes,
+    // Ownership, one named check per business turn: prompt ↔ ITS OWN summary ↔
+    // ITS OWN completed `turn/end`, in this same turn.
+    armTurnCarriesItsOwnCompletedTurn: legCheck('arm'),
+    pasteTurnCarriesItsOwnCompletedTurn: legCheck('paste'),
+    controlTurnCarriesItsOwnCompletedTurn: legCheck('control'),
+    // The three owned turns keep the order the driver submitted them in; a log that
+    // answered the control before the paste, or two prompts out of one turn, breaks
+    // strictness here instead of passing on counts.
+    businessTurnsStrictlyIncreasing: resolvedTurnNumbers.every(
+      (turn) => Number.isFinite(turn))
+      && resolvedTurnNumbers[0] < resolvedTurnNumbers[1]
+      && resolvedTurnNumbers[1] < resolvedTurnNumbers[2],
+    // The spurious wake stays VISIBLE and stays inert: at most one completed turn
+    // outside the three owned turns, and it exists only because the child's single
+    // completion notice opened it and said nothing business.
+    extraCompletedTurnIsInertNoticeWake: extraTurnsAreInertNoticeWakes,
+    // The driver's OWN serialisation verdict travels on the record (ARB-2 §Q1:
+    // 本场景 follow-up 等自己的 durable summary 完成后再提交下一条 prompt) — a park
+    // that expired reports itself instead of shipping the next prompt into the race.
+    promptParksReachedBeforeNextPrompt: (actionObservations ?? []).length === 3
+      && (actionObservations ?? []).every((row) => row.reached === true),
     // Non-vacuity of the idempotence control: the paste really carried the body.
     pasteTurnCarriedTheInjectedBody: events.some((event) => event.type === 'user/message'
         && event.data?.source?.kind === 'user'
@@ -19051,6 +18882,15 @@ export function analyzeTeamKeywordMode({ log, childLog, requests, providersJson,
       expectedTextLength: expectedText.length,
       anchorRequestIndex,
       childCarrierCount: childCarriers.length,
+      // B1h: the ownership ledger rides the verdict, so a red names the turn that
+      // stole the line instead of leaving a count to be argued about.
+      completedTurns,
+      businessTurns: legResolved.map(({ label, turnNumber, summaryOccurrences }) => ({
+        label, turnNumber: turnNumber ?? null, summaryOccurrences,
+      })),
+      noticeTurns,
+      extraCompletedTurns,
+      promptParks: (actionObservations ?? []).map(({ note, reached }) => ({ note, reached })),
     },
   }
 }
@@ -19472,41 +19312,70 @@ function fabricatedTeamKeywordInjection(text) {
 }
 
 /**
- * The fabricated GOOD input for `team-keyword-mode`: ONE lead injection (turn 1,
- * splice at seq 4, claim at seq 7 — the claim sits after the step-boundary bash
- * pair because the scenario's own script arms at pre-step and the injected batch
- * is claimed at the NEXT boundary), a paste turn whose user message carries the
- * SAME bytes as a plain `user` source (the idempotence premise), a keyword-free
- * control turn, and a member child that ran the keyword text and never armed.
+ * The fabricated GOOD input for `team-keyword-mode`: ONE lead injection (the arm
+ * turn, splice then claim — the claim sits after the step-boundary bash pair because
+ * the scenario's own script arms at pre-step and the injected batch is claimed at the
+ * NEXT boundary), a paste turn whose user message carries the SAME bytes as a plain
+ * `user` source (the idempotence premise), a keyword-free control turn, and a member
+ * child that ran the keyword text and never armed.
  *
  * The child log exists with `origin: 'subagent'` and its task text really
  * contains `team mode` — the negative (`childSessionNotReleasedForTeam`) is
  * non-vacuous only if the positive side of the child is in the fixture.
+ *
+ * P6.5-T12b B1h (ARB-2 §验收③): the GOOD shape is now the ONE shape the retained
+ * red sandbox proved legal — FOUR completed turns carrying TURN NUMBERS, of which
+ * three are the owned business turns (arm / paste / control, each prompt in the SAME
+ * closed turn as its own summary) and one is the inert wake the lead's single child
+ * completion notice opens (turn 2: it speaks the parked turns' neutral HOLD text and
+ * no business summary). Turn numbers and `turn/start` rows are the bytes the real
+ * durable log carries (measured `/tmp/omo-dsh-e2e-KzVhal` seq 5/39/56/65), so the
+ * analyzer's ownership ledger is exercised by the fixture and not only by a live run.
  */
 function fabricatedTeamKeywordGoodInput(routes) {
   const expectedText = buildExpectedInjectedText('team')
   const injected = fabricatedTeamKeywordInjection(expectedText)
   const leadEvents = [
-    { seq: 1, type: 'user/message', data: { role: 'user', content: [{ type: 'text', text: TEAM_KEYWORD_PROMPT }], source: { kind: 'user' } } },
-    { seq: 2, type: 'tool/call', data: { name: 'explore', arguments: JSON.stringify({ prompt: TEAM_CHILD_TASK_TEXT, run_in_background: false }) } },
-    { seq: 3, type: 'tool/result', data: { message: { content: [{ type: 'tool-result', callId: 'call-e1', content: [{ type: 'text', text: TEAM_CHILD_FINDINGS }] }] } } },
-    { seq: 4, type: 'agent/inbox/spliced', data: { target: 'next-step', inserted: [injected] } },
-    { seq: 5, type: 'tool/call', data: { name: 'bash', arguments: JSON.stringify({ command: KEYWORD_STEP_COMMAND }) } },
-    { seq: 6, type: 'tool/result', data: { message: { content: [{ type: 'tool-result', callId: 'call-1', content: [{ type: 'text', text: KEYWORD_STEP_MARKER }] }] } } },
-    { ...fabricatedKeywordInjectedEvent(expectedText, injected.source, injected.id), seq: 7 },
-    { seq: 8, type: 'assistant/message', data: { text: TEAM_KEYWORD_SUMMARY } },
-    { seq: 9, type: 'turn/end', data: { reason: { kind: 'completed' } } },
-    { seq: 10, type: 'user/message', data: { role: 'user', content: [{ type: 'text', text: TEAM_KEYWORD_PASTE_PROMPT }], source: { kind: 'user' } } },
-    { seq: 11, type: 'tool/call', data: { name: 'bash', arguments: JSON.stringify({ command: KEYWORD_STEP_COMMAND }) } },
-    { seq: 12, type: 'tool/result', data: { message: { content: [{ type: 'tool-result', callId: 'call-2', content: [{ type: 'text', text: KEYWORD_STEP_MARKER }] }] } } },
-    { seq: 13, type: 'assistant/message', data: { text: TEAM_KEYWORD_PASTE_SUMMARY } },
-    { seq: 14, type: 'turn/end', data: { reason: { kind: 'completed' } } },
-    { seq: 15, type: 'user/message', data: { role: 'user', content: [{ type: 'text', text: TEAM_KEYWORD_CONTROL_PROMPT }], source: { kind: 'user' } } },
-    { seq: 16, type: 'assistant/message', data: { text: TEAM_KEYWORD_CONTROL_SUMMARY } },
-    { seq: 17, type: 'turn/end', data: { reason: { kind: 'completed' } } },
+    // ── turn 1 — arm (the injected batch is claimed at THIS boundary) ──
+    { seq: 1, type: 'turn/start', data: { turn: 1 } },
+    { seq: 2, type: 'user/message', data: { role: 'user', content: [{ type: 'text', text: TEAM_KEYWORD_PROMPT }], source: { kind: 'user' } } },
+    { seq: 3, type: 'tool/call', data: { name: 'explore', arguments: JSON.stringify({ prompt: TEAM_CHILD_TASK_TEXT, run_in_background: false }) } },
+    { seq: 4, type: 'tool/result', data: { message: { content: [{ type: 'tool-result', callId: 'call-e1', content: [{ type: 'text', text: TEAM_CHILD_FINDINGS }] }] } } },
+    { seq: 5, type: 'agent/inbox/spliced', data: { target: 'next-step', inserted: [injected] } },
+    { seq: 6, type: 'tool/call', data: { name: 'bash', arguments: JSON.stringify({ command: KEYWORD_STEP_COMMAND }) } },
+    { seq: 7, type: 'tool/result', data: { message: { content: [{ type: 'tool-result', callId: 'call-1', content: [{ type: 'text', text: KEYWORD_STEP_MARKER }] }] } } },
+    { ...fabricatedKeywordInjectedEvent(expectedText, injected.source, injected.id), seq: 8 },
+    { seq: 9, type: 'assistant/message', data: { turn: 1, text: TEAM_KEYWORD_SUMMARY } },
+    { seq: 10, type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } },
+    // ── turn 2 — the ONE legal extra turn: the child's completion notice wakes the
+    // lead, the anchored script parks, and the lane says only its neutral HOLD ──
+    { seq: 11, type: 'turn/start', data: { turn: 2 } },
+    { seq: 12, type: 'user/message', data: { role: 'user', content: [{ type: 'text', text: 'Background subagent agent-1 finished and will do no further work unless prompted.' }], source: { kind: TEAM_KEYWORD_NOTICE_KIND } } },
+    { seq: 13, type: 'assistant/message', data: { turn: 2, text: TEAM_KEYWORD_HOLD_PASTE } },
+    { seq: 14, type: 'turn/end', data: { turn: 2, reason: { kind: 'completed' } } },
+    // ── turn 3 — paste (idempotence control, carried the body as plain user text) ──
+    { seq: 15, type: 'turn/start', data: { turn: 3 } },
+    { seq: 16, type: 'user/message', data: { role: 'user', content: [{ type: 'text', text: TEAM_KEYWORD_PASTE_PROMPT }], source: { kind: 'user' } } },
+    { seq: 17, type: 'tool/call', data: { name: 'bash', arguments: JSON.stringify({ command: KEYWORD_STEP_COMMAND }) } },
+    { seq: 18, type: 'tool/result', data: { message: { content: [{ type: 'tool-result', callId: 'call-2', content: [{ type: 'text', text: KEYWORD_STEP_MARKER }] }] } } },
+    { seq: 19, type: 'assistant/message', data: { turn: 3, text: TEAM_KEYWORD_PASTE_SUMMARY } },
+    { seq: 20, type: 'turn/end', data: { turn: 3, reason: { kind: 'completed' } } },
+    // ── turn 4 — control (keyword-free prose) ──
+    { seq: 21, type: 'turn/start', data: { turn: 4 } },
+    { seq: 22, type: 'user/message', data: { role: 'user', content: [{ type: 'text', text: TEAM_KEYWORD_CONTROL_PROMPT }], source: { kind: 'user' } } },
+    { seq: 23, type: 'assistant/message', data: { turn: 4, text: TEAM_KEYWORD_CONTROL_SUMMARY } },
+    { seq: 24, type: 'turn/end', data: { turn: 4, reason: { kind: 'completed' } } },
   ]
   return {
     log: { header: { id: 'fabricated-team-keyword-mode' }, events: leadEvents },
+    // The driver's serialisation verdict: three parks, all reached (the analyzer
+    // re-asserts the count AND the verdict, so a fixture that dropped a park, or a
+    // run whose park expired, cannot ride the green).
+    actionObservations: [
+      { note: 'arm', reached: true },
+      { note: 'paste', reached: true },
+      { note: 'control', reached: true },
+    ],
     childLog: {
       header: { id: 'fabricated-team-keyword-child', origin: 'subagent', parentSession: 'fabricated-team-keyword-mode' },
       events: [
@@ -30354,7 +30223,7 @@ const SCENARIOS = [
     //   * LEGACY — a `run_in_background: true` delegation from the conductor on a
     //     ONE-SHOT background row (the shipped concerto rows are `continuable`,
     //     and a continuable child has no background job at all; see the scenario
-    //     section's fact 2 and `enableOneShotBackgroundExplore`) → `kind:'subagent'`;
+    //     section's fact 2; the row flip died with the 0.2.0 face at T12b-B1e) → `kind:'subagent'` on LEGACY ONLY —
     //   * ACTIVATION (rc.2 / child-preset) — ONE `bash` call with
     //     `run_in_background: true`, the job kind this face really produces
     //     (`dsh-tool-bash/lib/index.js:408-418`), and NO delegation at all: the
@@ -30376,10 +30245,9 @@ const SCENARIOS = [
       ? ['sisyphus']
       : ['sisyphus', BACKGROUND_NOTIFICATION_EXPECTED_LABEL],
     script: backgroundNotificationScript,
-    // The scenario-local preset edit that makes a real JobRegistry entry
-    // possible (runs after boot, before the session composes its tools); on the
-    // activation face it declares ZERO edits — the bash Job needs no row flip.
-    augmentMaterialized: enableOneShotBackgroundExplore,
+    // T12b-B1e: ZERO scenario-local edits — the one-shot row flip lived on the
+    // retired 0.2.0 template face; the activation bash Job registers its own
+    // `kind:'bash'` job (dsh-tool-bash/lib/index.js:408-418) and needs no flip.
     analysisInput: (sandbox) => (
       E2E_SHAPE === E2E_SHAPE_ACTIVATION
         ? {
@@ -30814,8 +30682,38 @@ const SCENARIOS = [
     // released, idempotence on the pasted body, and a keyword-free control.
     // See the analyzer's header for the turn map.
     name: 'team-keyword-mode',
-    prompt: TEAM_KEYWORD_PROMPT,
-    followupPrompts: [TEAM_KEYWORD_PASTE_PROMPT, TEAM_KEYWORD_CONTROL_PROMPT],
+    // P6.5-T12b B1h (ARB-2 §Q1): `actions`, not `prompt` + `followupPrompts`. The
+    // two fields hand the driver ONE wait per prompt and that wait counts rows, so
+    // the child's completion notice could answer prompt 2's wait before the paste turn
+    // ever ran (the retained mis-assigned timeline in `arb-2/timeline-recompute.txt`).
+    // Here each prompt is submitted only after ITS OWN summary closed the turn ahead
+    // of it — scenario-scoped parks on the existing `await` action kind, with the
+    // verdict recorded in `actionObservations` and re-asserted by the analyzer. The
+    // prompt BYTES are unchanged; the global loop and every global window are
+    // untouched.
+    actions: [
+      { kind: 'prompt', text: TEAM_KEYWORD_PROMPT },
+      {
+        kind: 'await',
+        note: 'arm turn: its own summary durable AND its turn/end closed, before the paste prompt',
+        until: (_boot, sandbox, sessionId) => awaitTeamKeywordTurnOwned(
+          sandbox, sessionId, TEAM_KEYWORD_SUMMARY),
+      },
+      { kind: 'prompt', text: TEAM_KEYWORD_PASTE_PROMPT },
+      {
+        kind: 'await',
+        note: 'paste turn: its own summary durable AND its turn/end closed, before the control prompt',
+        until: (_boot, sandbox, sessionId) => awaitTeamKeywordTurnOwned(
+          sandbox, sessionId, TEAM_KEYWORD_PASTE_SUMMARY),
+      },
+      { kind: 'prompt', text: TEAM_KEYWORD_CONTROL_PROMPT },
+      {
+        kind: 'await',
+        note: 'control turn: its own summary durable AND its turn/end closed, before the settle',
+        until: (_boot, sandbox, sessionId) => awaitTeamKeywordTurnOwned(
+          sandbox, sessionId, TEAM_KEYWORD_CONTROL_SUMMARY),
+      },
+    ],
     roles: ['sisyphus', 'explore'],
     // T12a-B2FIX-D #19 — the flake window, THIS scenario only, activation only
     // (see awaitTeamKeywordLeadTurnCompleted for the measured sampling record).
@@ -31778,35 +31676,14 @@ async function runScenario(def, baseRoutes) {
       + `${copyStamp.map((entry) => `${entry.role}→${basename(entry.file)}:1`).join(', ')}`,
     )
 
-    // P5-T5: the SECOND MOCKROLE face. Team members are omo-team children whose
-    // persona bytes ship inside roster-seats.ts, so their lane markers are stamped
-    // into the staged omo-team copy — same before-boot, self-verified discipline.
-    // SIX team scenarios carry `teamRoles` since P5-T9 (same family as
-    // stageOmoTeamCopy above); every other scenario is unchanged (the block is
-    // skipped entirely).
+    // P5-T5 → T10-B4 → T12b-B1e MONOMORPH: team members are child presets whose
+    // persona bytes live on the staged omo-agents copy's system-sections
+    // (<seat>-persona.md, child-presets.ts/persona-prompts.ts) — team-create's
+    // only arm passes {agentPreset, agentOptions} (T10 裁定③), so THIS stamp onto
+    // that real carrier is the ONLY seat face that mounts. The roster-seats.ts
+    // trio stamp (P5-T5's second face) is PHYSICALLY DELETED with the trio: it
+    // stamped bytes nothing mounted. Self-verified, before boot, same discipline.
     if (def.stageOmoTeamCopy === true) {
-      const teamStamp = await stampTeamSeatPersonasIntoOmoTeamCopy(sandbox, def.teamRoles)
-      writeFileSync(join(sandbox.root, 'mock-role-team-stamp.json'), `${JSON.stringify(teamStamp, null, 2)}\n`)
-      console.error(
-        `drive: [${def.name}] MOCKROLE stamped into the staged omo-team copy BEFORE boot: `
-        + `${teamStamp.map((entry) => `${entry.seat}→${basename(entry.file)}`).join(', ')}`,
-      )
-    }
-    // T10-B4 root-cause fix — the member lanes' persona SOURCE moved shape: on
-    // the activation (rc.2) shape team-create's child-preset arm passes ONLY
-    // {agentPreset, agentOptions} (tools/team-create.ts:600-602, T10 裁定③) and
-    // the persona is carried by the child preset registered at boot:
-    // personaRow(seatId) → buildAgentPersona(seatId) → the staged omo-agents
-    // copy's system-sections/<seat>-persona.md (child-presets.ts:215-220,
-    // persona-prompts.ts:177-180). The roster-seats stamp above is therefore
-    // DEAD bytes on this shape — measured: no MOCKROLE in the rc.2 child
-    // system/message ⇒ mock 400 mock_role_missing ⇒ member lanes died. The fix
-    // stamps the SAME marker with the SAME before-boot discipline onto the NEW
-    // carrier (same face, same stamp function, self-verified through the
-    // plugin's own buildAgentPersona READ face). LEGACY STAYS BYTE-UNCHANGED:
-    // this leg is activation-only; rc.2 / child-preset semantics are untouched —
-    // only the scenario's staging moved onto the persona's real source.
-    if (def.stageOmoTeamCopy === true && E2E_SHAPE === E2E_SHAPE_ACTIVATION) {
       const childSeatStamp = await stampMockRoleMarkersIntoPluginCopy(sandbox, def.teamRoles)
       writeFileSync(join(sandbox.root, 'mock-role-child-seat-stamp.json'), `${JSON.stringify(childSeatStamp, null, 2)}\n`)
       console.error(
@@ -31829,10 +31706,9 @@ async function runScenario(def, baseRoutes) {
     // edits therefore reached no face at all: the explore child's descriptor still
     // read `mode=continuable` against a materialized row of `one-shot`, and the
     // prometheus child's `request/header` still advertised no `write` against a
-    // materialized row with no `toolFilter`. The template is the one face both
-    // generations descend from — `pluginTemplateCompositionPath()` carries the
-    // citations — so the edit moved to it, and to the only point in the sequence
-    // that is upstream of `register()`.
+    // materialized row with no `toolFilter`. T12b-B1e monomorph: every fixture
+    // edit now sits on the child-presets.ts call site of the sandbox copy — the
+    // only face the mounted child preset descends from — upstream of `register()`.
     //
     // WP2 MAJOR-1: the fixture's RETURN VALUE is part of the contract — it names
     // every (row, key, after) it changed, and a fixture that returns nothing
@@ -31858,16 +31734,11 @@ async function runScenario(def, baseRoutes) {
     child = boot.child
     console.error(`drive: [${def.name}] web ready on 127.0.0.1:${boot.port} (transport ${boot.transport})`)
 
-    // The plugin sync materializes the concerto preset at boot — from the
-    // stamped and (where declared) row-edited copy above — and then
-    // appendMockRoleMarker stamps the same markers into the MATERIALIZED file:
-    // load-bearing on the 0.1.5 pin, where that file IS the mounted face, and a
-    // line-anchored no-op on 0.2.x, where the copy's stamp has already put each
-    // marker on the first content line.
-    // P2-T18: verify where each marker LANDED (grep/line-number check) — the
-    // parade gates on it, and every scenario carries the raw detail.
-    for (const role of def.roles) appendMockRoleMarker(sandbox, role)
-    const markerLanding = def.roles.map((role) => verifyMockRoleMarkerLanding(sandbox, role))
+    // T12b-B1e: the post-boot materialized-file stamp (appendMockRoleMarker) and
+    // its write-face grep (verifyMockRoleMarkerLanding) are PHYSICALLY DELETED —
+    // the boot sync WRITES that file and NOTHING reads it. `markerLanding` now
+    // derives from the READ-face gate below: same exactly-once law, per role, on
+    // the bytes the runtime actually mounts.
 
     // P4.5-T6 — the composition ASSERTION face.
     //
@@ -31875,16 +31746,11 @@ async function runScenario(def, baseRoutes) {
     // session is about to compose from is asserted here over the READ face' and
     // that was TRUE ON HALF THE RUNTIMES. The two hosts do not answer
     // `agentPresets/read` from the same place:
-    //   • 0.2.x answers from register(), which rendered the plugin COPY TEMPLATE
-    //     at apply() time — so `augmentMaterialized`'s row edits ARE on this face
-    //     (they are made in that same copy, before boot), while
-    //     `appendMockRoleMarker`'s post-boot stamp on the materialized file is
-    //     NOT, and never was;
-    //   • 0.1.5 answers from FILE DISCOVERY — this sandbox's own materialized
-    //     file, which the plugin wrote at boot FROM that same copy — so BOTH
-    //     edits are on this face, the fixture's directly and the marker's through
-    //     the copy the render read.
-    // So the read face is not one thing. What holds on both: every value
+    //   • register() answers from the composition it rendered at apply() time —
+    //     from the stamped and (where declared) row-edited plugin COPY TEMPLATE,
+    //     which is exactly where this driver stamps and edits, BEFORE boot. The
+    //     post-boot materialized-file stamp died with the 0.1.5 face (T12b-B1e).
+    // What holds:
     // asserted here is derived from src/roster.ts (the write face's source) or
     // from the scenario's own declared edit list above — never read off the
     // bytes under assertion — and a (row, key) the scenario declared it edited
@@ -31975,7 +31841,7 @@ async function runScenario(def, baseRoutes) {
     // the same documents into B3_CHILD_READ_DIR) and archived in the validator's
     // envelope contract `{result:{value:{content}}}`. NO fallback to the materialized
     // file, for the conductor or for the child.
-    const readFaceShape = E2E_SHAPE === E2E_SHAPE_ACTIVATION ? 'child-preset' : 'legacy'
+    const readFaceShape = 'child-preset'
     const childReadDir = join(readFaceDir, 'child-read')
     if (readFaceShape === 'child-preset') {
       mkdirSync(childReadDir, { recursive: true })
@@ -32132,6 +31998,10 @@ async function runScenario(def, baseRoutes) {
       ...verifyMockRoleMarkersOnReadFace(sandbox, conductorGateRoles),
       ...verifyMockRoleMarkersOnChildFaces(sandbox, childGateRoles),
     ]
+    // T12b-B1e: THE marker landing of record is the READ face — every declared
+    // role exactly once on the face that carries its persona (the same entries the
+    // gate-above refuses to relax; the parade and every verdict consume these).
+    const markerLanding = readFaceMarkers
     writeFileSync(join(readFaceDir, 'mock-role-markers.json'), `${JSON.stringify(readFaceMarkers, null, 2)}\n`)
     const readFaceMisses = readFaceMarkers.filter((entry) => entry.ok !== true)
     if (readFaceMisses.length > 0) {

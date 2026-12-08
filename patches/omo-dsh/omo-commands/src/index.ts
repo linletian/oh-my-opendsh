@@ -432,14 +432,14 @@ export function apply(ctx: CommandsRegistrationContext): void {
         const value = injected.omoRuntimeShape as { shape?: unknown; source?: unknown } | undefined
         const shape = value !== null && typeof value === 'object' ? value.shape : undefined
         const source = value !== null && typeof value === 'object' ? value.source : undefined
-        if ((shape === 'legacy' || shape === 'child-preset')
+        if (shape === 'child-preset'
           && (source === 'explicit' || source === 'probe')) {
           consumedRuntimeShape = { shape, source }
           log(`[omo-commands] runtime shape=${shape} (source=${source})`)
         } else {
           log('[omo-commands] runtime shape degraded: omoRuntimeShape unresolved '
             + `(shape=${String(shape)} source=${String(source)}) — nothing consumed; `
-            + 'set OMO_RUNTIME_SHAPE=legacy|child-preset or await the settled probe')
+            + 'set OMO_RUNTIME_SHAPE=child-preset or await the settled probe')
         }
       })
     } else {
@@ -447,7 +447,7 @@ export function apply(ctx: CommandsRegistrationContext): void {
       // P2-T16 provide-face precedent) and stays off the boot-log anchors.
       console.warn('[omo-commands] omoRuntimeShape NOTE: this host exposes no ctx.inject; '
         + 'the runtime shape is NOT consumed by omo-commands and no probe runs here — '
-        + 'state it explicitly with OMO_RUNTIME_SHAPE=legacy|child-preset (plan §4.3)')
+        + 'state it explicitly with OMO_RUNTIME_SHAPE=child-preset (plan §4.3)')
     }
   } catch (err) {
     log(`[omo-commands] runtime shape degraded: ${err instanceof Error ? err.message : String(err)}`)

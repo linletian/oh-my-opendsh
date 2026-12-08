@@ -669,7 +669,7 @@ describe('P6.5-T10-B2 team-shutdown is shape-inert', () => {
     return { sends: channel.sends, status: (store.get(state.teamRunId) ?? { status: 'gone' }).status }
   }
 
-  it('legacy run: request + approve touch sendMessage only', async () => {
+  it('a run without activationName (legacy form retired at T12b): request + approve touch sendMessage only', async () => {
     const { sends } = await runHandshake(false)
     expect(sends.length).toBeGreaterThan(0)
   })

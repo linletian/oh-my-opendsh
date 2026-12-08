@@ -64,8 +64,9 @@ run_gate() {
 
 run_gate "typecheck"          pnpm typecheck
 run_gate "unit tests"         pnpm vitest run
-# Gate 3 ACTIVATION face (mirrors the workflow step's env; T12a rc.2-leg recipe
-# of record). KNOWN-RED WAIVER ROSTER, not an effective exemption (owner ruling
+# Gate 3 ACTIVATION face (T12b-B1c DP-3: activation is the driver's OWN default
+# now — the shape env knobs are gone, mirrors the workflow step). KNOWN-RED
+# WAIVER ROSTER, not an effective exemption (owner ruling
 # 2026-12-08): the driver is expected 43/48, so ITS OWN non-zero exit does not
 # stop the chain here — that is the local twin of the workflow step's
 # continue-on-error, whose only meaning is 'this step does not fail the job'.
@@ -79,7 +80,7 @@ OMO_GATE3_LOG="$(mktemp "${TMPDIR:-/tmp}/ci-local-gate3.XXXXXX.log")"
 echo ""
 echo "=============================================================="
 echo "ci-local: gate ${STAGE}/8 — mock-LLM e2e (known-red waiver roster, machine-checked next)"
-echo "ci-local: \$ OMO_E2E_SHAPE=activation OMO_RUNTIME_SHAPE=child-preset pnpm test:e2e > ${OMO_GATE3_LOG} 2>&1; cat ${OMO_GATE3_LOG}"
+echo "ci-local: \$ pnpm test:e2e > ${OMO_GATE3_LOG} 2>&1; cat ${OMO_GATE3_LOG}"
 echo "=============================================================="
 # REDIRECT, not pipe — load-bearing: the driver flushes its ~450KB verdict and
 # then calls process.exit() (drive.mjs:34375); a pipe write is async and can be
@@ -87,8 +88,11 @@ echo "=============================================================="
 # scenarioCounts), a regular-file write is synchronous and complete. The log is
 # echoed back with cat so the console still shows everything, and `|| rc=`
 # carries the driver's real exit code past the shell.
+# T12b-B1c (DP-3): activation is now the driver's OWN default face (legacy is
+# deleted), so the shape env knobs are gone from this command — the driver reads
+# one shape it cannot drift, and one fewer knob cannot disagree with the roster.
 OMO_GATE3_RC=0
-env OMO_E2E_SHAPE=activation OMO_RUNTIME_SHAPE=child-preset pnpm test:e2e > "$OMO_GATE3_LOG" 2>&1 || OMO_GATE3_RC=$?
+pnpm test:e2e > "$OMO_GATE3_LOG" 2>&1 || OMO_GATE3_RC=$?
 cat "$OMO_GATE3_LOG"
 if [[ "$OMO_GATE3_RC" != "0" ]]; then
   echo "ci-local: gate ${STAGE}/8 (mock-LLM e2e) exited ${OMO_GATE3_RC} — under the registered waiver the chain continues; the verification below decides whether this is still the EXACT shape that was waived" >&2
@@ -111,6 +115,7 @@ if ! diff -u \
 fi
 rm -f "${TMPDIR:-/tmp}/omo-g3-verify-drift.$$.diff"
 #: OMO-G3-VERIFY-BEGIN — the judgement itself. Keep this block
+#: D-accounting (T12b-B1e): registered scenarios deleted by name = D=0 — the monomorphic pass deleted only fixtures/stamps INSIDE scenarios, no scenario registration; N=48-D=48, red=5 (the five G-family names below, untouched), pass=N-5=43, skipped=0.
 #: byte-identical (after dedent) with scripts/ci-local.sh.
 OMO_G_FAMILY_ROSTER='["json-error-recovery-pi-ai-lane","empty-task-response-corrected","webfetch-private-target-unprobed","web-search-fetch-roundtrip","web-search-credential-missing"]'
 node --input-type=module -e '
@@ -176,7 +181,10 @@ if [[ -z "$OMO_RC2_NODE_MODULES" ]]; then
   echo "ci-local: FAIL — cannot resolve the installed dsh's node_modules from the dsh binary" >&2
   exit 2
 fi
-run_gate "session-free proofs" env OMO_RUNTIME_SHAPE=child-preset OMO_RC2_NODE_MODULES="$OMO_RC2_NODE_MODULES" scripts/run-proofs.sh
+# T12b-B1c (DP-3): run-proofs is single-form child-preset by default, so only
+# the activation-tree locator (OMO_RC2_NODE_MODULES) is passed — it is NOT a
+# shape switch, it is the resolved rc.2 install tree the migrated legs mount.
+run_gate "session-free proofs" env OMO_RC2_NODE_MODULES="$OMO_RC2_NODE_MODULES" scripts/run-proofs.sh
 
 echo ""
 # NOT "all 8 gates green" — gate 3 is red by design under a registered waiver

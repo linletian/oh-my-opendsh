@@ -107,7 +107,7 @@ import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, mkdtemp
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { E2E_SHAPE_ACTIVATION, E2E_SHAPE_ENV, startMockLlmServer } from '../tests/e2e/mock-llm-server.mjs' // E2E_SHAPE_LEGACY import retired with the fresh-legacy leg (T12b flip) — the mock's legacy dialect stays available in mock-llm-server.mjs for the hermetic suites
+import { E2E_SHAPE_ACTIVATION, E2E_SHAPE_ENV, startMockLlmServer } from '../tests/e2e/mock-llm-server.mjs' // T12b-B1e monomorph: the stale note is corrected — the mock's legacy dialect is PHYSICALLY DELETED from mock-llm-server.mjs; activation is the only token the module accepts.
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const EVIDENCE_ROOT = process.env.FRESH_EVIDENCE_ROOT

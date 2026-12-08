@@ -101,20 +101,14 @@ if (!['logged', 'unlogged'].includes(expectMode)) {
   console.error(`T15-PROOF FAIL: --expect must be logged|unlogged, got "${expectMode}"`)
   process.exit(1)
 }
-// ── T9-B2 (plan §4.5 / tasks T9): RUNTIME-SHAPE dispatch ─────────────────────
-// `OMO_RUNTIME_SHAPE=legacy` (default) drives the 0.2.0 delegation face
-// (`ctx.subagents.startContinuable`); `OMO_RUNTIME_SHAPE=child-preset` drives
-// the 0.2.2-rc.2 FLAT activation face (`ctx.subagents.startActivation`). The
-// shape is CLAIMED by the caller and VERIFIED against the mounted runtime
-// below (a claimed shape the mounted lib does not implement is LOUD RED —
-// never a silent fallback to the other arm; run-proofs.sh selects the mounted
-// tree by the same token, so the rc.2 arm imports the rc.2 install tree).
-// Both arms stay reachable until T12b (plan §4.5 "两臂并存到 T12b").
-const SHAPE = process.env.OMO_RUNTIME_SHAPE ?? 'legacy'
-if (!['legacy', 'child-preset'].includes(SHAPE)) {
-  console.error(`T15-PROOF FAIL: OMO_RUNTIME_SHAPE must be legacy|child-preset, got "${SHAPE}"`)
-  process.exit(1)
-}
+// ── T9-B2 / T12b-B1c (single form): the ACTIVATION face ───────────────────────
+// The 0.2.0 legacy face (`ctx.subagents.startContinuable`) is deleted — there is
+// no OMO_RUNTIME_SHAPE knob any more. child-preset drives the 0.2.2-rc.2 FLAT
+// activation face (`ctx.subagents.startActivation`). The shape is still VERIFIED
+// against the mounted runtime below (a mounted lib that does not implement
+// `startActivation` is LOUD RED — never a silent fallback; run-proofs.sh selects
+// the mounted tree so this arm imports the rc.2 install tree).
+const SHAPE = 'child-preset'
 
 // The verdict decision procedure — pure, shared by the real run and the
 // fabricated-log QA. childEvents are one subagent child's session events,
@@ -449,16 +443,11 @@ if (SHAPE === 'child-preset') {
 // Claimed shape vs mounted face — the dispatch below is chosen by the RUNTIME,
 // and the CLAIM must agree; a mismatch is red, not a fallback.
 const activationFace = typeof ctx.subagents?.startActivation === 'function'
-const legacyFace = typeof ctx.subagents?.startContinuable === 'function'
 if (SHAPE === 'child-preset' && !activationFace) {
-  console.error('T15-PROOF FAIL: OMO_RUNTIME_SHAPE=child-preset but the mounted dsh-subagent has no startActivation (legacy tree mounted?)')
+  console.error('T15-PROOF FAIL: the mounted dsh-subagent has no startActivation (not a 0.2.2-rc.2 activation tree)')
   process.exit(1)
 }
-if (SHAPE === 'legacy' && !legacyFace) {
-  console.error('T15-PROOF FAIL: OMO_RUNTIME_SHAPE=legacy but the mounted dsh-subagent has no startContinuable (rc.2 tree mounted?)')
-  process.exit(1)
-}
-console.log(`T15-PROOF shape=${SHAPE} startActivation=${activationFace} startContinuable=${legacyFace} drainDescendants=${typeof ctx.subagents?.drainDescendants}`)
+console.log(`T15-PROOF shape=${SHAPE} startActivation=${activationFace} drainDescendants=${typeof ctx.subagents?.drainDescendants}`)
 
 const problems = []
 
@@ -563,37 +552,8 @@ for (const child of children) {
     console.log(`T15-PROOF activation child settled: ${child.id} stopReason=${settled?.stopReason}`)
     continue
   }
-  // LEGACY DISPATCH (the child-preset branch above `continue`s): every
-  // `startContinuable` call is reachable only under SHAPE=legacy (deleted at
-  // T12b). The guard makes that structural — arriving here on another shape is
-  // red by name instead of a raw "startContinuable is not a function".
-  if (SHAPE !== 'legacy') {
-    console.error(`T15-PROOF FAIL: the legacy startContinuable path is unreachable on shape=${SHAPE}`)
-    process.exit(1)
-  }
-  const started = await ctx.subagents.startContinuable({
-    provider: 'spawn',
-    label: child.label,
-    request: {
-      prompt: [{ type: 'text', text: child.text }],
-      parent,
-      agentOptions: { provider: child.route.provider, model: child.route.model },
-    },
-    signal: new AbortController().signal,
-  })
-  console.log(`T15-PROOF continuable child started: ${child.id} childId=${started.childId}`)
-  startedChildren.push({ ...child, childId: started.childId })
-
-  // Wait for the child's initial turn to settle and its Activation to release
-  // (dsh's waitNoActivation pattern) — all local, mock streams instantly.
-  const deadline = Date.now() + 10_000
-  while (ctx.agents.get(started.childId) !== undefined) {
-    if (Date.now() > deadline) {
-      console.error(`T15-PROOF FAIL: ${child.id} child activation did not release within 10s`)
-      process.exit(1)
-    }
-    await new Promise((resolve) => setTimeout(resolve, 10))
-  }
+  // Single form: the child-preset branch above always `continue`s; the legacy
+  // `startContinuable` dispatch is deleted (T12b) and unreachable by structure.
 }
 
 // ── T9-B3 F-01: start the two held cleanup probes (child-preset only) ────────
@@ -829,7 +789,7 @@ if (problems.length > 0) {
   process.exit(1)
 }
 console.log(`P-7 verdict: ${verdict.verdict} (shape=${SHAPE})`)
-console.log(`T15-PROOF PASS [shape=${SHAPE}]: the installed dsh session JSONL records BOTH agents' RESOLVED routes — the ${SHAPE === 'child-preset' ? 'activation child\'s' : 'continuable child\'s'} declared route in \`subagent/descriptor\` (data.agentProvider/data.agentModel, resolved request-wins over parent at continuation.ts:413-414 ≡ lib/index.js:779-780) AND each agent's executed route in \`request/header\` (data.header.config.provider/model, agent-loop/src/agent.ts:466 ≡ dsh-agent-loop/lib/index.js:710-716); parent and child observed on two DIFFERENT routes (AC-5), and the dispatch reached the adapter boundary on those exact routes — no listener code needed`)
+console.log(`T15-PROOF PASS [shape=${SHAPE}]: the installed dsh session JSONL records BOTH agents' RESOLVED routes — the activation child's declared route in \`subagent/descriptor\` (data.agentProvider/data.agentModel, resolved request-wins over parent at continuation.ts:413-414 ≡ lib/index.js:779-780) AND each agent's executed route in \`request/header\` (data.header.config.provider/model, agent-loop/src/agent.ts:466 ≡ dsh-agent-loop/lib/index.js:710-716); parent and child observed on two DIFFERENT routes (AC-5), and the dispatch reached the adapter boundary on those exact routes — no listener code needed`)
 
 // P2-T20 — the generalization record, one line per roster child driven.
 console.log(`T20-PROOF PASS: route logging holds for the non-explore roster child '${secondEntry.id}' too — descriptor ${children[1].route.provider}/${children[1].route.model} + its own request/header, plus the adapter-boundary dispatch count per resolved route (${children.length} roster children driven: ${children.map((child) => child.id).join(', ')})`)

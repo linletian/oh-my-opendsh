@@ -32,11 +32,10 @@ import { describe, expect, it } from "vitest";
 
 import * as mockLlm from "./mock-llm-server.mjs";
 
-type DelegationShape = "legacy" | "activation";
+type DelegationShape = "activation";
 
 interface T7ShapeApi {
   E2E_SHAPE_ENV: string;
-  E2E_SHAPE_LEGACY: DelegationShape;
   E2E_SHAPE_ACTIVATION: DelegationShape;
   resolveE2eShape: (env: Record<string, string | undefined>) => DelegationShape;
   shapeDelegationToolArgs: (args: Record<string, unknown>, shape: DelegationShape) => Record<string, unknown>;
@@ -69,14 +68,16 @@ const api = mockLlm as unknown as T7ShapeApi;
 const DRIVER_SOURCE = readFileSync(new URL("./drive.mjs", import.meta.url), "utf8");
 
 describe("T7-B1 shape dispatch — OMO_E2E_SHAPE", () => {
-  it("defaults to legacy so CI's 0.2.0-rc.2 gate stays the measured default", () => {
-    expect(api.resolveE2eShape({})).toBe("legacy");
-    expect(api.resolveE2eShape({ OMO_E2E_SHAPE: "" })).toBe("legacy");
+  it("defaults to activation — the single shipped face on 0.2.2-rc.2 (T12b-B1c)", () => {
+    // legacy is deleted at T12b; an unset OMO_E2E_SHAPE now resolves activation.
+    expect(api.resolveE2eShape({})).toBe("activation");
+    expect(api.resolveE2eShape({ OMO_E2E_SHAPE: "" })).toBe("activation");
   });
 
   it("honours an explicit value instead of re-deciding it (T5 ruling ④)", () => {
     expect(api.resolveE2eShape({ OMO_E2E_SHAPE: "activation" })).toBe("activation");
-    expect(api.resolveE2eShape({ OMO_E2E_SHAPE: "legacy" })).toBe("legacy");
+    // T12b-B1e monomorph: the retired token is refused BY NAME, never honoured.
+    expect(() => api.resolveE2eShape({ OMO_E2E_SHAPE: "legacy" })).toThrow(/legacy/);
   });
 
   it("THROWS on an invalid shape rather than defaulting it quietly", () => {
@@ -103,14 +104,13 @@ describe("T7-B1 shape dispatch — OMO_E2E_SHAPE", () => {
   });
 });
 
-describe("T7-B1 dual-shape frame helpers", () => {
-  it("keeps the legacy frame byte-shaped on the id face it still ships", () => {
-    const frame = api.delegationResultFrame({ shape: "legacy", childId: "ses-legacy-child" });
-    expect(frame.kind).toBe("continuable");
-    expect(frame.childId).toBe("ses-legacy-child");
-    // installed 0.2.0-rc.2 dsh-tool-subagent/lib/index.js:486 renders exactly this.
-    expect(frame.text).toBe("started subagent ses-legacy-child");
-    expect(frame.name).toBeUndefined();
+describe("T7-B1 monomorphic frame helpers (T12b-B1e — the legacy arms are deleted)", () => {
+  it("REFUSES the retired legacy token by name", () => {
+    expect(() => api.delegationResultFrame({ shape: "legacy" as never, childId: "ses-legacy-child" }))
+      .toThrow(/unknown shape/);
+    expect(() => api.completionNoticeText({ shape: "legacy" as never, childId: "ses-legacy-child" }))
+      .toThrow(/unknown shape/);
+    expect(() => api.shapeDelegationToolArgs({}, "legacy" as never)).toThrow(/unknown shape/);
   });
 
   it("builds the rc.2 activation face with a name and NO id", () => {
@@ -123,29 +123,17 @@ describe("T7-B1 dual-shape frame helpers", () => {
     expect(() => api.delegationResultFrame({ shape: "activation" })).toThrow(/name is required/);
   });
 
-  it("produces the two faces as CONTRASTING frames, not one shared shape", () => {
-    const legacy = api.delegationResultFrame({ shape: "legacy", childId: "ses-1" });
+  it("answers ONLY the activation face — no id frame exists any more", () => {
     const activation = api.delegationResultFrame({ shape: "activation", name: "lead/one" });
-    expect(legacy.kind).not.toBe(activation.kind);
-    expect(legacy.text).not.toBe(activation.text);
-    expect(legacy.childId).toBeDefined();
+    expect(activation.kind).toBe("activation");
+    expect("childId" in activation).toBe(false);
     expect(activation.name).toBeDefined();
   });
 
-  it("delivers ONE notice on EACH face, keyed by the subject that shape's product uses (D3)", () => {
-    // ARBITRATION D3 / R2-F3 OVERTURNS the earlier "legacy delivers none": installed
-    // 0.2.0 @deepseek-ai/dsh-subagent/lib/index.js:613-616 builds the parent notice
-    // from ${childId} (`function settlementSummary(childId, stopReason)` / \`const
-    // subject = \`Background subagent ${childId}\`\` / the completed arm) and
-    // :1253-1265 `notifySettlement()` DELIVERS it via `parent.inject(message)` or
-    // `sendWaking(parent, message, "queue"|"steer")`; lib/types/
-    // continuation-messages.js:58 spells the same sentence with ${childId}. rc.2
-    // keeps the sentence and swaps the subject for the NAME (:434 + :436). A legacy
-    // arm pinned to `undefined` would have made a REAL 0.2.0 capture falsely red.
-    const legacyNotice = api.completionNoticeText({ shape: "legacy", childId: "ses-legacy-child" });
-    expect(legacyNotice).toBe(
-      "Background subagent ses-legacy-child finished and will do no further work unless you send it more.",
-    );
+  it("delivers ONE notice on the ONLY face, keyed by the name the product uses (D3→B1e)", () => {
+    // T12b-B1e MONOMORPH: the id-subject legacy arm (installed 0.2.0
+    // @deepseek-ai/dsh-subagent/lib/index.js:613-616) is DELETED with its face;
+    // the name-subject sentence below is the only notice the suite authors.
     // T7B1-T-01 fix: the WHOLE rc.2 model-facing sentence, transcribed verbatim
     // from the installed 0.2.2-rc.2 tree — `const subject = \`Background subagent
     // ${childName}\`` at @deepseek-ai/dsh-subagent/lib/index.js:434, the
@@ -156,16 +144,12 @@ describe("T7-B1 dual-shape frame helpers", () => {
     expect(activationNotice).toBe(
       "Background subagent lead/one finished and will do no further work unless you send it more.",
     );
-    // THE CONTRAST IS THE SUBJECT, NOT THE PRESENCE: same prefix, same predicate, id
-    // versus name. Identical arms would make the notice face decorative; a legacy arm
-    // that named the rc.2 seed would be the T12b false red this fix exists to stop.
-    expect(legacyNotice).not.toBe(activationNotice);
-    expect(legacyNotice.startsWith(api.NOTICE_SUBJECT_PREFIX)).toBe(true);
-    expect(legacyNotice).not.toContain("lead/one");
+    // THE SUBJECT IS THE NAME, NEVER AN ID (monomorph): the activation sentence
+    // names the child by its rc.2 tree path; a legacy-shaped call cannot come back.
+    expect(activationNotice.startsWith(api.NOTICE_SUBJECT_PREFIX)).toBe(true);
     expect(activationNotice).not.toContain("ses-legacy-child");
-    // Each arm refuses an unkeyed call: a notice with no subject cannot be pinned
-    // against a real capture, so it must THREW rather than return a bare tail.
-    expect(() => api.completionNoticeText({ shape: "legacy" })).toThrow(/keyed by childId/);
+    // An unkeyed activation call refuses; so does every retired-token call.
+    expect(() => api.completionNoticeText({ shape: "legacy" as never })).toThrow(/unknown shape/);
     expect(() => api.completionNoticeText({ shape: "activation" })).toThrow(/keyed by name/);
   });
 
@@ -186,10 +170,8 @@ describe("T7-B1 dual-shape frame helpers", () => {
     expect(notice.endsWith(" finished and will do no further work unless you send it more.")).toBe(true);
   });
 
-  it("drops the legacy run_in_background switch only on the activation face", () => {
+  it("drops the retired run_in_background switch on the only face (monomorph)", () => {
     const legacyArgs = { description: "d", prompt: "p", run_in_background: true };
-    // Same reference = the zero-byte guarantee the legacy lane rests on.
-    expect(api.shapeDelegationToolArgs(legacyArgs, "legacy")).toBe(legacyArgs);
     const shaped = api.shapeDelegationToolArgs(legacyArgs, "activation");
     expect("run_in_background" in shaped).toBe(false);
     expect(shaped).toEqual({ description: "d", prompt: "p" });
@@ -241,12 +223,9 @@ describe("T7-B1 foreground negative-injection channel", () => {
     expect(problems.some((p) => p.startsWith("tool-face-id"))).toBe(true);
   });
 
-  it("stays SILENT on the legacy face — the same forgery is the T12b 对照", () => {
-    expect(api.activationShapeProblems({ shape: "legacy", events: events() })).toEqual([]);
-    expect(api.activationShapeProblems({
-      shape: "legacy",
-      toolResult: { kind: "continuable", text: "started subagent ses-child", childId: "ses-child" },
-    })).toEqual([]);
+  it("REFUSES the retired legacy token instead of staying silent (T12b-B1e)", () => {
+    expect(() => api.activationShapeProblems({ shape: "legacy" as never, events: events() }))
+      .toThrow(/unknown shape/);
   });
 
   it("reddens an id-bearing completion notice on the activation face", () => {
@@ -491,23 +470,30 @@ describe("T7-B2 merge-layer behaviour pins (D1/R2-F1)", () => {
     },
   }];
 
-  it("drops the forged switch on the importable seam and keeps it on legacy", () => {
+  it("drops the forged switch on the importable seam — the legacy seam is gone (B1e)", () => {
     const args = { description: "forged", prompt: "forged", run_in_background: true };
     expect(api.shapeDelegationToolArgs(args, "activation")).not.toHaveProperty("run_in_background");
-    // Same reference on legacy — the zero-byte guarantee gate 3 rests on.
-    expect(api.shapeDelegationToolArgs(args, "legacy")).toBe(args);
+    // T12b-B1e monomorph: the same-reference legacy arm is deleted — the retired
+    // token THROWS by name instead of keeping forged bytes on the wire.
+    expect(() => api.shapeDelegationToolArgs(args, "legacy" as never)).toThrow(/unknown shape/);
     expect(api.shapeDelegationToolArgs(args, "activation")).toEqual({ description: "forged", prompt: "forged" });
-    // The negative skeleton stays inert on legacy for the same forged bytes.
-    expect(api.activationShapeProblems({ shape: "legacy", events: FORGED_DELEGATION_CALL() })).toEqual([]);
-    // And the two shapes still differ on the notice the gate also reads (D3): the
-    // merge layer's activation face names the seed, legacy names the id.
+    // The negative skeleton: the forged CALL args reach the seam clean, and a
+    // forged FOREGROUND descriptor on the same face reddens by name — no second
+    // face tolerates it any more (T12b-B1e).
+    expect(api.activationShapeProblems({
+      shape: "activation",
+      events: [{ type: "subagent/descriptor", data: { version: 3, mode: "foreground" } }],
+    }).some((p) => p.startsWith("forged-foreground-frame"))).toBe(true);
+    expect(() => api.activationShapeProblems({ shape: "legacy" as never, events: FORGED_DELEGATION_CALL() }))
+      .toThrow(/unknown shape/);
+    // The notice names the seed; the retired id-subject arm throws (D3→B1e).
     expect(api.completionNoticeText({ shape: "activation", name: "sisyphus/explore" }))
       .toContain("sisyphus/explore");
-    expect(api.completionNoticeText({ shape: "legacy", childId: "ses-merge-child" }))
-      .toContain("ses-merge-child");
+    expect(() => api.completionNoticeText({ shape: "legacy" as never, childId: "ses-merge-child" }))
+      .toThrow(/unknown shape/);
   });
 
-  it("calls the merge layer on both faces in --self-test and asserts its KEY SET by name", () => {
+  it("calls the merge layer on the only face in --self-test and asserts its KEY SET by name", () => {
     // The slice is EXACTLY the new leg: from the function's opening to the next
     // comment banner that used to be its first line. An unanchored pin over the
     // whole 32k-line driver would match prose and call it coverage.
@@ -515,19 +501,19 @@ describe("T7-B2 merge-layer behaviour pins (D1/R2-F1)", () => {
     expect(legAt).toBeGreaterThan(-1);
     const leg = DRIVER_SOURCE.slice(legAt, DRIVER_SOURCE.indexOf("the SHAPE LANE is WIRED", legAt));
     expect(leg.length).toBeGreaterThan(1500);
-    // ① CALLED, and called three ways: default dispatch (the mutation ④ catcher),
-    // explicit activation, explicit legacy contrast.
-    expect([...leg.matchAll(/scenarioShapeChecks\(/g)].length).toBeGreaterThanOrEqual(3);
+    // ① CALLED, and called BOTH remaining ways (T12b-B1e monomorph drops the
+    // legacy contrast): default dispatch (the mutation ④ catcher) + explicit activation.
+    expect([...leg.matchAll(/scenarioShapeChecks\(/g)].length).toBeGreaterThanOrEqual(2);
     // ② THE KEY SET is compared as a set, so a wrong-face answer is a red even when
     // every individual value happens to be true.
     for (const key of [
       "shapeActivationDelegationSeen",
       "shapeActivationSurfaceClean",
-      "shapeLegacyArgsUntouched",
-      "shapeLegacyChannelSilent",
     ]) {
       expect(leg, `the merge-layer leg never names ${key}`).toContain(key);
     }
+    // T12b-B1e: the merge layer no longer ANSWERS legacy keys — only anti-leak.
+    expect(leg).toContain("const LEGACY_KEYS = ['shapeLegacyArgsUntouched', 'shapeLegacyChannelSilent']");
     expect(leg).toContain("JSON.stringify(keyNames(");
     expect(leg).toContain("E2E_SHAPE === E2E_SHAPE_ACTIVATION ? ACTIVATION_KEYS : LEGACY_KEYS");
     // ③ THE VALUES the arbiter named: Seen must be TRUE, SurfaceClean must be FALSE
@@ -537,7 +523,6 @@ describe("T7-B2 merge-layer behaviour pins (D1/R2-F1)", () => {
     expect(leg).toContain("activationChecks.shapeActivationDelegationSeen !== true");
     expect(leg).toContain("activationChecks.shapeActivationSurfaceClean !== false");
     expect(leg).toContain("legacyKey in activationChecks");
-    expect(leg).toContain("legacyChecks.shapeLegacyArgsUntouched !== true || legacyChecks.shapeLegacyChannelSilent !== true");
     // ④ EVERY failure path is NAMED, so a vanished leg shrinks a name, not a banner.
     for (const name of [
       "T7-B2 merge-layer-default-shape-keys",
@@ -545,11 +530,7 @@ describe("T7-B2 merge-layer behaviour pins (D1/R2-F1)", () => {
       "T7-B2 merge-layer-activation-seen",
       "T7-B2 merge-layer-activation-surface-clean-must-be-false",
       "T7-B2 merge-layer-activation-leaks-legacy-key",
-      "T7-B2 merge-layer-legacy-keys",
-      "T7-B2 merge-layer-legacy-true-keys",
-      "T7-B2 merge-layer-legacy-coercion-red",
       "T7-B2 merge-layer-red-named",
-      "T7-B2 merge-layer-notice-subjects",
     ]) {
       expect(leg, `the merge-layer leg has no named problem ${name}`).toContain(name);
     }
@@ -569,7 +550,7 @@ describe("T7-B2 merge-layer behaviour pins (D1/R2-F1)", () => {
 // forwards both parameters and actually CALLS the forger, so a future re-dormancy
 // reddens a name here instead of rotting quietly.
 describe("T7-B3 — the dormant capture face and the forger have real wiring (R1-F1 / R1-F3)", () => {
-  it("reddens an id-bearing captured face by name and stays silent on legacy", () => {
+  it("reddens an id-bearing captured face by name (monomorph, T12b-B1e)", () => {
     const idFace = { kind: "activation", childId: "ses-captured-1", name: "sisyphus/explore", text: "started subagent sisyphus/explore" };
     const idNotice = "Background subagent ses-captured-1 finished and will do no further work unless you send it more.";
     const activation = mockLlm.activationShapeProblems({
@@ -582,7 +563,8 @@ describe("T7-B3 — the dormant capture face and the forger have real wiring (R1
     expect(activation.some((p) => p.startsWith("notice-id"))).toBe(true);
     // NOT kind: the capture is a genuine rc.2 kind, so kind must NOT be a red.
     expect(activation.some((p) => p.startsWith("tool-face-kind"))).toBe(false);
-    expect(mockLlm.activationShapeProblems({ shape: "legacy", events: [], toolResult: idFace, noticeText: idNotice })).toEqual([]);
+    expect(() => mockLlm.activationShapeProblems({ shape: "legacy" as never, events: [], toolResult: idFace, noticeText: idNotice }))
+      .toThrow(/unknown shape/);
     const clean = mockLlm.activationShapeProblems({
       shape: "activation",
       events: [],
@@ -597,11 +579,9 @@ describe("T7-B3 — the dormant capture face and the forger have real wiring (R1
     for (const name of [
       "T7-B3 dormant-face-passthrough-tool-face-id",
       "T7-B3 dormant-face-passthrough-notice-id",
-      "T7-B3 dormant-face-passthrough-legacy-silent",
       "T7-B3 dormant-face-passthrough-clean-arm-is-broken",
       "T7-B3 forged-foreground-count",
       "T7-B3 forged-foreground-named",
-      "T7-B3 forged-foreground-legacy-contrast",
     ]) {
       expect(DRIVER_SOURCE, `the B3 leg ${name} is gone`).toContain(name);
     }

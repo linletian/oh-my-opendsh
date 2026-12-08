@@ -4,7 +4,7 @@
 // WHAT THIS PLUGIN IS: the OMO **team 面** (team surface) reborn as a DSH
 // cordis plugin on the fork-(B) footing (裁定书 .omo/evidence/p5t1/FORK.md,
 // 2026-10-09): omo-team self-owns the team state machine and creates members
-// through `ctx.subagents.startContinuable` — the experimental team bundle is
+// through `ctx.subagents.startActivation` (T12b-B1a 单形；旧臂 startContinuable 已删) — the experimental team bundle is
 // NOT mounted (no `ctx.agentTeams`, no scoped team tools), because the Q-3
 // triple-seal chain proved per-member roster routing cannot close on the
 // native spawn path. Each ported / vendored / recorded team surface — the 12
@@ -231,7 +231,7 @@ export type TeamDisposer = () => void
 export interface TeamRegistrationContext {
   /**
    * Cordis's OPTIONAL service lookup (`Context#get`). Team coordination runs
-   * through the native `subagents` service (`startContinuable` / `sendMessage`,
+   * through the native `subagents` service (`startActivation` / `sendMessage`,
    * FORK.md §3.2/§3.4); the consumer reads it per invocation, never caches it
    * at apply time. Typed `unknown` on purpose — the loop's real demand shapes
    * this when the first registrar lands (T5).
@@ -263,8 +263,8 @@ export interface TeamRegistrationContext {
   /**
    * The native subagents service — PROMOTED TO REQUIRED AT P5-T5, declared in
    * `inject` in the same commit. The team_create registrar closes over this
-   * channel and calls `startContinuable` / `interrupt` /
-   * `drainContinuableChildren` per tools/team-create.ts's execution chain;
+   * channel and calls `startActivation` / `interrupt` /
+   * `drainDescendants` per tools/team-create.ts's execution chain;
    * the channel is NOT cached beyond the registrar's closure (the T3 note's
    * per-invocation reading discipline holds — the closure reads through the
    * service object on every call).
@@ -346,8 +346,8 @@ export type TeamRegistrar = (
  */
 
 /**
- * T10-B1 · team_create 的 shape reader（双形通道的 shape 组装点，钉死裁定
- * T10-B1-①）：**显式优先**——row Config `runtimeShape`（team-row-config.ts，
+ * T10-B1 · team_create 的 shape reader（单形通道的 shape 组装点，钉死裁定
+ * T10-B1-①；T12b-B1a 收窄后 'child-preset' 是唯一终态形）：**显式优先**——row Config `runtimeShape`（team-row-config.ts，
  * apply 期定值，source='explicit'）盖过 T4-B1b 的 `omoRuntimeShape` stash
  * （consumedRuntimeShape，probe 在 boot ~3s settle，source 随 stash 原词）；
  * 两者皆无终态判定 = 返回 `undefined`，由 tools/team-create.ts 的
@@ -357,11 +357,11 @@ export type TeamRegistrar = (
  */
 export function readTeamCreateRuntimeShape(): ResolvedTeamRuntimeShape | undefined {
   const explicit = currentTeamRowConfig().runtimeShape
-  if (explicit === 'legacy' || explicit === 'child-preset') {
+  if (explicit === 'child-preset') {
     return { shape: explicit, source: 'explicit' }
   }
   const stashed = consumedRuntimeShape
-  if ((stashed?.shape === 'legacy' || stashed?.shape === 'child-preset')
+  if (stashed?.shape === 'child-preset'
     && (stashed.source === 'explicit' || stashed.source === 'probe')) {
     return { shape: stashed.shape, source: stashed.source }
   }
@@ -370,12 +370,13 @@ export function readTeamCreateRuntimeShape(): ResolvedTeamRuntimeShape | undefin
 
 export const TEAM_REGISTRARS: Record<string, TeamRegistrar> = {
   // P5-T5 · ① §1 行 1（manifest.ts 行序 = 本表读序，boot-markers.test.ts 钉）。
-  // T10-B1：双形通道 + shape reader——ctx.subagents 原样喂入（双形接口，
-  // 分派在 executeTeamCreate），shape 由 readTeamCreateRuntimeShape 现场判定。
+  // T10-B1/T12b：单形通道 + shape reader——ctx.subagents 原样喂入
+  // （activation 接口，单形执行在 executeTeamCreate），shape 由
+  // readTeamCreateRuntimeShape 现场判定。
   team_create: (ctx) => registerTeamCreateSurface(ctx, { subagents: ctx.subagents, store: teamStateStore, maxMembers: currentTeamRowConfig().maxMembers, runtimeShape: readTeamCreateRuntimeShape }),
   // P5-T7 · ② §1 行 2：拆除面——interrupt（保 inbox）+ drain 走 subagents
   // 的 T5 臂，lead 活体经 agents 注册表取，状态迁移/清账走同一骨架。
-  // T10-B2：拆除双形——分派权威是 run 自身的 durable `activationName` 账，
+  // T10-B2/T12b：拆除单形——分派权威是 run 自身的 durable `activationName` 账，
   // `readTeamCreateRuntimeShape` 在此只做交叉核对（与 team_create 同一 reader，
   // 缺席不改变语义——见 tools/team-delete.ts 头注 T10-B2-①b）。
   team_delete: (ctx) => registerTeamDeleteSurface(ctx, { subagents: ctx.subagents, agents: ctx.agents, store: teamStateStore, runtimeShape: readTeamCreateRuntimeShape }),
@@ -585,7 +586,7 @@ export let consumedRuntimeShape: { shape: string; source: string } | undefined
 /** T4-B1b: read `omoRuntimeShape` once via inject (deferred, no gate per
  * q15), falling back to the strict `get`; absence = loud degraded marker.
  * Three named layers (tester D-2/D-3): a TERMINAL value (shape ∈
- * {legacy,child-preset} AND source ∈ {explicit,probe}) → success marker +
+ * {child-preset} AND source ∈ {explicit,probe}) → success marker +
  * stash; a NON-terminal token ('pending'/'failed' — the producer's MUTABLE
  * holder starts exactly there) or an absent service → degraded, NOTHING
  * stashed; NEITHER `inject` nor `get` on this host → a named NOTE
@@ -599,14 +600,14 @@ function reportConsumedRuntimeShape(
     const v = value as { shape?: unknown; source?: unknown } | undefined
     const shape = v !== null && typeof v === 'object' ? v.shape : undefined
     const source = v !== null && typeof v === 'object' ? v.source : undefined
-    if ((shape === 'legacy' || shape === 'child-preset')
+    if (shape === 'child-preset'
       && (source === 'explicit' || source === 'probe')) {
       consumedRuntimeShape = { shape, source }
       log(`[omo-team] runtime shape=${shape} (source=${source})`)
     } else {
       log('[omo-team] runtime shape degraded: omoRuntimeShape unresolved '
         + `(shape=${String(shape)} source=${String(source)}) — nothing consumed; `
-        + 'set OMO_RUNTIME_SHAPE=legacy|child-preset or await the settled probe')
+        + 'set OMO_RUNTIME_SHAPE=child-preset or await the settled probe')
     }
   }
   try {
@@ -617,7 +618,7 @@ function reportConsumedRuntimeShape(
     } else {
       console.warn('[omo-team] omoRuntimeShape NOTE: this host exposes neither ctx.inject '
         + 'nor ctx.get; the runtime shape is NOT consumed by omo-team and no probe runs here — '
-        + 'state it explicitly with OMO_RUNTIME_SHAPE=legacy|child-preset (plan §4.3)')
+        + 'state it explicitly with OMO_RUNTIME_SHAPE=child-preset (plan §4.3)')
     }
   } catch (err) {
     log(`[omo-team] runtime shape degraded: ${err instanceof Error ? err.message : String(err)}`)

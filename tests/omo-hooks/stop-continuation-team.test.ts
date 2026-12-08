@@ -43,9 +43,12 @@ afterEach(async () => {
 
 const LEAD = 'lead-session-t9'
 
+// T12b-B1a：durable activationName 是拆除的唯一分派权威（legacy 臂已删）——
+// 基础 roster 自带 activationName；「无 activationName」的负例见 activation
+// block 的 named-skip 腿。
 const members = [
-  { teamRunId: 'run-1', memberName: 'analyst', sessionId: 'child-analyst' },
-  { teamRunId: 'run-1', memberName: 'builder', sessionId: 'child-builder' },
+  { teamRunId: 'run-1', memberName: 'analyst', sessionId: 'child-analyst', activationName: 'lead/analyst' },
+  { teamRunId: 'run-1', memberName: 'builder', sessionId: 'child-builder', activationName: 'lead/builder' },
 ]
 
 // ── 假面（记录一切调用，形状贴着 guard 的结构声明）────────────────────────────
@@ -54,7 +57,9 @@ type RecordedInterrupt = { targetSessionId: string; authorityKind: string; agent
 
 interface FakeChannel {
   interrupts: RecordedInterrupt[]
-  drains: Array<{ parent: unknown; childIds: readonly string[] }>
+  /** T12b-B1a 单形：兜底 = drainDescendants(parents)，记录活体 parents 集。 */
+  drains: Array<{ parents: readonly unknown[] }>
+  disposeCalls: string[]
   /** drain 的可控 promise：默认 pending，测试手动 settle/reject。 */
   drainControl: { settle: () => void; fail: (err: Error) => void }
   drainPromise: Promise<unknown>
@@ -74,6 +79,7 @@ function makeChannel(): FakeChannel {
   return {
     interrupts: [],
     drains: [],
+    disposeCalls: [],
     drainControl: { settle: () => settle(), fail: (err: Error) => fail(err) },
     drainPromise,
     interruptBehavior: () => undefined,
@@ -89,8 +95,8 @@ function channelFacade(channel: FakeChannel) {
       channel.interrupts.push({ targetSessionId, authorityKind: authority.kind, agent: authority.agent })
       channel.interruptBehavior(targetSessionId)
     },
-    drainContinuableChildren: (parent: unknown, childIds: readonly string[]) => {
-      channel.drains.push({ parent, childIds })
+    drainDescendants: (parents: readonly unknown[]) => {
+      channel.drains.push({ parents })
       return channel.drainPromise
     },
   }
@@ -131,7 +137,7 @@ function makeGuard(opts: {
    *  'throws'  = seam 的取数直接抛（cascadeTeamMembers 里
    *              `deps.readSubagents()` 补 try 后的新 NOTE 支）。 */
   subagentsSurface?: 'unwired' | 'absent' | 'throws'
-  /** true = drainContinuableChildren **同步**抛（服务面坏，方法不在脸上）——
+  /** true = drainDescendants **同步**抛（服务面坏，方法不在脸上）——
    *  cascadeTeamMembers ⑥ 的同步抛 catch 兜底支：NOTE + teamDrain 落成
    *  false，stop 不抛。 */
   drainThrowsSync?: boolean
@@ -149,7 +155,17 @@ function makeGuard(opts: {
     readJobs: () => jobs,
     ...(opts.queryService === 'unwired' ? {} : {
       readTeamQuery: () => (queryServicePresent
-        ? { liveMembersOfLead: (leadSessionId: string) => (leadSessionId === LEAD ? members : []) }
+        ? {
+            liveMembersOfLead: (leadSessionId: string) => (leadSessionId === LEAD ? members : []),
+            // T12b-B1a activation 单形的句柄账：两枚句柄逐成员精确 dispose。
+            retainedActivationHandles: () => new Map<string, { childId: string; name: string; dispose(): Promise<void> }>(
+              members.map((member) => [member.memberName, {
+                childId: `child-${member.memberName}`,
+                name: member.memberName,
+                dispose: async () => { channel.disposeCalls.push(member.memberName) },
+              }]),
+            ),
+          }
         : undefined),
     }),
     ...(opts.queryService === 'unwired' || subagentsSurface === 'unwired' ? {} : {
@@ -162,8 +178,8 @@ function makeGuard(opts: {
           : () => (opts.drainThrowsSync
             ? {
                 ...facade,
-                drainContinuableChildren: () => {
-                  throw new TypeError('drainContinuableChildren is not a function on this face')
+                drainDescendants: () => {
+                  throw new TypeError('drainDescendants is not a function on this face')
                 },
               }
             : facade),
@@ -188,10 +204,12 @@ describe('P5-T9 team branch — team present: call order, markers, jobs coexiste
     expect(channel.interrupts.map((i) => i.targetSessionId)).toEqual(['child-analyst', 'child-builder'])
     expect(channel.interrupts.every((i) => i.authorityKind === 'ancestor')).toBe(true)
     expect(channel.interrupts.every((i) => i.agent !== undefined)).toBe(true)
-    // drain 一把，集合 = 成功开火的 id（guard 的集合语义 = 成功开火集，
-    // **不是** T7 的尝试全集——两态差异的成文处 = guard.ts ⑥ 注）。
+    // T12b-B1a 单形：逐成员精确 dispose 各一次 + 整树兜底 drainDescendants
+    // 恰一次（入参 = 活体 lead 单例）。drainContinuableChildren 已无脸可循。
+    expect(channel.disposeCalls).toEqual(['analyst', 'builder'])
     expect(channel.drains).toHaveLength(1)
-    expect(channel.drains[0]!.childIds).toEqual(['child-analyst', 'child-builder'])
+    expect(channel.drains[0]!.parents).toHaveLength(1)
+    expect((channel.drains[0]!.parents[0] as { id?: string }).id).toBe(LEAD)
     // verdict 同步在场。
     expect(outcome.team?.teamServicePresent).toBe(true)
     expect(outcome.team?.teamRunId).toBe('run-1')
@@ -259,7 +277,9 @@ describe('P5-T9 team branch — team present: call order, markers, jobs coexiste
     const outcome = guard.stop(LEAD)
     expect(outcome.team?.interruptedMemberSessionIds).toEqual(['child-builder'])
     expect(outcome.team?.interruptFailedMemberSessionIds).toEqual(['child-analyst'])
-    expect(channel.drains[0]!.childIds).toEqual(['child-builder'])
+    // 整树兜底与中断成败无关，照开一次（活体 lead 入参）。
+    expect(channel.drains).toHaveLength(1)
+    expect((channel.drains[0]!.parents[0] as { id?: string }).id).toBe(LEAD)
     // 失败成员有自己的行，汇总行报出非零失败数（不谎报零失败）。
     expect(logs.some((line) => line.includes('interrupt child-analyst') && line.includes('UNAUTHORIZED'))).toBe(true)
     expect(logs.some((line) => line.includes('interrupted 1 member session(s)') && line.includes('interrupt failed 1'))).toBe(true)
@@ -367,7 +387,7 @@ describe('P5-T9 team branch — team absent: silence, zero channel calls (the re
     expect(channel.drains).toHaveLength(0)
   })
 
-  it('drainContinuableChildren throwing SYNCHRONOUSLY = NOTE + teamDrain resolves false, stop never throws (guard cascadeTeamMembers step ⑥ sync-throw catch)', async () => {
+  it('drainDescendants throwing SYNCHRONOUSLY = NOTE + teamDrain resolves false, stop never throws (guard cascadeTeamMembers step ⑥ sync-throw catch)', async () => {
     const { guard, logs, channel } = makeGuard({ members, drainThrowsSync: true })
     let outcome: StopContinuationOutcome | undefined
     expect(() => {
@@ -482,9 +502,11 @@ describe('P6.5-T10-B2 admission — the rc.2 subagents face must enter', () => {
     expect(readSubagentsService({ get: () => face } as never)).toBe(face)
   })
 
-  it('interrupt + drainContinuableChildren (0.2.0) is still admitted; interrupt alone or neither arm is refused', () => {
-    const legacy = { interrupt, drainContinuableChildren: async () => undefined }
-    expect(readSubagentsService({ get: () => legacy } as never)).toBe(legacy)
+  it('interrupt + drainContinuableChildren (0.2.0-only face) is REFUSED; interrupt alone or neither arm is refused', () => {
+    // T12b-B1a 准入单形：只有 rc.2 面过闸。legacy-only 面（0.2.0 的
+    // drainContinuableChildren）随旧通道删除——不再准入，级联不认它。
+    const legacyOnly = { interrupt, drainContinuableChildren: async () => undefined }
+    expect(readSubagentsService({ get: () => legacyOnly } as never)).toBeUndefined()
     expect(readSubagentsService({ get: () => ({ interrupt }) } as never)).toBeUndefined()
     expect(readSubagentsService({ get: () => ({ drainDescendants: async () => undefined }) } as never)).toBeUndefined()
     expect(readSubagentsService({ get: () => undefined } as never)).toBeUndefined()
@@ -523,10 +545,12 @@ function makeRc2Fixture(opts: {
     interruptFail: new Set<string>(opts.interruptFail ?? []),
   }
   const leadAgent = { id: LEAD }
-  const roster = members.map((member) => ({
-    ...member,
-    ...(opts.activationNames?.[member.memberName] !== undefined
-      ? { activationName: opts.activationNames[member.memberName] as string }
+  // 基础行剥掉烘焙的 activationName——本 fixture 的 activationNames 选项是
+  // 这条 durable 键的**唯一**写入点（named-skip 负例靠它缺席）。
+  const roster = members.map(({ activationName: _omitted, ...rest }) => ({
+    ...rest,
+    ...(opts.activationNames?.[rest.memberName] !== undefined
+      ? { activationName: opts.activationNames[rest.memberName] as string }
       : {}),
   }))
   const handleNames = opts.handles ?? members.map((member) => member.memberName)
@@ -549,10 +573,9 @@ function makeRc2Fixture(opts: {
         throw new Error(`fake: interrupt refused for '${targetSessionId}' (rc.2 shape: Target session is not controllable by this caller)`)
       }
     },
-    drainContinuableChildren: async () => {
-      spy.legacyDrainCalls += 1
-    },
   }
+  // T12b-B1a：face 上不再挂 drainContinuableChildren——legacy 臂已删，
+  // spy.legacyDrainCalls 是「它零调用」的哨兵。
   if (opts.faceDrainDescendants !== false) {
     face.drainDescendants = async (parents: readonly unknown[]) => {
       spy.backstopCalls.push([...parents])
@@ -577,7 +600,7 @@ function makeRc2Fixture(opts: {
 }
 
 describe('P6.5-T10-B2 cascadeTeamMembers — the activation arm (0.2.2-rc.2)', () => {
-  it('per-member interrupt + dispose×1 per handle + drainDescendants([lead]) exactly once, legacy arm untouched', async () => {
+  it('per-member interrupt + dispose×1 per handle + drainDescendants([lead]) exactly once (activation arm only)', async () => {
     const { guard, spy, logs, leadAgent: leadAgent_ref } = makeRc2Fixture({
       activationNames: { analyst: 'analyst', builder: 'builder' },
     })
@@ -657,16 +680,21 @@ describe('P6.5-T10-B2 cascadeTeamMembers — the activation arm (0.2.2-rc.2)', (
     expect(logs.filter((line) => line.includes('no drainDescendants arm'))).toHaveLength(1)
   })
 
-  it('a legacy roster (no activationName) keeps the old arm: drainContinuableChildren once, zero dispose/backstop/teardownShape noise', async () => {
+  it('a roster without activationName (the deleted legacy form) is a NAMED EARLY EXIT: zero interrupts, zero drains, no fallback (T12b-B1a DP-2)', async () => {
     const { guard, spy, logs } = makeRc2Fixture({})
     const outcome = guard.stop(LEAD)
-    expect(spy.legacyDrainCalls).toBe(1)
+    // 无 durable activationName = 非 child-preset 血统；旧拆除臂已删——
+    // 具名早退，一发都不开火（响亮跳过 ≠ 静默成功）。
+    expect(spy.interrupts).toHaveLength(0)
+    expect(spy.legacyDrainCalls).toBe(0)
     expect(spy.backstopCalls).toHaveLength(0)
     expect(spy.disposeCalls.size).toBe(0)
     expect(outcome.team?.teardownShape).toBeUndefined()
     expect(outcome.team?.disposeInitiatedMemberNames).toBeUndefined()
-    expect(outcome.team?.drainInitiated).toBe(true)
-    expect(logs.filter((line) => line.includes('activation arm:'))).toHaveLength(0)
+    expect(outcome.team?.drainInitiated).toBe(false)
+    expect(outcome.team?.interruptedMemberSessionIds).toEqual([])
+    expect(outcome.team?.note).toContain('non-child-preset run not torn down')
+    expect(logs.filter((line) => line.includes('legacy drain arm was deleted at T12b'))).toHaveLength(1)
     await Promise.resolve()
   })
 

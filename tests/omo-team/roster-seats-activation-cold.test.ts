@@ -34,9 +34,7 @@ import {
   TeamStateStore,
 } from '../../patches/omo-dsh/omo-team/src/team/team-state.ts'
 import {
-  TEAM_ROSTER_SEATS,
   TEAM_ROSTER_SEAT_ACTIVATIONS,
-  resolveTeamSeat,
   resolveTeamSeatActivation,
 } from '../../patches/omo-dsh/omo-team/src/team/roster-seats.ts'
 import {
@@ -95,12 +93,6 @@ function makeRestartChannel(catalog: DurableCatalog, namePrefix = 'lead/'): Rest
     disposeCalls: new Map<string, number>(),
     interrupts: [],
     drains: 0,
-    async startContinuable() {
-      throw new Error('mock: startContinuable must NOT be reached under child-preset shape')
-    },
-    async drainContinuableChildren() {
-      throw new Error('mock: drainContinuableChildren must NOT be reached under child-preset shape')
-    },
     async startActivation(spec) {
       channel.specs.push(spec)
       // rc.2 catalog semantics: the placeholder is PERMANENT, so occupancy is
@@ -147,9 +139,12 @@ function readDurableFiles(baseDir: string): { stateRaw: string | null, ledgerRaw
 }
 
 describe('P6.5-T10-B3 新形席位 {agentPreset, agentOptions} — 第二读点对账', () => {
-  it('activation table and legacy trio table cover EXACTLY the same eligible seats', () => {
-    expect(Object.keys(TEAM_ROSTER_SEAT_ACTIVATIONS).sort()).toEqual(Object.keys(TEAM_ROSTER_SEATS).sort())
+  it('activation table covers EXACTLY the eligible seats (T12b-B1a 单形：三件套表已删)', () => {
     expect(Object.keys(TEAM_ROSTER_SEAT_ACTIVATIONS).sort()).toEqual(['hephaestus', 'sisyphus-junior'])
+    // 资格层同判：可入队席的 resolver 全绿，表与资格两表无漂移。
+    for (const seat of ['hephaestus', 'sisyphus-junior']) {
+      expect(resolveTeamSeatActivation(seat).ok, `seat ${seat} must resolve`).toBe(true)
+    }
   })
 
   it('agentPreset is a REFERENCE to the roster row presetId (no new preset invented)', () => {
@@ -162,9 +157,9 @@ describe('P6.5-T10-B3 新形席位 {agentPreset, agentOptions} — 第二读点�
     expect(TEAM_ROSTER_SEAT_ACTIVATIONS['sisyphus-junior']!.agentPreset).toBe('omo-sisyphus-junior')
   })
 
-  it('agentOptions equals the legacy trio (same roster defaultRoute, second read point)', () => {
+  it('agentOptions equals the roster defaultRoute (second read point, direct — trio gone at T12b)', () => {
     for (const seat of Object.keys(TEAM_ROSTER_SEAT_ACTIVATIONS)) {
-      expect(TEAM_ROSTER_SEAT_ACTIVATIONS[seat]!.agentOptions).toEqual(TEAM_ROSTER_SEATS[seat]!.agentOptions)
+      expect(TEAM_ROSTER_SEAT_ACTIVATIONS[seat]!.agentOptions).toEqual(rosterRow(seat).defaultRoute)
     }
   })
 
@@ -178,13 +173,6 @@ describe('P6.5-T10-B3 新形席位 {agentPreset, agentOptions} — 第二读点�
       expect('persona' in row).toBe(false)
       expect('toolFilter' in row).toBe(false)
       expect(Object.keys(row).sort()).toEqual(['agentOptions', 'agentPreset'])
-    }
-    // 旧形三件套原样保留到 T12b（结构可达，非死代码）。
-    const legacy = resolveTeamSeat('hephaestus')
-    expect(legacy.ok).toBe(true)
-    if (legacy.ok) {
-      expect(typeof legacy.trio.persona).toBe('string')
-      expect(legacy.trio.toolFilter.deny.length).toBe(10)
     }
   })
 

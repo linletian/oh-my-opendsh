@@ -70,9 +70,10 @@
 > 同三元组 stable `0.2.2`，拒绝 `0.2.2-rc.3+` 与 `0.2.3-*`、`0.2.3+` 等跨三元组版本。
 > `OMO_ALLOW_UNTESTED_DSH=1` 是仅供开发的覆盖：它放行安装并打印响亮的 `WARNING`，但**不会**把 compat
 > 迁为 `tested`，也不代表该运行时已通过测试。
-> 界内但不在精确 shape pin 上——例如 `0.2.2-rc.1`，或 stable `0.2.2`——同样会放行，但落在 **legacy** 形，
-> 并打印点名该形的 `WARNING`：legacy 形在 rc.2 族已被证坏（T4-B2b）。只有精确的 `0.2.2-rc.2` pin 才渲染
-> 新的 **child-preset** 形。
+> 界内但不在精确 shape pin 上——例如 `0.2.2-rc.1`，或 stable `0.2.2`——同样会放行，但落在唯一的 **child-preset** 形，
+> 并打印点名"该版本未经实测"的 `WARNING`：**legacy 形已不存在**——legacy 形在 rc.2 族已被证坏（T4-B2b），
+> 并在 T12b 删除，安装器从此只渲染 child-preset 一种形。只有精确的 `0.2.2-rc.2` pin 才无声安装；
+> 其余每一个界内版本都以"未经实测"点名标记渲染 child-preset 形。
 
 三种方式跑的是同一个 `scripts/install-concerto.sh`，它在动手前先跑 `dsh --version` 分流：**dsh ≥ 0.2**
 把 preset 渲染成**一条声明行**写进 `${DSH_HOME:-$HOME/.dsh}/profiles/web/cordis.patch.yml`；

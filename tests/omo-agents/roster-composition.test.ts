@@ -110,13 +110,14 @@ function rowFor(entry: { id: string }): YamlRow {
 }
 
 describe('roster ↔ rendered composition consistency (P2-T17 · A)', () => {
-  it('renders the delegation group as control + list-agents + exactly one row per roster entry', () => {
-    expect(group).toHaveLength(12)
+  it('renders the delegation group as control + exactly one row per roster entry (T12b-B1a: list-agents row is gone)', () => {
+    expect(group).toHaveLength(11)
     expect(group.map((row) => row.id)).toEqual([
       'tool-subagent-control',
-      'tool-subagent-list-agents',
       ...DELEGATION_ENTRIES.map((entry) => `tool-subagent-${entry.id}`),
     ])
+    // F-B2a-1 subpath row lost its last carrier at T12b — reappearance is red.
+    expect(group.some((row) => row.id === 'tool-subagent-list-agents')).toBe(false)
   })
 
   for (const entry of DELEGATION_ENTRIES) {
@@ -130,29 +131,16 @@ describe('roster ↔ rendered composition consistency (P2-T17 · A)', () => {
         expect(row.config.toolName).toBe(entry.id)
       })
 
-      it('carries the class filter shape', () => {
+      it('carries NO legacy trio keys — restriction moved to the child preset (T12b-B1a)', () => {
         const row = rowFor(entry)
-        const deny = denyToolNamesFor(entry)
-        const allow = allowToolNamesFor(entry)
-        if (entry.class === 'read-only') {
-          // read-only → deny == denyToolNamesFor(entry) exactly: the two
-          // mutation tools followed by the full 10-name delegation list.
-          expect(deny).toEqual(['write', 'edit', ...TEN_DELEGATION_NAMES])
-          expect(row.config.toolFilter).toEqual({ deny: [...deny!] })
-        } else if (entry.class === 'worker') {
-          // worker → deny == the 10-name list (no write/edit).
-          expect(deny).toEqual([...TEN_DELEGATION_NAMES])
-          expect(row.config.toolFilter).toEqual({ deny: [...TEN_DELEGATION_NAMES] })
-        } else if (entry.class === 'orchestrator') {
-          // atlas → NO toolFilter key at all (it keeps the delegation tools).
-          expect(deny).toBeUndefined()
-          expect('toolFilter' in row.config).toBe(false)
-        } else {
-          // multimodal-looker → allow == allowToolNamesFor(entry), NO deny key.
-          expect(allow).toEqual([...Q3_LOOKER_ALLOW])
-          expect(row.config.toolFilter).toEqual({ allow: [...allow!] })
-          expect('deny' in row.config.toolFilter).toBe(false)
-        }
+        // 席位行只剩 {provider, toolName, agentOptions, agentPreset, maxDepth}：
+        // toolFilter/persona/backgroundMode 在渲染出的委派行上必须永久缺席
+        // （限制事实源 = child preset 的 restrict 层，T5-B2 parity 块钉可见性）。
+        expect('toolFilter' in row.config).toBe(false)
+        expect('persona' in row.config).toBe(false)
+        expect('backgroundMode' in row.config).toBe(false)
+        // agentPreset 渲染成 roster presetId（引用既有 child preset，非哨兵残留）。
+        expect(row.config.agentPreset).toBe(entry.presetId)
       })
 
       it('carries maxDepth == entry.maxDepth', () => {
@@ -167,10 +155,11 @@ describe('roster ↔ rendered composition consistency (P2-T17 · A)', () => {
         })
       })
 
-      it('renders the persona block byte-exactly to buildAgentPersona(id)', () => {
-        const persona = rowFor(entry).config.persona
-        expect(typeof persona).toBe('string')
-        expect(persona).toBe(buildAgentPersona(entry.id))
+      it('carries NO persona on the delegation row — persona lives on the child preset (T12b-B1a)', () => {
+        // persona 的注册面 = child preset（child-presets.ts personaRow 逐字节
+        // 承载 buildAgentPersona(id)，由 child-presets.test.ts 钉死）；concerto
+        // 委派行不再重复搬运 persona 文本。
+        expect('persona' in rowFor(entry).config).toBe(false)
       })
     })
   }
@@ -191,25 +180,16 @@ describe('roster ↔ rendered composition consistency (P2-T17 · A)', () => {
     expect(composition).not.toContain('toolName: subagent_fork')
   })
 
-  it('Q-3 closure: the multimodal-looker row carries allow [read, read_image] and NO deny key', () => {
-    // phase2-roster.md §3 Q-3 closure (P2-T1, 2026-09-12): `allow` and `deny`
-    // together mean allow ∧ ¬deny, so the delegation names are already
-    // invisible to the looker child and an extra deny would be pure redundancy
-    // (plus more R-9 name-drift surface). The SHAPE is pinned here; the
-    // MECHANISM is pinned through the installed dsh's real restrict() path in
-    // tests/omo-agents/roster-toolfilter-mechanism.test.ts.
+  it('Q-3 closure (T12b-B1a 单形): the looker row carries NO filter keys; the roster allow computation stays live', () => {
+    // 单形世界：allow/deny 不再随委派行搬运——looker 的工具面由它的 child
+    // preset restrict 层决定（T5-B2 parity + drive 的 post-boot 面钉可见性）。
+    // roster 侧的 allow 计算仍是 K 项事实源，这里继续钉它没漂。
     const row = rowFor({ id: 'multimodal-looker' })
-    expect(row.config.toolFilter).toEqual({ allow: ['read', 'read_image'] })
-    expect(Object.keys(row.config.toolFilter)).toEqual(['allow'])
-    expect('deny' in row.config.toolFilter).toBe(false)
-    // The allow list is exactly the roster computation, not a copy: a roster
-    // edit that changes allowTools changes this row or goes red here.
+    expect('toolFilter' in row.config).toBe(false)
     const looker = DELEGATION_ENTRIES.find((entry) => entry.id === 'multimodal-looker')!
-    expect(row.config.toolFilter.allow).toEqual([...allowToolNamesFor(looker)!])
-    // And the delegation toolNames are all absent from the allow set by
-    // construction — the Q-3 "no explicit deny needed" argument, checkable.
+    expect(allowToolNamesFor(looker)).toEqual([...Q3_LOOKER_ALLOW])
     for (const name of DELEGATION_TOOL_NAMES) {
-      expect(row.config.toolFilter.allow).not.toContain(name)
+      expect(allowToolNamesFor(looker)).not.toContain(name)
     }
   })
 

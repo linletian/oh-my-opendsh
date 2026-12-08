@@ -54,7 +54,6 @@ import {
 } from '../../patches/omo-dsh/omo-agents/src/child-presets.ts'
 import {
   CONCERTO_CHILD_PRESET_TEMPLATE_FILE,
-  CONCERTO_LEGACY_CWD_SUFFIX_LINE,
   agentSentinelName,
   parseCompositionInLoaderDialect,
 } from '../../patches/omo-dsh/omo-agents/src/concerto-preset.ts'
@@ -104,13 +103,19 @@ const DEFINITIONS: readonly ChildPresetDefinition[] = buildChildPresetDefinition
  * assert they really are gone from the new form (a sanctioned diff has to be
  * visible, not silent).
  */
-const SANCTIONED_LEGACY_ONLY_ROW_IDS: readonly string[] = ['tool-subagent-list-agents']
+// T12b-B1a: the legacy template is DELETED — the F-B2a-1 subpath row lost
+// its last carrier. The parity arms below now assert it is absent from BOTH
+// faces (the builder and the only shipped template), so the sanctioned-diff
+// ledger becomes a vanished-row ledger: any reappearance is RED, by name.
+const VANISHED_ROW_IDS: readonly string[] = ['tool-subagent-list-agents']
 
 /** Package-ROOT specifier guard — the F-B2a-1 defect CLASS, not the row. */
 const PACKAGE_ROOT_SPEC = /^@deepseek-ai\/[a-z0-9.-]+$/
 
-/** The template's shared rows, parsed once per process in the loader dialect. */
-const TEMPLATE_PATH = fileURLToPath(new URL('../../patches/omo-dsh/omo-agents/concerto/agent.cordis.yml', import.meta.url))
+/** The template's shared rows, parsed once per process in the loader dialect.
+ * T12b-B1a: the legacy `agent.cordis.yml` carrier is DELETED — the only
+ * shipped concerto template is `agent.cordis.child-preset.yml`. */
+const TEMPLATE_PATH = fileURLToPath(new URL(`../../patches/omo-dsh/omo-agents/concerto/${CONCERTO_CHILD_PRESET_TEMPLATE_FILE}`, import.meta.url))
 
 function rowById(rows: readonly ChildPresetRow[], id: string): ChildPresetRow | undefined {
   return rows.find((row) => row.id === id)
@@ -226,8 +231,8 @@ describe('T3-B1 B — class matrix (seat → class → tool-fs knobs)', () => {
         // form, therefore mounted here — for every non-looker class.
         expect(ids).toContain('tool-subagent-control')
         // F-B2a-1: the list-agents SUBPATH row is gone from the new form and
-        // lives on ONLY in the legacy template (see SANCTIONED_LEGACY_ONLY_ROW_IDS).
-        for (const legacyOnly of SANCTIONED_LEGACY_ONLY_ROW_IDS) {
+        // lives on ONLY in the legacy template (see VANISHED_ROW_IDS).
+        for (const legacyOnly of VANISHED_ROW_IDS) {
           expect(ids, `${legacyOnly} must not mount on rc.2`).not.toContain(legacyOnly)
         }
       }
@@ -355,7 +360,7 @@ describe('T3-B1 F — parity against concerto/agent.cordis.yml (anti-drift)', ()
     for (const id of ['tool-bash', 'tool-pwsh', 'tool-fs-search', 'tool-jobs', 'skill-filesystem', 'tool-skill',
       'tool-ask-user', 'tool-todo', 'tool-web', 'present', 'command-goal', 'tool-goal', 'agent-instructions',
       'compaction', 'compaction-basic', 'command-compact', 'tool-result-pruner',
-      'tool-subagent-control', 'tool-subagent-list-agents']) {
+      'tool-subagent-control']) {
       // `tool-subagent-list-agents` is on this list because the LEGACY
       // template really does carry it (byte-unchanged until T12b); the
       // builder does NOT mount it — the loop below can only compare rows the
@@ -371,11 +376,12 @@ describe('T3-B1 F — parity against concerto/agent.cordis.yml (anti-drift)', ()
       expect(tpl, id).toBeDefined()
       expect(row, id).toEqual(tpl)
     }
-    // SANCTIONED legacy-only diff, named: the builder mounts NONE of these and
-    // the legacy template carries ALL of them (F-B2a-1).
-    for (const legacyOnly of SANCTIONED_LEGACY_ONLY_ROW_IDS) {
+    // F-B2a-1 vanished row, named (T12b-B1a): the builder mounts NONE of
+    // these and the ONLY shipped template carries NONE either — the row lost
+    // every carrier with the legacy template.
+    for (const legacyOnly of VANISHED_ROW_IDS) {
       expect(readRow.map((row) => row.id), legacyOnly).not.toContain(legacyOnly)
-      expect(template.has(legacyOnly), `${legacyOnly} stays in agent.cordis.yml`).toBe(true)
+      expect(template.has(legacyOnly), `${legacyOnly} lost its carrier at T12b`).toBe(false)
     }
     // Anti-vacuity, DERIVED (no literal count): the builder's TOP-LEVEL
     // shared set is exactly the template's TOP-LEVEL shared row set MINUS
@@ -383,8 +389,8 @@ describe('T3-B1 F — parity against concerto/agent.cordis.yml (anti-drift)', ()
     // …, the delegation seats) are not builder shared rows — the builder
     // mounts the compaction GROUP and, for atlas only, its own delegation
     // group, which G-blocks pin separately.
-    const legacyTop = await parseCompositionInLoaderDialect(readFileSync(TEMPLATE_PATH, 'utf8')) as ChildPresetRow[]
-    const legacyTopShared = legacyTop
+    const templateTop = await parseCompositionInLoaderDialect(readFileSync(TEMPLATE_PATH, 'utf8')) as ChildPresetRow[]
+    const legacyTopShared = templateTop
       .map((row) => row.id as string)
       .filter((id) => id !== 'persona' && id !== 'tool-fs' && id !== 'delegation' && !id.startsWith('tool-subagent-'))
     const builderShared = readRow.map((row) => row.id as string).filter((id) => id !== 'persona' && id !== 'tool-fs')
@@ -393,13 +399,12 @@ describe('T3-B1 F — parity against concerto/agent.cordis.yml (anti-drift)', ()
     // HOISTS the control-plane row out of the delegation group (a child has
     // no conductor delegation group of its own to inherit it from).
     const hoisted = builderShared.filter((id) => !legacyTopShared.includes(id))
-    expect(hoisted, 'rows the builder mounts that the legacy TOP LEVEL does not').toEqual(['tool-subagent-control'])
+    expect(hoisted, 'rows the builder mounts that the template TOP LEVEL does not').toEqual(['tool-subagent-control'])
     expect(legacyTopShared).toEqual(builderShared.filter((id) => id !== 'tool-subagent-control'))
-    // None of the sanctioned legacy-only ids is a builder shared row.
-    for (const legacyOnly of SANCTIONED_LEGACY_ONLY_ROW_IDS) {
-      // It lives in the legacy template's DELEGATION GROUP (nested, so not
-      // in legacyTopShared) and it is gone from every new-form face.
-      expect(readFileSync(TEMPLATE_PATH, 'utf8'), `${legacyOnly} stays legacy`).toContain(`- id: ${legacyOnly}`)
+    // T12b-B1a: the vanished id is in NO face — not the builder, not the
+    // only shipped template (its delegation group is 1 control + N seats).
+    for (const legacyOnly of VANISHED_ROW_IDS) {
+      expect(readFileSync(TEMPLATE_PATH, 'utf8'), `${legacyOnly} has no carrier left`).not.toContain(`- id: ${legacyOnly}`)
       expect(builderShared, `${legacyOnly} left the builder`).not.toContain(legacyOnly)
     }
     // The two platform gates are the loader's `{__jsExpr}` objects on BOTH sides.
@@ -439,12 +444,12 @@ describe('T3-B1 F — parity against concerto/agent.cordis.yml (anti-drift)', ()
       .filter((n): n is string => typeof n === 'string'))]
       .filter((n) => n !== 'cordis:group' && !PACKAGE_ROOT_SPEC.test(n))
     expect(freshSubpaths, 'subpath rows in agent.cordis.child-preset.yml').toEqual([])
-    for (const legacyOnly of SANCTIONED_LEGACY_ONLY_ROW_IDS) {
+    for (const legacyOnly of VANISHED_ROW_IDS) {
       expect(fresh.has(legacyOnly), `${legacyOnly} must be gone from the new template`).toBe(false)
     }
-    // …and it STAYS in the legacy template, byte-unchanged (T12b).
-    const legacyText = readFileSync(TEMPLATE_PATH, 'utf8')
-    expect(legacyText).toContain('@deepseek-ai/dsh-tool-subagent-control/list-agents')
+    // T12b-B1a: the legacy face is DELETED — the subpath byte is gone from
+    // the only template this repo ships.
+    expect(readFileSync(TEMPLATE_PATH, 'utf8')).not.toContain('@deepseek-ai/dsh-tool-subagent-control/list-agents')
   })
 
   it('the template is NOT reused verbatim wholesale: conductor rows are absent from children', () => {
@@ -482,131 +487,71 @@ describe('T3-B1 F — parity against concerto/agent.cordis.yml (anti-drift)', ()
   }
   const NEW_TEMPLATE_PATH = fileURLToPath(new URL(`../../patches/omo-dsh/omo-agents/concerto/${CONCERTO_CHILD_PRESET_TEMPLATE_FILE}`, import.meta.url))
 
-  it('T4-B1a — the two shipped templates share every non-delegation, non-suffix row byte-for-byte', async () => {
-    const legacy = await templateRows()
+  it('T12b-B1a — the shipped child-preset template is the SOLE carrier (banned bytes gone, group is 1+N)', async () => {
     const fresh = await templateRowsFrom(NEW_TEMPLATE_PATH)
     const seatIds = new Set(DELEGATION_ENTRIES.map((entry) => `tool-subagent-${entry.id}`))
-    let shared = 0
-    let legacyOnlySeen = 0
-    for (const [id, row] of fresh) {
-      if (seatIds.has(id)) continue
-      if (id === 'persona') continue // suffix is the sanctioned legacy-only diff
-      if (id === 'delegation') {
-        // the delegation GROUP itself is shared EXCEPT its nested seat rows:
-        // compare the group's own keys and its control/list-agents children,
-        // the ten seats get their own mapping arm below.
-        const lg = legacy.get(id) as ChildPresetRow
-        const { config: lgConfig, ...lgRest } = lg
-        const { config: frConfig, ...frRest } = row
-        expect(lgRest, 'delegation group meta').toEqual(frRest)
-        const lgRows = Array.isArray(lgConfig) ? lgConfig as unknown as ChildPresetRow[] : []
-        const frRows = Array.isArray(frConfig) ? frConfig as unknown as ChildPresetRow[] : []
-        // LEGACY ids skipped here are ONLY the sanctioned ones — a name that
-        // shows up here by accident (or disappears) is still RED (the count
-        // arithmetic below owns it).
-        const legacyGroupIds = lgRows.map((r) => r.id) as string[]
-        const freshGroupIds = frRows.map((r) => r.id) as string[]
-        expect(legacyGroupIds.filter((i) => !SANCTIONED_LEGACY_ONLY_ROW_IDS.includes(i)))
-          .toEqual(freshGroupIds)
-        expect(freshGroupIds).toEqual([
-          'tool-subagent-control',
-          // F-B2a-1: the new delegation group is 1 control row + N roster
-          // seats — DERIVED, no hand-written count.
-          ...DELEGATION_ENTRIES.map((entry) => `tool-subagent-${entry.id}`),
-        ])
-        // Only the group's OWN control row is byte-compared here; the ten
-        // seat rows differ BY DESIGN (banned trio ↔ agentPreset) and are the
-        // next arm's job.
-        for (const cid of freshGroupIds.filter((i) => !seatIds.has(i))) {
-          expect(lgRows.find((r) => r.id === cid), cid).toEqual(frRows.find((r) => r.id === cid))
-        }
-        for (const legacyOnly of SANCTIONED_LEGACY_ONLY_ROW_IDS) {
-          expect(lgRows.some((r) => r.id === legacyOnly), `${legacyOnly} legacy group`).toBe(true)
-          expect(freshGroupIds).not.toContain(legacyOnly)
-        }
-        continue
-      }
-      expect(legacy.get(id), `shared row ${id}`).toEqual(row)
-      shared += 1
+    // delegation group: EXACTLY one control row + N roster seats, derived.
+    const dg = fresh.get('delegation') as ChildPresetRow
+    const frRows = Array.isArray(dg.config) ? dg.config as unknown as ChildPresetRow[] : []
+    const freshGroupIds = frRows.map((r) => r.id) as string[]
+    expect(freshGroupIds).toEqual([
+      'tool-subagent-control',
+      ...DELEGATION_ENTRIES.map((entry) => `tool-subagent-${entry.id}`),
+    ])
+    // the F-B2a-1 subpath row has NO carrier left in the only shipped form.
+    for (const vanished of VANISHED_ROW_IDS) {
+      expect(freshGroupIds, `${vanished} must stay gone`).not.toContain(vanished)
+      expect(fresh.has(vanished), `${vanished} must stay gone from the row map`).toBe(false)
     }
-    for (const [id] of legacy) {
-      if (seatIds.has(id) || id === 'persona') continue
-      if (SANCTIONED_LEGACY_ONLY_ROW_IDS.includes(id)) {
-        // F-B2a-1 sanctioned legacy-only: present here, GONE from the new form.
-        expect(fresh.has(id), `${id} must NOT come back into the new template`).toBe(false)
-        legacyOnlySeen += 1
-        continue
-      }
-      expect(fresh.has(id), `legacy row ${id} vanished from the child-preset template`).toBe(true)
+    // legacy trio + suffix are DELETED vocab: no seat row carries them, the
+    // persona row carries no suffix, and no raw `{{` survives anywhere.
+    for (const entry of DELEGATION_ENTRIES) {
+      const cfg = (fresh.get(`tool-subagent-${entry.id}`) as ChildPresetRow).config as Record<string, unknown>
+      expect(cfg.persona, entry.id).toBeUndefined()
+      expect(cfg.toolFilter, entry.id).toBeUndefined()
+      expect(cfg.backgroundMode, entry.id).toBeUndefined()
     }
-    // Anti-vacuity, DERIVED: every non-seat legacy row is either shared byte
-    // -for-byte or is a sanctioned legacy-only id — no third category.
-    expect(shared + legacyOnlySeen).toBe([...legacy.keys()]
-      .filter((id) => !seatIds.has(id) && id !== 'persona' && id !== 'delegation').length)
-    expect(shared).toBeGreaterThan(15) // anti-vacuous: the shared set is the whole non-seat tree
-    expect(legacyOnlySeen).toBe(SANCTIONED_LEGACY_ONLY_ROW_IDS.length)
-    // persona row: SAME prefix sentinel; the cwd suffix is legacy-only
-    const legacyPersona = legacy.get('persona') as ChildPresetRow
     const freshPersona = fresh.get('persona') as ChildPresetRow
-    const lpc = legacyPersona.config as Record<string, unknown>
     const fpc = freshPersona.config as Record<string, unknown>
-    expect(fpc.prefix).toBe(lpc.prefix)
     expect(fpc.suffix).toBeUndefined()
-    const legacyText = readFileSync(TEMPLATE_PATH, 'utf8')
     const freshText = readFileSync(NEW_TEMPLATE_PATH, 'utf8')
-    expect(legacyText.split(CONCERTO_LEGACY_CWD_SUFFIX_LINE).length - 1).toBe(1)
-    expect(freshText).not.toContain(CONCERTO_LEGACY_CWD_SUFFIX_LINE)
     expect(freshText).not.toContain('{{')
+    // anti-vacuous: the parsed row map is the whole non-seat tree.
+    expect([...fresh.keys()].filter((id) => !seatIds.has(id)).length).toBeGreaterThan(15)
   })
 
-  it('T4-B1a — delegation rows map across the two forms seat by seat, and against the atlas builder rows', async () => {
-    const legacy = await templateRows()
+  it('T12b-B1a — delegation rows in the SOLE template bind roster seats, mirrored by the atlas builder', async () => {
     const fresh = await templateRowsFrom(NEW_TEMPLATE_PATH)
     const atlasDelegation = rowById(defOf('atlas').plugins, 'delegation') as ChildPresetRow
     const builderRows = atlasDelegation.config as unknown as ChildPresetRow[]
     for (const entry of DELEGATION_ENTRIES) {
       const id = `tool-subagent-${entry.id}`
-      const l = (legacy.get(id) as ChildPresetRow).config as Record<string, unknown>
       const n = (fresh.get(id) as ChildPresetRow).config as Record<string, unknown>
-      expect(l, `legacy seat ${id}`).toBeDefined()
       expect(n, `child-preset seat ${id}`).toBeDefined()
-      // shared keys equal across the forms
-      expect(n.provider, id).toBe(l.provider)
       expect(n.provider, id).toBe('spawn')
       expect(n.toolName, id).toBe(entry.id)
-      expect(n.maxDepth, id).toBe(l.maxDepth)
       expect(n.maxDepth, id).toBe(entry.maxDepth)
-      expect(n.agentOptions, id).toBe(l.agentOptions)
       expect(n.agentOptions, id).toBe(agentSentinelName(entry.id, 'AGENT_OPTIONS'))
-      // the banned trio ↔ the one new key, one-to-one
-      expect(l.backgroundMode, id).toBe('continuable')
+      // banned legacy vocab never returns: the trio keys stay absent.
       expect(n.backgroundMode, id).toBeUndefined()
-      expect(l.persona, id).toBe(agentSentinelName(entry.id, 'PERSONA'))
       expect(n.persona, id).toBeUndefined()
-      if (entry.class === 'allowlist') {
-        expect(l.toolFilter, id).toEqual({ allow: [...(entry.allowTools ?? [])] })
-      } else if (entry.class !== 'orchestrator') {
-        expect(l.toolFilter, id).toEqual({ deny: agentSentinelName(entry.id, 'DENY') })
-      } else {
-        expect(l.toolFilter, id).toBeUndefined()
-      }
       expect(n.toolFilter, id).toBeUndefined()
+      // the one delegation key that matters: agentPreset rides the sentinel,
+      // the atlas builder mounts the RENDERED roster presetId.
       expect(n.agentPreset, id).toBe(agentSentinelName(entry.id, 'PRESET_ID'))
-      // builder face: atlas's delegation rows for the same seats match the
-      // template's shared keys and carry the RENDERED id, not a sentinel
       const built = builderRows.find((row) => (row.config as Record<string, unknown>)?.toolName === entry.id)
       expect(built, `atlas builder row ${entry.id}`).toBeDefined()
       const bc = built!.config as Record<string, unknown>
       expect(bc.provider, id).toBe('spawn')
       expect(bc.maxDepth, id).toBe(entry.maxDepth)
       expect(bc.agentPreset, id).toBe(entry.presetId)
-      expect(n.agentPreset, id).toBe(agentSentinelName(entry.id, 'PRESET_ID'))
     }
-    // the seat SET cannot drift between the two templates — the sanctioned
-    // legacy-only row is compared in the arm above and is NOT a seat row
-    // (`tool-subagent-${seat}` for the 10 roster seats is the seat family).
-    expect(freshKeysOf(fresh)).toEqual(freshKeysOf(legacy).filter((id) => !SANCTIONED_LEGACY_ONLY_ROW_IDS.includes(id)))
-    expect(freshKeysOf(legacy).length - freshKeysOf(fresh).length).toBe(SANCTIONED_LEGACY_ONLY_ROW_IDS.length)
+    // the seat SET cannot drift: template delegation children are exactly
+    // 1 control + the 10 roster seats (derived, no hand-written count).
+    expect(freshKeysOf(fresh)).toEqual([
+      'tool-subagent-control',
+      ...DELEGATION_ENTRIES.map((entry) => `tool-subagent-${entry.id}`),
+    ].sort())
   })
 })
 

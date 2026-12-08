@@ -322,8 +322,8 @@ describe('T8-B1 empty-task-response-detector — the activation face is recogniz
   function activationFrame(name = ACTIVATION_NAME, text = `started subagent ${name}`) {
     return { value: { kind: 'activation', name }, content: [{ type: 'text', text }] }
   }
-  /** legacy 0.2.0 continuable receipt / foreground answer. */
-  function legacyFrame(childId = 'ses_legacy', text = `started subagent ${childId}`) {
+  /** the retired 0.2.0 continuable receipt / foreground answer (old-shape frame). */
+  function continuableFrame(childId = 'ses_legacy', text = `started subagent ${childId}`) {
     return { value: { kind: 'continuable', childId }, content: [{ type: 'text', text }] }
   }
 
@@ -332,7 +332,7 @@ describe('T8-B1 empty-task-response-detector — the activation face is recogniz
     // A blank name is NOT a recognized child — "absent" must not read as "seen".
     expect(readActivationChildName(activationFrame('   '))).toBeUndefined()
     expect(readActivationChildName({ value: { kind: 'activation' } })).toBeUndefined()
-    expect(readActivationChildName(legacyFrame())).toBeUndefined()
+    expect(readActivationChildName(continuableFrame())).toBeUndefined()
     expect(readActivationChildName({ value: 'activation' })).toBeUndefined()
     expect(readActivationChildName({})).toBeUndefined()
     expect(readActivationChildName(undefined)).toBeUndefined()
@@ -341,7 +341,7 @@ describe('T8-B1 empty-task-response-detector — the activation face is recogniz
     expect(DELEGATION_RESULT_KINDS).toContain('continuable')
     expect(DELEGATION_RESULT_KINDS).toContain('foreground')
     expect(isRecognizedDelegationResultFrame(activationFrame())).toBe(true)
-    expect(isRecognizedDelegationResultFrame(legacyFrame())).toBe(true)
+    expect(isRecognizedDelegationResultFrame(continuableFrame())).toBe(true)
     expect(isRecognizedDelegationResultFrame({ value: { kind: 'nope' } })).toBe(false)
     expect(isRecognizedDelegationResultFrame({})).toBe(false)
   })
@@ -359,19 +359,19 @@ describe('T8-B1 empty-task-response-detector — the activation face is recogniz
     expect(decideEmptyTaskResponse({ name: 'explore' }, activationFrame('root/explore-1'))).toBeUndefined()
   })
 
-  it('③ the legacy branch is byte-stable: an empty continuable/foreground result still gets the warning', () => {
+  it('③ the old-shape continuable/foreground arm is byte-stable: an empty result still gets the warning', () => {
     // The positive half — without these the ② short-circuit could be a blanket
     // "never rewrite" and the suite would still be green.
-    expect(decideEmptyTaskResponse({ name: 'subagent' }, legacyFrame('ses_legacy', '   ')))
+    expect(decideEmptyTaskResponse({ name: 'subagent' }, continuableFrame('ses_legacy', '   ')))
       .toEqual({ kind: 'accept', content: [{ type: 'text', text: EMPTY_RESPONSE_WARNING }] })
     expect(decideEmptyTaskResponse({ name: 'oracle' }, { value: { kind: 'foreground' }, content: [{ type: 'text', text: '' }] }))
       .toEqual({ kind: 'accept', content: [{ type: 'text', text: EMPTY_RESPONSE_WARNING }] })
-    // Non-empty legacy answers stay untouched, byte-for-byte (no rewrite at all).
+    // Non-empty old-shape answers stay untouched, byte-for-byte (no rewrite at all).
     expect(decideEmptyTaskResponse({ name: 'oracle' }, { content: [{ type: 'text', text: 'note' }] })).toBeUndefined()
-    expect(decideEmptyTaskResponse({ name: 'oracle' }, legacyFrame('ses_x', 'started subagent ses_x'))).toBeUndefined()
+    expect(decideEmptyTaskResponse({ name: 'oracle' }, continuableFrame('ses_x', 'started subagent ses_x'))).toBeUndefined()
   })
 
-  it('④ the listener returns the legacy correction and delegates the rc.2 receipt', async () => {
+  it('④ the listener returns the correction on retired-shape frames and delegates the rc.2 receipt', async () => {
     const { ctx, onCalls } = fakeContext()
     registerEmptyTaskResponseDetector(ctx, {
       id: EMPTY_TASK_RESPONSE_DETECTOR_ID,
@@ -382,7 +382,7 @@ describe('T8-B1 empty-task-response-detector — the activation face is recogniz
     const next = vi.fn(async () => ({ kind: 'next' }))
     await expect(listener({ name: 'subagent' }, activationFrame(), next)).resolves.toEqual({ kind: 'next' })
     expect(next).toHaveBeenCalledTimes(1)
-    const corrected = await listener({ name: 'subagent' }, legacyFrame('ses_legacy', '  '), next)
+    const corrected = await listener({ name: 'subagent' }, continuableFrame('ses_legacy', '  '), next)
     expect((corrected as Decision).kind).toBe('accept')
     expect((corrected as Decision).content?.[0]?.text).toBe(EMPTY_RESPONSE_WARNING)
     // ONE delegation in total: the receipt delegated, the correction did NOT (the

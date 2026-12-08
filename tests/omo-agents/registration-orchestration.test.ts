@@ -6,7 +6,8 @@
 //  ⑤ shape resolution FAILED → loud FAILED marker + ZERO registration;
 //  ⑥ consumers inject `omoRuntimeShape` — inject fired without the service =
 //     degraded marker; the inject FACE absent = a named NOTE (tester D-2);
-//  ⑦ legacy shape = the single-concerto byte path (no child registers);
+//  ⑦ T12b-B1a: the legacy byte path is DELETED — an unresolved/non-activation
+//     face never registers; born FAILED (initialFailureReason) is terminal;
 //  ⑧ a NON-terminal token ('pending'/'failed') never wears the success
 //     format and is never stashed (tester D-3);
 //  ⑨ waitShape() three legs, one of them through the REAL apply() (D-4).
@@ -15,6 +16,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
+  RUNTIME_SHAPE_FAILED,
   createShapeRegistrationOrchestrator,
 } from '../../patches/omo-dsh/omo-agents/src/runtime-shape'
 
@@ -66,7 +68,7 @@ const LEAVES_EXCEPT_ATLAS = [
   'omo-prometheus',
 ]
 
-function harness(explicit?: 'legacy' | 'child-preset') {
+function harness(explicit?: 'child-preset') {
   const lines: string[] = []
   const presets = fakePresets()
   const orch = createShapeRegistrationOrchestrator({
@@ -148,51 +150,84 @@ describe('shape resolution FAILED → zero registration (⑤)', () => {
     const presets = fakePresets()
     const orch = createShapeRegistrationOrchestrator({
       log: (l) => lines.push(l),
-      readSubagents: () => ({ startActivation: () => {}, startContinuable: () => {} }),
+      // T12b-B1a 单臂判别：startActivation 缺席（哪怕 startContinuable 在场）
+      // = 判别无答案 → 到点 FAILED，legacy 不再是另一臂。
+      readSubagents: () => ({ startContinuable: () => {} }),
       schedule: (fn) => { scheduled.push(fn); return 0 },
     })
     orch.arm()
     // T4-B2a: the probe POLLS (RUNTIME_SHAPE_POLL_MS=250) up to the 8000ms
-    // ceiling, so an ambiguous face is re-read until the window runs out —
-    // drive every tick, then the loud FAILED must be there.
+    // ceiling, so a face without the activation arm is re-read until the
+    // window runs out — drive every tick, then the loud FAILED must be there.
     let polls = 0
     while (scheduled.length > 0 && polls < 4096) { scheduled.shift()!(); polls += 1 }
     expect(polls).toBe(32)
     expect(lines.some((l) => l.startsWith('[omo-agents] runtime shape FAILED:'))).toBe(true)
-    expect(lines.some((l) => l.includes('mutually exclusive') && l.includes('ceiling 8000ms'))).toBe(true)
+    expect(lines.some((l) => l.includes('startActivation face absent') && l.includes('ceiling 8000ms'))).toBe(true)
     await orch.attachAgentPresets(presets)
     expect(presets.registerOrder).toEqual([])
     expect(orch.heldRegistrations()).toHaveLength(0)
   })
-})
 
-describe('legacy shape stays the single-concerto byte path (⑦)', () => {
-  it('exactly ONE register (concerto), same registered marker, roster line', async () => {
-    const { lines, presets, orch } = harness('legacy')
-    await orch.attachAgentPresets(presets)
-    expect(presets.registerOrder).toEqual(['concerto'])
-    expect(lines).toContain('[omo-agents] concerto preset registered: id=concerto broken=absent')
-    expect(lines.some((l) => l.includes('concerto roster: concerto:broken=absent'))).toBe(true)
-    expect(lines.filter((l) => l.includes('child preset'))).toHaveLength(0)
-    await orch.releaseAllRegistrations()
-    expect(presets.disposeOrder).toEqual(['concerto'])
-  })
-
-  it('probe-resolved legacy also takes the single-concerto path', async () => {
+  it('born FAILED (initialFailureReason, T12b-B1a DP-2) is terminal: arm no-op, zero registration', async () => {
     const lines: string[] = []
     const scheduled: Array<() => void> = []
     const presets = fakePresets()
     const orch = createShapeRegistrationOrchestrator({
       log: (l) => lines.push(l),
-      readSubagents: () => ({ startContinuable: () => {} }),
+      readSubagents: () => ({ startActivation: () => {} }),
+      initialFailureReason: 'shape undetermined = zero registration',
+      schedule: (fn) => { scheduled.push(fn); return 0 },
+    })
+    // arm() refuses to move a born-FAILED service back onto the probe.
+    orch.arm()
+    expect(scheduled).toHaveLength(0)
+    await orch.attachAgentPresets(presets)
+    expect(presets.registerOrder).toEqual([])
+    expect(orch.service.shape).toBe(RUNTIME_SHAPE_FAILED)
+    expect(await orch.waitShape()).toBeUndefined()
+  })
+})
+
+describe('T12b-B1a 单形 orchestration (⑦): the activation face is the ONLY path', () => {
+  it('a settled activation probe takes the FULL child path (11 registers, child before concerto)', async () => {
+    const lines: string[] = []
+    const scheduled: Array<() => void> = []
+    const presets = fakePresets()
+    const orch = createShapeRegistrationOrchestrator({
+      log: (l) => lines.push(l),
+      // startActivation 在场即 child-preset（startContinuable 同在场也不改判）。
+      readSubagents: () => ({ startActivation: () => {}, startContinuable: () => {} }),
       schedule: (fn) => { scheduled.push(fn); return 0 },
     })
     orch.arm()
     await orch.attachAgentPresets(presets)
     expect(presets.registerOrder).toEqual([]) // shape still pending
-    scheduled[0]!() // settle: legacy resolves → orchestration runs
-    await vi.waitFor(() => expect(presets.registerOrder).toEqual(['concerto']))
-    expect(lines).toContain('[omo-agents] runtime shape=legacy (source=probe)')
+    scheduled[0]!() // first ready tick answers → child-preset settles
+    await vi.waitFor(() => expect(presets.registerOrder).toHaveLength(11))
+    expect(presets.registerOrder).toEqual([...LEAVES_EXCEPT_ATLAS, 'omo-atlas', 'concerto'])
+    expect(lines).toContain('[omo-agents] runtime shape=child-preset (source=probe)')
+    expect(lines.filter((l) => l.includes('legacy'))).toHaveLength(0)
+  })
+
+  it('a face with NEITHER arm never settles the shape — attach stays empty until the ceiling FAILED', async () => {
+    const lines: string[] = []
+    const scheduled: Array<() => void> = []
+    const presets = fakePresets()
+    const orch = createShapeRegistrationOrchestrator({
+      log: (l) => lines.push(l),
+      readSubagents: () => ({}),
+      schedule: (fn) => { scheduled.push(fn); return 0 },
+    })
+    orch.arm()
+    await orch.attachAgentPresets(presets)
+    expect(presets.registerOrder).toEqual([]) // pending = zero registration
+    let polls = 0
+    while (scheduled.length > 0 && polls < 4096) { scheduled.shift()!(); polls += 1 }
+    expect(polls).toBe(32)
+    expect(lines.some((l) => l.startsWith('[omo-agents] runtime shape FAILED:'))).toBe(true)
+    await orch.attachAgentPresets(presets)
+    expect(presets.registerOrder).toEqual([])
   })
 })
 
@@ -233,7 +268,7 @@ describe('consumers inject omoRuntimeShape — absent = degraded marker (⑥)', 
         try { mod.apply({} as never) } catch { /* fake depth */ }
         expect(warnings.some((w) => w.includes('[omo-hooks] omoRuntimeShape NOTE')))
           .toBe(true)
-        expect(warnings.some((w) => w.includes('OMO_RUNTIME_SHAPE=legacy|child-preset')))
+        expect(warnings.some((w) => w.includes('OMO_RUNTIME_SHAPE=child-preset')))
           .toBe(true)
         // the NOTE rides console.warn ONLY — no success/degraded log line
         expect(l2.some((l) => l.includes('runtime shape'))).toBe(false)
@@ -280,9 +315,9 @@ describe('consumers inject omoRuntimeShape — absent = degraded marker (⑥)', 
     const { lines: l2, stop: stop2 } = capture()
     try {
       try {
-        mod.apply({ get: (n: string) => (n === 'omoRuntimeShape' ? { shape: 'legacy', source: 'explicit' } : undefined) } as never)
+        mod.apply({ get: (n: string) => (n === 'omoRuntimeShape' ? { shape: 'child-preset', source: 'probe' } : undefined) } as never)
       } catch { /* fake depth */ }
-      expect(l2).toContain('[omo-team] runtime shape=legacy (source=explicit)')
+      expect(l2).toContain('[omo-team] runtime shape=child-preset (source=probe)')
     } finally { stop2() }
   })
 })
@@ -310,7 +345,7 @@ describe('consumers — the inject FACE absent answers a named NOTE (tester D-2)
     try {
       try { mod.apply({ commands: { register: () => ({}) } } as never) } catch { /* fake depth */ }
       expect(warnings.some((w) => w.includes('[omo-commands] omoRuntimeShape NOTE'))).toBe(true)
-      expect(warnings.some((w) => w.includes('OMO_RUNTIME_SHAPE=legacy|child-preset'))).toBe(true)
+      expect(warnings.some((w) => w.includes('OMO_RUNTIME_SHAPE=child-preset'))).toBe(true)
       expect(lines.some((l) => l.includes('runtime shape'))).toBe(false)
     } finally { stopLog(); stop() }
   })
@@ -395,9 +430,9 @@ describe('waitShape() — the three legs, one of them through the REAL apply() (
       log: () => {},
       readSubagents: () => { throw new Error('probe must not run') },
       schedule: () => { throw new Error('schedule must not run') },
-      explicitShape: 'legacy',
+      explicitShape: 'child-preset',
     })
-    await expect(orch.waitShape()).resolves.toBe('legacy')
+    await expect(orch.waitShape()).resolves.toBe('child-preset')
   })
 
   it('leg 2 · PENDING → waitShape parks, the settle resolves it with the probed shape', async () => {

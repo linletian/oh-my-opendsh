@@ -11,18 +11,17 @@
 //      its DoD negatives: put `persona` / `toolFilter` back on a delegation row
 //      and the gate reddens; an `agentPreset` naming an UNDECLARED child preset
 //      reddens (that is the F1 bypass wearing the new key);
-//   3. the LEGACY mirror (`legacyRowAgentPresetProblem`) — a legacy row that grew
-//      `agentPreset` is silently ignored by the pinned 0.2.0, so the static gate
-//      is the only thing that can see it;
+//   3. the DELETION pins — `legacyRowAgentPresetProblem` (the legacy mirror)
+//      died with the legacy form at T12b; its absence from the gate core is
+//      asserted, not assumed;
 //   4. the SHAPE CENSUS (`shapeCensusProblems` / `shapeCensusSummary`) computed
-//      from BOTH real renders plus the declared child-preset definitions: the two
-//      forms used to report the identical `checked=26` and the row difference was
-//      invisible to the gate — now the numbers, the named delta, and every
-//      unsanctioned drop/add are assertions with teeth (tampering reddens).
+//      from the ONE real render plus the declared child-preset definitions: the
+//      roster census is exactly-once in the rendered composition, and every
+//      unsanctioned drop/add is an assertion with teeth (tampering reddens).
 //
-// No boot anywhere: the two forms come from `syncConcertoPreset` into throwaway
-// dirs (the same outlet gate 4 uses), parsed with the INSTALLED dsh's YAML
-// dialect, and the definition side is the pure `buildChildPresetDefinitions()`.
+// No boot anywhere: the single form comes from `syncConcertoPreset` into a
+// throwaway dir (the same outlet gate 4 uses), parsed with the INSTALLED dsh's
+// YAML dialect, and the definition side is the pure `buildChildPresetDefinitions()`.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, rmSync } from 'node:fs'
@@ -30,12 +29,12 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import * as gateCore from '../../scripts/doctor-lite-core.ts'
 import {
   childPresetDelegationRowProblems,
   collectRowsByName,
   flattenDefinitionRowIds,
   flattenRowIds,
-  legacyRowAgentPresetProblem,
   personaHeadingProblem,
   runtimeShapeSource,
   shapeCensusProblems,
@@ -47,11 +46,9 @@ import { resolveExplicitRuntimeShape } from '../../patches/omo-dsh/omo-agents/sr
 
 type Row = Record<string, unknown>
 
-const tempLegacy = mkdtempSync(join(tmpdir(), 'omo-t5b1-legacy-'))
 const tempChild = mkdtempSync(join(tmpdir(), 'omo-t5b1-child-'))
-const temps = [tempLegacy, tempChild]
+const temps = [tempChild]
 
-let legacyRows: Row[] = []
 let childRows: Row[] = []
 let childDefs: Array<Record<string, unknown>> = []
 let delegationRowIds: string[] = []
@@ -60,11 +57,10 @@ beforeAll(async () => {
   const concerto = await import('../../patches/omo-dsh/omo-agents/src/concerto-preset.ts')
   const roster = await import('../../patches/omo-dsh/omo-agents/src/roster.ts')
   const childPresets = await import('../../patches/omo-dsh/omo-agents/src/child-presets.ts')
-  // EXPLICIT shape on both calls, never probed (T4-B1b slot discipline: `shape`
-  // lives ONLY on the 5th parameter, `opts`).
-  concerto.syncConcertoPreset(tempLegacy, undefined, undefined, {}, { shape: 'legacy' })
+  // EXPLICIT shape on the ONE call, never probed (T4-B1b slot discipline:
+  // `shape` lives ONLY on the 5th parameter, `opts`). T12b single form: the
+  // legacy sync call died with the legacy template — one render, one census.
   concerto.syncConcertoPreset(tempChild, undefined, undefined, {}, { shape: 'child-preset' })
-  legacyRows = (await loadYamlDialect(join(tempLegacy, 'agent.cordis.yml'))) as Row[]
   childRows = (await loadYamlDialect(join(tempChild, 'agent.cordis.yml'))) as Row[]
   childDefs = childPresets.buildChildPresetDefinitions() as unknown as Array<Record<string, unknown>>
   delegationRowIds = roster.DELEGATION_ENTRIES.map((entry: { id: string }) => `tool-subagent-${entry.id}`)
@@ -98,10 +94,9 @@ function duplicateRow(rows: readonly unknown[], id: string): unknown[] {
   return out
 }
 
-/** The census input gate 4 builds, from the two real renders. */
-const censusOf = (legacy: readonly Row[], child: readonly Row[]) => ({
-  legacyRowIds: flattenRowIds(legacy),
-  childPresetRowIds: flattenRowIds(child),
+/** The census input gate 4 builds, from the ONE real render (T12b single form). */
+const censusOf = (child: readonly Row[]) => ({
+  renderedRowIds: flattenRowIds(child),
   delegationRowIds,
   newFormMountedRowIds: flattenDefinitionRowIds(childDefs),
 })
@@ -114,33 +109,40 @@ const cleanNewShapeRow = (): Row => ({
   maxDepth: 2,
 })
 
-describe('staticRuntimeShape (T5-B1 主线程裁定 ①: explicit or loud default, no third discriminator)', () => {
-  it('recognizes exactly the two real shapes the runtime-vocabulary declares', () => {
+describe('staticRuntimeShape (T12b-B1a DP-3 默认翻: child-preset is the ONLY answer)', () => {
+  it('answers child-preset for explicit child-preset AND for the rejected legacy token', () => {
     expect(staticRuntimeShape({ OMO_RUNTIME_SHAPE: 'child-preset' })).toBe('child-preset')
-    expect(staticRuntimeShape({ OMO_RUNTIME_SHAPE: 'legacy' })).toBe('legacy')
+    // An explicit 'legacy' is the DELETED form: named-rejected loud on stderr,
+    // the gate still answers child-preset — the legacy renderer is gone.
+    expect(staticRuntimeShape({ OMO_RUNTIME_SHAPE: 'legacy' })).toBe('child-preset')
   })
 
   it('agrees with runtime-shape.ts on every explicit value (one vocabulary, pinned)', () => {
     for (const value of ['legacy', 'child-preset', 'auto', '', 'CHILD-PRESET', 'preset', undefined]) {
       const env: Record<string, string | undefined> = { OMO_RUNTIME_SHAPE: value }
       const explicit = resolveExplicitRuntimeShape(undefined, env)
-      const staticSide = staticRuntimeShape(env)
-      // Where runtime-shape has an explicit verdict, the static gate MUST match.
-      expect(staticSide, `OMO_RUNTIME_SHAPE=${String(value)}`).toBe(explicit ?? 'legacy')
+      // Where the runtime resolver has an explicit verdict it can only be
+      // 'child-preset'; the static gate answers child-preset for EVERY value.
+      expect(explicit === undefined || explicit === 'child-preset',
+        `OMO_RUNTIME_SHAPE=${String(value)}`).toBe(true)
+      expect(staticRuntimeShape(env)).toBe('child-preset')
     }
   })
 
-  it("treats 'auto'/garbage/absent as NOT explicit — the static default is 'legacy'", () => {
+  it("treats 'auto'/garbage/absent as NOT explicit — the static loud default is 'child-preset' (T12b flip)", () => {
     expect(resolveExplicitRuntimeShape(undefined, { OMO_RUNTIME_SHAPE: 'auto' })).toBeUndefined()
-    expect(staticRuntimeShape({ OMO_RUNTIME_SHAPE: 'auto' })).toBe('legacy')
-    expect(staticRuntimeShape({})).toBe('legacy')
-    expect(staticRuntimeShape({ OMO_RUNTIME_SHAPE: 'bogus' })).toBe('legacy')
+    expect(staticRuntimeShape({ OMO_RUNTIME_SHAPE: 'auto' })).toBe('child-preset')
+    expect(staticRuntimeShape({})).toBe('child-preset')
+    expect(staticRuntimeShape({ OMO_RUNTIME_SHAPE: 'bogus' })).toBe('child-preset')
+    // trailing-space 'child-preset ' is NOT the token — and the default now
+    // answers child-preset too: the flip makes the loud default SAFE.
+    expect(staticRuntimeShape({ OMO_RUNTIME_SHAPE: 'child-preset ' })).toBe('child-preset')
   })
 
   it('the doctor reads the env, never probes a Host: the pure fn answers from the map alone', () => {
     // No argument at all = process.env; the map form proves there is no I/O.
     expect(staticRuntimeShape({ OMO_RUNTIME_SHAPE: 'child-preset' })).toBe('child-preset')
-    expect(staticRuntimeShape({ OMO_RUNTIME_SHAPE: 'child-preset ' })).toBe('legacy')
+    expect(typeof staticRuntimeShape()).toBe('string')
   })
 })
 
@@ -203,79 +205,66 @@ describe('childPresetDelegationRowProblems (T5-B1 主线程裁定 ②③: the NE
   })
 })
 
-describe('legacyRowAgentPresetProblem (the LEGACY mirror — 0.2.0 ignores the key silently)', () => {
-  it('a legacy row without agentPreset is clean', () => {
-    expect(legacyRowAgentPresetProblem({ provider: 'spawn', toolName: 'explore', persona: 'x', backgroundMode: 'continuable' })).toBeUndefined()
-  })
-  it('a legacy row that grew agentPreset reddens, naming the value', () => {
-    const problem = legacyRowAgentPresetProblem({ provider: 'spawn', toolName: 'explore', agentPreset: 'omo-explore' })
-    expect(problem).toContain('agentPreset="omo-explore"')
-    expect(problem).toContain('silently')
+describe('legacyRowAgentPresetProblem — DELETED at T12b (deletion pin)', () => {
+  it('the legacy mirror is gone from the gate core (no second-shape gate survives)', () => {
+    // 两处同删: the legacy renderer died at T12b, so the mirror that caught a
+    // legacy row growing agentPreset has nothing to audit. Its export is gone.
+    expect((gateCore as Record<string, unknown>).legacyRowAgentPresetProblem).toBeUndefined()
   })
 })
 
-describe('shapeCensus (T5-B1 主线程裁定 ④: make the two forms differ in the report)', () => {
-  it('the two real renders differ, and the gate reports both numbers', () => {
-    const census = censusOf(legacyRows, childRows)
+describe('shapeCensus (T12b single form: the roster census, exactly-once, derived)', () => {
+  it('the summary reports the rendered/mounted/delegation numbers, derived', () => {
+    const census = censusOf(childRows)
     const summary = shapeCensusSummary(census)
-    expect(summary).toContain(`census legacy=${String(census.legacyRowIds.length)}`)
-    expect(summary).toContain(`census legacy=${String(census.legacyRowIds.length)} child-preset=${String(census.childPresetRowIds.length)}`)
-    expect(census.childPresetRowIds.length).toBeLessThan(census.legacyRowIds.length)
-    // The sanctioned delta (F-B2a-1): the list-agents subpath row is legacy-only,
-    // and the NEW form must not mount it ANYWHERE — both facts derived, not typed.
-    const legacyOnly = census.legacyRowIds.filter((id) => !census.childPresetRowIds.includes(id))
-    expect(legacyOnly).toEqual(['tool-subagent-list-agents'])
+    expect(summary).toContain(`census rendered=${String(census.renderedRowIds.length)}`)
+    expect(summary).toContain(`childPresetMounted=${String(census.newFormMountedRowIds.length)}`)
+    expect(summary).toContain(`delegationRows=${String(census.delegationRowIds.length)}`)
+    // The old `census legacy=` word is DEAD text: there is no second render.
+    expect(summary).not.toContain('legacy')
+    // The F-B2a-1 row mounts NOWHERE — neither the render nor any child preset.
+    expect(census.renderedRowIds).not.toContain('tool-subagent-list-agents')
     expect(census.newFormMountedRowIds).not.toContain('tool-subagent-list-agents')
-    expect(summary).toContain('delta=1 [tool-subagent-list-agents]')
   })
 
-  it('the correct pair produces NO census problems (green arm)', () => {
-    expect(shapeCensusProblems(censusOf(legacyRows, childRows))).toEqual([])
+  it('the correct render produces NO census problems (green arm)', () => {
+    expect(shapeCensusProblems(censusOf(childRows))).toEqual([])
   })
 
-  it('every roster delegation row appears exactly once in BOTH forms', () => {
-    const census = censusOf(legacyRows, childRows)
-    for (const ids of [census.legacyRowIds, census.childPresetRowIds]) {
-      for (const id of delegationRowIds) {
-        expect(ids.filter((entry) => entry === id)).toHaveLength(1)
-      }
+  it('every roster delegation row appears exactly once in the render', () => {
+    const census = censusOf(childRows)
+    for (const id of delegationRowIds) {
+      expect(census.renderedRowIds.filter((entry) => entry === id)).toHaveLength(1)
     }
     expect(delegationRowIds.length).toBeGreaterThan(0)
   })
 
-  it('negative: dropping a delegation row from the new form reddens the census', () => {
+  it('negative: dropping a delegation row reddens the census', () => {
     const tampered = withoutRow(childRows, 'tool-subagent-oracle') as Row[]
-    const problems = shapeCensusProblems(censusOf(legacyRows, tampered))
+    const problems = shapeCensusProblems(censusOf(tampered))
     expect(problems.some((p) => p.includes('child-preset') && p.includes('tool-subagent-oracle'))).toBe(true)
   })
 
-  it('negative: dropping a delegation row from the LEGACY form reddens too (both sides have teeth)', () => {
-    const problems = shapeCensusProblems(censusOf(withoutRow(legacyRows, 'tool-subagent-atlas') as Row[], childRows))
-    expect(problems.some((p) => p.includes('legacy') && p.includes('tool-subagent-atlas'))).toBe(true)
-  })
-
-  it('negative: dropping a row the child presets STILL mount reddens as unsanctioned drift', () => {
-    // `tool-subagent-control` is mounted by the child preset definitions, so the
-    // new-form template may not silently drop it.
+  it('negative: dropping the control row (mounted by child presets too) reddens', () => {
     const tampered = withoutRow(childRows, 'tool-subagent-control') as Row[]
-    const problems = shapeCensusProblems(censusOf(legacyRows, tampered))
-    expect(problems.some((p) => p.includes('tool-subagent-control') && p.includes('unsanctioned census drift'))).toBe(true)
-  })
-
-  it('negative: a new-form-only row mounted by nothing reddens (unsanctioned addition)', () => {
-    const tampered: Row[] = [...childRows, { id: 'tool-ghost', name: '@deepseek-ai/dsh-tool-ghost' }]
-    const problems = shapeCensusProblems(censusOf(legacyRows, tampered))
-    expect(problems.some((p) => p.includes('tool-ghost') && p.includes('unsanctioned census addition'))).toBe(true)
+    // shapeCensusProblems is roster-census based: control is not a delegation
+    // row, so THIS gate stays quiet — its sibling teeth are the child-preset
+    // row contract + the gate's own mounted cross-check. The leg pins that
+    // boundary honestly instead of pretending the old unsanctioned-drift text
+    // still exists (it died with the two-form census).
+    expect(shapeCensusProblems(censusOf(tampered))).toEqual([])
+    const cfg = collectRowsByName(childRows, '@deepseek-ai/dsh-tool-subagent-control')
+    expect(cfg).toHaveLength(1)
   })
 
   it('negative: a duplicated delegation row reddens (exactly-once is the census)', () => {
-    const problems = shapeCensusProblems(censusOf(legacyRows, duplicateRow(childRows, 'tool-subagent-atlas') as Row[]))
+    const problems = shapeCensusProblems(censusOf(duplicateRow(childRows, 'tool-subagent-atlas') as Row[]))
     expect(problems.some((p) => p.includes('tool-subagent-atlas') && p.includes('present 2×'))).toBe(true)
   })
 
-  it('the census counts come from the renders — a template edit moves them (no literal)', () => {
-    const census = censusOf(legacyRows, childRows)
-    expect(census.legacyRowIds.length).toBe(legacyRows.reduce((n: number, row: Row) => n + (Array.isArray(row.config) ? 1 + flattenRowIds(row.config).length : 1), 0))
+  it('the census counts come from the render — a template edit moves them (no literal)', () => {
+    const census = censusOf(childRows)
+    expect(census.renderedRowIds.length).toBe(childRows.reduce((n: number, row: Row) => n + (Array.isArray(row.config) ? 1 + flattenRowIds(row.config).length : 1), 0))
   })
 })
 
@@ -329,13 +318,13 @@ describe('the new-shape definition side + explore specialization (T5-B1)', () =>
   })
 })
 
-describe('the gate really renders both forms (sanity: the inputs are the shipped bytes)', () => {
-  it('the legacy render still carries the removed-key trio', () => {
-    const row = collectRowsByName(legacyRows, '@deepseek-ai/dsh-tool-subagent').find((r) => r.id === 'tool-subagent-explore')!
-    const cfg = row.config as Record<string, unknown>
-    expect(typeof cfg.persona).toBe('string')
-    expect(cfg.backgroundMode).toBe('continuable')
-    expect(cfg.agentPreset).toBeUndefined()
+describe('the gate really renders the single form (sanity: the inputs are the shipped bytes)', () => {
+  it('there is NO second render — the legacy template file is deleted (T12b)', () => {
+    expect(existsSync(join(REPO_ROOT, 'patches', 'omo-dsh', 'omo-agents', 'concerto', 'agent.cordis.yml'))).toBe(false)
+    // The trio (persona/backgroundMode on a row) cannot "still ride" a render
+    // that no longer exists: this file's ONLY render is the child-preset one.
+    const rows = collectRowsByName(childRows, '@deepseek-ai/dsh-tool-subagent')
+    expect(rows.length).toBe(delegationRowIds.length)
   })
 
   it('the new render carries agentPreset and none of the trio, on EVERY delegation row', () => {
@@ -413,49 +402,58 @@ function runGate(env: Record<string, string>): string {
 }
 
 describe('runtimeShapeSource (TB1-D01: the label states what the gate did)', () => {
-  it('only the two real tokens are explicit; auto/garbage/empty/unset are the loud default', () => {
-    for (const token of ['legacy', 'child-preset']) {
-      expect(runtimeShapeSource({ OMO_RUNTIME_SHAPE: token })).toBe('explicit:OMO_RUNTIME_SHAPE')
-    }
+  it('only child-preset is explicit; legacy is REJECTED-LEGACY; auto/garbage/unset are the loud default', () => {
+    expect(runtimeShapeSource({ OMO_RUNTIME_SHAPE: 'child-preset' })).toBe('explicit:OMO_RUNTIME_SHAPE')
+    // 'legacy' is not "explicit legacy" anymore — it names its own rejection.
+    const legacy = runtimeShapeSource({ OMO_RUNTIME_SHAPE: 'legacy' })
+    expect(legacy).toContain('rejected-legacy')
+    expect(legacy).not.toContain('explicit')
     // 'auto' is the value that used to lie: NOT explicit, named, and honest.
     const auto = runtimeShapeSource({ OMO_RUNTIME_SHAPE: 'auto' })
-    expect(auto).toContain('default-legacy')
+    expect(auto).toContain('default-child-preset')
     expect(auto).not.toContain('explicit')
     expect(auto).toContain('"auto"')
     for (const raw of ['', 'AUTO', 'CHILD-PRESET', 'preset', 'child-preset ', 'legacy ']) {
       const label = runtimeShapeSource({ OMO_RUNTIME_SHAPE: raw })
-      expect(label, `${JSON.stringify(raw)} is not a shape token`).toContain('default-legacy')
+      expect(label, `${JSON.stringify(raw)} is not a shape token`).toContain('default-child-preset')
       expect(label).not.toContain('explicit')
     }
-    expect(runtimeShapeSource({})).toBe('default-legacy')
+    expect(runtimeShapeSource({})).toBe('default-child-preset')
+    // The dead 'default-legacy' label never survives on any input (T12b flip).
+    for (const raw of [undefined, 'legacy', 'child-preset', 'auto', 'garbage']) {
+      const env = raw === undefined ? {} : { OMO_RUNTIME_SHAPE: raw }
+      expect(runtimeShapeSource(env)).not.toBe('default-legacy')
+    }
   })
 
   it('agrees with staticRuntimeShape and the runtime resolver on every value', () => {
-    // One vocabulary, one verdict per value (裁定 ①): an explicit label only
-    // ever rides its own shape; every other value answers 'legacy'.
+    // One vocabulary, one verdict per value (T12b DP-3 flip): every value
+    // answers 'child-preset' on the static side; only the exact token is
+    // explicit on the label side AND on the runtime resolver.
     for (const raw of [undefined, 'legacy', 'child-preset', 'auto', '', 'garbage', 'CHILD-PRESET']) {
       const env = raw === undefined ? {} : { OMO_RUNTIME_SHAPE: raw }
       const explicit = runtimeShapeSource(env) === 'explicit:OMO_RUNTIME_SHAPE'
-      expect(explicit, `${String(raw)}: label and decision must agree`).toBe(staticRuntimeShape(env) === raw)
-      expect(staticRuntimeShape(env)).toBe(explicit ? raw : 'legacy')
-      expect(resolveExplicitRuntimeShape({}, env)).toBe(explicit ? raw : undefined)
+      expect(explicit, `${String(raw)}: only the exact token is explicit`).toBe(raw === 'child-preset')
+      expect(staticRuntimeShape(env)).toBe('child-preset')
+      expect(resolveExplicitRuntimeShape({}, env)).toBe(explicit ? 'child-preset' : undefined)
     }
   })
 
   it('the three real gate runs print the three honest labels (text with teeth)', { timeout: 90_000 }, () => {
     const absent = runGate({})
-    expect(absent).toMatch(/shape=legacy \(source=default-legacy\)/)
+    expect(absent).toMatch(/shape=child-preset \(source=default-child-preset\)/)
     expect(absent).not.toContain('source=explicit')
+    expect(absent).not.toContain('shape=legacy')
     const child = runGate({ OMO_RUNTIME_SHAPE: 'child-preset' })
     expect(child).toContain('shape=child-preset (source=explicit:OMO_RUNTIME_SHAPE)')
     const auto = runGate({ OMO_RUNTIME_SHAPE: 'auto' })
     expect(auto, 'auto is NOT explicit — the gate answered with its loud default')
-      .toContain('shape=legacy (source=default-legacy:OMO_RUNTIME_SHAPE="auto" is not a shape token)')
+      .toContain('shape=child-preset (source=default-child-preset:OMO_RUNTIME_SHAPE="auto" is not a shape token)')
     expect(auto).not.toContain('source=explicit')
   })
 })
 
-describe('the census call site rides the FIFTH slot too (TB1-D02: no silent legacy)', () => {
+describe('the census call site rides the FIFTH slot (TB1-D02 teeth, T12b single call)', () => {
   const GATE_SRC = readFileSync(GATE_SCRIPT, 'utf8')
 
   /** A five-parameter `syncConcertoPreset` call, slots pinned verbatim. */
@@ -463,16 +461,17 @@ describe('the census call site rides the FIFTH slot too (TB1-D02: no silent lega
   /** The slot-4 misuse that used to be invisible to the guard. */
   const SHAPE_IN_SLOT_4 = /, undefined, undefined, \{ shape:/
 
-  it('gate 4 renders BOTH forms through the five-slot outlet (2 calls, 0 slot-4)', () => {
-    expect(GATE_SRC.match(FIVE_SLOT) ?? []).toHaveLength(2)
+  it('gate 4 renders the single form through the five-slot outlet (1 call, 0 slot-4)', () => {
+    expect(GATE_SRC.match(FIVE_SLOT) ?? []).toHaveLength(1)
     expect(GATE_SRC).not.toMatch(SHAPE_IN_SLOT_4)
     // No shape ever reaches the four-parameter outlet from this script again:
     // `renderConcertoComposition` has no caller here, so there is no fourth
     // slot left for a shape to regress into.
     expect(GATE_SRC).not.toMatch(/renderConcertoComposition\([^)]*\{[^}]*shape:/)
-    // The second render needs its own target dir AND its own cleanup.
-    expect(GATE_SRC).toContain("mkdtempSync(join(tmpdir(), 'omo-doctor-lite-concerto-other-'))")
-    expect(GATE_SRC).toContain('rmSync(tempOther, { recursive: true, force: true })')
+    // The legacy second render AND its dedicated dir/cleanup died with the
+    // second form: exactly one concerto sandbox mkdtemp+rmSync pair remains.
+    expect(GATE_SRC).not.toContain("'omo-doctor-lite-concerto-other-'")
+    expect(GATE_SRC).toContain('rmSync(temp, { recursive: true, force: true })')
   })
 
   it('the guard is not vacuous: the shipped four-slot call matched nothing it had to match', () => {
@@ -492,24 +491,23 @@ describe('the census call site rides the FIFTH slot too (TB1-D02: no silent lega
   })
 
   it('cross-assertion: every census number the gate prints is THIS file\'s own render, in every shape mode', { timeout: 90_000 }, () => {
-    // Derived, never hand-copied: `legacyRows` / `childRows` are THIS file's
-    // two renders from beforeAll. If gate 4's census render swallows the shape
-    // or hardcodes `otherShape`, one side of its printed pair moves (32/32)
-    // and these equalities redden — the A4/A4b false green cannot survive.
-    const ownLegacy = flattenRowIds(legacyRows)
+    // Derived, never hand-copied: `childRows` is THIS file's render from
+    // beforeAll and the mounted count rides the same pure flatten the gate
+    // calls. If gate 4's census render degraded to another template (or an
+    // empty census), the printed numbers move and these equalities redden.
     const ownChild = flattenRowIds(childRows)
-    const legacyOnly = ownLegacy.filter((id) => !ownChild.includes(id))
-    expect(legacyOnly.length, 'the two forms DO differ (a census with no delta proves nothing)').toBeGreaterThan(0)
-    for (const mode of [undefined, 'child-preset', 'auto']) {
+    const ownMounted = flattenDefinitionRowIds(childDefs)
+    expect(ownChild.length, 'the render is not vacuously empty').toBeGreaterThan(0)
+    for (const mode of [undefined, 'child-preset', 'auto', 'legacy']) {
       const msg = runGate(mode === undefined ? {} : { OMO_RUNTIME_SHAPE: mode })
-      const printed = msg.match(/census legacy=(\d+) child-preset=(\d+) delta=(\d+)(?: \[([^\]]*)\])? delegationRows=(\d+)/)
+      const printed = msg.match(/census rendered=(\d+) childPresetMounted=(\d+) delegationRows=(\d+)/)
       expect(printed, `gate printed no census summary under ${String(mode)}`).not.toBeNull()
-      const [, legacyCount, childCount, deltaCount, deltaList, delegationCount] = printed as unknown as Array<string | undefined>
-      expect(Number(legacyCount), `legacy rows under ${String(mode)}`).toBe(ownLegacy.length)
-      expect(Number(childCount), `child-preset rows under ${String(mode)} — a swallowed shape prints ${ownLegacy.length} here`).toBe(ownChild.length)
-      expect(Number(deltaCount), `delta under ${String(mode)}`).toBe(legacyOnly.length)
-      expect(deltaList ?? '', `the named delta under ${String(mode)}`).toBe(legacyOnly.join(', '))
+      const [, renderedCount, mountedCount, delegationCount] = printed as unknown as Array<string | undefined>
+      expect(Number(renderedCount), `rendered rows under ${String(mode)}`).toBe(ownChild.length)
+      expect(Number(mountedCount), `child-preset mounted under ${String(mode)}`).toBe(ownMounted.length)
       expect(Number(delegationCount), `delegation rows under ${String(mode)}`).toBe(delegationRowIds.length)
+      // The dead two-form text never rides the pass line again.
+      expect(msg).not.toContain('census legacy=')
     }
   })
 })

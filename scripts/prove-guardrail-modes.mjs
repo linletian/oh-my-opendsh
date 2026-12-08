@@ -56,21 +56,16 @@ if (!nm) {
 // ── T9-B2 shape note ───────────────────────────────────────────────────────────
 // This leg proves LISTENER-PATTERN mechanisms (`tools/post-execute` advisory
 // ferries, `agent/turn-stopping` → `agent.steer`) whose C/E halves are the same
-// code path on 0.2.0 and 0.2.2-rc.2, so run-proofs pins it to the INSTALLED
-// dsh in BOTH shapes (registered as a shape-neutral leg, NOT an activation arm).
-// The banner below names that pin so a child-preset run can never mistake this
-// proof for activation-face evidence; the rc.2 C/E evidence belongs to the
-// real-boot probe (T9-B3).
-const SHAPE = process.env.OMO_RUNTIME_SHAPE ?? 'legacy'
-if (!['legacy', 'child-preset'].includes(SHAPE)) {
-  console.error(`P3T19-MODES FAIL: OMO_RUNTIME_SHAPE must be legacy|child-preset, got "${SHAPE}"`)
-  process.exit(1)
-}
+// code path on 0.2.2-rc.2, so run-proofs pins it to the INSTALLED dsh (registered
+// as a shape-neutral leg, NOT an activation arm). The banner below names that pin
+// so a run can never mistake this proof for activation-face evidence; the rc.2
+// C/E evidence belongs to the real-boot probe (T9-B3).
+const SHAPE = 'child-preset'
 const ACTIVATION_TREE = typeof (await import(pathToFileURL(`${nm}/@deepseek-ai/dsh-subagent/lib/index.js`).href).then((m) => m.default.prototype.startActivation)) === 'function'
 console.log(`P3T19-PROOF shape=${SHAPE} leg=guardrail-modes PINNED to the installed listener-pattern stack (shape-neutral; activation-face C/E evidence = T9-B3 real boot) activation-tree=${ACTIVATION_TREE}`)
 if (SHAPE === 'child-preset' && !ACTIVATION_TREE) {
   // Not a failure of the proof's assertions: the pin is deliberate. But say it.
-  console.log('P3T19-PROOF NOTE: shape=child-preset while this leg mounts the 0.2.0 face — deliberate pin, see the banner above; do not count this log as rc.2 C/E evidence')
+  console.log('P3T19-PROOF NOTE: shape=child-preset while this leg mounts a non-activation face — deliberate pin, see the banner above; do not count this log as rc.2 C/E evidence')
 }
 
 const problems = []
@@ -118,8 +113,8 @@ await ctx.plugin(ToolRuntime)
 // ToolRuntime, the guarded hooks and the post-execute waterfall are all
 // mounted from THIS same installed tree; the executor only closes rc.2's
 // dispatch layer (the B2 g8 run died at exactly that selection). Guarded by
-// existsSync: the 0.2.0 legacy tree has no such face, never needed one, and
-// keeps its pre-mount bytes untouched.
+// existsSync: a mounted tree that carries no native-executor face never needed
+// one, so the guard leaves such a tree's bytes untouched rather than crashing.
 const EXECUTOR_NATIVE = '@deepseek-ai/dsh-tool-executor-native/lib/index.js'
 const EXECUTOR_MOUNTED = existsSync(join(nm, EXECUTOR_NATIVE))
 if (EXECUTOR_MOUNTED) {

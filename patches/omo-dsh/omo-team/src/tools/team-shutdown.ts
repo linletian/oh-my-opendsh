@@ -65,7 +65,7 @@
 //
 // ── P6.5-T10-B2 · 形态归类（主线程裁定 T10-B2-②："同型，读现状归类"）──────
 // 现状归类结论：**本文件是 shape-inert 的**——全文只消费 `sendMessage` 臂
-// （询问帧/结果帧，Q-8 B1 原生 kind），脸上没有 `drainContinuableChildren`、
+// （询问帧/结果帧，Q-8 B1 原生 kind），脸上没有 `drainDescendants`、
 // 没有 `drainDescendants`、没有 `interrupt`、不碰句柄账，approve 只翻三段账
 // 与投帧。因此"同型双形"在这里的落地方式不是新增分派代码，而是**把不设分派
 // 这件事钉成断言**：legacy 与 child-preset 两种形态下本文件的调用序列逐字

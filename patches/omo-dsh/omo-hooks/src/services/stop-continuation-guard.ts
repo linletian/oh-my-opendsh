@@ -393,8 +393,9 @@ export interface StopContinuationTeamMemberLike {
   /**
    * T10-B2：run 的 durable 形态标记（提供侧 = `TeamRuntimeStateMember
    * .activationName`，sidecar 持久）。在场 = 这支队伍生在 child-preset 上，
-   * guard 走 activation 臂；缺席 = legacy 臂逐字节。**分派权威是这个 durable
-   * 键，不是全局 shape verdict**（跨重启的旧队按自己的形收摊）。
+   * guard 走 activation 臂；缺席 = 非 child-preset 血统——T12b-B1a 删旧臂后
+   * 没有任何 legacy 拆除可回落，具名早退不级联。**分派权威是这个 durable
+   * 键，不是全局 shape verdict**。
    */
   readonly activationName?: string
 }
@@ -428,9 +429,7 @@ export interface StopContinuationActivationLike {
  */
 export interface StopContinuationSubagentsLike {
   interrupt(targetSessionId: string, authority: { kind: 'ancestor'; agent: unknown }): unknown
-  /** legacy 臂（0.2.0），保留到 T12b。 */
-  drainContinuableChildren?(parent: unknown, childIds: readonly string[]): Promise<unknown>
-  /** child-preset 新臂（0.2.2-rc.2）：整树兜底 drain。 */
+  /** T12b-B1a 单形（rc.2）：整树兜底 drain；legacy drainContinuableChildren 臂已删。 */
   drainDescendants?(parents: readonly unknown[]): Promise<unknown>
 }
 
@@ -466,8 +465,8 @@ export interface StopContinuationTeamOutcome {
   /** **异步落地**（join `teamDrain` 后再读）：dispose 抛错的成员名。 */
   readonly disposeFailedMemberNames?: readonly string[]
   readonly activationLedgerGapMemberNames?: readonly string[]
-  /** 本次分派的拆除臂（'activation' = rc.2 新形；'legacy' = 0.2.0 旧路）。 */
-  readonly teardownShape?: 'legacy' | 'activation'
+  /** 本次分派的拆除臂（T12b-B1a 单形：只剩 'activation'）。 */
+  readonly teardownShape?: 'activation'
   /**
    * NOTES-7 裁决的 async 出口：永不 reject；true = 驻留已全部释放，
    * false = drain 抛错（marker 行已打）。未发起时缺席。
@@ -656,7 +655,8 @@ function cascadeCancelJobs(
  *   ⑤ 逐成员 `interrupt(sessionId, {kind:'ancestor', agent})`——同步
  *      fire-and-return；单成员抛错进 `interruptFailedMemberSessionIds`
  *      自己的桶并打自己的行，不放弃其余成员（jobs 级联 try-per-job 同序）；
- *   ⑥ `drainContinuableChildren(lead, interruptedIds)`——**只发起不 await**
+ *   ⑥ `drainDescendants([lead])`——**只发起不 await**（T12b-B1a 单形；旧
+ *      `drainContinuableChildren` 臂已删）
  *      （NOTES-7：异步出口经 `teamDrain` promise + 自己的 settle/FAILED
  *      marker 行落地）。集合语义如实两态（评审 MINOR 修正——旧注曾 claim
  *      「与 T7 同一集合语义」，不成立）：T7 team_delete 的 drain 集合 =
@@ -767,9 +767,12 @@ function cascadeTeamMembers(
     teamNote(`child-preset lineage (activationName on the roster) but the subagents face has no drainDescendants arm — ${members.length} member(s) NOT interrupted`)
     return { teamServicePresent: true, teamRunId, interruptedMemberSessionIds: [], interruptFailedMemberSessionIds: [], drainInitiated: false, teardownShape: 'activation', note: 'drainDescendants arm absent on a child-preset run' }
   }
-  if (!activationShape && typeof subagents.drainContinuableChildren !== 'function') {
-    teamNote(`legacy lineage (no activationName on the roster) but the subagents face has no drainContinuableChildren arm — ${members.length} member(s) NOT interrupted`)
-    return { teamServicePresent: true, teamRunId, interruptedMemberSessionIds: [], interruptFailedMemberSessionIds: [], drainInitiated: false, teardownShape: 'legacy', note: 'drainContinuableChildren arm absent on a legacy run' }
+  if (!activationShape) {
+    // T12b-B1a：legacy 拆除臂已删——roster 上没有 durable activationName 的
+    // run 不是 child-preset，而旧臂不再存在：具名早退，一发都不开火（响亮
+    // 跳过 ≠ 静默成功；DP-2 的 guard 侧等价面）。
+    teamNote(`no durable activationName on the roster (non-child-preset lineage) — the legacy drain arm was deleted at T12b, so ${members.length} member(s) NOT interrupted (named skip, not a silent success)`)
+    return { teamServicePresent: true, teamRunId, interruptedMemberSessionIds: [], interruptFailedMemberSessionIds: [], drainInitiated: false, teardownShape: undefined, note: 'legacy drain arm deleted at T12b; non-child-preset run not torn down' }
   }
   const interruptedMemberSessionIds: string[] = []
   const interruptFailedMemberSessionIds: string[] = []
@@ -793,7 +796,7 @@ function cascadeTeamMembers(
   // 与兜底 drain 都自带 catch（永不 reject），合成 promise 落成「全部成功」的
   // boolean。team_delete 是本臂的权威同族（那边逐成员 dispose + drain
   // Descendants([lead]) 兜底 + fault 不退账；guard 不写账，退账归 store）。
-  if (activationShape) {
+  {
     const disposeInitiatedMemberNames: string[] = []
     // disposeFailedMemberNames 是**异步**落地的桶（NOTES-7 的同一条尾巴），
     // join teamDrain 之后才是完整事实——同步 verdict 里它只反映已落地的部分。
@@ -915,64 +918,9 @@ function cascadeTeamMembers(
     }
   }
 
-  // ── legacy 臂（0.2.0）：⑥ drain 一把——以下整段逐字节保留到 T12b ─────────
-  // ⑥ drain 只发起不 await（NOTES-7 裁决）。drain 的 promise 就地 catch：
-  // marker 各打各的，promise 落成 true/false，永不 reject——guard 的
-  // "never throws" 契约延伸到这根异步尾巴上。
-  // `drainInitiated` 是显式旗子不是 `teamDrain !== undefined` 的缩写——
-  // 同步抛支里 teamDrain 会被落成 Promise.resolve(false)（可 join 的降级
-  // 出口），若拿 undefined 判发起，那一支就冒报了「initiated」（评审补测
-  // 抓出的真形：旗子必须跟着发起成功走）。
-  let teamDrain: Promise<boolean> | undefined
-  let drainInitiated = false
-  if (interruptedMemberSessionIds.length > 0) {
-    try {
-      teamDrain = subagents
-        // `!` 不是裸信任：准入这扇门的牙齿在 :768-772——legacy run 且此臂缺席
-        // 时早已 NOTE 早退，走到这里它必在场。
-        .drainContinuableChildren!(leadAgent, interruptedMemberSessionIds)
-        .then(
-          () => {
-            teamLog(`drain settled — resident member activation(s) of team ${teamRunId} released`)
-            return true
-          },
-          (error: unknown) => {
-            // 手工前缀拼接是**有意的**（评审 NIT 互引登记）：FAILED 行走
-            // `${GUARD} team drain FAILED:` 形状、不经 teamLog() 的 `team: `
-            // 冒号位——drive 侧按 token `team drain FAILED` 取证（drive.mjs
-            // 的 GUARD_TEAM_DRAIN_FAILED 常量按名引用），两侧以 token
-            // 为约，改形状必须同 commit 对齐两文件。
-            deps.log(`[omo-hooks] ${STOP_CONTINUATION_GUARD_ID} team drain FAILED: team ${teamRunId}: ${describeError(error)} (loud-but-non-fatal)`)
-            return false
-          },
-        )
-      drainInitiated = true
-    } catch (error) {
-      // `drainContinuableChildren` 是 async——同步抛只可能来自服务本身坏了
-      // （比如 face 上根本没有这枚方法）。就地接住，降级具名。
-      teamNote(`drain could not even be initiated: ${describeError(error)} — ${interruptedMemberSessionIds.length} interrupted member(s) stay resident`)
-      teamDrain = Promise.resolve(false)
-    }
-  }
-
-  // 一行汇总（marker 纪律：`stop-continuation-guard team:` 前缀 + 真实计数；
-  // drain 从句只说发起与否，interrupt 失败数只在 >0 时出现——不谎报零失败）。
-  const failedClause = interruptFailedMemberSessionIds.length > 0
-    ? `, interrupt failed ${interruptFailedMemberSessionIds.length}`
-    : ''
-  const drainClause = drainInitiated ? `initiated${failedClause}` : `not initiated${failedClause}`
-  teamLog(
-    `interrupted ${interruptedMemberSessionIds.length} member session(s) of team ${teamRunId}`
-    + ` rooted at session ${sessionId} (drain ${drainClause})`,
-  )
-  return {
-    teamServicePresent: true,
-    teamRunId,
-    interruptedMemberSessionIds,
-    interruptFailedMemberSessionIds,
-    drainInitiated,
-    teamDrain,
-  }
+  // T12b-B1a：legacy 臂（drainContinuableChildren 一把 drain + 旧汇总行）已
+  // 随 0.2.0 旧通道整体删除——activationShape 为真才会走到这里（上方具名早退
+  // 是唯一的另一条路），cascade 到此收口于 activation 单臂。
 }
 
 /**

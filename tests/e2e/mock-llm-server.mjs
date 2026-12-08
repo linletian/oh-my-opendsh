@@ -165,48 +165,48 @@ import { createServer } from "node:http";
 //     (T1 Q-17).
 //
 // SCOPE DISCIPLINE (T7-B1): this section only LAYS the channels. No scenario's
-// assertion semantics change here (B2 onward). The legacy branch below adds ZERO
-// bytes to the legacy wire: the activation arms are reachable only when the
-// caller passes `shape: "activation"`, and the default is `legacy`.
+// assertion semantics change here (B2 onward).
+// T12b-B1e MONOMORPH: the legacy token, its acceptance, and every legacy frame /
+// notice / args arm are PHYSICALLY DELETED — the mock answers the activation face
+// and nothing else. A caller passing any other token hits a named throw.
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** The only two accepted shape tokens. Anything else is author error, not a fallback. */
-export const E2E_SHAPE_LEGACY = "legacy";
+/** The single accepted shape token (T12b-B1e monomorph). Anything else is author error, not a fallback. */
 export const E2E_SHAPE_ACTIVATION = "activation";
 /** The env var the DRIVER (not this module) reads; named here so both files cite one spelling. */
 export const E2E_SHAPE_ENV = "OMO_E2E_SHAPE";
 
 /**
- * Resolve a delegation shape LOUDLY. An absent value means `legacy` (CI's
- * current green face on 0.2.0-rc.2); any other unrecognised value THROWS rather
- * than silently defaulting — the T5-B2 fail-loud dispatch precedent: a typo like
- * `activaton` must not quietly run the whole suite against the wrong runtime face
- * and print green.
+ * Resolve the delegation shape LOUDLY. T12b-B1e MONOMORPH: `activation` is the
+ * only accepted value — the legacy token is refused BY NAME, because the legacy
+ * templates, trios, frames and notice arms are physically deleted and a run under
+ * that token could mount no face at all. An absent value means activation; any
+ * unrecognised value THROWS rather than silently defaulting — the T5-B2
+ * fail-loud dispatch precedent: a typo must not quietly run the suite against a
+ * face nobody can serve and print green.
  *
  * @param {Record<string, string | undefined>} env the env map to read (passed IN —
  *   this function never touches process.env, so it is unit-testable and cannot be
  *   fed a different environment than its caller asserts about)
- * @returns {"legacy"|"activation"}
+ * @returns {"activation"}
  */
 export function resolveE2eShape(env) {
   const raw = env?.[E2E_SHAPE_ENV];
-  if (raw === undefined || raw === "") return E2E_SHAPE_LEGACY;
-  if (raw === E2E_SHAPE_LEGACY || raw === E2E_SHAPE_ACTIVATION) return raw;
+  if (raw === undefined || raw === "") return E2E_SHAPE_ACTIVATION;
+  if (raw === E2E_SHAPE_ACTIVATION) return raw;
   throw new Error(
-    `${E2E_SHAPE_ENV}=${JSON.stringify(raw)} is not a valid delegation shape — accepted values are `
-    + `${JSON.stringify(E2E_SHAPE_LEGACY)} (the shipped 0.2.0-rc.2 face, CI default) and `
-    + `${JSON.stringify(E2E_SHAPE_ACTIVATION)} (the 0.2.2-rc.2 activation face). Refusing to guess: `
-    + `the two faces disagree about foreground results, ids and names, and a silent default would print green for the wrong runtime.`,
+    `${E2E_SHAPE_ENV}=${JSON.stringify(raw)} is not a valid delegation shape — the ONLY accepted value is `
+    + `${JSON.stringify(E2E_SHAPE_ACTIVATION)} (the 0.2.2-rc.2 activation face; T12b-B1e monomorph). `
+    + `${JSON.stringify("legacy")} is retired WITH its 0.2.0 face: no face descends from that token any more, `
+    + `so refusing it is the only honest verdict — accepting it would print green for a runtime nothing can mount.`,
   );
 }
 
 /**
- * Dual-shape seed for a delegation tool-call's ARGUMENTS — the one place the
- * mock authors still spell the legacy `run_in_background` switch.
+ * The delegation tool-call's ARGUMENTS seam (T12b-B1e monomorph: the legacy
+ * same-reference arm is deleted — authors no longer spell the retired
+ * `run_in_background` switch on delegation calls).
  *
- *  * legacy: the object is returned IDENTICALLY (same reference) — zero bytes
- *    change for every pre-existing scenario, which is what gate 3's
- *    non-regression requirement rests on;
  *  * activation: `run_in_background` is DROPPED, because the rc.2 delegation
  *    face has no such parameter (`dsh-tool-subagent/lib/index.js:408-423 fixes
  *    the child face; there is no foreground/background switch to send) and a
@@ -215,7 +215,7 @@ export function resolveE2eShape(env) {
  *    not a rewriting engine.
  *
  * @param {Record<string, unknown>} args
- * @param {"legacy"|"activation"} shape
+ * @param {"activation"} shape
  * @param {string} [toolName] the tool the args belong to. When GIVEN, the drop
  *   applies ONLY to {@link ACTIVATION_DELEGATION_TOOL_NAMES}: `bash`'s own
  *   `run_in_background` is a different tool's schema and SURVIVES on rc.2
@@ -223,10 +223,9 @@ export function resolveE2eShape(env) {
  *   tool, and the historical drop-everywhere behaviour stands unchanged.
  * @returns {Record<string, unknown>}
  */
-export function shapeDelegationToolArgs(args, shape = E2E_SHAPE_LEGACY, toolName) {
-  if (shape === E2E_SHAPE_LEGACY) return args;
+export function shapeDelegationToolArgs(args, shape = E2E_SHAPE_ACTIVATION, toolName) {
   if (shape !== E2E_SHAPE_ACTIVATION) {
-    throw new Error(`shapeDelegationToolArgs: unknown shape ${JSON.stringify(shape)}`);
+    throw new Error(`shapeDelegationToolArgs: unknown shape ${JSON.stringify(shape)} — activation is the only face (T12b-B1e monomorph)`);
   }
   if (toolName !== undefined && !ACTIVATION_DELEGATION_TOOL_NAMES.includes(toolName)) return args;
   if (args === null || typeof args !== "object" || !("run_in_background" in args)) return args;
@@ -235,31 +234,18 @@ export function shapeDelegationToolArgs(args, shape = E2E_SHAPE_LEGACY, toolName
 }
 
 /**
- * The delegation RESULT of ONE delegation, in both shapes (frame helper — T7-B1
- * lays it, B2 consumes it per scenario).
+ * The delegation RESULT of ONE delegation (T12b-B1e monomorph — the legacy
+ * id-frame arm is deleted).
  *
- * legacy: `{childId, foreground}` — the caller keeps the id it must later name
- *   in `send_message(agent_id=…)`, and a foreground delegation carries the
- *   child's own bytes (installed 0.2.0-rc.2 render `started subagent
- *   ${value.subagentId}` for the continuable leg).
  * activation: `{kind:"activation", name}` + `started subagent <name>` — the
  *   pinned rc.2 pair; there is NO foreground result and NO id on the model face
  *   (rc.2 `execute()` returns the pair only, :466-473).
  *
  * @param {object} input
- * @param {"legacy"|"activation"} input.shape
- * @param {string} [input.childId] legacy: the id the host rendered
+ * @param {"activation"} input.shape
  * @param {string} input.name the rc.2 activation name (root-absolute tree path)
- * @param {string} [input.foregroundText] legacy foreground child bytes
  */
-export function delegationResultFrame({ shape = E2E_SHAPE_LEGACY, childId, name, foregroundText }) {
-  if (shape === E2E_SHAPE_LEGACY) {
-    return {
-      kind: childId === undefined ? "foreground" : "continuable",
-      childId,
-      text: childId === undefined ? foregroundText ?? "" : `started subagent ${childId}`,
-    };
-  }
+export function delegationResultFrame({ shape = E2E_SHAPE_ACTIVATION, name }) {
   if (shape !== E2E_SHAPE_ACTIVATION) {
     throw new Error(`delegationResultFrame: unknown shape ${JSON.stringify(shape)}`);
   }
@@ -312,28 +298,12 @@ const NOTICE_COMPLETED_TAIL = " finished and will do no further work unless you 
  *   capture would go FALSELY RED, and relaxing such a pin to `contains` would
  *   quietly destroy T1 Q-5's "exactly one name-ified row" discriminative power.
  *   Fixed at the single source so every consumer inherits the host's bytes.
- * legacy: the ID-subject whole sentence, `Background subagent <childId> finished
- *   and will do no further work unless you send it more.` ARBITRATION D3 / R2-F3
- *   (this round) OVERTURNS B1's `undefined`: installed 0.2.0
- *   @deepseek-ai/dsh-subagent/lib/index.js:613-616 builds exactly this line from
- *   ${childId} (`function settlementSummary(childId, stopReason)` at :613, the
- *   subject at :614, the completed arm at :616), and :1253-1265 `notifySettlement()`
- *   DELIVERS it to the durable parent via `parent.inject(message)` or
- *   `sendWaking(parent, message, "queue"|"steer")`; lib/types/continuation-messages.js
- *   :58 spells the same sentence with ${childId}. B1's "0.2.0 delivers no parent
- *   notice, the consumer polls the Job face instead" was a fact error about the
- *   product, and pinning it would have made a REAL 0.2.0 legacy capture FALSELY RED
- *   the moment T12b asserted the notice. The old `background-notification` listener
- *   still survives to T12b (plan §4.5 first row) — it rides ALONGSIDE this notice.
+ * T12b-B1e MONOMORPH: the legacy ID-subject arm (installed 0.2.0
+ * @deepseek-ai/dsh-subagent/lib/index.js:613-616's ${childId} sentence) is
+ * deleted with the 0.2.0 face — the name-ified subject above is the only
+ * sentence the suite authors or asserts.
  */
-export function completionNoticeText({ shape = E2E_SHAPE_LEGACY, childId, name }) {
-  if (shape === E2E_SHAPE_LEGACY) {
-    if (typeof childId !== "string" || childId.length === 0) {
-      throw new Error("completionNoticeText(legacy): the 0.2.0 notice is keyed by childId (dsh-subagent/lib/index.js:613-616)");
-    }
-    // legacy 0.2.0 dsh-subagent/lib/index.js:614 — same prefix, the ID as subject.
-    return `${NOTICE_SUBJECT_PREFIX}${childId}${NOTICE_COMPLETED_TAIL}`;
-  }
+export function completionNoticeText({ shape = E2E_SHAPE_ACTIVATION, name }) {
   if (shape !== E2E_SHAPE_ACTIVATION) {
     throw new Error(`completionNoticeText: unknown shape ${JSON.stringify(shape)}`);
   }
@@ -377,21 +347,20 @@ export function forgeForegroundMode(events, options = {}) {
  * scenarios). Under `activation` a foreground surface is a LIE: rc.2 has no
  * foreground delegation, so any `mode:"foreground"` frame, any id-bearing
  * delegation result, or any non-`activation` tool-face kind must turn the run
- * RED. Under `legacy` the same forgery is the historical foreground 对照 that
- * survives to T12b, so this returns NO problems there — the two shapes must be
- * distinguishable, otherwise the shape channel is decorative.
+ * T12b-B1e MONOMORPH: the legacy 对照 arm is deleted — every forged
+ * foreground/id surface is a named problem, because there is no retired face
+ * left to tolerate one.
  *
  * @param {object} input
- * @param {"legacy"|"activation"} input.shape
+ * @param {"activation"} input.shape
  * @param {Array<object>} [input.events] session events (descriptor/catalog rows)
  * @param {object} [input.toolResult] a `delegationResultFrame()` product
  * @param {string} [input.noticeText] the parent completion notice text
  * @returns {string[]} named problems; empty = nothing to report
  */
-export function activationShapeProblems({ shape = E2E_SHAPE_LEGACY, events = [], toolResult, noticeText }) {
-  if (shape === E2E_SHAPE_LEGACY) return [];
+export function activationShapeProblems({ shape = E2E_SHAPE_ACTIVATION, events = [], toolResult, noticeText }) {
   if (shape !== E2E_SHAPE_ACTIVATION) {
-    throw new Error(`activationShapeProblems: unknown shape ${JSON.stringify(shape)}`);
+    throw new Error(`activationShapeProblems: unknown shape ${JSON.stringify(shape)} — activation is the only face (T12b-B1e monomorph)`);
   }
   const problems = [];
   for (const event of events) {
@@ -464,15 +433,15 @@ const STOP_TOOL_USE = "tool_use";
  * @returns {Promise<{ baseUrl: string, port: number,
  *   requests: Array<{ role: string, body: Record<string, unknown>, receivedAt: number }>,
  *   modeCounts: { openai: number, messages: number },
- *   shape: "legacy"|"activation",
+ *   shape: "activation",
  *   close: () => Promise<void> }>}
  */
-export async function startMockLlmServer({ script, host = "127.0.0.1", shape = E2E_SHAPE_LEGACY }) {
+export async function startMockLlmServer({ script, host = "127.0.0.1", shape = E2E_SHAPE_ACTIVATION }) {
   if (script === null || typeof script !== "object" || Array.isArray(script)) {
     throw new TypeError("mock-llm: script must be a Record<role, MockStep[]>");
   }
-  if (shape !== E2E_SHAPE_LEGACY && shape !== E2E_SHAPE_ACTIVATION) {
-    throw new TypeError(`mock-llm: shape must be ${JSON.stringify(E2E_SHAPE_LEGACY)} or ${JSON.stringify(E2E_SHAPE_ACTIVATION)}, got ${JSON.stringify(shape)}`);
+  if (shape !== E2E_SHAPE_ACTIVATION) {
+    throw new TypeError(`mock-llm: shape must be ${JSON.stringify(E2E_SHAPE_ACTIVATION)} (monomorph, T12b-B1e), got ${JSON.stringify(shape)}`);
   }
   assertScriptShape(script);
   const cursors = new Map(); // role -> next step index (see SESSION MODEL above)

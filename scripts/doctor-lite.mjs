@@ -80,7 +80,6 @@ import {
   childPresetDelegationRowProblems,
   collectInsertRowIds,
   collectRowsByName,
-  delegationRowContractProblems,
   DSH_BUNDLED_INSERT_ROW_NAMES,
   EXPECTED_INSERT_ROW_IDS,
   expectedDelegationRowContract,
@@ -88,7 +87,6 @@ import {
   flattenDefinitionRowIds,
   flattenRowIds,
   isPinnedDshVersion,
-  legacyRowAgentPresetProblem,
   personaHeadingProblem,
   LLM_ADAPTER_ROWS,
   parseDshVersion,
@@ -102,14 +100,11 @@ import {
 
 const execFileAsync = promisify(execFile)
 
-/** T4-B1b / T5-B1: the doctor's EXPLICIT runtime shape — 'legacy' (default, the
- *  0.2.0 behaviour, zero change) unless OMO_RUNTIME_SHAPE=child-preset. No
- *  probing: the environment is the operator's explicit statement (plan §4.3
- *  R2-H-4). The token discipline lives in doctor-lite-core's `staticRuntimeShape`
- *  — the SAME two real shapes `runtime-shape.ts:resolveExplicitRuntimeShape`
- *  recognizes; 'auto'/garbage/absent is NOT a third shape but "not explicit",
- *  which for a STATIC gate (no Host, nothing to probe) answers the loud default
- *  'legacy'. `source` is reported so a run states how its shape was decided. */
+/** T12b-B1a (DP-3 默认翻): the doctor audits the ONLY shape — 'child-preset'.
+ *  OMO_RUNTIME_SHAPE=child-preset states it explicitly; 'auto'/garbage/absent
+ *  answers the loud default child-preset; an explicit 'legacy' is named-rejected
+ *  on stderr by doctor-lite-core's `staticRuntimeShape` (the legacy form was
+ *  deleted at T12b). `source` is reported so a run states how it was decided. */
 export const RUNTIME_SHAPE = staticRuntimeShape()
 
 /** Repo root: this script's directory's parent (scripts/doctor-lite.mjs). */
@@ -845,17 +840,11 @@ async function checkSubagentConfig(check1) {
     )
   }
   const temp = mkdtempSync(join(tmpdir(), 'omo-doctor-lite-concerto-'))
-  // T5-B1 fix round (tester TB1-D02): the census needs the OTHER shape too,
-  // and the outlet WRITES — there is no in-memory arm — so the second form
-  // renders into its own temp dir, through the SAME five-parameter call.
-  const tempOther = mkdtempSync(join(tmpdir(), 'omo-doctor-lite-concerto-other-'))
   try {
     // Renders the T11 sentinels (persona + agentOptions) with the plugin's
     // own renderers — validating the RAW template would be a false negative:
     // the sentinel scalars are not the config production mounts.
-    // T4-B1b: EXPLICIT shape (default 'legacy' = the 0.2.0 bytes, zero
-    // behaviour change; OMO_RUNTIME_SHAPE=child-preset selects the new form
-    // for the T12b gate). Never probed here — the caller states it.
+    // T12b-B1a: single form — RUNTIME_SHAPE is always 'child-preset'.
     // SLOT DISCIPLINE (tester D-1): syncConcertoPreset is FIVE-parameter
     // (targetDir, templateDir, personaPrompt, inputs: ConcertoRenderInputs,
     // opts: ConcertoRenderOptions — concerto-preset.ts:689-695). `shape`
@@ -866,36 +855,16 @@ async function checkSubagentConfig(check1) {
     const rows = yaml.load(readFileSync(join(temp, 'agent.cordis.yml'), 'utf8'), {
       schema: yaml.JSON_SCHEMA.extend(makeJsExprType(yaml)),
     })
-    // ── T5-B1: the SHAPE CENSUS needs BOTH forms' row lists, and the doctor
-    // renders the OTHER form for exactly that: the comparison is between two
-    // renders of the SAME pipeline, never a hand-copied list. Before this the
-    // two forms reported the identical `checked=26` and the row difference was
-    // INVISIBLE to the gate (T5's registered reason for the new assertion).
-    // T5-B1 fix round (tester TB1-D02): this call used to be the FOUR-slot
-    // `renderConcertoComposition(templateDir, personaPrompt, inputs, opts)`.
-    // The slot text sat OUTSIDE the 5-slot guard in
-    // tests/omo-agents/runtime-shape.test.ts (that greps `syncConcertoPreset`
-    // slots), so a shape sliding from `opts` into slot 4 (`inputs`, which has
-    // no shape key) was silently dropped there: opts defaulted, the "other"
-    // form rendered legacy, the census compared legacy against legacy, and the
-    // gate stayed GREEN reporting `delta=0` (tester attack A4/A4b). It now
-    // goes through the same five-parameter outlet as the primary render above,
-    // into its own temp dir, so (a) the identical guard covers BOTH call sites
-    // and (b) the census reads back materialized bytes on both sides.
-    const otherShape = RUNTIME_SHAPE === 'child-preset' ? 'legacy' : 'child-preset'
-    concerto.syncConcertoPreset(tempOther, undefined, undefined, {}, { shape: otherShape })
-    const otherRows = yaml.load(readFileSync(join(tempOther, 'agent.cordis.yml'), 'utf8'), {
-      schema: yaml.JSON_SCHEMA.extend(makeJsExprType(yaml)),
-    })
-    // The declared child-preset set (T5-B1 主线程裁定 ③): the SAME builder the
-    // registration path registers, so `agentPreset` references are validated
+    // T12b-B1a single-form: the census reads the ONE rendered composition —
+    // the dual-render legacy leg (TB1-D02) retired with the legacy shape.
+    // The declared child-preset set (T5-B1 主线程裁定 ③ kept): the SAME builder
+    // the registration path registers, so `agentPreset` references are validated
     // against the ids that actually exist as definitions.
     const childDefs = childPresets.buildChildPresetDefinitions()
     const declaredPresetIds = childDefs.map((def) => String(def.id))
     const newFormMountedRowIds = flattenDefinitionRowIds(childDefs)
     const census = {
-      legacyRowIds: flattenRowIds(RUNTIME_SHAPE === 'legacy' ? rows : otherRows),
-      childPresetRowIds: flattenRowIds(RUNTIME_SHAPE === 'child-preset' ? rows : otherRows),
+      renderedRowIds: flattenRowIds(rows),
       delegationRowIds: DELEGATION_ENTRIES.map((entry) => `tool-subagent-${entry.id}`),
       newFormMountedRowIds: newFormMountedRowIds,
     }
@@ -983,24 +952,12 @@ async function checkSubagentConfig(check1) {
         )
         continue
       }
-      const contract = expectedDelegationRowContract(
-        {
-          id: entry.id,
-          className: entry.class,
-          maxDepth: entry.maxDepth,
-          deny: denyToolNamesFor(entry),
-          allow: allowToolNamesFor(entry),
-        },
-        routes[entry.id],
-      )
-      if (RUNTIME_SHAPE === 'child-preset') {
-        // SHAPE-DISPATCHED CONTRACT (T4-B1b + T5-B1): `expectedDelegationRow-
-        // Contract`/`delegationRowContractProblems` (and the explore specialization
-        // below) assert the LEGACY trio (persona/toolFilter/backgroundMode),
-        // which the new form BANS by design (concerto-preset.ts; the template
-        // census lives in verify-concerto-static c30). Asserting it under
-        // child-preset was a shape-blind FALSE RED. The NEW-shape half now
-        // lives in doctor-lite-core's `childPresetDelegationRowProblems`:
+      {
+        // 单形契约（T4-B1b/T5-B1 的新形半，T12b-B1a 成为唯一半）：
+        // delegationRowContractProblems 的 legacy trio 断言随旧形退役；
+        // removed-key 禁令保留为形状不变牙（concerto-preset.ts；模板 census
+        // 在 verify-concerto-static c30）。行契约由 doctor-lite-core 的
+        // `childPresetDelegationRowProblems` 承载:
         // banned keys absent, `agentPreset` == the roster presetId, and that id
         // present in the DECLARED set built by `buildChildPresetDefinitions()`
         // (T5-B1 主线程裁定 ③ — an absent target is the F1 bypass wearing the
@@ -1012,19 +969,6 @@ async function checkSubagentConfig(check1) {
         // (measured: 10 false violations on the correct render).
         const wantPreset = entry.presetId
         for (const problem of childPresetDelegationRowProblems(row.config ?? {}, { id: entry.id, agentPreset: wantPreset }, declaredPresetIds)) {
-          contractProblems.push(`${rowId} (${entry.class}): ${problem}`)
-        }
-      } else {
-        // LEGACY half: the full P2-T20 contract plus the mirror of the new
-        // form's `agentPreset` — a legacy row that grew the key would be
-        // silently IGNORED on the pinned 0.2.0 (T1-B2a ⑤: the two versions'
-        // rejected-key sets are disjoint), so the ONLY thing that catches it
-        // statically is this gate.
-        const legacyProblem = legacyRowAgentPresetProblem(row.config ?? {})
-        if (legacyProblem !== undefined) {
-          contractProblems.push(`${rowId} (${entry.class}): ${legacyProblem}`)
-        }
-        for (const problem of delegationRowContractProblems(validated, contract)) {
           contractProblems.push(`${rowId} (${entry.class}): ${problem}`)
         }
       }
@@ -1101,22 +1045,10 @@ async function checkSubagentConfig(check1) {
       )
     }
     const exploreEntry = DELEGATION_ENTRIES.find((entry) => entry.id === 'explore')
-    // Explore SPECIALIZATION of the generic contract, per shape: LEGACY carries
-    // the T10 heading in the ROW's persona; the NEW shape moved the persona
-    // text into the explore CHILD PRESET's own persona row, so the same
-    // heading is asserted there (a preset whose persona row lost its content —
-    // or no persona row at all — reddens exactly where the bytes now live).
-    if (RUNTIME_SHAPE === 'legacy') {
-      const problem = personaHeadingProblem(validated.persona, EXPLORE_PERSONA_HEADING)
-      if (problem !== undefined) {
-        return check(
-          'subagent-config',
-          'fail',
-          `tool-subagent-explore persona: ${problem}`,
-          ['the T11 specialization asserts the explore persona heading on top of the generic per-row contract'],
-        )
-      }
-    } else {
+    // Explore SPECIALIZATION（T12b-B1a 单形）：persona 文本住在 explore
+    // CHILD PRESET 自己的 persona 行——heading 在那里钉（persona 行内容丢了
+    // 或没有 persona 行，就在字节真正所在处变红）。
+    {
       const exploreDef = childDefs.find((def) => def.id === exploreEntry?.presetId)
       const personaRow = exploreDef === undefined
         ? undefined
@@ -1150,15 +1082,12 @@ async function checkSubagentConfig(check1) {
         + `${DELEGATION_ENTRIES.length} delegation rows — ${rowSummary}; explore specialization: `
         + `maxDepth=${JSON.stringify(exploreEntry.maxDepth)} deny=[${expectedDeny.join(',')}] `
         + `route=${expectedRoute.provider}/${expectedRoute.model} `
-        + (RUNTIME_SHAPE === 'child-preset'
-          ? `agentPreset=${exploreEntry.presetId}`
-          : `persona=${validated.persona.length} chars`)
+        + `agentPreset=${exploreEntry.presetId}`
         // T5-B1: the shape + how it was decided + the two-form census ride the
         // pass line, so one run states WHICH form it audited and the row delta
         // it saw (never restatable by hand — every number came from the renders).
-        // TB1-D01: the source label comes from `runtimeShapeSource`, so 'auto'
-        // (and any other non-token) reads `default-legacy` — the gate honoured
-        // its loud default, not the caller's word.
+        // TB1-D01 (T12b 翻默认): the source label comes from
+        // `runtimeShapeSource`; 'auto'/非 token 读 `default-child-preset`.
         + `; shape=${RUNTIME_SHAPE} (source=${runtimeShapeSource()})`
         + `; ${shapeCensusSummary(census)}`
         + `; child presets declared=${String(declaredPresetIds.length)} [${declaredPresetIds.join(',')}]`
@@ -1186,7 +1115,7 @@ async function checkSubagentConfig(check1) {
     )
   } finally {
     rmSync(temp, { recursive: true, force: true })
-    rmSync(tempOther, { recursive: true, force: true })
+
   }
 }
 

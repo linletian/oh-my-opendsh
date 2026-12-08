@@ -29,14 +29,14 @@ function providerCtx(provided: Map<string, unknown>): TeamRegistrationContext {
   return {
     on: (_event, _listener) => () => {},
     subagents: {
-      startContinuable: async () => {
+      startActivation: async () => {
         throw new Error('registrar test: the channel must not be touched by the query surface')
       },
       interrupt: () => {
         throw new Error('registrar test: interrupt belongs to the guard, not to this row')
       },
-      drainContinuableChildren: async () => {
-        throw new Error('registrar test: drain belongs to the guard, not to this row')
+      drainDescendants: async () => {
+        throw new Error('registrar test: drain belongs to the guard, not to this row (the legacy drainContinuableChildren arm was deleted at T12b)')
       },
       sendMessage: async () => undefined,
     },

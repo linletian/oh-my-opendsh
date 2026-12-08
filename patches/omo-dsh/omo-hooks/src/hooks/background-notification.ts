@@ -696,10 +696,10 @@ export function shouldNotifyForJob(snapshot: JobSnapshotLike): boolean {
 //     Q-7 §a.1 quotes its bytes — the host's own sentence already teaches the same
 //     receiver to `send it more`. A second, id-flavoured OS notification for the
 //     same settlement would be a duplicate of a native delivery, not coverage.
-//   * `legacy` (0.2.0, kept to T12b): every terminal kind notifies, exactly as
-//     before — the byte-for-byte behaviour the existing suite pins.
+//   * `legacy` (0.2.0): DELETED at T12b — nothing produces it any more; its
+//     full-notify surface survives ONLY as the UNRESOLVED fail-open default below.
 //   * UNRESOLVED (no stash yet, non-terminal token, absent inject face, or a
-//     throwing reader): the LEGACY behaviour, deliberately. This is the same
+//     throwing reader): every terminal kind notifies, deliberately. This is the same
 //     direction this file already takes on `awaited`/`reported` ("fail towards
 //     telling the user", see `onJobEvent` step 3); the opposite default would let
 //     a probe that never settle silence real notifications, which is a worse
@@ -714,9 +714,6 @@ export function shouldNotifyForJob(snapshot: JobSnapshotLike): boolean {
 
 /** The shape whose notifications this hook owns only for `bash` jobs. */
 export const CHILD_PRESET_SHAPE = 'child-preset'
-
-/** The shape that keeps the full (pre-T12b) notify surface. */
-export const LEGACY_SHAPE = 'legacy'
 
 /** The job kind whose notification the child-preset shape retires. */
 export const SUBAGENT_JOB_KIND = 'subagent'
@@ -743,7 +740,7 @@ export function setRuntimeShapeReader(reader: RuntimeShapeReader | undefined): v
 
 /**
  * The settled shape name, or `undefined` when nothing settled / nothing is wired
- * / the reader throws. `undefined` is the documented legacy default above; a
+ * / the reader throws. `undefined` is the documented notify-all default above; a
  * non-string shape is the same `undefined` (fail-open, discipline ②).
  */
 export function readRuntimeShapeVerdict(): string | undefined {
@@ -759,7 +756,8 @@ export function readRuntimeShapeVerdict(): string | undefined {
 
 /**
  * The shape-aware notify gate: {@link shouldNotifyForJob} PLUS the retired branch.
- * `true` for every kind on legacy/unresolved shapes; for `child-preset` the
+ * `true` for every kind on unresolved shapes (post-T12b `child-preset` is the
+ * only settled form); for `child-preset` the
  * `subagent` kind answers `false` (native parent delivery owns it) while `bash`
  * stays `true` — the branch BOTH shapes share.
  */
@@ -924,7 +922,7 @@ export function createBackgroundNotificationListener(
   /**
    * T8-B1: the one-note-per-id dedup for the `child-preset` suppression line.
    * Deliberately SEPARATE from {@link notifiedJobIds} — a suppressed id was never
-   * notified, and claiming it there would let a later legacy-verdict settlement of
+   * notified, and claiming it there would let a later UNRESOLVED settlement of
    * the same id pass silently (see `notifyForJob`).
    */
   const shapeSuppressedJobIds = new Set<string>()
@@ -957,7 +955,7 @@ export function createBackgroundNotificationListener(
    * dedup claim, so a settlement retired by the `child-preset` shape never
    * consumes its id — the verdict may still be unsettled when this first runs
    * (the stash is written by a `ctx.inject` callback), and a later settlement of
-   * the same id under a settled legacy verdict must still be able to notify.
+   * the same id while the verdict is still unresolved must still be able to notify.
    */
   async function notifyForJob(snapshot: JobSnapshotLike): Promise<void> {
     if (!shouldNotifyForJob(snapshot)) return

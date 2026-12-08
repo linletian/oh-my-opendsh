@@ -28,16 +28,14 @@
 // 11-agent roster. ONE roster-driven pipeline (`renderAgentSentinels`) walks
 // `DELEGATION_ENTRIES` (roster.ts is the single source, in roster order) and
 // renders three sentinel families per row:
-//   persona      __OMO_<ID>_PERSONA__        ← buildAgentPersona(id)
 //   agentOptions __OMO_<ID>_AGENT_OPTIONS__  ← resolveModelRoutes()[id]
-//   deny         __OMO_<ID>_DENY__           ← denyToolNamesFor(roster row)
-// The deny family exists only for the class rows that own a filter: the six
-// read-only rows and the two worker rows (8 sentinels); atlas (orchestrator)
-// deliberately carries NO toolFilter key, and multimodal-looker's
-// `allow: [read, read_image]` is a short static YAML list with no sentinel
-// (plan §4.4). The T8 conductor sentinel is still rendered by system-prompt.ts
-// — it is a `prefix:` value, not a delegation-row key. Sentinel census: 1 + 10
-// + 10 + 8 = 29.
+//   presetId     __OMO_<ID>_PRESET_ID__      ← roster row's presetId
+// T12b-B1a: the PERSONA and DENY families LEFT with the legacy template —
+// delegation-row personas live in the registered child presets
+// (child-presets.ts) and per-row restrictions ride the child restriction
+// layer (child-restriction.ts). The T8 conductor sentinel is still rendered
+// by system-prompt.ts — it is a `prefix:` value, not a delegation-row key.
+// Sentinel census: 1 + 10 + 10 = 21.
 //
 // WHY A SENTINEL PER ROW RATHER THAN ONE SHARED STRING (plan §4.4 "deny 列表的
 // 哨兵渲染"): `replaceSentinelOnce` refuses a sentinel that occurs zero or
@@ -108,8 +106,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { describeError } from './boot-markers.ts'
 import { buildSisyphusSystemPrompt, renderPersonaIntoComposition } from './system-prompt.ts'
-import { buildAgentPersona } from './persona-prompts.ts'
-import { DELEGATION_ENTRIES, denyToolNamesFor } from './roster.ts'
+import { DELEGATION_ENTRIES } from './roster.ts'
 import type { AgentId } from './roster.ts'
 import { resolveModelRoutes, type ModelRoute, type ModelRoutes } from './model-routes.ts'
 
@@ -192,172 +189,45 @@ const AGENT_ROW_CONTENT_INDENT = '          '
 const SENTINEL_PATTERN = /__OMO_[A-Z0-9_]+__/g
 
 /**
- * T2a (plan §4.2) — the legacy (0.2.0) persona config line, pinned as the
- * exact bytes the shipped template carries (`    suffix: …`: 4-space indent
- * inside the persona row's `config:` mapping). Exported so tests and gates
- * DERIVE the literal instead of restating it. The TEMPLATE keeps this line
- * verbatim until T12b deletes it (R2-M-6); what changes at T2a is only
- * whether the RENDER keeps it (legacy default) or strips it (new shape).
+ * T12b-B1a — the SINGLE delegation-row form. The 0.2.0 `legacy` form
+ * (inline persona/toolFilter/backgroundMode rows + the `{{cwd}}` suffix) was
+ * DELETED here: `child-preset` = 0.2.2-rc.2's `agentPreset`-referencing rows
+ * are the only composition the renderer can produce. Adding a second form is
+ * a plan event, not a type edit to be made casually.
  */
-export const CONCERTO_LEGACY_CWD_SUFFIX_LINE
-  = '    suffix: Your working directory is {{cwd}}.'
+export type ConcertoCompositionShape = 'child-preset'
 
 /**
- * T2a double-form render switch (plan §4.2 硬约束: 双形态由显式参数贯穿，
- * 不得靠全局状态或各自探测). `stripCwdSuffix: true` selects the NEW shape:
- * the render strips the one legacy cwd-suffix line and the output must be
- * variable-free (0.2.1+ carries the cwd fact in the required
- * WORKING_DIRECTORY runtime context). Omitted/false is the LEGACY shape —
- * the byte-for-byte pre-T2a behaviour every existing call site depends on
- * (syncConcertoPreset / registerConcertoPreset / doctor-lite gate 4 /
- * run-proofs / the existing suite), kept until T12b removes the legacy leg.
+ * T4-B1a double-form switch, single-formed by T12b-B1a (plan §4.3 硬约束:
+ * 形态由显式参数贯穿，不得靠全局状态或各自探测). The legacy cwd-suffix
+ * strip (`stripCwdSuffix`) died with the legacy template: the render is
+ * always the child-preset shape, always variable-free.
  */
 export interface ConcertoRenderOptions {
-  readonly stripCwdSuffix?: boolean
   /**
-   * T4-B1a (plan §4.3 过渡期双形态, 主线程裁定 ①②) — the delegation-row
-   * FORM selector, an EXPLICIT parameter only: `shape` is NEVER probed or
-   * inferred inside this module or inside any inject callback (the one-time
-   * `omoRuntimeShape` resolution point belongs to B1b; until then every
-   * caller states the form). `'legacy'` (default, = ZERO change: every
-   * existing call site, gate and snapshot rides it) renders the delegation
-   * rows from `agent.cordis.yml` with `persona`/`toolFilter`/
-   * `backgroundMode` + the conductor cwd suffix. `'child-preset'` renders
-   * from the NEW template `agent.cordis.child-preset.yml` — the same shared
-   * rows byte-for-byte, the ten delegation rows carrying
-   * `agentPreset: <roster presetId>` instead of the banned trio, and NO cwd
-   * suffix. The two templates are two FILES so the 0.2.0 CI byte contract
-   * stays untouched while the new shape matures.
+   * The delegation-row FORM selector, an EXPLICIT parameter only: `shape` is
+   * NEVER probed or inferred inside this module or inside any inject
+   * callback. Since T12b-B1a the only expressible value is
+   * `'child-preset'`: renders from the template
+   * `agent.cordis.child-preset.yml` — the same shared rows byte-for-byte,
+   * the ten delegation rows carrying `agentPreset: <roster presetId>` and
+   * NO cwd suffix.
    */
   readonly shape?: ConcertoCompositionShape
 }
 
 /**
- * T4-B1a — the two delegation-row forms (plan §4.3). `legacy` = 0.2.0's
- * inline persona/toolFilter/backgroundMode rows; `child-preset` = 0.2.2-rc.2's
- * `agentPreset`-referencing rows. Adding a third form is a plan event, not a
- * type edit to be made casually.
- */
-export type ConcertoCompositionShape = 'legacy' | 'child-preset'
-
-/**
- * T4-B1a — the NEW-shape template's file name. NOT a member of
- * CONCERTO_PRESET_FILES: syncConcertoPreset's materialized write set stays
- * the legacy pair byte-unchanged (0.2.0 contract); this file is parsed only
- * by the registration path (`registerConcertoPreset` + `shape:
- * 'child-preset'`), the static gate c30 and the double-form tests — it
- * NEVER lands on disk in a user root (registered fact, 主线程裁定 ①).
+ * THE delegation-row template's file name (T12b-B1a: after the 0.2.0 legacy
+ * template `agent.cordis.yml` was deleted, this is the ONLY template). NOT a
+ * member of CONCERTO_PRESET_FILES: the materialized write set stays the
+ * pair `preset.yml` + the RENDERED `agent.cordis.yml`; this file is read by
+ * the render outlet, the static gate c30 and the tests — it NEVER lands on
+ * disk in a user root under its own name (registered fact, 主线程裁定 ①).
  */
 export const CONCERTO_CHILD_PRESET_TEMPLATE_FILE = 'agent.cordis.child-preset.yml'
 
-/**
- * Strips EXACTLY the one CONCERTO_LEGACY_CWD_SUFFIX_LINE from template
- * text — nothing else, not even a neighbouring comment. The exactly-once
- * guard is the same discipline as replaceSentinelOnce (R-7): the line being
- * absent means the template already moved past the legacy form (or lost the
- * line by accident), a doubled line means it stopped being row-addressed.
- * Both are loud apply-time failures, never a silently half-stripped
- * composition.
- */
-export function stripConcertoCwdSuffix(template: string): string {
-  const lines = template.split('\n')
-  const hits = lines.filter((line) => line === CONCERTO_LEGACY_CWD_SUFFIX_LINE).length
-  if (hits !== 1) {
-    throw new Error(
-      `concerto template must carry the legacy cwd suffix line exactly once; `
-      + `found ${hits} — the line is kept verbatim until T12b (R2-M-6), and the `
-      + 'new-shape strip refuses to guess between an already-migrated and a '
-      + 'doubled template',
-    )
-  }
-  return lines.filter((line) => line !== CONCERTO_LEGACY_CWD_SUFFIX_LINE).join('\n')
-}
 
-/**
- * R3-M-4 — the legacy-shape variable whitelist, as a REAL gate (called by
- * the legacy branch of renderConcertoComposition, not only from tests). The
- * legacy (0.2.0) render may admit EXACTLY ONE double-brace sequence in the
- * whole rendered composition: the whitelisted `{{cwd}}` persona suffix. Any
- * other variable (`{{model}}`, `{{date}}`, …) is RED, a dangling `{{` is
- * RED (dsh renderPrompt would throw on it at mount), and zero occurrences is
- * RED too (R2-M-6 pins the suffix's presence until T12b — a silently
- * dropped suffix is exactly the legacy prompt change that ruling forbids).
- *
- * D1 — a variable COUNT alone does not prove WHICH LINE owns that variable.
- * A template that deletes the suffix line and plants `x {{cwd}} y` in some
- * other row's value passes the count, the offender scan and the dangling
- * scan, and would hand the legacy prompt a mislocated `{{cwd}}` — the very
- * R2-M-6 change the count was supposed to make impossible. So the gate also
- * asserts the suffix LINE itself: `CONCERTO_LEGACY_CWD_SUFFIX_LINE` must
- * occur EXACTLY ONCE as a full line of the rendered text (same verbatim,
- * 4-space-indent-included line-level comparison the NEW-shape strip uses in
- * stripConcertoCwdSuffix — one constant, one line-level discipline, no
- * second implementation). Count and line are BOTH required: either failing
- * condition is RED.
- *
- * D5 (registered, NOT handled here) — `{{{cwd}}}` and an orphan `}}` are not
- * a shape this gate classifies, and the gate makes no claim that it catches
- * them: `split('{{')` counts NON-overlapping openers, so `'{{{cwd}}}'`
- * measures 1 opener and 1 complete variable (measured) and passes both the
- * dangling scan and the exactly-one count. The two positions where a triple
- * form can actually reach this gate are closed by other arms of it — a triple
- * brace planted elsewhere adds a second variable (count RED), and a triple
- * brace replacing the suffix's own braces fails the new D1 exact-line check.
- * Beyond that, the authoritative backstop for a malformed variable is dsh's
- * own renderPrompt at mount (arbitration: measured, it throws on a malformed
- * variable); the same reason is why the in-repo builders refuse `{{` in the
- * assembled markdown and in a child persona text (system-prompt.ts,
- * persona-prompts.ts — pinned by their 'unknown prompt variable' tests).
- *
- * D2 (registered, INTENTIONAL) — this gate scans the WHOLE rendered text
- * INCLUDING comment bytes: YAML comments are not stripped before it, so a
- * template comment carrying a literal `{{` goes RED. That fail-closed
- * behaviour is deliberate (a gate that skipped comments would let a variable
- * be commented out today and uncommented by accident tomorrow); the shipped
- * template's comments therefore carry ZERO `{{` literals. T11, when it binds
- * the same gate to its own render, must treat its comments the same way.
- *
- * @throws {Error} a non-whitelisted variable, an opener/variable count
- *   mismatch (dangling `{{`), a variable count other than one, or the
- *   whitelisted suffix line occurring other than exactly once (D1).
- */
-export function assertLegacyPersonaVariablesWhitelisted(text: string): void {
-  const variables = text.match(/\{\{[^{}]*\}\}/g) ?? []
-  const offenders = [...new Set(variables.filter((variable) => variable !== '{{cwd}}'))]
-  const openers = text.split('{{').length - 1
-  if (offenders.length > 0) {
-    throw new Error(
-      `legacy concerto render admits exactly ONE prompt variable — the whitelisted `
-      + `{{cwd}} persona suffix (R3-M-4); found non-whitelisted ${offenders.join(', ')}`,
-    )
-  }
-  if (openers !== variables.length) {
-    throw new Error(
-      `legacy concerto render carries ${openers} "{{" openers but ${variables.length} `
-      + 'complete variables — a dangling "{{" is never a whitelisted suffix (R3-M-4)',
-    )
-  }
-  if (variables.length !== 1) {
-    throw new Error(
-      `legacy concerto render must carry the whitelisted {{cwd}} persona suffix exactly `
-      + `once (R2-M-6 keeps it until T12b); found ${variables.length}`,
-    )
-  }
-  // D1 — the variable count proves THERE is exactly one `{{cwd}}`; only this
-  // line-level check proves it is the whitelisted suffix LINE. Same constant,
-  // same exact-line comparison as stripConcertoCwdSuffix (no second
-  // implementation of the same rule).
-  const suffixLines = text.split('\n').filter((line) => line === CONCERTO_LEGACY_CWD_SUFFIX_LINE).length
-  if (suffixLines !== 1) {
-    throw new Error(
-      `legacy concerto render must contain the whitelisted cwd suffix line exactly once `
-      + `(R2-M-6 keeps it until T12b); found ${suffixLines} occurrence(s) of the exact `
-      + `line ${JSON.stringify(CONCERTO_LEGACY_CWD_SUFFIX_LINE)} — a {{cwd}} planted `
-      + 'anywhere else in the composition is NOT the whitelisted suffix, and deleting the '
-      + 'suffix line early is the legacy prompt change R2-M-6 forbids (D1)',
-    )
-  }
-}
+
 
 /**
  * The guard shared by every sentinel replacement: the template must carry the
@@ -477,58 +347,43 @@ export function renderExploreAgentOptionsIntoComposition(template: string, route
 }
 
 /**
- * Test-injection surface of the roster pipeline. Both maps are optional and
- * PARTIAL: an unset id falls back to the single source (buildAgentPersona(id),
- * resolveModelRoutes()[id]), so a hermetic test can stub one row while the
- * others still render from reality.
+ * Test-injection surface of the roster pipeline. PARTIAL: an unset id falls
+ * back to the single source (resolveModelRoutes()[id]), so a hermetic test
+ * can stub one row while the others still render from reality.
+ * T12b-B1a deleted the `personas` map: delegation-row personas are no
+ * longer rendered into the composition — they live in the registered child
+ * presets (child-presets.ts is their carrier).
  */
 export interface AgentSentinelInputs {
-  readonly personas?: Partial<Record<string, string>>
   readonly routes?: Partial<Record<string, ModelRoute>>
 }
 
 /**
  * The ONE roster-driven pipeline: for every delegation entry, in roster order,
- * replaces the row's persona, agentOptions and (when the class owns a filter)
- * deny sentinels. Ids come from roster.ts, so the template, the roster and the
- * rendered composition cannot drift apart silently: a template row missing a
- * sentinel fails the exactly-once guard, and an extra sentinel survives to the
- * sync's residue check.
+ * replaces the row's agentOptions and PRESET_ID sentinels. Ids come from
+ * roster.ts, so the template, the roster and the rendered composition cannot
+ * drift apart silently: a template row missing a sentinel fails the
+ * exactly-once guard, and an extra sentinel survives to the sync's residue
+ * check.
  *
- * T4-B1a — the `shape` parameter (explicit, never probed; 主线程裁定 ②):
- * 'legacy' (default) is the VERBATIM pre-T4 pipeline (persona + agentOptions
- * + deny, byte-identical); 'child-preset' renders ONLY agentOptions +
- * PRESET_ID per row — the persona/deny families do not exist on the new
- * template, their content lives in the registered child preset (T3-B1/T3-B2).
+ * T12b-B1a — single-form pipeline: the persona/deny arms LEFT with the
+ * legacy template; delegation-row content lives in the registered child
+ * presets (T3-B1/T3-B2), referenced per row via `agentPreset:`.
  */
 export function renderAgentSentinels(
   template: string,
   inputs: AgentSentinelInputs = {},
-  shape: ConcertoCompositionShape = 'legacy',
 ): string {
   let resolvedRoutes: ModelRoutes | undefined
   let rendered = template
   for (const entry of DELEGATION_ENTRIES) {
-    if (shape === 'legacy') {
-      const persona = inputs.personas?.[entry.id] ?? buildAgentPersona(entry.id)
-      rendered = renderAgentPersonaIntoComposition(rendered, entry.id, persona)
-    }
-
     const route = inputs.routes?.[entry.id]
       // `RosterEntry.id` widens to string; every DELEGATION_ENTRIES row is a
       // roster id, so the index is a localized assertion (roster.ts owns the
       // union — cf. its DELEGATION_TOOL_NAMES derivation).
       ?? (resolvedRoutes ??= resolveModelRoutes())[entry.id as AgentId]
     rendered = renderAgentOptionsIntoComposition(rendered, entry.id, route)
-
-    if (shape === 'legacy') {
-      const denyNames = denyToolNamesFor(entry)
-      if (denyNames !== undefined) {
-        rendered = renderAgentDenyIntoComposition(rendered, entry.id, denyNames)
-      }
-    } else {
-      rendered = renderAgentPresetIntoComposition(rendered, entry.id, entry.presetId)
-    }
+    rendered = renderAgentPresetIntoComposition(rendered, entry.id, entry.presetId)
   }
   return rendered
 }
@@ -576,25 +431,17 @@ export type ConcertoRenderInputs = AgentSentinelInputs
  * (`prefix: |-`, `persona: |-`), row/indent anchors and `!!js` lines hold on
  * both faces.
  *
- * T2a double form (plan §4.2, R2-M-6 / R3-M-4): `opts.stripCwdSuffix` is
- * the EXPLICIT shape switch for the legacy cwd suffix — never inferred here,
- * never global. Default (omitted/false) is LEGACY: the suffix line renders
- * verbatim and `assertLegacyPersonaVariablesWhitelisted` gates the output as
- * a real render-time gate. `stripCwdSuffix: true` is the NEW shape: the one
- * suffix line is stripped from the template before the sentinel pipeline
- * (exactly-once or loud), and the rendered composition must hold ZERO `{{`
- * sequences.
+ * T12b-B1a single form (plan §4.2/§4.3): the legacy cwd-suffix double form
+ * (stripCwdSuffix / the R3-M-4 legacy whitelist gate) is DELETED; the render
+ * is always the child-preset shape and always variable-free (ZERO `{{`).
  *
  * @param personaPrompt rendered into the conductor persona sentinel (T8).
- * @param inputs the P2-T15 per-agent overrides; defaults build from the same
+ * @param inputs the per-agent route overrides; defaults build from the same
  *   single sources the rest of the plugin uses.
- * @param opts the T2a double-form switch; default = legacy (no strip).
+ * @param opts the stated-form switch; `'child-preset'` is the only value.
  * @throws {Error} a sentinel did not occur exactly once, a deny list resolved
- *   empty, any `__OMO_*__` marker survived the render (residue check), the
- *   strip switch met a template whose suffix line is absent or doubled, any
- *   `{{` survived the new-shape render, or the legacy render left a
- *   non-whitelisted / dangling / missing prompt variable, or the whitelisted
- *   suffix LINE itself is not present exactly once (R3-M-4, D1).
+ *   empty, any `__OMO_*__` marker survived the render (residue check), or a
+ *   `{{` survived the render.
  */
 export function renderConcertoComposition(
   templateDir: string = CONCERTO_TEMPLATE_DIR,
@@ -602,27 +449,17 @@ export function renderConcertoComposition(
   inputs: ConcertoRenderInputs = {},
   opts: ConcertoRenderOptions = {},
 ): string {
-  // T4-B1a (主线程裁定 ②③): the explicit `shape` picks the TEMPLATE FILE.
-  // Default 'legacy' — same file, same pipeline, same guards, zero change.
-  // 'child-preset' reads the NEW template (never materialized, never read by
-  // the legacy path); its census is 1 prefix + N agentOptions + N PRESET_ID
-  // = 21, recomputed per shape by exactly the same residue machinery — no
-  // hand-written constant distinguishes the two forms at render time.
-  const shape: ConcertoCompositionShape = opts.shape ?? 'legacy'
-  const templateFile = shape === 'child-preset' ? CONCERTO_CHILD_PRESET_TEMPLATE_FILE : 'agent.cordis.yml'
-  const rawTemplate = readFileSync(join(templateDir, templateFile), 'utf8')
-  // The strip happens on the TEMPLATE text before the sentinel pipeline; the
-  // legacy branch passes the template through untouched, byte-for-byte. The
-  // new-shape template has NO suffix line to strip (absent by construction),
-  // so the strip is a legacy-only leg — applying it there would be a loud
-  // exactly-once throw against a template that already moved past it.
-  const template = opts.stripCwdSuffix === true && shape === 'legacy'
-    ? stripConcertoCwdSuffix(rawTemplate)
-    : rawTemplate
+  // T12b-B1a: SINGLE-FORM render. The explicit `shape` selector remains as
+  // the stated-form discipline, but `'child-preset'` is the only value the
+  // type admits — the template is always `agent.cordis.child-preset.yml`
+  // (never materialized as a file of its own name), its census is
+  // 1 prefix + N agentOptions + N PRESET_ID = 21, recomputed by the same
+  // residue machinery — no hand-written constant.
+  void opts.shape // stated form — 'child-preset' is the only value the type admits.
+  const rawTemplate = readFileSync(join(templateDir, CONCERTO_CHILD_PRESET_TEMPLATE_FILE), 'utf8')
   const rendered = renderAgentSentinels(
-    renderPersonaIntoComposition(template, personaPrompt),
+    renderPersonaIntoComposition(rawTemplate, personaPrompt),
     inputs,
-    shape,
   )
   const residue = rendered.match(SENTINEL_PATTERN)
   if (residue !== null) {
@@ -633,17 +470,16 @@ export function renderConcertoComposition(
       + 'or a roster row without a template sentinel)',
     )
   }
-  if (shape === 'child-preset' || opts.stripCwdSuffix === true) {
-    const braces = rendered.split('{{').length - 1
-    if (braces !== 0) {
-      throw new Error(
-        `new-shape concerto render must be variable-free; ${braces} "{{" `
-        + 'sequence(s) survived — the stripped composition may carry no prompt '
-        + 'variable (dsh renderPrompt would throw on the unknown variable at mount)',
-      )
-    }
-  } else {
-    assertLegacyPersonaVariablesWhitelisted(rendered)
+  // Single-form guard (inherits the new-shape zero-`{{` rule; the legacy
+  // whitelist gate R3-M-4 died with the legacy template at T12b-B1a): the
+  // rendered composition must hold ZERO `{{` sequences.
+  const braces = rendered.split('{{').length - 1
+  if (braces !== 0) {
+    throw new Error(
+      `concerto render must be variable-free; ${braces} "{{" `
+      + 'sequence(s) survived — the composition may carry no prompt '
+      + 'variable (dsh renderPrompt would throw on the unknown variable at mount)',
+    )
   }
   return rendered
 }
@@ -677,11 +513,11 @@ export function renderConcertoComposition(
  * (§4.3: mutually exclusive with gate 4); deleting it would ENOENT the gates
  * while changing nothing the pinned runtime does.
  *
- * T4-B1a shape semantics (registered): the write set stays EXACTLY
- * CONCERTO_PRESET_FILES on BOTH shapes — the child-preset template file is
- * never materialized (its rendered composition replaces `agent.cordis.yml`
- * content if a caller ever passes `shape: 'child-preset'`; the default
- * legacy write is byte-unchanged, 0.2.0 contract).
+ * T12b-B1a shape semantics (registered): single-form. The write set stays
+ * EXACTLY CONCERTO_PRESET_FILES; `agent.cordis.yml` materializes the
+ * CHILD-PRESET render (the legacy template file was deleted at T12b-B1a;
+ * the child-preset template file is never materialized under its own
+ * name).
  *
  * @throws {Error} a sentinel did not occur exactly once, a deny list resolved
  *   empty, or any `__OMO_*__` marker survived the full render (residue check).
@@ -702,8 +538,8 @@ export function syncConcertoPreset(
     // P4.5-T5: the SAME pure outlet the registration path uses — one render
     // implementation, two carriers. Comparison/write/chmod/stale semantics
     // below are unchanged (gate 4's `syncConcertoPreset(temp)` write contract).
-    // T2a: the double-form opts rides along so the two carriers can still
-    // never render two different compositions; default = legacy, zero change.
+    // T12b-B1a: single form — both carriers render the child-preset shape,
+    // never two different compositions.
     expected.set(file, renderConcertoComposition(templateDir, personaPrompt, inputs, opts))
   }
   const existed = existsSync(targetDir)
@@ -1150,12 +986,10 @@ export async function registerConcertoPreset(
   const svc = agentPresets as AgentPresetsRegisterLike
   let disposer: PresetDisposer | undefined
   try {
-    // T2a + T4-B1a: opts forwards the explicit double-form switch (default
-    // legacy). With `shape: 'child-preset'` this outlet registers the NEW
-    // delegation rows rendered from the child-preset template — the only
-    // path that consumes that file (it is never materialized). No shape is
-    // ever probed here: the caller states it (主线程裁定 ②, B1b owns the
-    // one-time resolution point).
+    // T12b-B1a: single form — this outlet registers the child-preset
+    // delegation rows rendered from the child-preset template (the only
+    // template that exists). No shape is ever probed here: the caller states
+    // it (主线程裁定 ②, the one-time resolution point is runtime-shape.ts).
     const composition = renderConcertoComposition(templateDir, personaPrompt, inputs, opts)
     const rows = await parseCompositionInLoaderDialect(composition)
     if (!Array.isArray(rows) || rows.length === 0) {

@@ -557,7 +557,7 @@ describe('fresh-install-drive (T11-B2) smoke', () => {
   // R2-06 (INFO): probe-service-face-legacy-registered was a tautological
   // registration check COUNTED in the 37; it is now a NOTE printed outside the
   // ledger (never counted in checks/floor/registry).
-  it('R2-06: the legacy service-face registration is a NOTE, out of ledger+registry', () => {
+  it('R2-06: the retired service-face probe registration stays a NOTE, out of ledger+registry', () => {
     const text = readFileSync(DRIVER, 'utf8')
     expect(text).not.toMatch(/A\.check\(\s*'probe-service-face-legacy-registered'/)
     expect(text).toContain('NOTE probe-service-face-legacy-registered')

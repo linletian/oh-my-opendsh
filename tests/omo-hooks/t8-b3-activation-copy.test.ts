@@ -80,8 +80,8 @@ describe('T8-B3 路径 a — skill content 注册侧', () => {
     }
   })
 
-  it('legacy serves the vendor body byte-identically (identity, not equality)', () => {
-    for (const shape of ['legacy', undefined, 'pending']) {
+  it('a non-child-preset verdict serves the vendor body byte-identically (identity, not equality; legacy deleted at T12b)', () => {
+    for (const shape of [undefined, 'pending']) {
       const body = readFileSync(resolve(SKILLS_DIR, 'refactor/SKILL.md'), 'utf8')
       const out = rewriteActivationCopy(body, shape)
       expect(out).toBe(body)
@@ -119,9 +119,9 @@ describe('T8-B3 路径 b — read post-execute 闸内叠加', () => {
     })
   })
 
-  it('the SAME read stays byte-identical on legacy and on an unresolved shape', () => {
+  it('the SAME read stays byte-identical on every unresolved verdict (the single-form default)', () => {
     const text = readFileSync(resolve(SKILLS_DIR, 'refactor/SKILL.md'), 'utf8')
-    for (const shape of ['legacy', undefined]) {
+    for (const shape of [undefined, 'pending']) {
       withShape(shape, () => {
         expect(rewriteVendorReadTextForShape(VENDOR, text)).toBe(text)
       })
@@ -165,9 +165,9 @@ describe('T8-B3 路径 c — keyword 直通注入面（DoD 点名）', () => {
     })
   })
 
-  it('the same injections serve vendor bytes on legacy (negative half)', () => {
+  it('the same injections serve vendor bytes on an unresolved verdict (negative half)', () => {
     if (!loaded.ok) return
-    withShape('legacy', () => {
+    withShape('pending', () => {
       const deps = { agentName: 'atlas', texts: loaded.texts } as never
       expect(buildUltraworkMessage(deps)).toContain('run_in_background')
       expect(buildHyperplanMessage(deps)).toContain('run_in_background')
@@ -177,7 +177,7 @@ describe('T8-B3 路径 c — keyword 直通注入面（DoD 点名）', () => {
     })
   })
 
-  it('an unresolved shape fails towards legacy, never towards a half-rewrite', () => {
+  it('an unresolved shape fails towards the untouched bytes, never towards a half-rewrite', () => {
     if (!loaded.ok) return
     withShape(undefined, () => {
       expect(keywordActivationCopy(loaded.texts.ultrawork)).toBe(loaded.texts.ultrawork)
@@ -219,7 +219,7 @@ describe('T8 micro-fix F-1 — poll-call never echoes the retired id back', () =
     }
   })
 
-  it('the leaking line is served token-free on path a (and legacy keeps it verbatim)', () => {
+  it('the leaking line is served token-free on path a (and an unresolved verdict keeps it verbatim)', () => {
     const body = readFileSync(resolve(REPO_ROOT, INIT_DEEP), 'utf8')
     expect(body.split('\n').find((l) => l.includes('background_output(')), 'source anchor').toBe(LEAK_LINE)
     const served = rewriteActivationCopy(body, ACTIVATION_COPY_SHAPE)
@@ -227,15 +227,15 @@ describe('T8 micro-fix F-1 — poll-call never echoes the retired id back', () =
     expect(line, 'the rewritten leak line exists').toBeDefined()
     expect(legacyHits(line ?? ''), line).toEqual([])
     expect(line).toContain('completion notice')
-    expect(rewriteActivationCopy(LEAK_LINE, 'legacy')).toBe(LEAK_LINE)
+    expect(rewriteActivationCopy(LEAK_LINE, 'pending')).toBe(LEAK_LINE)
   })
 
-  it('the same fence line is token-free through the read gate (path b) and key-free on legacy', () => {
+  it('the same fence line is token-free through the read gate (path b) and key-free when unresolved', () => {
     const fenced = '```javascript\n' + LEAK_LINE + '\n```'
     withShape('child-preset', () => {
       expect(legacyHits(rewriteVendorReadTextForShape(INIT_DEEP, fenced)), 'child-preset read').toEqual([])
     })
-    for (const shape of ['legacy', undefined]) {
+    for (const shape of [undefined, 'pending']) {
       withShape(shape, () => {
         expect(rewriteVendorReadTextForShape(INIT_DEEP, fenced)).toBe(fenced)
       })
@@ -247,7 +247,7 @@ describe('T8 micro-fix F-1 — poll-call never echoes the retired id back', () =
     withShape('child-preset', () => {
       expect(legacyHits(keywordActivationCopy(fenced)), 'keywordActivationCopy').toEqual([])
     })
-    withShape('legacy', () => {
+    withShape('pending', () => {
       expect(keywordActivationCopy(fenced)).toBe(fenced)
     })
   })

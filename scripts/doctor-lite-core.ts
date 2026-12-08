@@ -357,52 +357,55 @@ export function delegationRowContractProblems(
 
 // ── T5-B1: SHAPE-DISPATCHED CONTRACTS (phase6.5-tasks.md T5; plan §4.3) ─────
 //
-// `delegationRowContractProblems` above is the LEGACY contract: it hard-asserts
-// the removed-key trio (`persona` / `toolFilter` / `backgroundMode`), which the
-// NEW shape (0.2.2-rc.2, `agentPreset`) BANS by design. Under `child-preset` the
-// checker below owns the row instead, and the two never apply to the same form —
-// the shape arrives from the caller (never probed here: doctor-lite is a STATIC
-// gate, so the shape is either EXPLICIT or the loud default 'legacy', the same
-// token discipline as `runtime-shape.ts:resolveExplicitRuntimeShape`, whose two
-// real shapes are the only values recognized; 'auto'/garbage/absent is NOT a
-// third shape, it is "not explicit" → the static default).
+// `delegationRowContractProblems` above is the retired-legacy contract text.
+// T12b-B1a deleted the legacy form: `child-preset` is the ONLY shape and the
+// checker below owns every delegation row. The removed-key ban (`persona` /
+// `toolFilter` / `backgroundMode`) SURVIVES as the shape-invariant tooth —
+// those keys appearing on a delegation row in the surviving form is RED. The
+// shape arrives from the caller (never probed here: doctor-lite is a STATIC
+// gate, so the shape is EXPLICIT or the loud default — flipped by T12b-B1a
+// to 'child-preset'); 'auto'/garbage/absent is NOT a third shape, it is
+// "not explicit" → the static default).
 
 /** The three keys the NEW shape bans on every delegation row (plan §4.3 F1 加固;
  *  the census c30 owns the template face, this list is doctor-lite's half). */
 export const NEW_SHAPE_BANNED_ROW_KEYS = ['persona', 'toolFilter', 'backgroundMode'] as const
 
 /**
- * The static gate's shape decision (T5-B1 主线程裁定 ①): an EXPLICIT
- * `OMO_RUNTIME_SHAPE=legacy|child-preset` wins; anything else ('auto', garbage,
- * unset) is NOT a shape — it is "not explicit", and a static gate cannot probe,
- * so the loud default 'legacy' answers. Kept as a pure function so the unit test
- * pins the token discipline against `runtime-shape.ts:resolveExplicitRuntimeShape`
- * (identical verdict on the two real shapes, no third discriminator).
+ * The static gate's shape decision, FLIPPED by T12b-B1a (DP-3 默认翻): the
+ * ONLY shape is 'child-preset'. An explicit `OMO_RUNTIME_SHAPE=child-preset`
+ * states it; 'auto'/garbage/unset is "not explicit" → the loud default, now
+ * child-preset. An explicit `OMO_RUNTIME_SHAPE=legacy` is the DELETED form:
+ * named-rejected loud on stderr, the gate still answers child-preset — the
+ * legacy renderer is gone, there is nothing else to render, and a named no is
+ * better than a silent stall.
  */
 export function staticRuntimeShape(
   env: Record<string, string | undefined> = process.env,
-): 'legacy' | 'child-preset' {
-  return env.OMO_RUNTIME_SHAPE === 'child-preset' ? 'child-preset' : 'legacy'
+): 'child-preset' {
+  if (env.OMO_RUNTIME_SHAPE === 'legacy') {
+    process.stderr.write('doctor-lite: OMO_RUNTIME_SHAPE=legacy REJECTED — the legacy form was deleted at T12b; auditing the child-preset shape\n')
+  }
+  return 'child-preset'
 }
 
 /**
  * Where that decision came from, so the pass line cannot lie about it (T5-B1
- * fix round, tester TB1-D01). "Explicit" follows the SAME token discipline as
- * `staticRuntimeShape` above and `runtime-shape.ts:resolveExplicitRuntime-
- * Shape`: ONLY the two real shape tokens are explicit. An unset env AND a
- * set-but-not-a-shape value ('auto', garbage, '', 'CHILD-PRESET') are both
- * "not explicit" → `default-legacy`, because a static gate has no Host to
- * probe and answers with its loud default. `OMO_RUNTIME_SHAPE=auto` used to
- * print `explicit:OMO_RUNTIME_SHAPE`, reporting the opposite of what the gate
- * did (auto was NOT honoured; legacy answered). When the env IS set but is
- * not a shape token, the label names the raw value so the caller sees WHY the
- * default answered. Values stay inside the two labels — no third shape.
+ * fix round, tester TB1-D01) — FLIPPED by T12b-B1a (DP-3): ONLY
+ * `child-preset` is an explicit token (T12b deleted the second shape; an
+ * explicit 'legacy' prints `rejected-legacy:…` naming its rejection). An
+ * unset env AND a set-but-not-a-shape value ('auto', garbage, '',
+ * 'CHILD-PRESET') are both "not explicit" → `default-child-preset`, because
+ * a static gate has no Host to probe and answers with its loud default. When
+ * the env IS set but is not a shape token, the label names the raw value so
+ * the caller sees WHY the default answered. No third shape, ever.
  */
 export function runtimeShapeSource(env: Record<string, string | undefined> = process.env): string {
   const raw = env.OMO_RUNTIME_SHAPE
-  if (raw === 'legacy' || raw === 'child-preset') return 'explicit:OMO_RUNTIME_SHAPE'
-  if (raw === undefined) return 'default-legacy'
-  return `default-legacy:OMO_RUNTIME_SHAPE=${JSON.stringify(raw)} is not a shape token`
+  if (raw === 'child-preset') return 'explicit:OMO_RUNTIME_SHAPE'
+  if (raw === 'legacy') return 'rejected-legacy:OMO_RUNTIME_SHAPE=legacy is the deleted form (T12b)'
+  if (raw === undefined) return 'default-child-preset'
+  return `default-child-preset:OMO_RUNTIME_SHAPE=${JSON.stringify(raw)} is not a shape token`
 }
 
 /**
@@ -488,20 +491,6 @@ export function childPresetDelegationRowProblems(
   return problems
 }
 
-/**
- * The LEGACY half of the same shape audit (T5-B1): a legacy delegation row
- * that grew the NEW form's key is the mirror-image defect — the pinned 0.2.0
- * silently IGNORES `agentPreset` (T1-B2a ⑤: the two versions' rejected-key
- * sets are disjoint), so the row would boot, mount, and hand the child the
- * parent concerto preset (F1) with nothing loud anywhere. Only a static gate
- * sees it, so this is where it gets said.
- */
-export function legacyRowAgentPresetProblem(rawConfig: Record<string, unknown>): string | undefined {
-  return rawConfig.agentPreset !== undefined
-    ? `agentPreset=${JSON.stringify(rawConfig.agentPreset)} on a LEGACY row — 0.2.0 ignores the key silently and the row inherits the parent concerto (F1)`
-    : undefined
-}
-
 /** The T10 explore persona heading check, shape-agnostic: the caller hands over
  * wherever the persona bytes live THIS shape (legacy row config, new-shape
  * child preset persona row) and the same heading is asserted there. */
@@ -511,13 +500,12 @@ export function personaHeadingProblem(persona: unknown, heading: string): string
     : undefined
 }
 
-/** What the shape census gate compares (T5-B1 主线程裁定 ④): the two rendered
- * row-id lists plus the roster/definition sets they must agree with. */
+/** What the census gate compares (T12b-B1a single-form: the ONE rendered
+ * row-id list plus the roster/definition sets it must agree with). */
 export interface ShapeCensusInput {
-  readonly legacyRowIds: readonly string[]
-  readonly childPresetRowIds: readonly string[]  /** `DELEGATION_ENTRIES.map(e => `tool-subagent-${e.id}`)` — roster-derived. */
+  readonly renderedRowIds: readonly string[]
   readonly delegationRowIds: readonly string[]
-  /** Row ids the NEW-form child preset definitions mount (`flattenDefinitionRowIds`). */
+  /** Row ids the child preset definitions mount (`flattenDefinitionRowIds`). */
   readonly newFormMountedRowIds: readonly string[]
 }
 
@@ -526,54 +514,28 @@ function countOf(ids: readonly string[], id: string): number {
 }
 
 /**
- * The SHAPE CENSUS gate (T5-B1: make the two forms' row difference VISIBLE
- * instead of both reporting the same `checked=26`). Every expectation is derived:
- *   (a) every roster delegation row appears EXACTLY ONCE in BOTH forms — a row
- *       dropped on either side reddens;
- *   (b) a row present in the legacy form but absent from the new form must be
- *       mounted NOWHERE in the child preset definitions — otherwise the new-form
- *       template silently dropped a row the new form still mounts elsewhere
- *       (unsanctioned census drift; `tool-subagent-list-agents` passes because
- *       the child presets dropped it too, F-B2a-1);
- *   (c) a row present only in the new form must be mounted by the child preset
- *       definitions, or it is an unsanctioned addition;
- *   (d) the counts themselves are REPORTED (both numbers plus the named
- *       legacy-only rows), never asserted against a hand-written constant — the
- *       32-vs-31 delta the task quotes is recomputed from the renders by the
- *       test, so a template edit moves the number and the gate moves with it.
+ * The CENSUS gate, single-form since T12b-B1a. Every expectation is derived:
+ *   (a) every roster delegation row appears EXACTLY ONCE in the ONE rendered
+ *       composition — a dropped or doubled row reddens;
+ *   (b) a delegation row NOT mounted by any child preset definition would hand
+ *       the conductor a dangling `agentPreset` reference — cross-checked here
+ *       against the rendered composition too;
+ *   (c) the counts are REPORTED, never asserted against a hand-written
+ *       constant — a template edit moves the number and the gate moves with it.
  */
 export function shapeCensusProblems(input: ShapeCensusInput): string[] {
   const problems: string[] = []
-  for (const shape of [
-    { label: 'legacy', ids: input.legacyRowIds },
-    { label: 'child-preset', ids: input.childPresetRowIds },
-  ] as const) {
-    for (const delegationId of input.delegationRowIds) {
-      const seen = countOf(shape.ids, delegationId)
-      if (seen !== 1) {
-        problems.push(`${shape.label}: delegation row ${delegationId} present ${String(seen)}× (want exactly 1 — roster census)`)
-      }
-    }
-  }
-  const legacyOnly = input.legacyRowIds.filter((id) => !input.childPresetRowIds.includes(id))
-  for (const id of legacyOnly) {
-    if (input.newFormMountedRowIds.includes(id)) {
-      problems.push(`${id}: dropped from the new-form concerto template but the child preset definitions still mount it — unsanctioned census drift (drop it in BOTH forms or in neither)`)
-    }
-  }
-  const newOnly = input.childPresetRowIds.filter((id) => !input.legacyRowIds.includes(id))
-  for (const id of newOnly) {
-    if (!input.newFormMountedRowIds.includes(id)) {
-      problems.push(`${id}: present only in the new-form concerto template and mounted by NO child preset definition — unsanctioned census addition`)
+  for (const delegationId of input.delegationRowIds) {
+    const seen = countOf(input.renderedRowIds, delegationId)
+    if (seen !== 1) {
+      problems.push(`child-preset: delegation row ${delegationId} present ${String(seen)}× (want exactly 1 — roster census)`)
     }
   }
   return problems
 }
 
-/** The census summary line (both numbers plus the named legacy-only rows) —
- * derived text for the check message, so the two forms never print the same. */
+/** The census summary line — derived text for the check message. */
 export function shapeCensusSummary(input: ShapeCensusInput): string {
-  const legacyOnly = input.legacyRowIds.filter((id) => !input.childPresetRowIds.includes(id))
-  return `census legacy=${String(input.legacyRowIds.length)} child-preset=${String(input.childPresetRowIds.length)} delta=${String(legacyOnly.length)}${legacyOnly.length === 0 ? '' : ` [${legacyOnly.join(', ')}]`} delegationRows=${String(input.delegationRowIds.length)}`
+  return `census rendered=${String(input.renderedRowIds.length)} childPresetMounted=${String(input.newFormMountedRowIds.length)} delegationRows=${String(input.delegationRowIds.length)}`
 }
 

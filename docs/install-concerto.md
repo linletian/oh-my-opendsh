@@ -81,9 +81,11 @@ The base experience needs only the preset: the conductor persona and the explore
 > are refused. `OMO_ALLOW_UNTESTED_DSH=1` is a development-only override: it permits the install and
 > prints a loud `WARNING`, but does **not** move compat to `tested` or make the runtime tested.
 > Inside the bound yet off the exact shape pin — `0.2.2-rc.1`, or the stable `0.2.2` — the install goes
-> through as well, but on the **legacy** shape, and it prints a `WARNING` naming that shape: the legacy
-> form is proven broken on the rc.2 family (T4-B2b). Only the exact `0.2.2-rc.2` pin renders the new
-> **child-preset** shape.
+> through as well, but on the single **child-preset** shape, and it prints a `WARNING` naming that this
+> version was never tested on. There is no **legacy** shape any more: the legacy form was proven broken
+> on the rc.2 family (T4-B2b) and was deleted at T12b, so child-preset is the only form the installer
+> renders. Only the exact `0.2.2-rc.2` pin installs warning-free; every other in-bound version installs
+> the child-preset shape flagged UNTESTED-by-name.
 
 All three options run the same `scripts/install-concerto.sh`, and the script branches on your dsh
 version (`dsh --version`) before it installs anything: **dsh ≥ 0.2** gets the preset rendered as a

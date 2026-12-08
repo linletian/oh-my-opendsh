@@ -237,7 +237,7 @@ describe('P5-T16 (MAJOR-3) 模型可见调用示例 ↔ 工具 required schema',
 })
 
 describe('P5-T16 (MAJOR-4) vendored skill 的 team 面适配注记（消费侧，vendor 字节不动）', () => {
-  it('refactor 的注册正文前置适配注记，并强制走 legacy 路径', () => {
+  it('refactor 的注册正文前置适配注记，并钉住 Phase 5.1-L 通道的逐字文案', () => {
     const note = teamAdaptationNoteFor('refactor')
     expect(note).toBeDefined()
     expect(note).toContain('run the')

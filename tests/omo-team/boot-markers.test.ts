@@ -175,14 +175,15 @@ function ctx(overrides: Partial<TeamRegistrationContext> = {}): TeamRegistration
   return {
     on: (_event, _listener) => () => {},
     subagents: {
-      startContinuable: async () => {
-        throw new Error('ctx-stub: startContinuable must not be called by a registration-loop test')
-      },
+      // T12b-B1a 单形：startContinuable/drainContinuableChildren 已随通道收窄删除。
       interrupt: () => {
         throw new Error('ctx-stub: interrupt must not be called by a registration-loop test')
       },
-      drainContinuableChildren: async () => {
-        throw new Error('ctx-stub: drainContinuableChildren must not be called by a registration-loop test')
+      startActivation: async () => {
+        throw new Error('ctx-stub: startActivation must not be called by a registration-loop test')
+      },
+      drainDescendants: async () => {
+        throw new Error('ctx-stub: drainDescendants must not be called by a registration-loop test')
       },
       sendMessage: async () => {
         throw new Error('ctx-stub: sendMessage must not be called by a registration-loop test')
@@ -643,15 +644,16 @@ describe('P6.5-T10-B6 readTeamCreateRuntimeShape — explicit > stash > undefine
     dirs.length = 0
   })
 
-  it('① explicit row Config wins, both tokens, verbatim source=explicit', async () => {
+  it('① explicit row Config wins, the ONE token, verbatim source=explicit (T12b-B1a 单形)', async () => {
     const p = await freshPlugin()
     try {
       // 前提自证：这是全新图——stash 与 explicit 皆缺（④ 的判据在此成立）。
       expect(p.index.consumedRuntimeShape).toBeUndefined()
       expect('runtimeShape' in p.rowConfig.currentTeamRowConfig()).toBe(false)
-      p.rowConfig.setTeamRowConfig({ runtimeShape: 'legacy' })
-      expect(p.index.readTeamCreateRuntimeShape()).toEqual({ shape: 'legacy', source: 'explicit' })
       p.rowConfig.setTeamRowConfig({ runtimeShape: 'child-preset' })
+      expect(p.index.readTeamCreateRuntimeShape()).toEqual({ shape: 'child-preset', source: 'explicit' })
+      // T12b-B1a：'legacy' 声明在写入点即具名拒（row Config 校验），reader 不被污染。
+      expect(() => p.rowConfig.setTeamRowConfig({ runtimeShape: 'legacy' })).toThrow(/must be 'child-preset'/)
       expect(p.index.readTeamCreateRuntimeShape()).toEqual({ shape: 'child-preset', source: 'explicit' })
     } finally { p.dispose() }
   })
@@ -663,27 +665,35 @@ describe('P6.5-T10-B6 readTeamCreateRuntimeShape — explicit > stash > undefine
       expect(p.settle('child-preset', 'probe')).toEqual(['[omo-team] runtime shape=child-preset (source=probe)'])
       expect(p.index.consumedRuntimeShape).toEqual({ shape: 'child-preset', source: 'probe' })
       expect(p.index.readTeamCreateRuntimeShape()).toEqual({ shape: 'child-preset', source: 'probe' })
-      // 活绑定不是快照：stash 之后被更终的判定覆盖，reader 跟着翻。
-      p.settle('legacy', 'explicit')
-      expect(p.index.readTeamCreateRuntimeShape()).toEqual({ shape: 'legacy', source: 'explicit' })
+      // 活绑定不是快照：stash 之后被更终的判定（explicit 来源同形）覆盖，reader 跟着翻。
+      expect(p.settle('child-preset', 'explicit'))
+        .toEqual(['[omo-team] runtime shape=child-preset (source=explicit)'])
+      expect(p.index.readTeamCreateRuntimeShape()).toEqual({ shape: 'child-preset', source: 'explicit' })
+      // T12b-B1a：已删的 'legacy' 经 stash 进来 = 非终态 → degraded、不落账、reader 不动。
+      const legacyLines = p.settle('legacy', 'probe')
+      expect(legacyLines).toEqual(['[omo-team] runtime shape degraded: omoRuntimeShape unresolved (shape=legacy source=probe) — nothing consumed; set OMO_RUNTIME_SHAPE=child-preset or await the settled probe'])
+      expect(p.index.consumedRuntimeShape).toEqual({ shape: 'child-preset', source: 'explicit' })
+      expect(p.index.readTeamCreateRuntimeShape()).toEqual({ shape: 'child-preset', source: 'explicit' })
     } finally { p.dispose() }
   })
 
   it('③ explicit BEATS a settled stash (the whole point of the chain)', async () => {
     const p = await freshPlugin()
     try {
-      // 同一枚 apply 造对抗态：reportConsumedRuntimeShape 先落 stash=legacy/probe，
-      // setTeamRowConfig(config) 后落 explicit=child-preset——两个写点必须各自
-      // 落各自的值，reader 读的是 explicit（链颠倒/回落 stash 即红）。
-      expect(p.settle('legacy', 'probe', { runtimeShape: 'child-preset' }))
-        .toEqual(['[omo-team] runtime shape=legacy (source=probe)'])
-      expect(p.index.consumedRuntimeShape).toEqual({ shape: 'legacy', source: 'probe' })
+      // 同一枚 apply 造对抗态：reportConsumedRuntimeShape 先落 stash=child-preset/probe，
+      // setTeamRowConfig(config) 后落 explicit=child-preset——两个写点各自独立，
+      // reader 读的是 explicit（链颠倒/回落 stash 即红，source 逐字分账）。
+      expect(p.settle('child-preset', 'probe', { runtimeShape: 'child-preset' }))
+        .toEqual(['[omo-team] runtime shape=child-preset (source=probe)'])
+      expect(p.index.consumedRuntimeShape).toEqual({ shape: 'child-preset', source: 'probe' })
       expect(p.rowConfig.currentTeamRowConfig().runtimeShape).toBe('child-preset')
       expect(p.index.readTeamCreateRuntimeShape()).toEqual({ shape: 'child-preset', source: 'explicit' })
-      // 反方向同判：explicit=legacy 压过 stash=child-preset/probe。
-      p.settle('child-preset', 'probe', { runtimeShape: 'legacy' })
+      // 反方向（T12b-B1a）：explicit='legacy' 在写入点即抛，apply 整块响亮中止，
+      // stash 与 reader 都不被已删形污染。
+      expect(() => p.settle('child-preset', 'probe', { runtimeShape: 'legacy' }))
+        .toThrow(/must be 'child-preset'/)
       expect(p.index.consumedRuntimeShape).toEqual({ shape: 'child-preset', source: 'probe' })
-      expect(p.index.readTeamCreateRuntimeShape()).toEqual({ shape: 'legacy', source: 'explicit' })
+      expect(p.index.readTeamCreateRuntimeShape()).toEqual({ shape: 'child-preset', source: 'explicit' })
     } finally { p.dispose() }
   })
 
@@ -699,8 +709,8 @@ describe('P6.5-T10-B6 readTeamCreateRuntimeShape — explicit > stash > undefine
       p.index.apply(ctx({ inject: (_deps, cb) => cb({ omoRuntimeShape: { shape: 'pending', source: 'pending' } }) }), {})
       expect(p.index.readTeamCreateRuntimeShape()).toBeUndefined()
       // 但落定的终态判定必须能覆盖上一刻的缺位（活绑定的另一半）。
-      expect(p.settle('legacy', 'probe')).toEqual(['[omo-team] runtime shape=legacy (source=probe)'])
-      expect(p.index.readTeamCreateRuntimeShape()).toEqual({ shape: 'legacy', source: 'probe' })
+      expect(p.settle('child-preset', 'probe')).toEqual(['[omo-team] runtime shape=child-preset (source=probe)'])
+      expect(p.index.readTeamCreateRuntimeShape()).toEqual({ shape: 'child-preset', source: 'probe' })
     } finally { p.dispose() }
   })
 })

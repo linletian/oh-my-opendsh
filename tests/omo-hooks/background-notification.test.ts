@@ -58,7 +58,6 @@ import {
   shouldNotifyForJob,
   shouldNotifyForJobInShape,
   CHILD_PRESET_SHAPE,
-  LEGACY_SHAPE,
   BACKGROUND_NOTE_SHAPE_SUPPRESSED,
   readRuntimeShapeVerdict,
   setRuntimeShapeReader,
@@ -1653,8 +1652,8 @@ describe('P4.5-T2 background-notification — the 0.2.x registrar: NOTE tristate
 // its `subagent` branch is RETIRED because the parent receives the native
 // name-ified completion notice automatically (Q-5 §51: exactly ONE under
 // `delivery:'parent'`; Q-7 §a.1 quotes its bytes — the host's own sentence
-// already tells that receiver to `send it more`). `legacy` keeps the full
-// pre-T12b surface, and an UNRESOLVED verdict falls to legacy on purpose
+// already tells that receiver to `send it more`). The `legacy` shape was DELETED
+// at T12b; an UNRESOLVED verdict falls to notify-all on purpose
 // (fail towards telling the user — the same direction `awaited` takes in
 // `onJobEvent` step 3).
 //
@@ -1666,19 +1665,20 @@ describe('T8-B1 background-notification — the shape dispatch (child-preset ret
     setRuntimeShapeReader(undefined)
   })
 
-  it('① shouldNotifyForJobInShape: child-pret sets subagent, keeps bash; legacy keeps both', () => {
+  it('① shouldNotifyForJobInShape: child-preset retires subagent, keeps bash; unresolved/foreign verdicts keep both', () => {
     const bash = toJobSnapshot(job({ id: 'bash-1', kind: 'bash' }))!
     const subagent = toJobSnapshot(job({ id: 'sa-1', kind: 'subagent' }))!
     // child-preset: bash true / subagent false — the retired branch.
     expect(shouldNotifyForJobInShape(bash, CHILD_PRESET_SHAPE)).toBe(true)
     expect(shouldNotifyForJobInShape(subagent, CHILD_PRESET_SHAPE)).toBe(false)
-    // legacy AND unresolved: both kinds notify (the pre-T8 behaviour, byte-stable).
-    expect(shouldNotifyForJobInShape(bash, LEGACY_SHAPE)).toBe(true)
-    expect(shouldNotifyForJobInShape(subagent, LEGACY_SHAPE)).toBe(true)
+    // UNRESOLVED verdict AND a foreign non-child-preset string: both kinds notify
+    // (the fail-open default, byte-stable; the deleted legacy arm produced neither).
+    expect(shouldNotifyForJobInShape(bash, 'not-child-preset')).toBe(true)
+    expect(shouldNotifyForJobInShape(subagent, 'not-child-preset')).toBe(true)
     expect(shouldNotifyForJobInShape(subagent, undefined)).toBe(true)
     // The base gate still dominates: a reported or non-terminal job is never
     // notified on ANY shape, so the shape arm cannot widen the surface.
-    expect(shouldNotifyForJobInShape(toJobSnapshot(job({ kind: 'bash', reported: true }))!, LEGACY_SHAPE)).toBe(false)
+    expect(shouldNotifyForJobInShape(toJobSnapshot(job({ kind: 'bash', reported: true }))!, 'not-child-preset')).toBe(false)
     expect(shouldNotifyForJobInShape(toJobSnapshot(job({ kind: 'subagent', status: 'running' }))!, CHILD_PRESET_SHAPE)).toBe(false)
     // Any other kind is bash-like on both shapes (the arm names ONE kind).
     expect(shouldNotifyForJobInShape(toJobSnapshot(job({ kind: 'team' }))!, CHILD_PRESET_SHAPE)).toBe(true)
@@ -1722,9 +1722,9 @@ describe('T8-B1 background-notification — the shape dispatch (child-preset ret
     expect(h.lines.filter((l) => l.includes(BACKGROUND_LOG_PREFIX))).toHaveLength(1)
   })
 
-  it('④ legacy and unresolved: the subagent branch still notifies (the T12b branch is live)', async () => {
+  it('④ unresolved and foreign verdicts: the subagent branch still notifies (fail-open; legacy deleted at T12b)', async () => {
     for (const wire of [
-      () => setRuntimeShapeReader(() => ({ shape: LEGACY_SHAPE, source: 'explicit' })),
+      () => setRuntimeShapeReader(() => ({ shape: 'not-child-preset', source: 'explicit' })),
       () => setRuntimeShapeReader(undefined),
     ] as const) {
       wire()
@@ -1745,8 +1745,8 @@ describe('T8-B1 background-notification — the shape dispatch (child-preset ret
     await drainMicrotasks()
     expect(h.sent.map((s) => s.body)).toEqual([expect.stringContaining('bash-3')])
     // An `awaited` subagent settlement was already delivered natively twice over;
-    // the base gate must still answer false on legacy too (no behaviour drift).
-    setRuntimeShapeReader(() => ({ shape: LEGACY_SHAPE, source: 'explicit' }))
+    // the base gate must still answer false on a foreign verdict too (no behaviour drift).
+    setRuntimeShapeReader(() => ({ shape: 'not-child-preset', source: 'explicit' }))
     h.listener.onJobEvent(settledEvent(jobView({ id: 'sa-4', kind: 'subagent' }), true))
     await drainMicrotasks()
     expect(h.sent).toHaveLength(1)
