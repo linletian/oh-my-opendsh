@@ -429,9 +429,18 @@ const STOP_TOOL_USE = "tool_use";
 
 /**
  * @typedef {{ type: "text", text: string }}
- *        | {{ type: "tool_call", name: string, arguments: Record<string, unknown>, id?: string }}
- *        | {{ type: "tool_calls", calls: Array<{ name: string, arguments: Record<string, unknown>, id?: string }> }}
+ *        | {{ type: "tool_call", name: string, arguments: Record<string, unknown>, id?: string, anchorText?: string, holdText?: string }}
+ *        | {{ type: "tool_calls", calls: Array<{ name: string, arguments: Record<string, unknown>, id?: string }>, anchorText?: string, holdText?: string }}
  *        | {{ type: "hang" }} MockStep
+ *
+ * `anchorText` (P6.5-T12b-D6, opt-in) parks a scripted turn: the step replays
+ * ONLY once its verbatim text is already in the request body it is answering;
+ * until then the lane replays its own `holdText` (a text turn) and the cursor
+ * does NOT advance. It exists because a positional cursor hands a spurious wake
+ * turn the scenario's NEXT scripted turn (measured red: the team messaging send
+ * batch replayed 372ms before the recipient member's spawn turn ended, so the
+ * lead's frame became a mid-turn steer instead of a cold wake). A step without
+ * `anchorText` replays exactly as it always has.
  *
  * `tool_calls` (plural, P2-T18) is the PARALLEL-batch primitive: every call is
  * emitted inside ONE assistant delta with the OpenAI-mandated increasing
@@ -486,8 +495,9 @@ export async function startMockLlmServer({ script, host = "127.0.0.1", shape = E
     request.on("data", (chunk) => chunks.push(chunk));
     request.on("end", () => {
       let body;
+      const rawText = Buffer.concat(chunks).toString("utf8");
       try {
-        body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+        body = JSON.parse(rawText);
       } catch {
         sendError(response, 400, "mock-llm: request body is not valid JSON", "mock_bad_json");
         return;
@@ -525,8 +535,42 @@ export async function startMockLlmServer({ script, host = "127.0.0.1", shape = E
         return;
       }
       const index = cursors.get(role) ?? 0;
-      cursors.set(role, index + 1);
       const rawStep = steps[Math.min(index, steps.length - 1)];
+      // T12b-D6 ANCHOR GATE — a lane step may carry `anchorText`: the verbatim
+      // text that MUST already be in the request body before that step may
+      // replay. While the anchor is missing the lane answers with its own inert
+      // `holdText` and the cursor DOES NOT ADVANCE — the scripted turn stays
+      // parked until the scenario really asks for it.
+      // WHY (measured red, ACT-D5 gate 3 run-2, sandbox /tmp/omo-dsh-e2e-3riTFd
+      // kept on red): `team-create-and-message` parks its lead with an `await`
+      // action, but a spurious lead wake — a member ack spliced into the lead's
+      // log 15ms after the lead's create turn closed — runs a lead turn BEFORE
+      // the park returns, and the positional cursor hands that turn the scripted
+      // SEND batch. The message then reaches a still-resident member as a
+      // mid-turn steer (`residentAtSend:true`; builder's spawn turn/end was
+      // 372ms in the future), so the scenario's cold-wake shape is never born:
+      // offlineWakeCanaryBuilder / builderWakeFrameOnChatSurface /
+      // awaitTeamMessagingSettled all three went RED together, and the same
+      // scenario PASSed 3/3 unloaded (and in run-1) — a load-only ordering flake,
+      // the same family the lead-turn settle anchor fixed at T12a b2fix-e. The
+      // anchor makes the order durable instead of lucky: the send replays only on
+      // the turn whose own context carries the prompt that ASKS for it.
+      // Scope: opt-in per step. Every step without `anchorText` replays EXACTLY
+      // as before (no field read, no cursor change, byte-identical wire) — no
+      // global default moved. A held step never fabricates a tool call: the
+      // replay is a text turn, and the anchor's absence is reported on stderr so
+      // a hold that never releases is loud in the log, not silent.
+      const anchorText = typeof rawStep.anchorText === "string" ? rawStep.anchorText : undefined;
+      const held = anchorText !== undefined && !rawText.includes(anchorText);
+      if (held) {
+        process.stderr.write(
+          `mock-llm: anchor-held role=${role} step=${index} anchor=${JSON.stringify(anchorText.slice(0, 48))} (cursor unmoved)\n`,
+        );
+      } else {
+        cursors.set(role, index + 1);
+      }
+      const gatedStep = held ? { type: "text", text: rawStep.holdText } : rawStep;
+
       // P5-T6 context capture: a lane step may spell a runtime value the
       // scenario cannot know at script-authoring time (team_run_ids are born
       // at runtime inside team_create) as {{teamRunId}}; the value is read
@@ -536,7 +580,7 @@ export async function startMockLlmServer({ script, host = "127.0.0.1", shape = E
       // (500): a silently-unreplaced token would replay nonsense arguments.
       let step;
       try {
-        step = materializeStep(rawStep, body);
+        step = materializeStep(gatedStep, body);
         // T7-B1 shape seam: the activation face re-shapes delegation ARGUMENTS
         // only (legacy returns the same reference — the wire bytes below are
         // byte-identical to every pre-existing run, which is gate 3's
@@ -758,6 +802,20 @@ function assertScriptShape(script) {
         }
       } else if (step.type !== "text" && step.type !== "hang") {
         throw new TypeError(`mock-llm: ${where} has unknown step type '${String(step.type)}'`);
+      }
+      // T12b-D6 anchor gate validation — LOUD at startup, never at replay time:
+      // an `anchorText` without its own `holdText` would make the held replay an
+      // empty turn, and an `anchorText` with nothing to anchor on (empty string)
+      // would hold nothing. Both are authoring mistakes, so they throw here.
+      if (step.anchorText !== undefined) {
+        if (typeof step.anchorText !== "string" || step.anchorText.length === 0) {
+          throw new TypeError(`mock-llm: ${where}.anchorText must be a non-empty string`);
+        }
+        if (typeof step.holdText !== "string" || step.holdText.length === 0) {
+          throw new TypeError(`mock-llm: ${where}.anchorText needs a non-empty holdText to replay while held`);
+        }
+      } else if (step.holdText !== undefined) {
+        throw new TypeError(`mock-llm: ${where}.holdText is only meaningful together with anchorText`);
       }
     }
   }

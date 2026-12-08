@@ -22265,6 +22265,42 @@ const TEAM_BROADCAST_PROMPT =
 
 const TEAM_LEAD_BROADCAST_SUMMARY =
   'MOCK-TEAM-BC-SENT-5c8e: broadcast fan-out done — both members got the status round.'
+
+// ── P6.5-T12b D6 锚序钉（DEFECT-T12B06 的修法；沿 T12a b2fix-e 体例）────────────
+// MEASURED red, ACT-D5 gate 3 run-2（沙箱 /tmp/omo-dsh-e2e-3riTFd 保留）：本场景的
+// 三枚检查 `settleReachedChildren` / `offlineWakeCanaryBuilder` /
+// `builderWakeFrameOnChatSurface` 同红，failed 三兄弟共享一个根因——lead 的
+// **唤醒轮提前把脚本里的 SEND 批次消耗掉了**：lead turn-1（team_create）在
+// t=…080546 闭合，analyst 的 ack 帧在 …080561（+15ms）落进 lead 日志并把 lead
+// 唤醒成 turn-2，positional cursor 于是把 turn-2 的应答脚本（TEAM_MSG_PROMPT 的
+// A+B 批次）在 …080713 就放了出去；而 builder 的 spawn turn 直到 …081085 才
+// 结束（早了 372ms），消息因此以 mid-turn steer 落进**活体**成员（红沙箱 lead 的
+// 发送结果 `residentAtSend:true`），冷唤醒形状从未诞生：builder 侧 b2b2b2b2 帧
+// 的 durable seq=31 在首个 completed turn/end(seq 41) 之前 ——
+// wakeCanaryAt 的 `spliceIndex<=firstEnd`、wakeRoundFrames 的
+// `seq>wakeBoundary`、awaitTeamMessagingSettled 的 `membersAwake` 三处读的都是
+// 这一枚 durable 事实，所以三枚一起红，且**等待修不了它**（帧位点已冻结）。
+// 同场景 run-1 PASS、单场景空载 ×3 PASS（act-d6/raw/triage-run{1,2,3}）——
+// 满载才咬人的排序 flake，与 T12a b2fix-e 给 team-keyword-mode 修的 lead-turn
+// 锚序同族。空转窗（drive 的 park）无法召回已放行的 send，故本钉不加时长、
+// 不改判据：它把「谁问的」写进脚本——SEND 三枚步骤各带 `anchorText`＝本回合
+// 自己的 prompt 原文，mock 在该原文进入这条 lane 的请求体之前**不放行**
+// （回放各自的中性 holdText、cursor 不前进）。判据本体一字未动；
+// 全局默认窗（awaitTeamMembersIdle 60s/6s、awaitTeamMessagingSettled 60s）
+// 一字未改，下面两枚 ceiling 只被本场景引用。
+const TEAM_LEAD_HOLD_MSG =
+  'MOCK-TEAM-HOLD-MSG-1a2b: the lead has no messaging turn to answer yet — waiting for its scenario prompt.'
+const TEAM_LEAD_HOLD_RESEND =
+  'MOCK-TEAM-HOLD-RESEND-3c4d: the lead has no resend turn to answer yet — waiting for its scenario prompt.'
+const TEAM_LEAD_HOLD_BROADCAST =
+  'MOCK-TEAM-HOLD-BROADCAST-5e6f: the lead has no broadcast turn to answer yet — waiting for its scenario prompt.'
+// 场景专属 ceiling（b2fix-e 体例的 (b) 半）：满载下成员落 turn/end 更慢，
+// park 窗放大到 180s（唯一接线点＝本场景 `actions` 里那条 `await`，下方
+// `awaitTeamMembersIdle(…, { timeoutMs: TEAM_MSG_PARK_TIMEOUT_MS })`）；settle 窗
+// 保持默认 60s——本批未给 settle 传 ceiling（`settle: awaitTeamMessagingSettled`
+// 直接引用函数本身，driver 按位置传 3 参），`awaitTeamMessagingSettled` 的
+// `timeoutMs = 60_000` 与 `awaitTeamMembersIdle` 的 60s/6s 默认值一字未改（零行为变更）。
+const TEAM_MSG_PARK_TIMEOUT_MS = 180_000
 const TEAM_ANALYST_RELAY_SUMMARY =
   'MOCK-TEAM-ANALYST-RELAY-3a6d: message relayed to the builder via the live lead.'
 const TEAM_ANALYST_BC_DENIED_SUMMARY =
@@ -24949,8 +24985,11 @@ function teamCreateAndMessageScript() {
     sisyphus: [
       { type: 'tool_call', name: 'team_create', arguments: { inline_spec: teamInlineSpec() } },
       { type: 'text', text: TEAM_LEAD_CREATED_SUMMARY },
+      // T12b-D6 锚序钉 ①：A+B 批次只在承载 TEAM_MSG_PROMPT 原文的那一回合放行。
       {
         type: 'tool_calls',
+        anchorText: TEAM_MSG_PROMPT,
+        holdText: TEAM_LEAD_HOLD_MSG,
         calls: [
           {
             name: 'team_send_message',
@@ -24974,8 +25013,11 @@ function teamCreateAndMessageScript() {
         ],
       },
       { type: 'text', text: TEAM_LEAD_MSG_SUMMARY },
+      // T12b-D6 锚序钉 ②：同 id 重发只在承载 TEAM_RESEND_PROMPT 的回合放行。
       {
         type: 'tool_call',
+        anchorText: TEAM_RESEND_PROMPT,
+        holdText: TEAM_LEAD_HOLD_RESEND,
         name: 'team_send_message',
         arguments: {
           teamRunId: '{{teamRunId}}',
@@ -24986,8 +25028,11 @@ function teamCreateAndMessageScript() {
       },
       { type: 'text', text: TEAM_LEAD_RESEND_SUMMARY },
       // P5-T14 lead turn 4: the lead-only wildcard broadcast.
+      // T12b-D6 锚序钉 ③：wildcard 广播只在承载 TEAM_BROADCAST_PROMPT 的回合放行。
       {
         type: 'tool_call',
+        anchorText: TEAM_BROADCAST_PROMPT,
+        holdText: TEAM_LEAD_HOLD_BROADCAST,
         name: 'team_send_message',
         arguments: {
           teamRunId: '{{teamRunId}}',
@@ -30904,7 +30949,10 @@ const SCENARIOS = [
       { kind: 'prompt', text: TEAM_CREATE_PROMPT },
       {
         kind: 'await',
-        until: awaitTeamMembersIdle,
+        // T12b-D6：场景专属 ceiling（180s），默认 60s/6s 不动；park 的语义不变
+        // （两成员 settled 且日志静默 6s 才放行），改的只是本场景的等待上限。
+        until: (boot, sandbox, sessionId) =>
+          awaitTeamMembersIdle(boot, sandbox, sessionId, { timeoutMs: TEAM_MSG_PARK_TIMEOUT_MS }),
         note: 'both members settled and offline (cold-wake precondition)',
       },
       { kind: 'prompt', text: TEAM_MSG_PROMPT },
