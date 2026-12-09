@@ -216,6 +216,62 @@ describe("mock-llm-server anchor gate (T12b-D6)", () => {
   });
 });
 
+describe("mock-llm-server all-of anchor gate (RP-FIX / ARB-3 §Q2)", () => {
+  // `anchorTexts` parks a step until EVERY needle is in the body — the parade
+  // summary must not release until all ten native notice subjects have entered the
+  // conductor's request. This mirrors the CI shape (one notice short = still held).
+  const tenAnchors = Array.from({ length: 10 }, (_unused, i) => `NoticeSubjectAgent${i + 1}Reported`);
+  const hold = 'MOCK-HOLD-not-yet';
+  const allOfScript = (): MockScript => ({
+    lead: [
+      { type: 'text', text: 'dispatched' },
+      { type: 'text', text: 'SUMMARY', anchorTexts: tenAnchors, holdText: hold },
+    ],
+  } as unknown as MockScript);
+
+  it('holds until all-of, releases once when the last needle lands', async () => {
+    const server = await startMockLlmServer({ script: allOfScript() });
+    try {
+      const replayed: string[] = [];
+      // dispatch (unanchored, replays as authored)
+      replayed.push(streamedContent((await readSseFully(await postChat(server.baseUrl, openAiBody('MOCKROLE=lead')))).frames));
+      // nine of ten subjects present → still held, cursor unmoved (three wakes)
+      const nine = openAiBody(`MOCKROLE=lead ${tenAnchors.slice(0, 9).join(' ')}`);
+      const nineText = streamedContent((await readSseFully(await postChat(server.baseUrl, nine))).frames);
+      replayed.push(nineText);
+      replayed.push(streamedContent((await readSseFully(await postChat(server.baseUrl, nine))).frames));
+      // all ten present → release exactly once
+      const all = openAiBody(`MOCKROLE=lead ${tenAnchors.join(' ')}`);
+      replayed.push(streamedContent((await readSseFully(await postChat(server.baseUrl, all))).frames));
+      expect(replayed).toEqual(['dispatched', hold, hold, 'SUMMARY']);
+      // the anchored tail step stays honest: it replays SUMMARY only while its
+      // all-of needles are STILL present, and holds again the moment one is absent
+      replayed.push(streamedContent((await readSseFully(await postChat(server.baseUrl, all))).frames));
+      expect(replayed[replayed.length - 1]).toBe('SUMMARY');
+      replayed.push(streamedContent((await readSseFully(await postChat(server.baseUrl, openAiBody('MOCKROLE=lead')))).frames));
+      expect(replayed[replayed.length - 1]).toBe(hold);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('refuses a malformed all-of anchor at startup, never at replay time', async () => {
+    await expect(startMockLlmServer({
+      script: { lead: [{ type: 'text', text: 'x', anchorTexts: [] }] } as unknown as MockScript,
+    })).rejects.toThrow(/anchorTexts must be a non-empty array/);
+    await expect(startMockLlmServer({
+      script: { lead: [{ type: 'text', text: 'x', anchorTexts: ['a', ''], holdText: 'h' }] } as unknown as MockScript,
+    })).rejects.toThrow(/anchorTexts\[1\] must be a non-empty string/);
+    await expect(startMockLlmServer({
+      script: { lead: [{ type: 'text', text: 'x', anchorTexts: ['a'] }] } as unknown as MockScript,
+    })).rejects.toThrow(/anchorTexts needs a non-empty holdText/);
+    // a holdText with NEITHER anchor stays refused with the pre-existing message
+    await expect(startMockLlmServer({
+      script: { lead: [{ type: 'text', text: 'x', holdText: 'h' }] } as unknown as MockScript,
+    })).rejects.toThrow(/only meaningful together with anchorText/);
+  });
+});
+
 describe("mock-llm-server (T17 L2 core)", () => {
   it("replays a text step as an OpenAI SSE completion (content delta, stop, usage, [DONE])", async () => {
     const script: MockScript = {

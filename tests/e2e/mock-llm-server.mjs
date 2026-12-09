@@ -398,8 +398,8 @@ const STOP_TOOL_USE = "tool_use";
 
 /**
  * @typedef {{ type: "text", text: string }}
- *        | {{ type: "tool_call", name: string, arguments: Record<string, unknown>, id?: string, anchorText?: string, holdText?: string }}
- *        | {{ type: "tool_calls", calls: Array<{ name: string, arguments: Record<string, unknown>, id?: string }>, anchorText?: string, holdText?: string }}
+ *        | {{ type: "tool_call", name: string, arguments: Record<string, unknown>, id?: string, anchorText?: string, anchorTexts?: string[], holdText?: string }}
+ *        | {{ type: "tool_calls", calls: Array<{ name: string, arguments: Record<string, unknown>, id?: string }>, anchorText?: string, anchorTexts?: string[], holdText?: string }}
  *        | {{ type: "hang" }} MockStep
  *
  * `anchorText` (P6.5-T12b-D6, opt-in) parks a scripted turn: the step replays
@@ -530,10 +530,31 @@ export async function startMockLlmServer({ script, host = "127.0.0.1", shape = E
       // replay is a text turn, and the anchor's absence is reported on stderr so
       // a hold that never releases is loud in the log, not silent.
       const anchorText = typeof rawStep.anchorText === "string" ? rawStep.anchorText : undefined;
-      const held = anchorText !== undefined && !rawText.includes(anchorText);
+      // ARB-3 §Q2 ALL-OF ANCHOR (`anchorTexts`, opt-in, P6.5-T12b RP-FIX): a step
+      // may ALSO carry a LIST of verbatim needles that must ALL be in the request
+      // body before it may replay — the roster-parade summary must not release until
+      // every child's native settlement notice subject has entered the conductor's
+      // context (one short by CI load = the summary speaks with a child still
+      // running). This is ADDITIVE: `anchorText` keeps its EXACT single-needle
+      // meaning (the team/keyword lanes are untouched byte-for-byte), and a step may
+      // carry either, or both — when both are present BOTH must hold to release. A
+      // step with neither replays exactly as it always has (no field read, no cursor
+      // change). This is a scenario-scoped opt-in, NOT a changed default.
+      const anchorTexts = Array.isArray(rawStep.anchorTexts) ? rawStep.anchorTexts : undefined;
+      const heldByAnchorText = anchorText !== undefined && !rawText.includes(anchorText);
+      const heldByAnchorTexts = anchorTexts !== undefined
+        && anchorTexts.some((needle) => !rawText.includes(needle));
+      const held = heldByAnchorText || heldByAnchorTexts;
       if (held) {
+        const missing = anchorTexts !== undefined
+          ? anchorTexts.filter((needle) => !rawText.includes(needle)).length
+          : 1;
         process.stderr.write(
-          `mock-llm: anchor-held role=${role} step=${index} anchor=${JSON.stringify(anchorText.slice(0, 48))} (cursor unmoved)\n`,
+          `mock-llm: anchor-held role=${role} step=${index} anchor=${JSON.stringify((anchorText ?? "").slice(0, 48))}`
+          + (anchorTexts !== undefined
+            ? ` all-of missing=${missing}/${anchorTexts.length}`
+            : '')
+          + ` (cursor unmoved)\n`,
         );
       } else {
         cursors.set(role, index + 1);
@@ -783,7 +804,27 @@ function assertScriptShape(script) {
         if (typeof step.holdText !== "string" || step.holdText.length === 0) {
           throw new TypeError(`mock-llm: ${where}.anchorText needs a non-empty holdText to replay while held`);
         }
-      } else if (step.holdText !== undefined) {
+      }
+      // ARB-3 §Q2 all-of anchor — LOUD at startup, same discipline as `anchorText`:
+      // a non-empty array of non-empty needles, each needing the held replay to carry
+      // its own `holdText` (an empty needle would hold nothing, a missing holdText
+      // would make the held turn an empty turn). An EMPTY array is author error too:
+      // "wait for all zero of these" never parks a step — it would release instantly
+      // and pretend the all-of gate exists.
+      if (step.anchorTexts !== undefined) {
+        if (!Array.isArray(step.anchorTexts) || step.anchorTexts.length === 0) {
+          throw new TypeError(`mock-llm: ${where}.anchorTexts must be a non-empty array of non-empty strings`);
+        }
+        for (const [needleIndex, needle] of step.anchorTexts.entries()) {
+          if (typeof needle !== "string" || needle.length === 0) {
+            throw new TypeError(`mock-llm: ${where}.anchorTexts[${needleIndex}] must be a non-empty string`);
+          }
+        }
+        if (typeof step.holdText !== "string" || step.holdText.length === 0) {
+          throw new TypeError(`mock-llm: ${where}.anchorTexts needs a non-empty holdText to replay while held`);
+        }
+      }
+      if (step.anchorText === undefined && step.anchorTexts === undefined && step.holdText !== undefined) {
         throw new TypeError(`mock-llm: ${where}.holdText is only meaningful together with anchorText`);
       }
     }

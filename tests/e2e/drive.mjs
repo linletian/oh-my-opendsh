@@ -1068,6 +1068,26 @@ const PARADE_AGENTS = DELEGATION_ENTRIES.map((entry) => entry.id)
 const PARADE_PROMPT = 'e2e roster-parade: send every roster delegation in one parallel batch, then summarize what came back'
 const PARADE_SUMMARY = 'MOCK-PARADE-SUMMARY-2c9f41: all ten roster children reported back'
 
+// ARB-3 §Q2 — the parade summary's ALL-OF anchor. The ten native settlement-notice
+// subjects (the host's own sentence, `Background subagent agent-N finished …`, rc.2
+// dsh-subagent/lib/index.js:434+436) are the all-of needles: the conductor's summary
+// turn replays ONLY once all ten have entered its request body. A wake short of even
+// one still-running child replays the neutral PARADE_HOLD_SUMMARY below and leaves the
+// mock cursor unmoved, so the summary can never speak with a child mid-flight (the
+// exact CI shape that reddened 48256891250). Derived from the mock's own sentence
+// helper — never restated — and single-line/quote-free so the raw-body match holds.
+const PARADE_NATIVE_NOTICE_ANCHORS = PARADE_AGENTS.map(
+  (_agent, index) => completionNoticeText({ shape: E2E_SHAPE_ACTIVATION, name: `agent-${index + 1}` }),
+)
+// Inert by construction: no scenario summary, no keyword trigger, no tool call — the
+// text a parked conductor is allowed to say while the mock refuses to advance.
+const PARADE_HOLD_SUMMARY = 'MOCK-PARADE-HOLD-7e2a: this conductor turn has not yet received every child report.'
+for (const anchor of PARADE_NATIVE_NOTICE_ANCHORS) {
+  if (!anchor.length || anchor.includes('\n') || anchor.includes('"') || anchor.includes('\\')) {
+    throw new Error('RP-FIX anchor pin: every native notice-subject anchor must stay single-line and quote-free')
+  }
+}
+
 /** Unique per-child script sentinel (proves WHICH script answered). */
 function paradeChildNote(agent) {
   return `MOCK-PARADE-CHILD-${agent.toUpperCase().replaceAll('-', '_')}-4b7e`
@@ -3667,7 +3687,15 @@ function paradeScript(sandbox) {
           },
         })),
       },
-      { type: 'text', text: PARADE_SUMMARY },
+      {
+        type: 'text',
+        // ARB-3 §Q2 all-of anchor: the summary releases ONLY once all ten native
+        // notice subjects are on THIS conductor request body; short of any one it
+        // replays the neutral hold and the cursor does NOT advance (see the pin above).
+        anchorTexts: PARADE_NATIVE_NOTICE_ANCHORS,
+        holdText: PARADE_HOLD_SUMMARY,
+        text: PARADE_SUMMARY,
+      },
     ],
   }
   for (const agent of PARADE_AGENTS) {
@@ -6991,6 +7019,301 @@ async function awaitActivationChildSettle(sandbox, parentId, mock) {
 }
 
 
+// ── P6.5-T12b RP-FIX — ROSTER-PARADE-SCENARIO-SPECIFIC SETTLE (ARB-3) ───────
+//
+// WHY A SECOND SETTLE EXISTS (CI push 48256891250, raw/ci-push-…-roster-parade):
+// the SUITE-wide `awaitActivationChildSettle` answers `settled` the moment
+// `noticeNames.length > 0` AND the MOCK QUIESCES. A completion notice is not mock
+// traffic — the host splices it into the conductor's durable log AFTER the child
+// closes — so under CI load every child can close (mock quiet) while only the FIRST
+// of ten notices is durable. That weak predicate fired at `1 notice(s)` (drive log
+// line 15), `stopDsh` froze the boot, and `everyChildNoteReturnedToConductor` went
+// RED with nine children's notes never having reached the conductor. Locally the
+// notices land fast, the same predicate saw `10 notice(s)`, and the lane PASSed — a
+// load-only race the weak predicate could not see.
+//
+// This wait fixes exactly that, SCOPED TO `roster-parade` SOLELY (the global
+// `awaitActivationChildSettle`, its 120 s ceiling, its 4 s quiescence, and
+// `awaitTurnEnd` keep their bytes for every other scenario) and gated at the scenario
+// def's own `settle:` hook, which the run loop calls BEFORE `stopDsh` freezes the
+// boot. It buys a STABLE durable state, never a green: it returns `reached:false`
+// with the named gap on timeout, and the analyzer reddens `rosterParadeSettleReached`.
+const ROSTER_PARADE_SETTLE_TIMEOUT_MS = 300_000
+const ROSTER_PARADE_SETTLE_QUIESCENCE_MS = 4_000
+
+/** The rc.2 durable kind a native completion notice rides (`subagent-settled`). */
+const NATIVE_SETTLE_KIND = 'subagent-settled'
+
+/** The concatenated text of one durable event's content blocks (user/message rows put
+ *  content on `data.content`, assistant rows on `data.message.content`). */
+function durableEventText(event) {
+  const content = event?.data?.content ?? event?.data?.message?.content ?? []
+  if (typeof content === 'string') return content
+  if (!Array.isArray(content)) return ''
+  return content.map((block) => (typeof block?.text === 'string' ? block.text : '')).join('\n')
+}
+
+/** PURE gap verdict over a parade settle SNAPSHOT — exported so the negative legs of
+ *  the self-test can drive the exact CI shape (`10 closed / 1 notice`) with no boot
+ *  and no clock, and so the live waiter and the self-test share ONE rule. */
+export function rosterParadeSettleGap(snapshot) {
+  const gap = []
+  const children = Array.isArray(snapshot?.children) ? snapshot.children : []
+  const noticeSubjects = snapshot?.noticeSubjects ?? []
+  const settledAgents = snapshot?.settledAgents ?? []
+  const closedCount = children.filter((child) => child?.closed === true).length
+  // Which child is missing is named by the roster role whose CLOSING NOTE never
+  // arrived on a native settlement message — the only durable channel rc.2 has.
+  const missingChildNames = PARADE_AGENTS.filter((agent) => !settledAgents.includes(agent))
+  if (children.length !== PARADE_AGENTS.length) {
+    gap.push(`children=${children.length}/${PARADE_AGENTS.length}`)
+  } else if (closedCount !== PARADE_AGENTS.length) {
+    gap.push(`closed=${closedCount}/${PARADE_AGENTS.length}`)
+  }
+  const childrenWithoutNotice = children.filter((child) => child?.noticeSeen !== true).map((child) => child?.name ?? '?')
+  if (childrenWithoutNotice.length > 0) gap.push(`children-without-notice=[${childrenWithoutNotice.join(',')}]`)
+  const missingSubjects = []
+  for (let i = 1; i <= PARADE_AGENTS.length; i += 1) {
+    if (!noticeSubjects.includes(`agent-${i}`)) missingSubjects.push(`agent-${i}`)
+  }
+  if (missingSubjects.length > 0) gap.push(`native-notice-subjects-missing=[${missingSubjects.join(',')}]`)
+  if (missingChildNames.length > 0) gap.push(`closing-notes-not-in-settlement=[${missingChildNames.join(',')}]`)
+  if (snapshot?.summaryDurable !== true) gap.push('summary-not-durable')
+  if (!(Number(snapshot?.completedTurns ?? 0) > 0)) gap.push('no-completed-turn-end')
+  return { gap, missingChildNames, satisfied: gap.length === 0 }
+}
+
+/** Read this parade's settle SNAPSHOT off the durable logs (no writes, no sleep). */
+function rosterParadeSettleSnapshot(sandbox, sessionId) {
+  const logs = findSessionLogs(join(sandbox.dshHome, 'sessions'))
+  const found = logs.find((log) => String(log.header?.id) === String(sessionId))
+  const events = found?.events ?? []
+  const ledger = activationDelegationLedger(sandbox, sessionId)
+  const noticeSubjects = new Set()
+  const settledAgents = []
+  for (const event of events) {
+    if (event?.type !== 'user/message' || event?.data?.source?.kind !== NATIVE_SETTLE_KIND) continue
+    const text = durableEventText(event)
+    const subject = text.match(/Background subagent (\S+?) finished/)
+    if (subject) noticeSubjects.add(subject[1])
+    for (const agent of PARADE_AGENTS) {
+      if (text.includes(paradeChildNote(agent)) && !settledAgents.includes(agent)) settledAgents.push(agent)
+    }
+  }
+  const summaryDurable = events.some(
+    (event) => event?.type === 'assistant/message' && eventText(event).includes(PARADE_SUMMARY),
+  )
+  const completedTurns = events.filter((event) =>
+    event?.type === 'turn/end' && (event?.data?.reason?.kind ?? event?.data?.reason) === 'completed').length
+  return {
+    children: ledger.children,
+    noticeSubjects: [...noticeSubjects],
+    settledAgents,
+    summaryDurable,
+    completedTurns,
+    parentTurnEnds: ledger.parentTurnEnds,
+  }
+}
+
+/**
+ * Poll until the roster-parade is durable-settled, THEN hold the relevant-event
+ * fingerprint stable for the scenario's own quiescence window. Returns a RICH record
+ * (the run loop hands it to `analyzeRosterParade` verbatim as `settleReached`):
+ * `reached`, the notice subjects, per-child closed/noticeSeen, the settled roster
+ * agents, the polls, and on timeout the missing child names + named gap.
+ */
+export async function awaitRosterParadeSettled(sandbox, sessionId) {
+  const deadline = Date.now() + ROSTER_PARADE_SETTLE_TIMEOUT_MS
+  let lastFingerprint = null
+  let stableSince = null
+  let poll = 0
+  let snapshot = rosterParadeSettleSnapshot(sandbox, sessionId)
+  let gapResult = rosterParadeSettleGap(snapshot)
+  for (;;) {
+    poll += 1
+    snapshot = rosterParadeSettleSnapshot(sandbox, sessionId)
+    gapResult = rosterParadeSettleGap(snapshot)
+    if (gapResult.satisfied) {
+      const fingerprint = JSON.stringify([
+        snapshot.children.map((child) => [child.name, child.closed, child.noticeSeen]).sort(),
+        [...snapshot.noticeSubjects].sort(),
+        [...snapshot.settledAgents].sort(),
+        snapshot.summaryDurable,
+        snapshot.completedTurns,
+      ])
+      if (fingerprint !== lastFingerprint) {
+        lastFingerprint = fingerprint
+        stableSince = Date.now()
+      } else if (stableSince !== null && Date.now() - stableSince >= ROSTER_PARADE_SETTLE_QUIESCENCE_MS) {
+        console.error(
+          `drive: [roster-parade] scenario settle REACHED after ${poll} poll(s) — ${snapshot.children.length} child(ren) `
+          + `closed, native-notice-subjects=${snapshot.noticeSubjects.length}, settlement-notes=${snapshot.settledAgents.length}/${PARADE_AGENTS.length}, `
+          + `summary durable, completed-turns=${snapshot.completedTurns}, fingerprint stable ${ROSTER_PARADE_SETTLE_QUIESCENCE_MS}ms`,
+        )
+        return { ...snapshot, reached: true, polls: poll, missingChildNames: [], gap: null }
+      }
+    } else {
+      lastFingerprint = null
+      stableSince = null
+    }
+    if (Date.now() >= deadline) {
+      console.error(
+        `drive: [roster-parade] scenario settle WINDOW EXPIRED after ${ROSTER_PARADE_SETTLE_TIMEOUT_MS}ms `
+        + `— missing children: [${gapResult.missingChildNames.join(', ')}]; notices=${snapshot.noticeSubjects.length}/${PARADE_AGENTS.length}, `
+        + `settlement-notes=${snapshot.settledAgents.length}/${PARADE_AGENTS.length}; gap: ${gapResult.gap.join('; ') || 'fingerprint never held'}`,
+      )
+      return {
+        ...snapshot,
+        reached: false,
+        polls: poll,
+        missingChildNames: gapResult.missingChildNames,
+        gap: gapResult.gap.join('; ') || 'fingerprint never held',
+      }
+    }
+    await sleep(500)
+  }
+}
+
+/** A compact rc.2-shaped conductor log + requests for the parade settle legs.
+ *  `withSettlement` adds the ten native `subagent-settled` user/messages (each
+ *  carrying its closing note) to BOTH the durable log and the conductor's request
+ *  body; without it the only place the notes appear is the delegation tool-call
+ *  argument and the child's own log — the exact false-green shape ARB-3 §Q2 kills. */
+function activationParadeFixture(routes, { withSettlement = true } = {}) {
+  const callBlocks = PARADE_AGENTS.map((agent, index) => ({
+    type: 'tool-call', id: `mock-llm-tool-1-${index}`, name: agent,
+    arguments: { description: paradeLabel(agent), prompt: `reply with exactly: ${paradeChildNote(agent)}` },
+  }))
+  const settlementRows = PARADE_AGENTS.map((agent, index) => ({
+    role: 'user',
+    content: [
+      { type: 'text', text: completionNoticeText({ shape: E2E_SHAPE_ACTIVATION, name: `agent-${index + 1}` }) },
+      { type: 'text', text: paradeChildNote(agent) },
+    ],
+  }))
+  const events = [
+    { seq: 1, type: 'user/message', data: { content: [{ type: 'text', text: PARADE_PROMPT }] } },
+    { seq: 2, type: 'request/header', data: { header: { config: { provider: routes.sisyphus.provider, model: routes.sisyphus.model } }, reason: 'initial' } },
+    { seq: 3, type: 'assistant/message', data: { turn: 1, step: 1, message: { content: callBlocks } } },
+  ]
+  let seq = 4
+  for (const agent of PARADE_AGENTS) {
+    events.push({ seq: seq++, type: 'tool/call', data: { turn: 1, step: 1, callId: `mock-llm-tool-1-${agent}`, name: agent, arguments: { description: paradeLabel(agent) } } })
+    events.push({ seq: seq++, type: 'tool/result', data: { turn: 1, step: 1, message: { role: 'user', content: [{ type: 'tool-result', toolCallId: `mock-llm-tool-1-${agent}`, content: [{ type: 'text', text: `started subagent ${paradeLabel(agent)}` }], isError: false }] } } })
+  }
+  if (withSettlement) {
+    let agentIndex = 0
+    for (const agent of PARADE_AGENTS) {
+      agentIndex += 1
+      events.push({
+        seq: seq++, type: 'user/message',
+        data: {
+          content: [
+            { type: 'text', text: completionNoticeText({ shape: E2E_SHAPE_ACTIVATION, name: `agent-${agentIndex}` }) },
+            { type: 'text', text: 'Its closing message:' },
+            { type: 'text', text: paradeChildNote(agent) },
+          ],
+          source: { kind: NATIVE_SETTLE_KIND },
+        },
+      })
+    }
+  }
+  events.push({ seq: seq++, type: 'assistant/message', data: { turn: 1, step: 2, message: { content: [{ type: 'text', text: PARADE_SUMMARY }] } } })
+  events.push({ seq: seq++, type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } })
+  const parentLog = { path: '/fabricated/parade/activation/parent.jsonl', header: { type: 'session', id: FABRICATED_PARENT_ID }, events }
+  const conductorMessages = [
+    { role: 'system', content: `MOCKROLE=${CONDUCTOR_ID}` },
+    { role: 'user', content: PARADE_PROMPT },
+    { role: 'assistant', content: [{ type: 'tool_call', id: 'mock-llm-tool-1-0', name: PARADE_AGENTS[0], arguments: { prompt: `reply with exactly: ${paradeChildNote(PARADE_AGENTS[0])}` } }] },
+    ...(withSettlement ? settlementRows : []),
+  ]
+  const requests = [
+    { role: 'sisyphus', body: { model: routes.sisyphus.model, messages: conductorMessages }, receivedAt: 10 },
+  ]
+  for (const agent of PARADE_AGENTS) {
+    const seat = paradeSeatTable().get(agent)
+    requests.push({ role: agent, body: { model: seat.model, messages: [{ role: 'system', content: `MOCKROLE=${agent}` }] }, receivedAt: 20 })
+    requests.push({ role: agent, body: { model: seat.model, messages: [{ role: 'user', content: paradeChildNote(agent) }] }, receivedAt: 30 })
+  }
+  return {
+    input: {
+      log: parentLog,
+      allLogs: [parentLog, ...PARADE_AGENTS.map((agent) => fabricatedParadeChildLog(agent, paradeSeatTable().get(agent)))],
+      requests,
+      providersJson: fabricatedParadeProvidersJson(routes),
+      bootLog: FABRICATED_BOOT_LOG,
+      markerLanding: [CONDUCTOR_ID, ...PARADE_AGENTS].map((role) => ({ role, ok: true })),
+    },
+  }
+}
+
+/** The ARB-3 negative legs (裁定 §Q1/§Q3): the pure settle gap + the tightened
+ *  analyzer must refuse the CI shape with the named child, and accept only the real
+ *  native settlement channel. Runs on BOTH faces, BEFORE the legacy-corpus guard. */
+function rosterParadeSettleSelfTest(problems) {
+  const routes = fabricatedParadeRoutes(DEFAULT_MODEL_ROUTES)
+  const childrenTen = PARADE_AGENTS.map((agent, i) => ({ name: `agent-${i + 1}`, closed: true, turnEnds: 1, noticeSeen: true }))
+
+  // §Q1 CI shape — TEN closed, ONE notice, and that ONE notice carries no roster
+  // closing note: must NOT settle, and must name ALL ten roster children missing.
+  const ciShape = rosterParadeSettleGap({
+    children: childrenTen,
+    noticeSubjects: ['agent-8'],
+    settledAgents: [],
+    summaryDurable: true,
+    completedTurns: 1,
+  })
+  if (ciShape.satisfied !== false) problems.push('rp-settle-ci-shape: 10-closed/1-notice must NOT satisfy the parade settle')
+  if (ciShape.missingChildNames.length !== PARADE_AGENTS.length) {
+    problems.push(`rp-settle-ci-shape-missing: expected all ${PARADE_AGENTS.length} roster children named missing, got [${ciShape.missingChildNames.join(',')}]`)
+  }
+
+  // §Q3 nine-of-ten — one child's note missing → still red, and it names ONLY that
+  // child; the tenth note flips it green in the same rule.
+  const nine = rosterParadeSettleGap({
+    children: childrenTen,
+    noticeSubjects: PARADE_AGENTS.map((_a, i) => `agent-${i + 1}`),
+    settledAgents: PARADE_AGENTS.slice(0, PARADE_AGENTS.length - 1),
+    summaryDurable: true,
+    completedTurns: 1,
+  })
+  const lastAgent = PARADE_AGENTS[PARADE_AGENTS.length - 1]
+  if (nine.satisfied !== false || nine.missingChildNames.join(',') !== lastAgent) {
+    problems.push(`rp-settle-nine: 9/10 notes must be red naming ONLY ${lastAgent}, got satisfied=${nine.satisfied} missing=[${nine.missingChildNames.join(',')}]`)
+  }
+  const ten = rosterParadeSettleGap({
+    children: childrenTen,
+    noticeSubjects: PARADE_AGENTS.map((_a, i) => `agent-${i + 1}`),
+    settledAgents: PARADE_AGENTS,
+    summaryDurable: true,
+    completedTurns: 1,
+  })
+  if (ten.satisfied !== true) problems.push(`rp-settle-ten: 10/10 notes + summary + completed must satisfy, gap=[${ten.gap.join('; ')}]`)
+
+  // timeout shape — summary not durable / no completed turn → red even with all notes.
+  const noSummary = rosterParadeSettleGap({ children: childrenTen, noticeSubjects: PARADE_AGENTS.map((_a, i) => `agent-${i + 1}`), settledAgents: PARADE_AGENTS, summaryDurable: false, completedTurns: 1 })
+  if (noSummary.satisfied !== false || !noSummary.gap.some((g) => g.includes('summary-not-durable'))) problems.push('rp-settle-no-summary: missing summary must be named red')
+  const noCompleted = rosterParadeSettleGap({ children: childrenTen, noticeSubjects: PARADE_AGENTS.map((_a, i) => `agent-${i + 1}`), settledAgents: PARADE_AGENTS, summaryDurable: true, completedTurns: 0 })
+  if (noCompleted.satisfied !== false || !noCompleted.gap.some((g) => g.includes('no-completed-turn-end'))) problems.push('rp-settle-no-completed: no completed turn/end must be named red')
+
+  // §Q2 analyzer — note ONLY in the delegation tool-call arg / child log, NO native
+  // settlement message: BOTH tightened checks must be RED (the old false-green).
+  const bare = activationParadeFixture(routes, { withSettlement: false }).input
+  const bareVerdict = analyzeRosterParade(bare, routes)
+  if (bareVerdict.checks.everyChildNoteReturnedToConductor !== false) problems.push('rp-notes-channel: a note never carried on a native settlement message must redden everyChildNoteReturnedToConductor')
+  if (bareVerdict.checks.allChildNotesEnteredConductorContext !== false) problems.push('rp-notes-context: a note carried only in a tool-call argument must NOT enter conductor context (false-green hole)')
+  if (bareVerdict.checks.rosterParadeSettleReached !== false) problems.push('rp-settle-flag: a run with no settle verdict must leave rosterParadeSettleReached RED')
+
+  // §Q2 positive — the real native settlement channel: BOTH checks must be GREEN.
+  const real = activationParadeFixture(routes, { withSettlement: true }).input
+  const realVerdict = analyzeRosterParade(real, routes)
+  if (realVerdict.checks.everyChildNoteReturnedToConductor !== true) problems.push('rp-notes-channel-good: the native settlement channel must satisfy everyChildNoteReturnedToConductor')
+  if (realVerdict.checks.allChildNotesEnteredConductorContext !== true) problems.push('rp-notes-context-good: role:user settlement rows carrying notice+note must enter conductor context')
+  // with the scenario settle reached, the flag reads green — and stays red without it.
+  const reachedVerdict = analyzeRosterParade({ ...real, settleReached: { reached: true } }, routes)
+  if (reachedVerdict.checks.rosterParadeSettleReached !== true) problems.push('rp-settle-flag-good: settleReached.reached:true must read rosterParadeSettleReached GREEN')
+}
+
 // ── MOCKROLE delivery (see header): ONE face, monomorphic since T12b-B1e ────
 // The driver mounts what omo-agents handed to register(), so the marker is
 // stamped into the SANDBOX COPY's persona markdown BEFORE boot
@@ -8234,10 +8557,35 @@ function sameSeat(route, seat) {
  * MOCKROLE injections (P2-T18's landing half).
  */
 export function analyzeRosterParade(
-  { log, allLogs, requests, providersJson, bootLog, markerLanding },
+  { log, allLogs, requests, providersJson, bootLog, markerLanding, settleReached },
   routes,
 ) {
   const events = log?.events ?? []
+  // ARB-3 §Q1/§Q3 — the conductor's NATIVE settlement messages, each one rc.2 user/
+  // message row whose source.kind is `subagent-settled` (its first block is the host's
+  // notice sentence, its last block the child's closing note — captured verbatim at
+  // /tmp/omo-dsh-e2e-A7UjMP). These, NOT a tool-call argument and NOT the child's own
+  // log, are the durable proof a child's report actually returned to the conductor.
+  const settlementTexts = events
+    .filter((event) => event?.type === 'user/message' && event?.data?.source?.kind === NATIVE_SETTLE_KIND)
+    .map((event) => durableEventText(event))
+  // ARB-3 §Q2 — for a CONDUCTOR request, the only text that counts toward "the note
+  // entered its context" is a `role:"user"` message carrying BOTH a native notice
+  // sentence AND that child's closing note. The delegation tool-call arguments spell
+  // every note in a `role:"assistant"` turn already (drive.mjs:3664 — `reply with
+  // exactly: <note>`), which is exactly the false-green this tightens shut.
+  const conductorRequestCarriesNote = (agent) => {
+    const note = paradeChildNote(agent)
+    return requests.some((request) => {
+      if (request.role !== 'sisyphus') return false
+      const messages = Array.isArray(request.body?.messages) ? request.body.messages : []
+      return messages.some((message) => {
+        if (message?.role !== 'user') return false
+        const text = durableEventText({ data: { content: message.content } })
+        return text.includes(note) && text.includes(NOTICE_SUBJECT_PREFIX)
+      })
+    })
+  }
   const parentRoute = requestHeaderRoute(events)
   const parentId = log?.header?.id
 
@@ -8302,9 +8650,6 @@ export function analyzeRosterParade(
   })
 
   const sisyphusRequests = requests.filter((request) => request.role === 'sisyphus')
-  const secondSisyphusBody = sisyphusRequests.length >= 2
-    ? JSON.stringify(sisyphusRequests[1].body)
-    : ''
   const summaryMessage = events.find(
     (event) => event.type === 'assistant/message' && eventText(event).includes(PARADE_SUMMARY),
   )
@@ -8406,23 +8751,21 @@ export function analyzeRosterParade(
     // child's closing message reaches the conductor as a spliced `user/message` on
     // the conductor's WAKE turn — the `tool/result` carries `started subagent <name>`
     // and nothing else. The channel moved; the return did not.
+    // TIGHTENED (ARB-3 §Q1, NOT loosened): every child's note returns to the conductor
+    // INSIDE that child's own NATIVE settlement message — the same durable user/message
+    // that carries the host's notice sentence. A note on any other channel (the child's
+    // own assistant log, a fabricated tool/result) no longer counts.
     everyChildNoteReturnedToConductor: PARADE_AGENTS.every((agent) =>
-      events.some(
-        (event) =>
-          eventText(event).includes(paradeChildNote(agent))
-          && event.type === (E2E_SHAPE === E2E_SHAPE_ACTIVATION ? 'user/message' : 'tool/result'),
-      ),
-    ),
-    // LEGACY: the notes are in the conductor's SECOND request (the batch's own next
-    // step). ACTIVATION: the batch's next step happens BEFORE any child finished —
-    // the notes enter on a later conductor request, so the honest question is
-    // "did some conductor request carry it", with the batch still required first.
-    allChildNotesEnteredConductorContext:
-      sisyphusRequests.length >= 2
-      && (E2E_SHAPE === E2E_SHAPE_ACTIVATION
-        ? PARADE_AGENTS.every((agent) => sisyphusRequests.some(
-            (request) => JSON.stringify(request.body).includes(paradeChildNote(agent))))
-        : PARADE_AGENTS.every((agent) => secondSisyphusBody.includes(paradeChildNote(agent)))),
+      settlementTexts.some((text) => text.includes(paradeChildNote(agent)))),
+    // FALSE-GREEN FIXED (ARB-3 §Q2): only a `role:"user"` conductor message carrying
+    // BOTH the native notice sentence AND the child's closing note counts. The initial
+    // delegation tool-call argument spells all ten notes on a `role:"assistant"` turn
+    // (drive.mjs:3664), so the old `JSON.stringify(request.body).includes(note)` read
+    // green before a single child had reported; that arm is gone.
+    allChildNotesEnteredConductorContext: PARADE_AGENTS.every(conductorRequestCarriesNote),
+    // ARB-3 §Q1: the scenario's OWN settle verdict, recorded by `awaitRosterParadeSettled`
+    // before `stopDsh` freezes the boot. `false` (or absent) is a named RED, never a pass.
+    rosterParadeSettleReached: settleReached?.reached === true,
     conductorSummarized: summaryMessage !== undefined && turnCompleted,
     // AC-5's kernel survives the override: the conductor's observed seat IS the
     // sisyphus seat and it is NOT the explore child's seat (the parade rewrites
@@ -8484,6 +8827,22 @@ export function analyzeRosterParade(
     },
     routePair: { parent: parentRoute ?? null },
     mockRequestRoles: requests.map((request) => request.role),
+    // ARB-3 §Q1 — the scenario's own settle verdict, RECORDED (not assumed): the
+    // notice subjects observed, each child's closed/noticeSeen, the children whose
+    // closing note never reached a settlement message, and the named gap on timeout.
+    rosterParadeSettle: {
+      reached: settleReached?.reached ?? false,
+      polls: settleReached?.polls ?? null,
+      noticeNames: settleReached?.noticeSubjects ?? null,
+      childNoticeSeen: (settleReached?.children ?? []).map((child) => ({
+        name: child?.name ?? null,
+        closed: child?.closed === true,
+        noticeSeen: child?.noticeSeen === true,
+      })),
+      settledAgents: settleReached?.settledAgents ?? null,
+      missingChildNames: settleReached?.missingChildNames ?? null,
+      gap: settleReached?.gap ?? null,
+    },
   }
   return { result: failed.length === 0 ? 'PASS' : 'FAIL', failed, checks, bonus }
 }
@@ -12899,6 +13258,7 @@ async function runAnalysisSelfTest(routes) {
   // BOTH faces, and (c) the LIVE `OMO_E2E_SHAPE=activation DSH_E2E_ONLY=<scenarios>`
   // run over REAL mock-frame captures. Rewriting the fabricated corpus into rc.2
   // shape is the next batch's scope, registered here, not silently deferred.
+  rosterParadeSettleSelfTest(problems)
   t7b2ShapeSelfTest(problems, routes)
   if (E2E_SHAPE === E2E_SHAPE_ACTIVATION) {
     process.stderr.write('drive: SELF-TEST FACE — activation: the legacy fabricated corpus is SKIPPED by design (it is 0.2.0-shaped bytes); the shape legs ran above, the scenarios run live. Not a green claim about the corpus.\n')
@@ -30558,6 +30918,11 @@ const SCENARIOS = [
       writeFileSync(join(sandbox.project, 'README.md'), DEMO_README_CONTENT)
     },
     script: paradeScript,
+    // ARB-3 §Q1: this scenario parks its OWN teardown (the run loop calls `settle`
+    // before `stopDsh` freezes the boot), so the global activation settle's weak
+    // `notice>0` predicate can no longer cut the boot short under load. Returns the
+    // rich verdict object, passed to `analyzeRosterParade` as `settleReached`.
+    settle: (boot, sandbox, sessionId) => awaitRosterParadeSettled(sandbox, sessionId),
     analyze: analyzeRosterParade,
   },
   {
