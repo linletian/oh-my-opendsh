@@ -55,7 +55,15 @@ import { describe, expect, it } from 'vitest'
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const DRIVER = join(REPO_ROOT, 'scripts', 'fresh-install-drive.mjs')
 
-describe('fresh-install-drive (T11-B2) smoke', () => {
+// CI-TIMEOUT-MARGIN (CITO-1): these suites await REAL async dispatch (settle /
+// claim / release / cold-resume). On the CI runner the same test that runs in
+// hundreds of ms locally stalled past the 5000ms vitest default (push run
+// 48305942456 gate 2: 10 red, 5001-6478ms). The ceiling is raised to 20_000ms
+// = 4x the default on EVERY top-level suite here; ceilings only - no judgement,
+// no assertion, no test name is touched. vitest 4.1.11 propagates a suite
+// option to every test it collects (runner: inherit repeats, retry, timeout
+// from suite), so one option per top-level describe covers the whole file.
+describe('fresh-install-drive (T11-B2) smoke', { timeout: 20_000 }, () => {
   it('parses (node --check)', () => {
     const r = spawnSync(process.execPath, ['--check', DRIVER], { encoding: 'utf8' })
     expect(r.status, r.stderr).toBe(0)

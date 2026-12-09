@@ -199,7 +199,15 @@ const VALID_SPEC = {
   ],
 }
 
-describe('P5-T5 executeTeamCreate — happy path: per-member routing field-by-field', async () => {
+// CI-TIMEOUT-MARGIN (CITO-1): these suites await REAL async dispatch (settle /
+// claim / release / cold-resume). On the CI runner the same test that runs in
+// hundreds of ms locally stalled past the 5000ms vitest default (push run
+// 48305942456 gate 2: 10 red, 5001-6478ms). The ceiling is raised to 20_000ms
+// = 4x the default on EVERY top-level suite here; ceilings only - no judgement,
+// no assertion, no test name is touched. vitest 4.1.11 propagates a suite
+// option to every test it collects (runner: inherit repeats, retry, timeout
+// from suite), so one option per top-level describe covers the whole file.
+describe('P5-T5 executeTeamCreate — happy path: per-member routing field-by-field', { timeout: 20_000 }, async () => {
   it('parses, spawns two activation children with the seat rows verbatim, then activates', async () => {
     const channel = makeChannel()
     const store = makeStore()
@@ -291,7 +299,7 @@ describe('P5-T5 executeTeamCreate — happy path: per-member routing field-by-fi
   })
 })
 
-describe('P5-T5 executeTeamCreate — named rejections bubble verbatim', async () => {
+describe('P5-T5 executeTeamCreate — named rejections bubble verbatim', { timeout: 20_000 }, async () => {
   it('parse failure surfaces the T4 message under a team_create: prefix', async () => {
     const channel = makeChannel()
     const store = makeStore()
@@ -370,7 +378,7 @@ describe('P5-T5 executeTeamCreate — named rejections bubble verbatim', async (
   })
 })
 
-describe('P5-T5 executeTeamCreate — first-failure rollback', async () => {
+describe('P5-T5 executeTeamCreate — first-failure rollback', { timeout: 20_000 }, async () => {
   it('interrupts + drains already-created members, flips failed, names the failure', async () => {
     const channel = makeChannel()
     const store = makeStore()
@@ -501,7 +509,7 @@ describe('P5-T5 executeTeamCreate — first-failure rollback', async () => {
   })
 })
 
-describe('P5-T5 registerTeamCreateSurface — role-scoped dispatch on agent/created', async () => {
+describe('P5-T5 registerTeamCreateSurface — role-scoped dispatch on agent/created', { timeout: 20_000 }, async () => {
   /** A ctx that captures the single agent/created listener. */
   function makeCtx() {
     const listeners: Array<(payload: { agent: TeamAgent }) => unknown> = []
@@ -777,7 +785,7 @@ describe('P5-T5 registerTeamCreateSurface — role-scoped dispatch on agent/crea
   })
 })
 
-describe('P5-T5 briefing text discipline (Q-8 canary, unit half)', async () => {
+describe('P5-T5 briefing text discipline (Q-8 canary, unit half)', { timeout: 20_000 }, async () => {
   it('briefing carries the no-delegation + report-to-lead + idle-is-fine sentences', async () => {
     const text = buildTeamBriefingText('pilot', 'worker-1', 'run-abc-123')
     expect(text).toContain('# Team Briefing')
@@ -828,7 +836,7 @@ describe('P5-T5 briefing text discipline (Q-8 canary, unit half)', async () => {
 })
 
 // ── P6.5-T10-B1 · 双形通道：child-preset 新臂 + shape fail-loud + 断言核 ───
-describe('P6.5-T10 executeTeamCreate — child-preset 新臂：扁平 startActivation 逐字段', () => {
+describe('P6.5-T10 executeTeamCreate — child-preset 新臂：扁平 startActivation 逐字段', { timeout: 20_000 }, () => {
   it('dispatches the flat spec verbatim (top-level prompt/parent/agentOptions/agentPreset, delivery=parent, name=leaf, no persona/toolFilter) and records name+handles', async () => {
     const channel = makeActivationChannel()
     const store = makeStore()
@@ -1017,7 +1025,7 @@ describe('P6.5-T10 executeTeamCreate — child-preset 新臂：扁平 startActiv
   })
 })
 
-describe('P6.5-T10 shape 缺席 fail-loud（T4 契约）+ resolveTeamCreateRuntimeShape 判定核', () => {
+describe('P6.5-T10 shape 缺席 fail-loud（T4 契约）+ resolveTeamCreateRuntimeShape 判定核', { timeout: 20_000 }, () => {
   it('reader absent (undefined) → named actionable failure before any spawn', async () => {
     const channel = makeActivationChannel()
     const store = makeStore()
@@ -1041,7 +1049,7 @@ describe('P6.5-T10 shape 缺席 fail-loud（T4 契约）+ resolveTeamCreateRunti
   })
 })
 
-describe('P6.5-T10 assertTeamActivationSpec — 直调三前提正/负例（T1-B3a）', () => {
+describe('P6.5-T10 assertTeamActivationSpec — 直调三前提正/负例（T1-B3a）', { timeout: 20_000 }, () => {
   const lead = (makeLeadAgent().agent)
   const base = {
     provider: 'spawn',
@@ -1079,7 +1087,7 @@ describe('P6.5-T10 assertTeamActivationSpec — 直调三前提正/负例（T1-B
   })
 })
 
-describe('P6.5-T10 roster-seats 新形席位', () => {
+describe('P6.5-T10 roster-seats 新形席位', { timeout: 20_000 }, () => {
   it('activation rows reference EXISTING T3 child preset ids and mirror the roster defaultRoute', () => {
     expect(Object.keys(TEAM_ROSTER_SEAT_ACTIVATIONS).sort()).toEqual(['hephaestus', 'sisyphus-junior'])
     expect(TEAM_ROSTER_SEAT_ACTIVATIONS['hephaestus']!.agentPreset).toBe('omo-hephaestus')
@@ -1113,7 +1121,7 @@ describe('P6.5-T10 roster-seats 新形席位', () => {
 // **任何通道调用之前**：新形下只有先发起才会占用 catalog name（Q-5：DUPLICATE_
 // AGENT_NAME 永久占位），所以超容量的正解是「一个名字都没烧掉、一条账都没落」。
 // 两形共用同一判定核（同一个 parseTeamSpec 调用点，不分臂——分臂=两套容量真相）。
-describe('P6.5-T10 容量按需 — row maxMembers 是双形共用的唯一容量门', () => {
+describe('P6.5-T10 容量按需 — row maxMembers 是双形共用的唯一容量门', { timeout: 20_000 }, () => {
   it('row cap arm: row cap 1 refuses the two-member spec before any spawn (cap 逐字进文案，零残账)', async () => {
     const channel = makeChannel()
     const store = makeStore()

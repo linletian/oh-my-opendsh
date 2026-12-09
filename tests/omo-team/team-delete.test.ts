@@ -154,7 +154,15 @@ async function approveBoth(store: TeamStateStore, teamRunId: string): Promise<vo
   await store.approveShutdown(teamRunId, 'builder')
 }
 
-describe('P5-T7 executeTeamDelete — DELETABLE 门禁', async () => {
+// CI-TIMEOUT-MARGIN (CITO-1): these suites await REAL async dispatch (settle /
+// claim / release / cold-resume). On the CI runner the same test that runs in
+// hundreds of ms locally stalled past the 5000ms vitest default (push run
+// 48305942456 gate 2: 10 red, 5001-6478ms). The ceiling is raised to 20_000ms
+// = 4x the default on EVERY top-level suite here; ceilings only - no judgement,
+// no assertion, no test name is touched. vitest 4.1.11 propagates a suite
+// option to every test it collects (runner: inherit repeats, retry, timeout
+// from suite), so one option per top-level describe covers the whole file.
+describe('P5-T7 executeTeamDelete — DELETABLE 门禁', { timeout: 20_000 }, async () => {
   it('non-force with a RUNNING member is refused verbatim: members still active', async () => {
     const { deps, teamRunId, store } = await makeFixture()
     await store.setMemberPhase(teamRunId, 'analyst', 'running')
@@ -249,7 +257,7 @@ describe('P5-T7 executeTeamDelete — DELETABLE 门禁', async () => {
   })
 })
 
-describe('P5-T7 executeTeamDelete — force 旁路与 lead-only', async () => {
+describe('P5-T7 executeTeamDelete — force 旁路与 lead-only', { timeout: 20_000 }, async () => {
   it('force tears down RUNNING members: force-complete first, then interrupt + drain', async () => {
     const { deps, teamRunId, store, channel } = await makeFixture()
     await store.setMemberPhase(teamRunId, 'analyst', 'running')
@@ -410,7 +418,7 @@ describe('P5-T7 executeTeamDelete — force 旁路与 lead-only', async () => {
   })
 })
 
-describe('P5-T7 team-delete vocabulary & surface', async () => {
+describe('P5-T7 team-delete vocabulary & surface', { timeout: 20_000 }, async () => {
   it('the deletable vocab mirrors upstream word-for-word', async () => {
     expect([...TEAM_DELETABLE_MEMBER_PHASES].sort()).toEqual(['completed', 'errored', 'shutdown_approved'])
     expect([...TEAM_FORCE_COMPLETABLE_MEMBER_PHASES].sort()).toEqual(['idle', 'pending', 'running'])
@@ -567,7 +575,7 @@ async function makeActivationFixture(names: readonly string[] = ['analyst', 'bui
   return { deps, teamRunId: state.teamRunId, store, channel, leadAgent }
 }
 
-describe('P6.5-T10-B2 executeTeamDelete — activation arm precision (0.2.2-rc.2)', () => {
+describe('P6.5-T10-B2 executeTeamDelete — activation arm precision (0.2.2-rc.2)', { timeout: 20_000 }, () => {
   it('per-member interrupt + dispose×1 per handle + drainDescendants([lead]) exactly once; the legacy arm is never touched', async () => {
     const { deps, teamRunId, store, channel, leadAgent } = await makeActivationFixture()
     // 采样第 0 轮（拆除前）：句柄账满、参与账在。
@@ -753,7 +761,7 @@ describe('P6.5-T10-B2 executeTeamDelete — activation arm precision (0.2.2-rc.2
   })
 })
 
-describe('P6.5-T12b resolveTeamTeardownShape — the dispatch core (pure, 单形)', () => {
+describe('P6.5-T12b resolveTeamTeardownShape — the dispatch core (pure, 单形)', { timeout: 20_000 }, () => {
   const activationFace = { drainDescendants: async () => undefined } as const
 
   it('durable activationName wins over a non-terminal global reader (durable ledger is the authority)', () => {

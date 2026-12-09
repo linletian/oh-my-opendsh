@@ -79,7 +79,15 @@ function harness(explicit?: 'child-preset') {
   return { lines, presets, orch }
 }
 
-describe('child-preset orchestration (③④)', () => {
+// CI-TIMEOUT-MARGIN (CITO-1): these suites await REAL async dispatch (settle /
+// claim / release / cold-resume). On the CI runner the same test that runs in
+// hundreds of ms locally stalled past the 5000ms vitest default (push run
+// 48305942456 gate 2: 10 red, 5001-6478ms). The ceiling is raised to 20_000ms
+// = 4x the default on EVERY top-level suite here; ceilings only - no judgement,
+// no assertion, no test name is touched. vitest 4.1.11 propagates a suite
+// option to every test it collects (runner: inherit repeats, retry, timeout
+// from suite), so one option per top-level describe covers the whole file.
+describe('child-preset orchestration (③④)', { timeout: 20_000 }, () => {
   it('registers 10 leaf (roster order) → atlas → concerto; 11有序 disposers, reverse release', async () => {
     const { lines, presets, orch } = harness('child-preset')
     await orch.attachAgentPresets(presets)
@@ -143,7 +151,7 @@ describe('child-preset orchestration (③④)', () => {
   })
 })
 
-describe('shape resolution FAILED → zero registration (⑤)', () => {
+describe('shape resolution FAILED → zero registration (⑤)', { timeout: 20_000 }, () => {
   it('FAILED marker + no register calls at all', async () => {
     const lines: string[] = []
     const scheduled: Array<() => void> = []
@@ -189,7 +197,7 @@ describe('shape resolution FAILED → zero registration (⑤)', () => {
   })
 })
 
-describe('T12b-B1a 单形 orchestration (⑦): the activation face is the ONLY path', () => {
+describe('T12b-B1a 单形 orchestration (⑦): the activation face is the ONLY path', { timeout: 20_000 }, () => {
   it('a settled activation probe takes the FULL child path (11 registers, child before concerto)', async () => {
     const lines: string[] = []
     const scheduled: Array<() => void> = []
@@ -231,7 +239,7 @@ describe('T12b-B1a 单形 orchestration (⑦): the activation face is the ONLY p
   })
 })
 
-describe('consumers inject omoRuntimeShape — absent = degraded marker (⑥)', () => {
+describe('consumers inject omoRuntimeShape — absent = degraded marker (⑥)', { timeout: 20_000 }, () => {
   const capture = () => {
     const lines: string[] = []
     const spy = vi.spyOn(console, 'log').mockImplementation((...args: unknown[]) => {
@@ -322,7 +330,7 @@ describe('consumers inject omoRuntimeShape — absent = degraded marker (⑥)', 
   })
 })
 
-describe('consumers — the inject FACE absent answers a named NOTE (tester D-2)', () => {
+describe('consumers — the inject FACE absent answers a named NOTE (tester D-2)', { timeout: 20_000 }, () => {
   const captureWarn = () => {
     const warnings: string[] = []
     const spy = vi.spyOn(console, 'warn').mockImplementation((...args: unknown[]) => {
@@ -363,7 +371,7 @@ describe('consumers — the inject FACE absent answers a named NOTE (tester D-2)
   })
 })
 
-describe('consumers — a NON-terminal token never wears the success format (tester D-3)', () => {
+describe('consumers — a NON-terminal token never wears the success format (tester D-3)', { timeout: 20_000 }, () => {
   const capture = () => {
     const lines: string[] = []
     const spy = vi.spyOn(console, 'log').mockImplementation((...args: unknown[]) => {
@@ -424,7 +432,7 @@ describe('consumers — a NON-terminal token never wears the success format (tes
   })
 })
 
-describe('waitShape() — the three legs, one of them through the REAL apply() (tester D-4)', () => {
+describe('waitShape() — the three legs, one of them through the REAL apply() (tester D-4)', { timeout: 20_000 }, () => {
   it('leg 1 · already settled (explicit) → waitShape resolves at once, no parking', async () => {
     const orch = createShapeRegistrationOrchestrator({
       log: () => {},

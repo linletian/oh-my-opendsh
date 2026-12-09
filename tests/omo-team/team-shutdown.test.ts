@@ -128,7 +128,15 @@ function frameText(content: readonly { type: string; text: string }[]): string {
 
 // ── ① team_shutdown_request ──────────────────────────────────────────────────
 
-describe('P5-T7 executeTeamShutdownRequest — 询问路（lead-only）', async () => {
+// CI-TIMEOUT-MARGIN (CITO-1): these suites await REAL async dispatch (settle /
+// claim / release / cold-resume). On the CI runner the same test that runs in
+// hundreds of ms locally stalled past the 5000ms vitest default (push run
+// 48305942456 gate 2: 10 red, 5001-6478ms). The ceiling is raised to 20_000ms
+// = 4x the default on EVERY top-level suite here; ceilings only - no judgement,
+// no assertion, no test name is touched. vitest 4.1.11 propagates a suite
+// option to every test it collects (runner: inherit repeats, retry, timeout
+// from suite), so one option per top-level describe covers the whole file.
+describe('P5-T7 executeTeamShutdownRequest — 询问路（lead-only）', { timeout: 20_000 }, async () => {
   it('lead request delivers the inquiry frame to the member and records the pending row', async () => {
     const { deps, teamRunId } = await makeFixture()
     const result = await executeTeamShutdownRequest(
@@ -252,7 +260,7 @@ describe('P5-T7 executeTeamShutdownRequest — 询问路（lead-only）', async 
 
 // ── ② team_approve_shutdown ──────────────────────────────────────────────────
 
-describe('P5-T7 executeTeamApproveShutdown — 批准路（本人 + lead 代批第四路）', async () => {
+describe('P5-T7 executeTeamApproveShutdown — 批准路（本人 + lead 代批第四路）', { timeout: 20_000 }, async () => {
   it('the target member self-approves: phase flips, result frame rides to the lead', async () => {
     const { deps, teamRunId } = await makeFixture()
     await executeTeamShutdownRequest({ teamRunId, targetMemberName: 'analyst' }, { agent: makeAgent(LEAD), signal: abortSignal }, deps)
@@ -352,7 +360,7 @@ describe('P5-T7 executeTeamApproveShutdown — 批准路（本人 + lead 代批�
 
 // ── ③ team_reject_shutdown ───────────────────────────────────────────────────
 
-describe('P5-T7 executeTeamRejectShutdown — 拒绝路（reason 必填，team 存活）', async () => {
+describe('P5-T7 executeTeamRejectShutdown — 拒绝路（reason 必填，team 存活）', { timeout: 20_000 }, async () => {
   it('the target member rejects with a reason: request resolved, phase untouched, frame carries reason', async () => {
     const { deps, teamRunId } = await makeFixture()
     await executeTeamShutdownRequest({ teamRunId, targetMemberName: 'analyst' }, { agent: makeAgent(LEAD), signal: abortSignal }, deps)
@@ -446,7 +454,7 @@ describe('P5-T7 executeTeamRejectShutdown — 拒绝路（reason 必填，team �
 
 // ── 权限分层序（评审 T7-NIT）：权限闸先于运行态闸 ──────────────────────────
 
-describe('P5-T7 permission layering — 越权具名拒先于运行态拒（gating 分层序）', async () => {
+describe('P5-T7 permission layering — 越权具名拒先于运行态拒（gating 分层序）', { timeout: 20_000 }, async () => {
   it('request: a non-lead hitting a deleting/deleted team gets the lead-only family FIRST', async () => {
     const { deps, teamRunId, store } = await makeFixture()
     await store.transition(teamRunId, 'deleting')
@@ -506,7 +514,7 @@ describe('P5-T7 permission layering — 越权具名拒先于运行态拒（gati
 
 // ── 帧构造与 kind 席位 ───────────────────────────────────────────────────────
 
-describe('P5-T7 shutdown frames & the reserved omo-team-shutdown kind', async () => {
+describe('P5-T7 shutdown frames & the reserved omo-team-shutdown kind', { timeout: 20_000 }, async () => {
   it('frame builders carry the id/name/reason vocabulary in the two-block native shape', async () => {
     const inquiry = buildTeamShutdownRequestContent('req-1', 'analyst', 'run-9')
     expect(inquiry[0]!.text).toBe('Team shutdown request req-1 from lead:')
@@ -552,7 +560,7 @@ describe('P5-T7 shutdown frames & the reserved omo-team-shutdown kind', async ()
 
 // ── 按角色分发（面收窄）─────────────────────────────────────────────────────
 
-describe('P5-T7 shutdown surfaces — lead 全装，成员面只有 approve/reject', async () => {
+describe('P5-T7 shutdown surfaces — lead 全装，成员面只有 approve/reject', { timeout: 20_000 }, async () => {
   interface Registered { toolNames: string[] }
   function trackingAgent(sessionId: string, isChild: boolean): { agent: TeamAgent; log: Registered } {
     const log: Registered = { toolNames: [] }
@@ -623,7 +631,7 @@ describe('P5-T7 shutdown surfaces — lead 全装，成员面只有 approve/reje
 // （interrupt/drain/dispose 一臂都不碰，归属 team_delete 与 stop-continuation
 // guard）。这条断言把"没分派"钉成可证伪的事实：两形各跑一遍同一握手，通道上
 // 只出现 sendMessage，任何 drain*/dispose*/start* 调用即红。
-describe('P6.5-T10-B2 team-shutdown is shape-inert', () => {
+describe('P6.5-T10-B2 team-shutdown is shape-inert', { timeout: 20_000 }, () => {
   const forbiddenCalls = ['drainContinuableChildren', 'drainDescendants', 'dispose', 'startContinuable', 'startActivation', 'interrupt']
 
   function inertSpyChannel() {

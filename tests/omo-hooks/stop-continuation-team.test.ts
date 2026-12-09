@@ -196,7 +196,15 @@ const TEAM_NOTE_PREFIX = `[omo-hooks] ${STOP_CONTINUATION_GUARD_ID} team NOTE:`
 
 // ── ① team 在场：调用序 + marker 可区分 + jobs 并存 ─────────────────────────
 
-describe('P5-T9 team branch — team present: call order, markers, jobs coexistence', () => {
+// CI-TIMEOUT-MARGIN (CITO-1): these suites await REAL async dispatch (settle /
+// claim / release / cold-resume). On the CI runner the same test that runs in
+// hundreds of ms locally stalled past the 5000ms vitest default (push run
+// 48305942456 gate 2: 10 red, 5001-6478ms). The ceiling is raised to 20_000ms
+// = 4x the default on EVERY top-level suite here; ceilings only - no judgement,
+// no assertion, no test name is touched. vitest 4.1.11 propagates a suite
+// option to every test it collects (runner: inherit repeats, retry, timeout
+// from suite), so one option per top-level describe covers the whole file.
+describe('P5-T9 team branch — team present: call order, markers, jobs coexistence', { timeout: 20_000 }, () => {
   it('interrupts every member in roster order under ancestor authority, then initiates ONE drain with the interrupted ids', () => {
     const { guard, channel } = makeGuard({ members })
     const outcome = guard.stop(LEAD)
@@ -288,7 +296,7 @@ describe('P5-T9 team branch — team present: call order, markers, jobs coexiste
 
 // ── ② team 缺席：静默 + 不碰通道（反向断言）─────────────────────────────────
 
-describe('P5-T9 team branch — team absent: silence, zero channel calls (the reverse canary)', () => {
+describe('P5-T9 team branch — team absent: silence, zero channel calls (the reverse canary)', { timeout: 20_000 }, () => {
   it('a session leading no team produces NO team-prefixed line and touches neither interrupt nor drain', () => {
     const { guard, logs, channel } = makeGuard({ members: [] })
     const outcome = guard.stop(LEAD)
@@ -408,14 +416,14 @@ describe('P5-T9 team branch — team absent: silence, zero channel calls (the re
 
 // ── ③ 跨包服务名交叉等值（R-5 同族）+ 查询面在真 store 上的读语义 ──────────
 
-describe('P5-T9 cross-package pin — the two spellings of the service name are ONE name', () => {
+describe('P5-T9 cross-package pin — the two spellings of the service name are ONE name', { timeout: 20_000 }, () => {
   it('omo-hooks consumer constant === omo-team provider constant', () => {
     expect(OMO_TEAM_MEMBER_QUERY_SERVICE).toBe(PROVIDER_SIDE_SERVICE_NAME)
     expect(OMO_TEAM_MEMBER_QUERY_SERVICE).toBe('omoTeamMemberQuery')
   })
 })
 
-describe('P5-T9 the read-only query surface over the real state skeleton', () => {
+describe('P5-T9 the read-only query surface over the real state skeleton', { timeout: 20_000 }, () => {
   it('an ACTIVE run answers its addressable members; a non-lead session answers empty', async () => {
     const store: TeamStateStore = makeStore()
     const state = await store.create({
@@ -495,7 +503,7 @@ describe('P5-T9 the read-only query surface over the real state skeleton', () =>
 //      NOTE + 兜底照开（无条件的半），零孤儿由 store 面兜住。
 //   ④ **legacy 逐字节**：无 activationName 的 roster 走旧臂（上面的既有用例
 //      整体就是这条腿的回归网），新臂字段一个都不出现。
-describe('P6.5-T10-B2 admission — the rc.2 subagents face must enter', () => {
+describe('P6.5-T10-B2 admission — the rc.2 subagents face must enter', { timeout: 20_000 }, () => {
   const interrupt = () => undefined
   it('interrupt + drainDescendants (rc.2, NO drainContinuableChildren) is admitted', () => {
     const face = { interrupt, drainDescendants: async () => undefined }
@@ -599,7 +607,7 @@ function makeRc2Fixture(opts: {
   return { guard, spy, logs, leadAgent }
 }
 
-describe('P6.5-T10-B2 cascadeTeamMembers — the activation arm (0.2.2-rc.2)', () => {
+describe('P6.5-T10-B2 cascadeTeamMembers — the activation arm (0.2.2-rc.2)', { timeout: 20_000 }, () => {
   it('per-member interrupt + dispose×1 per handle + drainDescendants([lead]) exactly once (activation arm only)', async () => {
     const { guard, spy, logs, leadAgent: leadAgent_ref } = makeRc2Fixture({
       activationNames: { analyst: 'analyst', builder: 'builder' },
@@ -744,7 +752,7 @@ describe('P6.5-T10-B2 cascadeTeamMembers — the activation arm (0.2.2-rc.2)', (
 // 契约钉（三支共用）：`disposeInitiated > 0 ⇒ drainInitiated === true`——早退
 // 支在句柄账非空时不可达（第三把尺子），异步出口只能出自 join 全部尾巴的
 // 合成出口（NOTES-7：true = 驻留已全部释放，不许冒报）。
-describe('P6.5-T10-B2 F-1 fix — the activation arm never exits early while disposes are in flight', () => {
+describe('P6.5-T10-B2 F-1 fix — the activation arm never exits early while disposes are in flight', { timeout: 20_000 }, () => {
   it('every interrupt fails + analyst dispose fails → teamDrain resolves FALSE, the backstop fires once, and the summary marker is present', async () => {
     const { guard, spy, logs } = makeRc2Fixture({
       activationNames: { analyst: 'analyst', builder: 'builder' },

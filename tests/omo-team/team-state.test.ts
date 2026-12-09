@@ -84,7 +84,15 @@ function provisioningInput(overrides: Partial<Parameters<TeamStateStore['create'
   }
 }
 
-describe('P5-T5 team-state vocabulary — 上游逐字镜像的派生纪律', async () => {
+// CI-TIMEOUT-MARGIN (CITO-1): these suites await REAL async dispatch (settle /
+// claim / release / cold-resume). On the CI runner the same test that runs in
+// hundreds of ms locally stalled past the 5000ms vitest default (push run
+// 48305942456 gate 2: 10 red, 5001-6478ms). The ceiling is raised to 20_000ms
+// = 4x the default on EVERY top-level suite here; ceilings only - no judgement,
+// no assertion, no test name is touched. vitest 4.1.11 propagates a suite
+// option to every test it collects (runner: inherit repeats, retry, timeout
+// from suite), so one option per top-level describe covers the whole file.
+describe('P5-T5 team-state vocabulary — 上游逐字镜像的派生纪律', { timeout: 20_000 }, async () => {
   it('seven runtime statuses, in upstream declaration order', async () => {
     expect([...TEAM_RUNTIME_STATUSES]).toEqual([
       'creating',
@@ -130,7 +138,7 @@ describe('P5-T5 team-state vocabulary — 上游逐字镜像的派生纪律', as
   })
 })
 
-describe('P5-T5 isValidTeamRuntimeTransition — the store.ts:115-119 short-circuit', async () => {
+describe('P5-T5 isValidTeamRuntimeTransition — the store.ts:115-119 short-circuit', { timeout: 20_000 }, async () => {
   it('allows every same-state transition', async () => {
     for (const status of TEAM_RUNTIME_STATUSES) {
       expect(isValidTeamRuntimeTransition(status, status)).toBe(true)
@@ -181,7 +189,7 @@ describe('P5-T5 isValidTeamRuntimeTransition — the store.ts:115-119 short-circ
   })
 })
 
-describe('P5-T5 TeamStateStore.create — 入册与索引在场', async () => {
+describe('P5-T5 TeamStateStore.create — 入册与索引在场', { timeout: 20_000 }, async () => {
   it('creates a creating-state with reserved childIds indexed before any spawn', async () => {
     const store = makeStore()
     const state = await store.create(provisioningInput())
@@ -249,7 +257,7 @@ describe('P5-T5 TeamStateStore.create — 入册与索引在场', async () => {
   })
 })
 
-describe('P5-T5 participantOf — the nested gate reads both arms', async () => {
+describe('P5-T5 participantOf — the nested gate reads both arms', { timeout: 20_000 }, async () => {
   it('hits the member arm and the lead arm for an active run', async () => {
     const store = makeStore()
     const state = await store.create(provisioningInput())
@@ -271,7 +279,7 @@ describe('P5-T5 participantOf — the nested gate reads both arms', async () => 
   })
 })
 
-describe('P5-T5 transition / setMemberPhase / forgetRun', async () => {
+describe('P5-T5 transition / setMemberPhase / forgetRun', { timeout: 20_000 }, async () => {
   it('walks creating→active→shutdown_requested→deleting→deleted legally', async () => {
     const store = makeStore()
     const state = await store.create(provisioningInput())
@@ -381,7 +389,7 @@ describe('P5-T5 transition / setMemberPhase / forgetRun', async () => {
 // 工具层的四路/幂等/权限在 team-shutdown.test.ts / team-delete.test.ts；这里
 // 钉的是**账本本身**的原子性与读序——工具重组装、账法改不动。
 
-describe('P5-T7 shutdown ledger — 一行一问、盖章不加行', async () => {
+describe('P5-T7 shutdown ledger — 一行一问、盖章不加行', { timeout: 20_000 }, async () => {
   it('requestShutdown claims the pending slot atomically; a second claim says alreadyPending', async () => {
     const store = makeStore()
     const state = await store.create(provisioningInput())
@@ -488,7 +496,7 @@ describe('P5-T7 shutdown ledger — 一行一问、盖章不加行', async () =>
   })
 })
 
-describe('P5-T7 briefing ledger — 原子 claim，重复物化不重注', async () => {
+describe('P5-T7 briefing ledger — 原子 claim，重复物化不重注', { timeout: 20_000 }, async () => {
   it('claimBriefingInjection flips once per (run, member); others answer false', async () => {
     const store = makeStore()
     const state = await store.create(provisioningInput())
@@ -528,7 +536,7 @@ describe('P5-T7 briefing ledger — 原子 claim，重复物化不重注', async
   })
 })
 
-describe('P5-T7 teardown ledger — force 清账、绕表臂、retire 留 tombstone', async () => {
+describe('P5-T7 teardown ledger — force 清账、绕表臂、retire 留 tombstone', { timeout: 20_000 }, async () => {
   it('forceCompleteMembers flips only the completable trio and names who moved', async () => {
     const store = makeStore()
     const state = await store.create(provisioningInput())
@@ -583,7 +591,7 @@ describe('P5-T7 teardown ledger — force 清账、绕表臂、retire 留 tombst
 // sidecar 里跨「新实例」仍在、resume 经 session-context 适配器真把失联 lead
 // 的 run 标 orphaned 并落盘。逐枚钉。
 
-describe('P5-T8b persistence — 落盘在场、双账跨实例、resume 经适配器', async () => {
+describe('P5-T8b persistence — 落盘在场、双账跨实例、resume 经适配器', { timeout: 20_000 }, async () => {
   it('create writes state.json + omo-team sidecar under <base_dir>/runtime/<runId>/', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'omo-team-state-test-'))
     tempDirs.push(dir)
@@ -1098,7 +1106,7 @@ describe('P5-T8b persistence — 落盘在场、双账跨实例、resume 经适�
 })
 
 // ── P6.5-T10-B1 · activation 面双账（name 持久 sidecar + 句柄进程内）────────
-describe('P6.5-T10 activation 面 — name 持久化 / 句柄进程内 / B2 读面', () => {
+describe('P6.5-T10 activation 面 — name 持久化 / 句柄进程内 / B2 读面', { timeout: 20_000 }, () => {
   it('recordActivation persists the host-returned name to sidecar + mirror, verbatim', async () => {
     const store = makeStore()
     const state = await store.create(provisioningInput())

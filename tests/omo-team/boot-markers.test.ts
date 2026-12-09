@@ -205,7 +205,15 @@ function ctx(overrides: Partial<TeamRegistrationContext> = {}): TeamRegistration
   }
 }
 
-describe('P5-T3 formatLoadedSummaryLine — the ONE summary line a boot logs', async () => {
+// CI-TIMEOUT-MARGIN (CITO-1): these suites await REAL async dispatch (settle /
+// claim / release / cold-resume). On the CI runner the same test that runs in
+// hundreds of ms locally stalled past the 5000ms vitest default (push run
+// 48305942456 gate 2: 10 red, 5001-6478ms). The ceiling is raised to 20_000ms
+// = 4x the default on EVERY top-level suite here; ceilings only - no judgement,
+// no assertion, no test name is touched. vitest 4.1.11 propagates a suite
+// option to every test it collects (runner: inherit repeats, retry, timeout
+// from suite), so one option per top-level describe covers the whole file.
+describe('P5-T3 formatLoadedSummaryLine — the ONE summary line a boot logs', { timeout: 20_000 }, async () => {
   it('renders the REAL manifest as the hard-coded line above', async () => {
     // The single most load-bearing assertion in this file: it pins what
     // cold-start.sh and the probe will look for.
@@ -279,7 +287,7 @@ describe('P5-T3 formatLoadedSummaryLine — the ONE summary line a boot logs', a
   })
 })
 
-describe('P5-T3 per-surface and failure lines', async () => {
+describe('P5-T3 per-surface and failure lines', { timeout: 20_000 }, async () => {
   it('renders one registered line per team surface id', async () => {
     expect(formatTeamSurfaceRegisteredLine('team_create')).toBe('[omo-team] team surface team_create registered')
     expect(formatTeamSurfaceRegisteredLine('team_send_message')).toBe('[omo-team] team surface team_send_message registered')
@@ -320,7 +328,7 @@ describe('P5-T3 per-surface and failure lines', async () => {
   })
 })
 
-describe('P5-T3 runTeamRegistrations — the loop skeleton, loud-but-non-fatal', async () => {
+describe('P5-T3 runTeamRegistrations — the loop skeleton, loud-but-non-fatal', { timeout: 20_000 }, async () => {
   it('P5-T15: the real manifest + the real registry log the registered lines THEN the summary', async () => {
     // The mount-state proof cold-start.sh and the probe grep for: at P5-T3 the
     // registry was empty and the summary stood alone; with `team_create` landed
@@ -540,7 +548,7 @@ describe('P5-T3 runTeamRegistrations — the loop skeleton, loud-but-non-fatal',
 // exactly once per boot, ONLY after rebuildIndexes() + the vendored resume()
 // resolve (the loud throw path is `boot resume FAILED` instead — the pair is
 // what makes the probe's presence/absence faces honest).
-describe('P5-T10 formatTeamBootResumeLine — the state-machine boot answer', () => {
+describe('P5-T10 formatTeamBootResumeLine — the state-machine boot answer', { timeout: 20_000 }, () => {
   it('renders the hand-transcribed five-counter line, in order', () => {
     expect(formatTeamBootResumeLine({
       resumed: 0,
@@ -595,7 +603,7 @@ describe('P5-T10 formatTeamBootResumeLine — the state-machine boot answer', ()
 // no unset face: a fresh graph is the honest start line of every leg, and it
 // keeps the legs order-independent (the statically imported symbols above stay
 // untouched — the fresh copies own their own singletons).
-describe('P6.5-T10-B6 readTeamCreateRuntimeShape — explicit > stash > undefined', () => {
+describe('P6.5-T10-B6 readTeamCreateRuntimeShape — explicit > stash > undefined', { timeout: 20_000 }, () => {
   const dirs: string[] = []
   const savedBaseDir = process.env.OMO_TEAM_BASE_DIR
 

@@ -138,7 +138,15 @@ function readDurableFiles(baseDir: string): { stateRaw: string | null, ledgerRaw
   return { stateRaw, ledgerRaw }
 }
 
-describe('P6.5-T10-B3 新形席位 {agentPreset, agentOptions} — 第二读点对账', () => {
+// CI-TIMEOUT-MARGIN (CITO-1): these suites await REAL async dispatch (settle /
+// claim / release / cold-resume). On the CI runner the same test that runs in
+// hundreds of ms locally stalled past the 5000ms vitest default (push run
+// 48305942456 gate 2: 10 red, 5001-6478ms). The ceiling is raised to 20_000ms
+// = 4x the default on EVERY top-level suite here; ceilings only - no judgement,
+// no assertion, no test name is touched. vitest 4.1.11 propagates a suite
+// option to every test it collects (runner: inherit repeats, retry, timeout
+// from suite), so one option per top-level describe covers the whole file.
+describe('P6.5-T10-B3 新形席位 {agentPreset, agentOptions} — 第二读点对账', { timeout: 20_000 }, () => {
   it('activation table covers EXACTLY the eligible seats (T12b-B1a 单形：三件套表已删)', () => {
     expect(Object.keys(TEAM_ROSTER_SEAT_ACTIVATIONS).sort()).toEqual(['hephaestus', 'sisyphus-junior'])
     // 资格层同判：可入队席的 resolver 全绿，表与资格两表无漂移。
@@ -193,7 +201,7 @@ describe('P6.5-T10-B3 新形席位 {agentPreset, agentOptions} — 第二读点�
   })
 })
 
-describe('P6.5-T10-B3 Q-17 冷恢复 / 跨重启 name 重用（DUPLICATE_AGENT_NAME 永久占位）', () => {
+describe('P6.5-T10-B3 Q-17 冷恢复 / 跨重启 name 重用（DUPLICATE_AGENT_NAME 永久占位）', { timeout: 20_000 }, () => {
   const dirs: string[] = []
   const newBaseDir = () => {
     const dir = mkdtempSync(join(tmpdir(), 'omo-team-b3-'))
