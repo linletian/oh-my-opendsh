@@ -468,6 +468,7 @@
 
 - **任务状态**：T0–T12b 总表全部 `[x]`；T2b/T11 的既有 fresh 证据已回补总表引用，T12a 已在 T12b 激活日完成实际 flip，T12b 最终 HEAD 证据独立归档。
 - **判定**：✅ **Phase 6.5 可关项**。最终 HEAD 全链 exit=0、fresh 64/64，L2 26/28 的两红已归为真模型行为方差而非代码缺陷；下列遗留均已登记且有归属，不构成本阶段阻断。
+- **CI 真机确认（2026-12-09，push 后首验闭环）**：push run `48254394197` **job 绿 15m39s**（gate 3 步按 `continue-on-error` 显示已知红、机器校验步 PASS"43/48 red set EXACTLY the G-family roster"、门 8 `resolveDshNodeModules` 真 runner 解析+proofs 8/8）+ PR run `48254404097` **success 12m53s**——本地设计的豁免形态在真 runner 上逐项复现，"push 后事项"清零。另：push 前首跑抓出 T8 期测试封闭性缺陷（vendor-zero-churn 腿读 git-ignored 归档→CI ENOENT），已改现场重算（tracked `VENDOR-MANIFEST.json` 钉、缺钉 fail-closed，双评审实证其闭合既有 vendor 漂移门 null 钉盲区），提交 f339a5c。
 - **遗留 1（上游/业主专属）**：G 族 4 个上游产品缺口仍以 5 场景红腿保留，CI 豁免机械载体在册；上游修复后补跑 bump 自走 DONE 并退役豁免，只能由业主裁定执行。
 - **遗留 2（下一触及批）**：c24 child-face 对账为单向，MEDIUM 非阻断；最小修复=枚举 child-lift body 内全部 `writeFileSync(`，数量 >1 即红，并把 PASS 横幅限定为“仅已识别写形双向”。
 - **遗留 3/4（业主裁定）**：bundle-ON 真机正式豁免；F-8 v0.2 别名冻结，均不得冒称已真测或擅自移动。
