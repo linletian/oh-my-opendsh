@@ -5,6 +5,7 @@
 // run_in_background / background_output / agent_id / bg_ / task_id —— 后两词是 T8
 // 微修轮 R2 F-1 补的钉）；负例 = legacy / 未定形原样保留（身份级，不是等值级）
 // + 非 vendor 面 / 非 `read` 工具不受影响。
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { resolve } from 'node:path'
@@ -97,12 +98,30 @@ describe('T8-B3 路径 a — skill content 注册侧', () => {
     }
   })
 
+  // CI-HERM-1 (run 48251533703 gate 2): this leg used to read the GIT-IGNORED
+  // archive .omo/evidence/p65t8/b3/vendor-zero-delta.json ({baseline 98943f7,
+  // files:{}, zero:true}) — a fresh CI checkout has no such file (ENOENT, red).
+  // The archive is NOT committed; instead the churn is now RECOMPUTED ON THE
+  // FLY from tracked sources only: every one of the 13 model-visible vendor
+  // files is re-hashed on disk and must equal its sha256 pinned in the tracked
+  // patches/omo-dsh/vendor/shared-skills/VENDOR-MANIFEST.json. Zero mismatches
+  // therefore pins "the vendor bytes were never hand-edited at all", which is
+  // what H-7/R2-M-5 (consumption-side-only rewriting) actually claims, and is
+  // STRONGER than the archive's "no churn since baseline 98943f7": the same
+  // pin drifts red for ANY churn after vendoring, and a re-pin can only ride
+  // a tracked, reviewable commit. Same self-contained direction as the
+  // assert-concerto-read-face precedent (recompute from the live face, don't
+  // read a stale archive). Tradeoff registered here, not hidden.
   it('vendor bytes carry zero churn (H-7/R2-M-5: consumption-side only)', () => {
-    const dirty = JSON.parse(
-      readFileSync(resolve(REPO_ROOT, '.omo/evidence/p65t8/b3/vendor-zero-delta.json'), 'utf8'),
-    ) as { files: Record<string, number> }
+    const manifest = JSON.parse(
+      readFileSync(resolve(REPO_ROOT, 'patches/omo-dsh/vendor/shared-skills/VENDOR-MANIFEST.json'), 'utf8'),
+    ) as { files: Array<{ path: string; sha256: string | null }> }
+    const pinned = new Map(manifest.files.map((f) => [f.path, f.sha256]))
     for (const rel of Q14_VENDOR_13) {
-      expect(dirty.files[`vendor/shared-skills/skills/${rel}`] ?? 0, rel).toBe(0)
+      const want = pinned.get(`skills/${rel}`)
+      expect(want, `VENDOR-MANIFEST pin missing for skills/${rel}`).toStrictEqual(expect.any(String))
+      const got = createHash('sha256').update(readFileSync(resolve(SKILLS_DIR, rel))).digest('hex')
+      expect(got, `vendor churn: vendor/shared-skills/skills/${rel}`).toBe(want)
     }
   })
 })
