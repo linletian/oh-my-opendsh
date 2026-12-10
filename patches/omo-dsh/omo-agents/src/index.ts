@@ -435,9 +435,19 @@ export function apply(ctx: InjectingContext, config?: unknown): void {
         shape = await shapeOrchestrator.waitShape() ?? RUNTIME_SHAPE_FAILED
       }
       if (shape === 'child-preset') {
+        // F5/ARB-4 D2 atomic composition: the orchestration is all-or-nothing
+        // — a seat that fails rolls the already-registered children back in
+        // REVERSE order and the Concerto never registers (runtime-shape.ts
+        // `child composition rollback:` names the seat and the reason). The
+        // carrier below therefore releases NOTHING extra on a rolled-back
+        // boot (held list empty; idempotent disposers) and releases all 11
+        // in REVERSE on a healthy one.
         try {
           await shapeOrchestrator.attachAgentPresets(injected.agentPresets)
         } catch (err) {
+          // Unreachable by construction (orchestrate never throws — its
+          // outermost guard rolls back and names the crash); last-resort
+          // marker, never a silent swallow.
           console.log(`[omo-agents] concerto preset register FAILED: ${describeError(err)}`)
         }
         return () => shapeOrchestrator.releaseAllRegistrations()

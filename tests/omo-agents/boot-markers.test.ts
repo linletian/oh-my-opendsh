@@ -731,15 +731,27 @@ describe('P4.5-T5 apply() wiring — registration outlet', () => {
     expect(logs.some((line) => line.includes('runtime shape=legacy'))).toBe(false)
   })
 
-  it('a broken concerto register surfaces the FAILED marker through the real apply() wiring', async () => {
+  it('a broken concerto register surfaces the FAILED marker + F5 atomic rollback through the real apply() wiring', async () => {
     vi.stubEnv('OMO_RUNTIME_SHAPE', 'child-preset')
+    // The registry-shaped fake: `list()` reflects the LIVE rows (every child
+    // that registered reads back healthy), the conductor's register throws.
+    // F5/ARB-4 D2 then rolls the 10 healthy children back in reverse order —
+    // asserted HERE at the wiring layer so the atomic arm is proven through
+    // the real apply(), not only the unit harness.
+    const rows: Array<{ id: string; broken?: string }> = []
+    let released = 0
     const service = {
       async list() {
-        return [{ id: 'concerto', broken: 'q3-does-not-exist-package: never started' }]
+        return rows.map((r) => ({ ...r }))
       },
       async register(definition: any) {
         if (definition?.id === 'concerto') throw new Error('registry exploded at concerto')
-        return async (): Promise<void> => {}
+        rows.push({ id: definition.id })
+        return async (): Promise<void> => {
+          released += 1
+          const i = rows.findIndex((r) => r.id === definition.id)
+          if (i !== -1) rows.splice(i, 1)
+        }
       },
     }
     const { ctx, agentPresetsResults } = makeCtx({ agentPresets: service, faces: true })
@@ -748,7 +760,13 @@ describe('P4.5-T5 apply() wiring — registration outlet', () => {
     expect(typeof returned).toBe('function')
     expect(logs.some((line) => line.startsWith('[omo-agents] concerto preset register FAILED: '))).toBe(true)
     expect(logs).not.toContain('[omo-agents] concerto preset registered: id=concerto broken=absent')
+    // the atomic verdict: 10 children released, zero exposure through the
+    // real wiring — the fiber carrier after it is an idempotent no-op
+    expect(logs.some((line) => line.startsWith('[omo-agents] child composition rollback: seat=concerto'))).toBe(true)
+    expect(released).toBe(10)
+    expect(await service.list()).toEqual([])
     await (returned as () => Promise<void>)()
+    expect(released).toBe(10)
   })
 
 })

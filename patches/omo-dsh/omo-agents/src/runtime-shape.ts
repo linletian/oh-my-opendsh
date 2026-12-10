@@ -34,6 +34,23 @@
 // and must not run inside a Host row activation; reference health is a
 // post-boot probe concern, plan §4.3).
 //
+// ATOMIC COMPOSITION (F5, ARB-4 D2 业主决策② 2026-12-10): the 11 seats are
+// ONE product surface. A required child seat whose register THROWS, whose
+// roster readback is ABSENT, or whose readback carries `broken` fails the
+// WHOLE composition — the pre-F5 arm that logged the per-seat FAILED line
+// and continued to register the Concerto is DELETED. The failing seat's
+// named problem (per-seat marker first, then the `child composition
+// rollback:` verdict line) ends the orchestration: every already-registered
+// child is released in REVERSE registration order along the same disposer
+// discipline, the Concerto is NEVER registered (it is attempted only after
+// all 10 children read back healthy), and the composition exposes ZERO
+// registrations — the same born-FAILED/zero-registration fail-loud semantics
+// DP-2 gives for a host whose SHAPE cannot settle. The two are distinct
+// verdicts: DP-2's FAILED is the host-capability discrimination (an 0.2.0
+// host path, untouched); a child failure keeps the settled host shape and
+// fails the COMPOSITION (`compositionProblem()`). All-or-nothing both ways,
+// never a half-registered face dressed up as health.
+//
 // cordis disposer discipline (arbitration #4 kept): every disposer is
 // returned to the inject callback so cordis collects it as the injected
 // child fiber's disposal; the held list is the ordered diagnostic/TEST face
@@ -48,8 +65,10 @@ import {
 import {
   CONCERTO_PRESET_ID,
   CONCERTO_REGISTER_FACE_ABSENT_LINE,
+  CONCERTO_REGISTER_FAILED_PREFIX,
   CONCERTO_TEMPLATE_DIR,
   formatBrokenVerdict,
+  formatConcertoRegisteredLine,
   formatConcertoRosterLine,
   hasAgentPresetsRegisterFace,
   registerConcertoPreset,
@@ -160,9 +179,35 @@ export function formatChildPresetRegisteredLine(id: string, broken: string | und
   return `[omo-agents] child preset registered: id=${id} broken=${formatBrokenVerdict(broken)}`
 }
 
-/** Per-preset loud-but-non-fatal registration/readback failure marker. */
+/** Per-preset registration/readback failure marker — under the F5/ARB-4 D2
+ * atomic semantics this line is the per-seat TRIGGER of the composition
+ * rollback (it never rides on as a logged-but-continued registration). */
 export function formatChildPresetFailedLine(id: string, reason: string): string {
   return `[omo-agents] child preset register FAILED: id=${id}: ${reason}`
+}
+
+/** The atomic-composition marker prefix (F5/ARB-4 D2) — the ONE spelling the
+ * formatter builds and the tests grep whole, never as a prefix collision. */
+export const CHILD_COMPOSITION_ROLLBACK_PREFIX
+  = '[omo-agents] child composition rollback: '
+
+/**
+ * The atomic rollback verdict line (F5, ARB-4 D2 业主决策②): names the
+ * FAILING SEAT, the reason, and states the whole-composition disposition —
+ * already-registered children released in REVERSE order, concerto NOT
+ * registered, zero registration exposed. The per-seat FAILED marker above
+ * still fires first at its own detection point (the seat is named there
+ * byte-for-byte); this line is the composition-level verdict that replaces
+ * the pre-F5 "log it and keep registering" behaviour.
+ */
+export function formatChildCompositionRollbackLine(
+  seatId: string,
+  reason: string,
+  releasedCount: number,
+): string {
+  return `${CHILD_COMPOSITION_ROLLBACK_PREFIX}seat=${seatId} FAILED (${reason}) — `
+    + `releasing ${String(releasedCount)} registered child preset(s) in REVERSE order, `
+    + 'concerto NOT registered, zero registration exposed (atomic composition, ARB-4 D2)'
 }
 
 export interface ShapeOrchestratorDeps {
@@ -210,12 +255,20 @@ export interface ShapeOrchestrator {
   /** Hand the inject-held `agentPresets` handle over; runs orchestration
    * once BOTH shape and handle are present. */
   attachAgentPresets(handle: unknown): Promise<void>
-  /** The ordered held disposers (diagnostic face). */
+  /** The ordered held disposers (diagnostic face). Empty after an F5/ARB-4
+   * D2 rollback — the composition exposes ZERO registrations. */
   heldRegistrations(): readonly PresetDisposer[]
   /** TEST-ONLY release in REVERSE registration order (production release
    * rides the inject child-fiber return of `releaseAllRegistrations` — the
    * same one disposer per register, idempotent, no once guard). */
   releaseAllRegistrations(): Promise<void>
+  /** F5/ARB-4 D2: the composition verdict — `undefined` while the seat
+   * registration has never failed; `seat=<id>: <reason>` once a required
+   * seat failed and the atomic rollback fired. NEVER a guess: absent on a
+   * healthy run, present and NAMED on a rolled-back one. Distinct from
+   * `service.shape` (the host-capability discrimination, DP-2), which a
+   * child failure does not rewrite. */
+  compositionProblem(): string | undefined
 }
 
 /**
@@ -244,6 +297,11 @@ export function createShapeRegistrationOrchestrator(deps: ShapeOrchestratorDeps)
   let presets: AgentPresetsRegisterLike | undefined
   let armed = false
   let orchestrationStarted = false
+  // F5/ARB-4 D2: the composition verdict — undefined = never rolled back /
+  // healthy so far; set by rollbackComposition to the NAMED seat+reason of
+  // the failing seat. Distinct from `service.shape`, which is the HOST
+  // capability discrimination (DP-2) and never rewritten by a child failure.
+  let compositionProblem: string | undefined
   const shapeWaiters: Array<(shape: RuntimeShape | undefined) => void> = []
   function notifyWaiters(): void {
     const done = shapeWaiters.splice(0, shapeWaiters.length)
@@ -271,10 +329,20 @@ export function createShapeRegistrationOrchestrator(deps: ShapeOrchestratorDeps)
     })
   }
 
+  /**
+   * F5/ARB-4 D2 atomic registration of ONE seat, judged by READBACK. Any of
+   * the three failure faces — register() throws, roster readback ABSENT, or
+   * roster readback carrying `broken` (T1-B2b: broken present IS the red) —
+   * fires the per-seat FAILED marker and returns a NAMED problem for the
+   * caller's composition rollback. The pre-F5 arm that logged the line and
+   * kept registering is DELETED; health is PROVEN or the seat has failed,
+   * never assumed. The disposer of a register that resolved is held even when
+   * the verdict fails, so the rollback releases the failing seat too.
+   */
   async function registerChild(
     handle: AgentPresetsRegisterLike,
     def: ChildPresetDefinition,
-  ): Promise<void> {
+  ): Promise<string | undefined> {
     let disposer: PresetDisposer | undefined
     try {
       disposer = await handle.register({
@@ -285,55 +353,148 @@ export function createShapeRegistrationOrchestrator(deps: ShapeOrchestratorDeps)
         plugins: def.plugins,
       })
     } catch (err) {
-      if (disposer !== undefined) disposers.push(disposer)
+      const reason = `register threw: ${describeError(err)}`
       log(formatChildPresetFailedLine(def.id, describeError(err)))
-      return
+      return reason
     }
     if (disposer !== undefined) disposers.push(disposer)
+    let roster: RosterRowLike[]
     try {
-      const roster = await settledList(handle)
-      const entry = roster.find((row) => row?.id === def.id)
-      if (entry === undefined) {
-        log(formatChildPresetFailedLine(def.id, 'roster readback has no entry after register resolved'))
-      } else if (entry.broken !== undefined) {
-        log(formatChildPresetFailedLine(def.id, `roster readback marks it broken: ${formatBrokenVerdict(entry.broken)}`))
-      } else {
-        log(formatChildPresetRegisteredLine(def.id, entry.broken))
-      }
+      roster = await settledList(handle)
     } catch (err) {
-      log(formatChildPresetFailedLine(def.id, `roster readback FAILED: ${describeError(err)}`))
+      const reason = `roster readback FAILED: ${describeError(err)}`
+      log(formatChildPresetFailedLine(def.id, reason))
+      return reason
     }
+    const entry = roster.find((row) => row?.id === def.id)
+    if (entry === undefined) {
+      const reason = 'roster readback has no entry after register resolved'
+      log(formatChildPresetFailedLine(def.id, reason))
+      return reason
+    }
+    if (entry.broken !== undefined) {
+      const reason = `roster readback marks it broken: ${formatBrokenVerdict(entry.broken)}`
+      log(formatChildPresetFailedLine(def.id, reason))
+      return reason
+    }
+    log(formatChildPresetRegisteredLine(def.id, entry.broken))
+    return undefined
   }
 
-  async function orchestrate(handle: AgentPresetsRegisterLike): Promise<void> {
-    // T12b-B1a single-form orchestration: 10 leaf presets in roster order →
-    // atlas (its delegation group references the leaves) → concerto. 11
-    // disposers, ordered. The legacy else arm (single byte-path register) is
-    // DELETED — shape can only be 'child-preset' once it settles at all;
-    // anything else never reaches orchestration (FAILED = zero registration).
-    const defs = buildChildDefs()
-    const indexBySeat = new Map(DELEGATION_ENTRIES.map((entry, i) => [entry.id, i]))
-    const atlasIndex = indexBySeat.get(orchestratorSeatId) ?? -1
-    const ordered: ChildPresetDefinition[] = []
-    defs.forEach((def, i) => {
-      if (i !== atlasIndex) ordered.push(def)
-    })
-    if (atlasIndex >= 0 && defs[atlasIndex] !== undefined) ordered.push(defs[atlasIndex])
-    for (const def of ordered) await registerChild(handle, def)
-    const disposer = await registerConcertoPreset(handle, log, CONCERTO_TEMPLATE_DIR, undefined, {}, { shape: 'child-preset' })
-    if (disposer !== undefined) disposers.push(disposer)
-    try {
-      const roster: RosterRowLike[] = await handle.list()
-      if (roster.length === 0) {
-        await new Promise((resolve) => setTimeout(resolve, 0))
-        roster.splice(0, roster.length, ...(await handle.list()))
+  /**
+   * The atomic rollback (F5/ARB-4 D2): release every already-registered
+   * preset in REVERSE registration order — the same T4 disposer discipline,
+   * the same idempotent no-once-guard disposers — then clear the held list
+   * so the composition exposes ZERO registrations. Only ever reached BEFORE
+   * the concerto register (the conductor registers last, after all 10
+   * children read back healthy) or the moment its own outlet verdict says
+   * the conductor did not mount; a failing seat never exposes a half face.
+   */
+  async function rollbackComposition(seatId: string, reason: string): Promise<void> {
+    const releasing = disposers.slice().reverse()
+    compositionProblem = `seat=${seatId}: ${reason}`
+    log(formatChildCompositionRollbackLine(seatId, reason, releasing.length))
+    for (const disposer of releasing) {
+      try {
+        await disposer()
+      } catch (err) {
+        log(`[omo-agents] child composition rollback dispose FAILED: ${describeError(err)}`)
       }
-      // `formatConcertoRosterLine` requires rows with a real id — registry
-      // rows always carry one (:156-162); rows without are not printable.
-      log(formatConcertoRosterLine(roster.filter((row) => typeof row.id === 'string')
-        .map((row) => ({ id: row.id as string, ...(row.broken === undefined ? {} : { broken: row.broken }) }))))
+    }
+    disposers.length = 0
+  }
+
+  /**
+   * T12b-B1a single-form orchestration, ATOMIC since F5/ARB-4 D2: 10 leaf
+   * presets in roster order → atlas (its delegation group references the
+   * leaves) → concerto. 11 disposers, ordered; a seat that fails flips the
+   * WHOLE composition into reverse-order rollback (see rollbackComposition).
+   * The legacy else arm (single byte-path register) is DELETED — shape can
+   * only be 'child-preset' once it settles at all; anything else never
+   * reaches orchestration (FAILED = zero registration). NEVER throws: an
+   * unexpected escape would leave a half-registered face exposed, so the
+   * outermost guard rolls back whatever is held and names the crash.
+   */
+  async function orchestrate(handle: AgentPresetsRegisterLike): Promise<void> {
+    try {
+      // T12b-B1a single-form orchestration: 10 leaf presets in roster order →
+      // atlas (its delegation group references the leaves) → concerto. 11
+      // disposers, ordered. The legacy else arm (single byte-path register) is
+      // DELETED — shape can only be 'child-preset' once it settles at all;
+      // anything else never reaches orchestration (FAILED = zero registration).
+      const defs = buildChildDefs()
+      const indexBySeat = new Map(DELEGATION_ENTRIES.map((entry, i) => [entry.id, i]))
+      const atlasIndex = indexBySeat.get(orchestratorSeatId) ?? -1
+      const ordered: ChildPresetDefinition[] = []
+      defs.forEach((def, i) => {
+        if (i !== atlasIndex) ordered.push(def)
+      })
+      if (atlasIndex >= 0 && defs[atlasIndex] !== undefined) ordered.push(defs[atlasIndex])
+      for (const def of ordered) {
+        const problem = await registerChild(handle, def)
+        if (problem !== undefined) {
+          // F5/ARB-4 D2: a required child seat failed (throw / readback absent
+          // / readback `broken`). The conductor is NEVER attempted — rollback
+          // first, and the registration phase ends here with zero exposure.
+          await rollbackComposition(def.id, problem)
+          return
+        }
+      }
+      // All 10 children read back healthy — only now may the conductor mount.
+      // The outlet stays loud-but-non-fatal BY CONTRACT (its FAILED marker is
+      // the named verdict); under the atomic composition the orchestration
+      // reads that verdict: success is PROVEN by the outlet's OWN registered
+      // marker, never by a non-throwing call (arb-② vocabulary reused). No
+      // success marker → the conductor did not mount → the children it anchors
+      // roll back too; one product face is all-or-nothing.
+      const concertoLog: string[] = []
+      const disposer = await registerConcertoPreset(
+        handle,
+        (line: string) => { concertoLog.push(line); log(line) },
+        CONCERTO_TEMPLATE_DIR,
+        undefined,
+        {},
+        { shape: 'child-preset' },
+      )
+      // F5b/D1: the held disposer joins the list BEFORE the gate is judged —
+      // the exact symmetry of the child arm, which pushes at :360 before its
+      // readback. The outlet's contract is to RETURN the disposer even on a
+      // post-register failure ("disposer held — release still available",
+      // concerto-preset.ts:1050): when the readback says broken/absent the
+      // row is LIVE on the host, so dropping the disposer here left a broken
+      // concerto row exposed after rollback (f5-verify D1). Held first, the
+      // gate's rollback releases 11 seats in reverse, conductor first.
+      if (disposer !== undefined) disposers.push(disposer)
+      if (!concertoLog.includes(formatConcertoRegisteredLine())) {
+        const failedLine = concertoLog.find((line) => line.startsWith(CONCERTO_REGISTER_FAILED_PREFIX))
+        const detail = failedLine !== undefined
+          ? failedLine.slice(CONCERTO_REGISTER_FAILED_PREFIX.length).replace(' (disposer held — release still available)', '')
+          : 'the registration outlet produced no success verdict'
+        await rollbackComposition(CONCERTO_PRESET_ID, `concerto preset register FAILED: ${detail}`)
+        return
+      }
+      try {
+        const roster: RosterRowLike[] = await handle.list()
+        if (roster.length === 0) {
+          await new Promise((resolve) => setTimeout(resolve, 0))
+          roster.splice(0, roster.length, ...(await handle.list()))
+        }
+        // `formatConcertoRosterLine` requires rows with a real id — registry
+        // rows always carry one (:156-162); rows without are not printable.
+        log(formatConcertoRosterLine(roster.filter((row) => typeof row.id === 'string')
+          .map((row) => ({ id: row.id as string, ...(row.broken === undefined ? {} : { broken: row.broken }) }))))
+      } catch (err) {
+        // POST-success roster print failure: the 11 registrations are healthy
+        // (marker proven); only the diagnostic line is lost. Names it loudly;
+        // rolling back healthy registrations over a lost log line would itself
+        // be an unannounced face loss.
+        log(`[omo-agents] concerto roster FAILED: ${describeError(err)}`)
+      }
     } catch (err) {
-      log(`[omo-agents] concerto roster FAILED: ${describeError(err)}`)
+      // The only way here is an unexpected escape (the per-seat and concerto
+      // lanes each name their own failures). The composition still lands
+      // all-or-nothing: roll back everything held, name the crash.
+      await rollbackComposition('orchestration', `unexpected orchestration throw: ${describeError(err)}`)
     }
   }
 
@@ -418,6 +579,8 @@ export function createShapeRegistrationOrchestrator(deps: ShapeOrchestratorDeps)
     },
     async releaseAllRegistrations() {
       // REVERSE order; idempotent disposers, no once guard (registry :86-88).
+      // After an F5/ARB-4 D2 rollback the held list is already empty, so the
+      // inject child-fiber carrier is a 0ms no-op on a rolled-back boot.
       for (const disposer of disposers.slice().reverse()) {
         try {
           await disposer()
@@ -425,6 +588,9 @@ export function createShapeRegistrationOrchestrator(deps: ShapeOrchestratorDeps)
           log(`[omo-agents] registration dispose FAILED: ${describeError(err)}`)
         }
       }
+    },
+    compositionProblem() {
+      return compositionProblem
     },
   }
 }

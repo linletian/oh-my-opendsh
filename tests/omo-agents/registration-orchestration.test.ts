@@ -10,12 +10,20 @@
 //     face never registers; born FAILED (initialFailureReason) is terminal;
 //  ⑧ a NON-terminal token ('pending'/'failed') never wears the success
 //     format and is never stashed (tester D-3);
-//  ⑨ waitShape() three legs, one of them through the REAL apply() (D-4).
+//  ⑨ waitShape() three legs, one of them through the REAL apply() (D-4);
+//  ⑩ F5 (ARB-4 D2 业主决策② 原子回滚): ONE required seat failing (register
+//     throw / readback absent / readback `broken`) rolls the WHOLE
+//     composition back — REVERSE-order release of every registered child,
+//     the Concerto NEVER registered, ZERO registration exposed (held list
+//     empty AND the roster holds no residue), the failure NAMED by seat and
+//     reason. The pre-F5 "log it and the rest continues" legs are REWRITTEN
+//     into this pin; the healthy leg ③ is byte-kept (normal path unchanged).
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
+  CHILD_COMPOSITION_ROLLBACK_PREFIX,
   RUNTIME_SHAPE_FAILED,
   createShapeRegistrationOrchestrator,
 } from '../../patches/omo-dsh/omo-agents/src/runtime-shape'
@@ -41,7 +49,14 @@ function fakePresets(opts: { throwOn?: string; brokenOn?: string } = {}): FakePr
       const row: { id: string; broken?: string } = { id: def.id }
       if (opts.brokenOn === def.id) row.broken = 'mock mount failure'
       rows.push(row)
-      return async () => { f.disposeOrder.push(def.id) }
+      // The disposer mirrors the registry's own unregister: it removes ITS
+      // row, so `list()` after a rollback is the residue face — a seat the
+      // rollback forgot to release survives here and goes red.
+      return async () => {
+        f.disposeOrder.push(def.id)
+        const i = rows.findIndex((r) => r.id === def.id)
+        if (i !== -1) rows.splice(i, 1)
+      }
     },
     async list() {
       return rows.map((r) => ({ ...r }))
@@ -114,7 +129,15 @@ describe('child-preset orchestration (③④)', { timeout: 20_000 }, () => {
     // the REAL disposers are idempotent — registry :86-88 — no once guard)
   })
 
-  it('broken child readback → per-preset FAILED marker naming the id, rest continues', async () => {
+  // F5 (ARB-4 D2 业主决策② 原子回滚) REWRITES the two pre-F5 legs that
+  // pinned "one child fails, the rest and the conductor continue". That
+  // semantics was RULED OUT: the 11 seats are ONE product surface, so a
+  // failed required seat fails the WHOLE composition. Both failure faces
+  // below assert: registration STOPS at the failing seat (the conductor is
+  // never attempted), every registered child is released in REVERSE order,
+  // the roster keeps NO residue, the held list is empty, no success marker
+  // ever prints, and the failure is NAMED by seat and reason.
+  it('broken child readback → ATOMIC rollback: reverse release, ZERO concerto registration, named seat+reason (F5/ARB-4 D2)', async () => {
     const lines: string[] = []
     const presets = fakePresets({ brokenOn: 'omo-oracle' })
     const orch = createShapeRegistrationOrchestrator({
@@ -123,25 +146,166 @@ describe('child-preset orchestration (③④)', { timeout: 20_000 }, () => {
       explicitShape: 'child-preset',
     })
     await orch.attachAgentPresets(presets)
+    // the per-seat trigger marker still names the seat AND the reason
     expect(lines).toContain(
       '[omo-agents] child preset register FAILED: id=omo-oracle: roster readback marks it broken: mock mount failure',
     )
-    // the other nine children still registered
-    expect(presets.registerOrder).toHaveLength(11)
+    // the composition-level verdict prints EXACTLY once and names both
+    const rollback = lines.filter((l) => l.startsWith(CHILD_COMPOSITION_ROLLBACK_PREFIX))
+    expect(rollback).toHaveLength(1)
+    expect(rollback[0]).toContain('seat=omo-oracle')
+    expect(rollback[0]).toContain('roster readback marks it broken: mock mount failure')
+    expect(rollback[0]).toContain('concerto NOT registered')
+    // registration STOPS at the failing seat — nothing after oracle was ever
+    // attempted, and the conductor is last of all by construction
+    expect(presets.registerOrder).toEqual(['omo-explore', 'omo-hephaestus', 'omo-oracle'])
+    expect(presets.registerOrder).not.toContain('concerto')
+    // reverse-order release of everything that DID register (T4 disposer 纪律)
+    expect(presets.disposeOrder).toEqual(['omo-oracle', 'omo-hephaestus', 'omo-explore'])
+    // zero registration exposed: held list empty AND the roster holds no residue
+    expect(orch.heldRegistrations()).toHaveLength(0)
+    expect(await presets.list()).toEqual([])
+    // never a dressed-up success: no conductor success marker, no roster line
+    expect(lines).not.toContain('[omo-agents] concerto preset registered: id=concerto broken=absent')
+    expect(lines.filter((l) => l.startsWith('[omo-agents] concerto roster: '))).toHaveLength(0)
+    // the HOST capability verdict stays untouched (child failure ≠ shape
+    // failure — DP-2's zero-registration arm is a different verdict), while
+    // the composition verdict is present and NAMED
+    expect(orch.service.shape).toBe('child-preset')
+    expect(orch.compositionProblem()).toContain('seat=omo-oracle')
+    expect(orch.compositionProblem()).toContain('roster readback marks it broken: mock mount failure')
+    // retry-after-rollback registers NOTHING (orchestration ran once); the
+    // fiber release carrier is an idempotent no-op on a rolled-back boot
+    await orch.attachAgentPresets(presets)
+    expect(presets.registerOrder).toHaveLength(3)
+    await orch.releaseAllRegistrations()
+    expect(presets.disposeOrder).toHaveLength(3)
   })
 
-  it('a child register throw is loud-but-non-fatal; the run continues', async () => {
+  it('a child register throw rolls the WHOLE composition back: prior seats released in exact reverse, concerto never attempted (F5/ARB-4 D2)', async () => {
     const lines: string[] = []
-    const presets = fakePresets({ throwOn: 'omo-explore' })
+    // atlas throws AFTER the nine leaves registered — the richest reverse-
+    // order proof: nine ordered releases, forward-order regression red here.
+    const presets = fakePresets({ throwOn: 'omo-atlas' })
     const orch = createShapeRegistrationOrchestrator({
       log: (l) => lines.push(l),
       readSubagents: () => undefined,
       explicitShape: 'child-preset',
     })
     await orch.attachAgentPresets(presets)
-    expect(lines.some((l) => l.includes('id=omo-explore')
-      && l.includes('register threw for omo-explore'))).toBe(true)
+    expect(lines.some((l) => l.includes('id=omo-atlas')
+      && l.includes('register threw for omo-atlas'))).toBe(true)
+    const rollback = lines.filter((l) => l.startsWith(CHILD_COMPOSITION_ROLLBACK_PREFIX))
+    expect(rollback).toHaveLength(1)
+    expect(rollback[0]).toContain('seat=omo-atlas')
+    expect(rollback[0]).toContain('register threw for omo-atlas')
+    // the throwing seat attempted (id pushed pre-throw by the fake), nothing
+    // after it, and the conductor NOT attempted at all
+    expect(presets.registerOrder).toEqual([...LEAVES_EXCEPT_ATLAS, 'omo-atlas'])
+    expect(presets.registerOrder).not.toContain('concerto')
+    // EXACT reverse release order of the nine healthy leaves
+    expect(presets.disposeOrder).toEqual([...LEAVES_EXCEPT_ATLAS].reverse())
+    // zero residue: no held disposer, no live roster row
+    expect(orch.heldRegistrations()).toHaveLength(0)
+    expect(await presets.list()).toEqual([])
+    expect(lines).not.toContain('[omo-agents] concerto preset registered: id=concerto broken=absent')
+    expect(orch.compositionProblem()).toContain('seat=omo-atlas')
+  })
+
+  it('conductor register itself failing rolls the healthy children back too — one product face, all-or-nothing (F5/ARB-4 D2)', async () => {
+    const lines: string[] = []
+    const presets = fakePresets({ throwOn: 'concerto' })
+    const orch = createShapeRegistrationOrchestrator({
+      log: (l) => lines.push(l),
+      readSubagents: () => undefined,
+      explicitShape: 'child-preset',
+    })
+    await orch.attachAgentPresets(presets)
+    // all 10 children registered healthy first (normal order kept)
     expect(presets.registerOrder).toEqual([...LEAVES_EXCEPT_ATLAS, 'omo-atlas', 'concerto'])
+    // the outlet names its own failure, the orchestration names the rollback
+    expect(lines.filter((l) => l.startsWith('[omo-agents] concerto preset register FAILED: ')))
+      .toHaveLength(1)
+    const rollback = lines.filter((l) => l.startsWith(CHILD_COMPOSITION_ROLLBACK_PREFIX))
+    expect(rollback).toHaveLength(1)
+    expect(rollback[0]).toContain('seat=concerto')
+    expect(rollback[0]).toContain('register threw for concerto')
+    // the children it anchors come back down — exact reverse, zero residue
+    expect(presets.disposeOrder).toEqual([...LEAVES_EXCEPT_ATLAS, 'omo-atlas'].reverse())
+    expect(orch.heldRegistrations()).toHaveLength(0)
+    expect(await presets.list()).toEqual([])
+    expect(lines).not.toContain('[omo-agents] concerto preset registered: id=concerto broken=absent')
+    expect(lines.filter((l) => l.startsWith('[omo-agents] concerto roster: '))).toHaveLength(0)
+    expect(orch.compositionProblem()).toContain('seat=concerto')
+  })
+
+  // F5b/D1 (f5-verify §3.4): the CONDUCTOR's register() RESOLVES and its
+  // roster row is LIVE, but the outlet's own readback verdict says `broken`.
+  // registerConcertoPreset still RETURNS the held disposer in that face —
+  // "disposer held — release still available" (concerto-preset.ts:1050) — so
+  // the orchestration must take it into the held list BEFORE judging the gate
+  // (the symmetric child arm pushes at :360 before readback). The pre-F5b
+  // arm returned at the gate and DROPPED it: the rollback released 10 and
+  // the host kept a live broken concerto row — "zero registration exposed"
+  // broken exactly on this path. This leg is the RED proof of that residue
+  // and the GREEN pin of the fix: 11 reverse disposers, conductor first.
+  it('a concerto register that RESOLVES but reads back broken still releases the conductor — 11 reverse disposers, zero residue (F5b/D1)', async () => {
+    const lines: string[] = []
+    const presets = fakePresets({ brokenOn: 'concerto' })
+    const orch = createShapeRegistrationOrchestrator({
+      log: (l) => lines.push(l),
+      readSubagents: () => undefined,
+      explicitShape: 'child-preset',
+    })
+    await orch.attachAgentPresets(presets)
+    // the outlet names its own failure AND names the disposer it is holding
+    const concertoFailed = lines.filter(
+      (l) => l.startsWith('[omo-agents] concerto preset register FAILED: '),
+    )
+    expect(concertoFailed).toHaveLength(1)
+    expect(concertoFailed[0]).toContain('roster readback marks id=concerto broken: mock mount failure')
+    expect(concertoFailed[0]).toContain('disposer held — release still available')
+    // the composition verdict prints EXACTLY once, names the conductor seat,
+    // and its released count covers the conductor too — 11, not 10
+    const rollback = lines.filter((l) => l.startsWith(CHILD_COMPOSITION_ROLLBACK_PREFIX))
+    expect(rollback).toHaveLength(1)
+    expect(rollback[0]).toContain('seat=concerto')
+    expect(rollback[0]).toContain('roster readback marks id=concerto broken: mock mount failure')
+    expect(rollback[0]).toContain('releasing 11 registered child preset(s)')
+    // all 11 seats attempted (children first, conductor last by construction)
+    expect(presets.registerOrder).toEqual([...LEAVES_EXCEPT_ATLAS, 'omo-atlas', 'concerto'])
+    // EXACT reverse release — and the CONDUCTOR is released first of all; the
+    // pre-F5b drop left disposeOrder without 'concerto' (childrenReleased=10)
+    expect(presets.disposeOrder).toEqual([...LEAVES_EXCEPT_ATLAS, 'omo-atlas', 'concerto'].reverse())
+    expect(presets.disposeOrder).toContain('concerto')
+    // zero registration exposed: held list empty AND the roster keeps NO live
+    // broken concerto row — this is the D1 residue the probe caught
+    expect(orch.heldRegistrations()).toHaveLength(0)
+    expect(await presets.list()).toEqual([])
+    // never a dressed-up success: no conductor success marker, no roster line
+    expect(lines).not.toContain('[omo-agents] concerto preset registered: id=concerto broken=absent')
+    expect(lines.filter((l) => l.startsWith('[omo-agents] concerto roster: '))).toHaveLength(0)
+    expect(orch.compositionProblem()).toContain('seat=concerto')
+    // retry-after-rollback registers NOTHING (orchestration ran once) and the
+    // fiber release carrier is an idempotent no-op on a rolled-back boot
+    await orch.attachAgentPresets(presets)
+    expect(presets.registerOrder).toHaveLength(11)
+    await orch.releaseAllRegistrations()
+    expect(presets.disposeOrder).toHaveLength(11)
+  })
+
+  it('healthy composition prints ZERO rollback markers — the atomic arm fires only on failure (normal path unchanged)', async () => {
+    const { lines, presets, orch } = harness('child-preset')
+    await orch.attachAgentPresets(presets)
+    expect(lines.filter((l) => l.startsWith(CHILD_COMPOSITION_ROLLBACK_PREFIX))).toHaveLength(0)
+    expect(presets.registerOrder).toHaveLength(11)
+    expect(orch.heldRegistrations()).toHaveLength(11)
+    expect(orch.compositionProblem()).toBeUndefined()
+    // releasing the healthy 11 still reverses in the same order and leaves
+    // the roster empty — the happy path's own residue face
+    await orch.releaseAllRegistrations()
+    expect(presets.disposeOrder).toEqual([...presets.registerOrder].reverse())
+    expect(await presets.list()).toEqual([])
   })
 
   it('registration waits for the shape: attach BEFORE the probe settles registers nothing', async () => {

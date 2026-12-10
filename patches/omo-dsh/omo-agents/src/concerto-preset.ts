@@ -837,9 +837,16 @@ export function formatConcertoRegisteredLine(): string {
   return `[omo-agents] concerto preset registered: id=${CONCERTO_PRESET_ID} broken=absent`
 }
 
+/** The failed-marker prefix — the ONE string the formatter builds on and the
+ * registration orchestration (runtime-shape.ts, F5/ARB-4 D2 atomic rollback)
+ * greps back out of the outlet's own verdict stream to name the conductor's
+ * failure cause. Exported so the two spelling sites stay ONE source. */
+export const CONCERTO_REGISTER_FAILED_PREFIX
+  = '[omo-agents] concerto preset register FAILED: '
+
 /** Marker: loud-but-non-fatal registration failure (probe :939 negative grep). */
 export function formatConcertoRegisterFailedLine(reason: string): string {
-  return `[omo-agents] concerto preset register FAILED: ${reason}`
+  return `${CONCERTO_REGISTER_FAILED_PREFIX}${reason}`
 }
 
 /**
