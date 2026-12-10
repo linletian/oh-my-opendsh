@@ -146,7 +146,9 @@ const LEGS = [
     binJsClaim: 'global dsh on PATH (resolved via command -v + realpath) — 0.2.2-rc.2 since the T12b flip',
     pathPrepend: [], // the global bin IS rc.2 now; the retired pre-flip /tmp/dsh-0.2.2-rc.2 tree is gone
     installerEnv: { OMO_ALLOW_UNTESTED_DSH: '1' }, // M-1 dev override per task book — kept AFTER the T12b flip: at TESTED_MAX=0.2.2-rc.2 the guard passes this leg by itself, so the override is belt-and-braces, retained so the M-1 "loud WARNING, installs anyway" face stays observed on the rc.2 leg
-    spawnEnv: { OMO_RUNTIME_SHAPE: 'child-preset' }, // omo-agents runtime-shape knob (rc.2 activation arm)
+    // F1 (ARB-4 C2): the OMO_RUNTIME_SHAPE knob is DELETED here — the fresh
+    // install path must be the DEFAULT path: no env, probe settles the shape,
+    // consumers no longer read it, team surfaces admit on the host face.
     expectPatchIncludes: ['id: preset-omo-explore', 'id: preset-concerto', 'disabled: true'],
     expectPatchExcludes: ['{{cwd}}'],
     mockRolePairs: [

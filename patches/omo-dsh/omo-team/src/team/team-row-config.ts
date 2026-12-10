@@ -38,25 +38,18 @@
 // `maxMembers`：可选；给了就必须是 1..MAX_TEAM_MEMBERS 的整数（收紧臂）。
 // 0 / 负数 / 非整数 / >8 / 非 number / config 不是 plain object——全部具名
 // issue，不静默回落默认值（回落 = 把坏配置洗成好挂载）。
-// `runtimeShape`（T10-B1，T12b-B1a 单形收窄）：可选；给了就必须是
-// 'child-preset'——这是通道的**显式 shape 声明**（钉死裁定 T10-B1-① 的
-// explicit 来源，优先于 omoRuntimeShape 探测 stash；index.ts 的 team_create
-// shape reader 消费）。缺省 = 不显式声明（reader 回落 consumedRuntimeShape
-// stash；两者皆缺 = executeTeamCreate fail-loud，T4 契约）。'legacy' 已随
-// 旧形删除——给了 'legacy' 同样具名 issue，不放行。'auto'/'pending'/大小写
-// 变体/非字符串 = 具名 issue（同一纪律）。
+// `runtimeShape`（F1 · ARB-4 C2 裁定删除）：消费面 shape 判定退役后 row 上
+// 不再有显式 shape 声明面——单形世界无二义可声明。给了 `runtimeShape` 现在
+// 落进下面的 unknown-token 拒绝臂（"v1 knows only 'maxMembers'"），坏配置照旧
+// 具名 issue，不放行、不静默吞。
 
 import { MAX_TEAM_MEMBERS } from './team-spec.ts'
 
-/** T12b-B1a 单形词汇（与 tools/team-create.ts 的 TeamRuntimeShape 交叉等值；
- *  本文件不 import 工具层——row 层是更底盘的声明，等值由单测钉）。 */
-export type TeamRowRuntimeShape = 'child-preset'
+// F1 (ARB-4 C2)：`TeamRowRuntimeShape` 随消费面 shape 声明面退役。
 
 /** row Config 的校验后形状（apply 之后全进程唯一）。 */
 export interface TeamRowConfig {
   readonly maxMembers: number
-  /** 缺省 = undefined（不显式声明 shape；见头注合法域段）。 */
-  readonly runtimeShape?: TeamRowRuntimeShape
 }
 
 /** 缺省值 = vendored 硬顶指针（8），零复述数字。 */
@@ -78,8 +71,8 @@ export function validateTeamRowConfig(config: unknown): ValidateOutcome {
   const record = raw as Record<string, unknown>
   const issues: { message: string }[] = []
   for (const key of Object.keys(record)) {
-    if (key !== 'maxMembers' && key !== 'runtimeShape') {
-      issues.push({ message: `unknown team row config field '${key}' (v1 knows only 'maxMembers' and 'runtimeShape')` })
+    if (key !== 'maxMembers') {
+      issues.push({ message: `unknown team row config field '${key}' (v1 knows only 'maxMembers')` })
     }
   }
   const maxMembers = record.maxMembers
@@ -90,21 +83,14 @@ export function validateTeamRowConfig(config: unknown): ValidateOutcome {
       })
     }
   }
-  // T12b-B1a：显式 shape 声明只认唯一终态 token 'child-preset'；'legacy'
-  // （已删形）/'auto'/占位/大小写变体全部具名拒——把坏配置洗成好挂载是这类
-  // schema 的第一反模式。
-  const runtimeShape = record.runtimeShape
-  if (runtimeShape !== undefined && runtimeShape !== 'child-preset') {
-    issues.push({
-      message: `team row config field 'runtimeShape' must be 'child-preset' (the legacy form was deleted at T12b); got ${JSON.stringify(runtimeShape)}`,
-    })
-  }
+  // F1 (ARB-4 C2)：'runtimeShape' 不再是合法域——上面的 unknown-token 臂
+  // 统一具名拒（含 'child-preset'/'legacy' 任何值）；把坏配置洗成好挂载
+  // 是这类 schema 的第一反模式。
   if (issues.length > 0) return { ok: false, issues }
   return {
     ok: true,
     value: {
       maxMembers: maxMembers === undefined ? TEAM_ROW_CONFIG_DEFAULTS.maxMembers : (maxMembers as number),
-      ...(runtimeShape !== undefined ? { runtimeShape: runtimeShape as TeamRowRuntimeShape } : {}),
     },
   }
 }
@@ -117,14 +103,6 @@ export function validateTeamRowConfig(config: unknown): ValidateOutcome {
  */
 export class Config {
   readonly maxMembers: number
-  /**
-   * T10-B1：显式 shape 声明（缺省 = 键缺席，回落 omoRuntimeShape stash）。
-   * **`declare` 是承重墙**：普通可选字段声明在 Node 原生 type-stripping 下
-   * 仍会在运行时把键定义成 undefined（`'runtimeShape' in cfg` 恒真，
-   * 2026-11-15 亲验），把「未声明」洗成「声明为 undefined」——declare 字段
-   * 整体消失，键的在场/缺席才诚实反映构造期的真实声明。
-   */
-  declare readonly runtimeShape?: TeamRowRuntimeShape
 
   constructor(config: unknown = {}) {
     const result = validateTeamRowConfig(config)
@@ -132,7 +110,6 @@ export class Config {
       throw new TypeError(`invalid team row config:\n${result.issues.map((issue) => `  - ${issue.message}`).join('\n')}`)
     }
     this.maxMembers = result.value.maxMembers
-    if (result.value.runtimeShape !== undefined) this.runtimeShape = result.value.runtimeShape
   }
 
   static readonly ['~standard'] = {

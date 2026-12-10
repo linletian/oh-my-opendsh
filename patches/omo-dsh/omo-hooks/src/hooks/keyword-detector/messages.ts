@@ -67,7 +67,6 @@ import {
   type KeywordMessageDeps,
   type KeywordType,
 } from './constants.ts'
-import { readRuntimeShapeVerdict } from '../background-notification.ts'
 
 /** vendor 指令正文相对本模块的路径（P4-T4 的 shared-skills 包）。 */
 export const ULTRAWORK_SKILL_RELATIVE_PATH =
@@ -616,13 +615,15 @@ export function describeInstructionTexts(texts: InstructionTexts): string {
 // --- T8-B3 文案面：activation 形改写（已知旧 API 短语 → rc.2 新契约等价句）------
 // R2-M-5: ONLY the enumerated phrases below; no generic rewriting; vendor bytes
 // untouched (this runs on the text the model is about to see).
-// Shape: `child-preset` rewrites; `legacy` AND unresolved serve the SAME string
-// instance byte-for-byte (failing towards legacy is deliberate — an unresolved
-// shape on a 0.2.0 host must not receive a contract that host lacks).
+// Shape (F1 · ARB-4 C2 single form): the copy has ONE form — always rewrite.
+// The shape reader and its legacy/unresolved identity arms retired with the
+// consumer-side shape verdict; on a host without the activation face the
+// producer registers nothing at all (DP-2), so this path never serves a
+// contract the host lacks.
 // Fence: inside a ``` block the knob is DELETED (rc.2 `subagent` has no background
 // parameter, dsh-tool-subagent/lib/index.js:355-396 — inventing one is worse).
 
-/** The only shape whose copies this rewrite owns. */
+/** The single copy form's name (F1 · ARB-4 C2: fact marker, no verdict). */
 export const ACTIVATION_COPY_SHAPE = 'child-preset'
 
 /** One known old-API phrase and what replaces it, per face (code vs prose). */
@@ -780,20 +781,17 @@ function rewriteSegment(segment: CopySegment): string {
 }
 
 /**
- * The text for one shape. `child-preset` runs the table slice by slice; every
- * other verdict (legacy, unresolved, throwing caller) returns the SAME string it
- * was given — identity, not just equality, so "legacy untouched" is pinned.
+ * The activation copy (F1 · ARB-4 C2 single form): the table runs slice by
+ * slice on EVERY text — no shape verdict, no legacy identity arm.
  */
-export function rewriteActivationCopy(text: string, shape: string | undefined): string {
-  if (shape !== ACTIVATION_COPY_SHAPE) return text
+export function rewriteActivationCopy(text: string): string {
   return splitFencedSegments(text).map(rewriteSegment).join('')
 }
 
 /**
- * T8-B3 构造点包装：读 live shape 判定（reader 由 omo-hooks/src/index.ts 在 apply 期
- * 接线 `setRuntimeShapeReader(() => consumedRuntimeShape)`；未接线 / 未 settle →
- * `undefined` → legacy 原样），再把该槽正文过一遍表。**每个注入点各调一次**。
+ * T8-B3 构造点包装（F1 单形化）：该槽正文直接过 activation 表——apply 期
+ * 接线 shape reader 的链条已随消费面退役。**每个注入点各调一次**。
  */
 export function keywordActivationCopy(text: string): string {
-  return rewriteActivationCopy(text, readRuntimeShapeVerdict())
+  return rewriteActivationCopy(text)
 }

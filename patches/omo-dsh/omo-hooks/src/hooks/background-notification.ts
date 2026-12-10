@@ -683,96 +683,41 @@ export function shouldNotifyForJob(snapshot: JobSnapshotLike): boolean {
   return TERMINAL_JOB_STATUSES.includes(snapshot.status)
 }
 
-// ═══════════ T8-B1 — THE SHAPE DISPATCH OVER `consumedRuntimeShape` ═══════════
-// The 双形裁定 for this row: the notify face splits by the RUNTIME SHAPE verdict
-// the plugin already stashes (`src/index.ts` `consumedRuntimeShape`, wired by
-// T4-B1b/T6 from `omoRuntimeShape`; T8 owns the dispatch, the stash only proves
-// what was consumed — see that file's own "no branching" note):
+// ═══════════ F1 (ARB-4 C2) — THE SINGLE-FORM NOTIFY GATE (rc.2 / bash-only) ═══════════
+// The T8-B1 双形 dispatch over `consumedRuntimeShape` is RETIRED here: the
+// three plugins snapshotted the shape holder at apply time and nobody re-notified
+// after the probe settled (ARB-4 `default-path-team-run2` 实锤), and in the
+// single-form world there is exactly one face to dispatch on. What stays is the
+// `child-preset` rule itself, now unconditional:
 //
-//   * `child-preset` (rc.2): this hook notifies for **bash jobs only**. The
-//     `subagent` branch is RETIRED here, because on that face a delegation is an
-//     activation whose completion the parent receives AUTOMATICALLY: Q-5 §51
-//     measured `delivery:'parent'` delivering EXACTLY ONE name-ified notice, and
-//     Q-7 §a.1 quotes its bytes — the host's own sentence already teaches the same
-//     receiver to `send it more`. A second, id-flavoured OS notification for the
-//     same settlement would be a duplicate of a native delivery, not coverage.
-//   * `legacy` (0.2.0): DELETED at T12b — nothing produces it any more; its
-//     full-notify surface survives ONLY as the UNRESOLVED fail-open default below.
-//   * UNRESOLVED (no stash yet, non-terminal token, absent inject face, or a
-//     throwing reader): every terminal kind notifies, deliberately. This is the same
-//     direction this file already takes on `awaited`/`reported` ("fail towards
-//     telling the user", see `onJobEvent` step 3); the opposite default would let
-//     a probe that never settle silence real notifications, which is a worse
-//     failure than one duplicate on a face that is already covered.
+//   * a delegation is an activation whose completion the parent receives
+//     AUTOMATICALLY: Q-5 §51 measured `delivery:'parent'` delivering EXACTLY
+//     ONE name-ified notice, and Q-7 §a.1 quotes its bytes — the host's own
+//     sentence already teaches the same receiver to `send it more`. A second,
+//     id-flavoured OS notification for the same settlement would be a duplicate
+//     of a native delivery, not coverage. So the `subagent` kind never notifies.
+//   * `bash` jobs keep notifying — the branch every form of this row shares.
 //
-// The verdict arrives through an injected READER rather than a static import of
-// `../index.ts`: this module is imported BY index.ts, and a value import would add
-// a cycle to every consumer of the hook for one mutable slot. index.ts wires the
-// reader at apply time (`setRuntimeShapeReader(() => consumedRuntimeShape)`), so
-// the stash stays the single source and the hook stays constructible in isolation
-// (the unit suite injects its own).
+// No reader slot, no wiring function, no shape parameter: the hook is
+// constructible in isolation and the rule lives in ONE place.
 
-/** The shape whose notifications this hook owns only for `bash` jobs. */
-export const CHILD_PRESET_SHAPE = 'child-preset'
-
-/** The job kind whose notification the child-preset shape retires. */
+/** The job kind whose notification the single activation face retires. */
 export const SUBAGENT_JOB_KIND = 'subagent'
 
-/** A settled shape verdict, read as `unknown` leaves (discipline ①). */
-export interface RuntimeShapeVerdictLike {
-  readonly shape?: unknown
-  readonly source?: unknown
-}
-
-/** The reader index.ts wires to its own stash. */
-export type RuntimeShapeReader = () => RuntimeShapeVerdictLike | undefined
-
-let readConsumedShape: RuntimeShapeReader = () => undefined
-
 /**
- * Wire (or, with `undefined`, unwire) the shape reader. Never throws, never
- * caches the verdict itself — only the READER is stored, so every call re-reads
- * the live stash and a late-settled probe still takes effect.
+ * The single-form notify gate: {@link shouldNotifyForJob} PLUS the retired
+ * branch — `true` for `bash` jobs, `false` for the `subagent` kind (the parent
+ * receives the native name-ified completion notice; native delivery owns it).
  */
-export function setRuntimeShapeReader(reader: RuntimeShapeReader | undefined): void {
-  readConsumedShape = typeof reader === 'function' ? reader : () => undefined
-}
-
-/**
- * The settled shape name, or `undefined` when nothing settled / nothing is wired
- * / the reader throws. `undefined` is the documented notify-all default above; a
- * non-string shape is the same `undefined` (fail-open, discipline ②).
- */
-export function readRuntimeShapeVerdict(): string | undefined {
-  try {
-    const verdict = readConsumedShape()
-    if (verdict === null || typeof verdict !== 'object') return undefined
-    const shape = (verdict as { readonly shape?: unknown }).shape
-    return typeof shape === 'string' ? shape : undefined
-  } catch {
-    return undefined
-  }
-}
-
-/**
- * The shape-aware notify gate: {@link shouldNotifyForJob} PLUS the retired branch.
- * `true` for every kind on unresolved shapes (post-T12b `child-preset` is the
- * only settled form); for `child-preset` the
- * `subagent` kind answers `false` (native parent delivery owns it) while `bash`
- * stays `true` — the branch BOTH shapes share.
- */
-export function shouldNotifyForJobInShape(
-  snapshot: JobSnapshotLike,
-  shape: string | undefined,
-): boolean {
+export function shouldNotifyForJobChildPreset(snapshot: JobSnapshotLike): boolean {
   if (!shouldNotifyForJob(snapshot)) return false
-  if (shape === CHILD_PRESET_SHAPE && snapshot.kind === SUBAGENT_JOB_KIND) return false
+  if (snapshot.kind === SUBAGENT_JOB_KIND) return false
   return true
 }
 
 /** The NOTE naming the retired branch, so the suppression is said, not silent. */
-export const BACKGROUND_NOTE_SHAPE_SUPPRESSED =
-  'subagent settlement not notified (shape=child-preset): the parent receives the native name-ified completion notice'
+export const BACKGROUND_NOTE_SUBAGENT_NATIVE_DELIVERY =
+  'subagent settlement not notified: the parent receives the native name-ified completion notice'
 
 /**
  * **[0.2.x]** `true` for a `settled` JobEvent, `false` for every other member of
@@ -925,7 +870,7 @@ export function createBackgroundNotificationListener(
    * notified, and claiming it there would let a later UNRESOLVED settlement of
    * the same id pass silently (see `notifyForJob`).
    */
-  const shapeSuppressedJobIds = new Set<string>()
+  const subagentSuppressedJobIds = new Set<string>()
 
   function reportFailure(what: string, err: unknown): void {
     const line = formatBackgroundNotificationFailureLine(what, err)
@@ -951,19 +896,18 @@ export function createBackgroundNotificationListener(
    * notification daemon must still yield the probe/e2e anchor), and it claims
    * nothing when there is no backend.
    *
-   * T8-B1: the shape gate sits AFTER {@link shouldNotifyForJob} and BEFORE the
-   * dedup claim, so a settlement retired by the `child-preset` shape never
-   * consumes its id — the verdict may still be unsettled when this first runs
-   * (the stash is written by a `ctx.inject` callback), and a later settlement of
-   * the same id while the verdict is still unresolved must still be able to notify.
+   * F1 (ARB-4 C2): the single-form gate sits AFTER {@link shouldNotifyForJob}
+   * and BEFORE the dedup claim, so a settlement retired by the activation face
+   * never consumes its id — the same suppression is decided from the snapshot's
+   * own kind, no verdict race, no re-notification layer.
    */
   async function notifyForJob(snapshot: JobSnapshotLike): Promise<void> {
     if (!shouldNotifyForJob(snapshot)) return
-    if (!shouldNotifyForJobInShape(snapshot, readRuntimeShapeVerdict())) {
+    if (!shouldNotifyForJobChildPreset(snapshot)) {
       // Said, not silent (the retired branch names itself once per settled id).
-      if (!shapeSuppressedJobIds.has(snapshot.id)) {
-        shapeSuppressedJobIds.add(snapshot.id)
-        logSafely(formatBackgroundNotificationNoteLine(BACKGROUND_NOTE_SHAPE_SUPPRESSED))
+      if (!subagentSuppressedJobIds.has(snapshot.id)) {
+        subagentSuppressedJobIds.add(snapshot.id)
+        logSafely(formatBackgroundNotificationNoteLine(BACKGROUND_NOTE_SUBAGENT_NATIVE_DELIVERY))
       }
       return
     }

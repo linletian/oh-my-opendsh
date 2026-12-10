@@ -752,7 +752,7 @@ export function teamAdaptationNoteFor(skillName: string): string | undefined {
  * absent for the same reason (the registry labels its own runtime provider);
  * `source` is present because nothing else fills it.
  */
-export function toSkillRegistration(entry: VendorSkillEntry, shape?: string): {
+export function toSkillRegistration(entry: VendorSkillEntry): {
   name: string
   description: string
   whenToUse?: string
@@ -770,10 +770,10 @@ export function toSkillRegistration(entry: VendorSkillEntry, shape?: string): {
     // P5-T16 (MAJOR-4): 前置该技能的 team 面适配注记（vendor 字节不动——
     // 注记在**注册给模型的那份正文**之外的前置位，与 ultrawork/hyperplan 的
     // 载体注记同体例）。
-    // T8-B3 (路径 a): the child-preset face serves the rewritten copy; legacy and
-    // an unresolved shape serve vendor verbatim (identity, not a re-encode).
+    // T8-B3 (路径 a) / F1 (ARB-4 C2 单形化): every registration serves the
+    // rewritten activation copy — one form, no shape verdict to branch on.
     content: (() => {
-      const body = rewriteActivationCopy(document.content, shape)
+      const body = rewriteActivationCopy(document.content)
       return teamAdaptationNoteFor(document.name) === undefined
         ? body
         : `${teamAdaptationNoteFor(document.name)}\n\n---\n\n${body}`
@@ -831,15 +831,11 @@ export function runSkillRegistrations(
   // count — a loss with no name attached to it. (A unit test caught it; the
   // two sources are now one counter.)
   let failed = 0
-  // T8-B3: ONE shape read per sweep (the shape is a host-wide fact, not a
-  // per-skill one); unresolved → the named NOTE, then the legacy serve.
-  // An UNRESOLVED shape is NOT annotated here on purpose: omo-commands/index.ts:440
-  // already prints the named `runtime shape degraded` marker for exactly that state,
-  // and a second line per sweep would only double-pin the same fact.
-  const shape = readRuntimeShapeFromContext(ctx)
+  // F1 (ARB-4 C2): the per-sweep shape read retired — the single activation
+  // copy form serves every skill, so the sweep needs no verdict.
   for (const entry of scan.entries) {
     try {
-      const disposer = ctx.skills.register(toSkillRegistration(entry, shape))
+      const disposer = ctx.skills.register(toSkillRegistration(entry))
       if (typeof disposer === 'function' && typeof ctx.effect === 'function') {
         ctx.effect(() => disposer as () => void)
       }
@@ -867,21 +863,22 @@ export function runSkillRegistrations(
 // 经过这一处；`read` 读 references 那条腿归 (b)，keyword 直通那条腿归 (c)——
 // 三张表逐字同文，由 tests 的一致性腿钉。
 //
-// shape 来源 = `omoRuntimeShape` 服务面经注册循环本来就握着的 `ctx` 现读
-// （directory-readme-injector 的 `workingDirectory` 是同一先例）。缺席 / 非终值
-// （'pending'/'failed'）/ 抛错 → **legacy 原样** + 一行具名 NOTE：退化的服务要
-// 在日志里看得见，不能是静默少改写。
+// 形态来源（F1 · ARB-4 C2 消费面退役）：T8-B3 曾经 `ctx` 现读
+// `omoRuntimeShape` 服务、缺席/非终值回 legacy 原样+NOTE；该链已整体删除——
+// 单形世界的注册表恒为 activation 形，无 verdict 可读、无 degraded 话术。
 // ─────────────────────────────────────────────────────────────────────────────
 // --- T8-B3 文案面：activation 形改写（已知旧 API 短语 → rc.2 新契约等价句）------
 // R2-M-5: ONLY the enumerated phrases below; no generic rewriting; vendor bytes
 // untouched (this runs on the text the model is about to see).
-// Shape: `child-preset` rewrites; `legacy` AND unresolved serve the SAME string
-// instance byte-for-byte (failing towards legacy is deliberate — an unresolved
-// shape on a 0.2.0 host must not receive a contract that host lacks).
+// Shape (F1 · ARB-4 C2 single form): the copy has ONE form — always rewrite.
+// The shape reader and its legacy/unresolved identity arms retired with the
+// consumer-side shape verdict; on a host without the activation face the
+// producer registers nothing at all (DP-2), so this path never serves a
+// contract the host lacks.
 // Fence: inside a ``` block the knob is DELETED (rc.2 `subagent` has no background
 // parameter, dsh-tool-subagent/lib/index.js:355-396 — inventing one is worse).
 
-/** The only shape whose copies this rewrite owns. */
+/** The single copy form's name (F1 · ARB-4 C2: fact marker, no verdict). */
 export const ACTIVATION_COPY_SHAPE = 'child-preset'
 
 /** One known old-API phrase and what replaces it, per face (code vs prose). */
@@ -1039,45 +1036,11 @@ function rewriteSegment(segment: CopySegment): string {
 }
 
 /**
- * The text for one shape. `child-preset` runs the table slice by slice; every
- * other verdict (legacy, unresolved, throwing caller) returns the SAME string it
- * was given — identity, not just equality, so "legacy untouched" is pinned.
+ * The activation copy (F1 · ARB-4 C2 single form): the table runs slice by
+ * slice on EVERY text — no shape verdict, no legacy identity arm.
  */
-export function rewriteActivationCopy(text: string, shape: string | undefined): string {
-  if (shape !== ACTIVATION_COPY_SHAPE) return text
+export function rewriteActivationCopy(text: string): string {
   return splitFencedSegments(text).map(rewriteSegment).join('')
 }
-/** The service that publishes the settled runtime shape (plan §4.3 / q15). */
-export const RUNTIME_SHAPE_SERVICE_NAME = 'omoRuntimeShape'
-
-/**
- * The shape read out of the registration context; `undefined` = unresolved, and
- * every caller treats that as legacy. `get` first (a service already reachable),
- * then `inject` (the producer publishes a MUTABLE holder whose settled value is
- * exactly {shape,source} — q15; a non-terminal token is NOT a verdict). Never
- * throws: a hostile or minimal host reads unresolved.
- */
-export function readRuntimeShapeFromContext(ctx: unknown): string | undefined {
-  try {
-    if (ctx === null || typeof ctx !== 'object') return undefined
-    const c = ctx as { readonly get?: unknown; readonly inject?: unknown }
-    if (typeof c.get === 'function') {
-      const direct = (c.get as (n: string) => unknown)(RUNTIME_SHAPE_SERVICE_NAME) as { shape?: unknown } | undefined
-      if (direct !== null && typeof direct === 'object' && typeof direct.shape === 'string') return direct.shape
-    }
-    if (typeof c.inject === 'function') {
-      let shape: string | undefined
-      ;(c.inject as (names: readonly string[], cb: (v: unknown) => void) => unknown)(
-        [RUNTIME_SHAPE_SERVICE_NAME],
-        (injected) => {
-          const value = (injected as { omoRuntimeShape?: { shape?: unknown } } | undefined)?.omoRuntimeShape
-          if (typeof value?.shape === 'string' && value.shape !== 'pending' && value.shape !== 'failed') shape = value.shape
-        },
-      )
-      return shape
-    }
-    return undefined
-  } catch {
-    return undefined
-  }
-}
+// F1 (ARB-4 C2)：`RUNTIME_SHAPE_SERVICE_NAME` 与 `readRuntimeShapeFromContext`
+// 随消费面退役——单形世界的技能注册不再读 `omoRuntimeShape` 服务。

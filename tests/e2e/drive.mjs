@@ -5187,40 +5187,22 @@ function scenarioEnv(sandbox, overrides = {}) {
   // no report may say the env hop has behavioural evidence, only that the channel is
   // sealed (see the TEXT pin in delegation-shape-infra.test.ts).
   env[E2E_SHAPE_ENV] = E2E_SHAPE
-  // T10-B4 — the FIRST real child-side consumer of the shape channel, arriving
-  // WITH the in-child observation leg this file demanded above. MEASURED root
-  // cause of the five red team scenarios on rc.2 (lead tool result verbatim,
-  // `.omo/evidence/p65t10/b4/act-team-6.raw` / sandbox bmv1iR lead log):
-  //   `team_create: runtime shape unresolved (reader returned null) — set the row
-  //    Config \`runtimeShape\` … or await the settled omoRuntimeShape probe
-  //    (OMO_RUNTIME_SHAPE=child-preset)` —
-  // the product fail-louds by the T4 contract (no arm is picked on a non-terminal
-  // verdict) because the post-boot probe had not settled when the lead's FIRST
-  // team_create fired. The e2e face is DECLARED, never guessed: on `activation` the
-  // driver states the product's own explicit knob — `OMO_RUNTIME_SHAPE`, read in the
-  // CHILD by omo-agents/src/runtime-shape.ts:121 (only the two real shapes are
-  // accepted; source='explicit' skips the probe) — and the observation lives in the
-  // CHILD's boot log (`[omo-team] runtime shape=child-preset (source=explicit)`,
-  // omo-team/src/index.ts:606) plus the absence of the null-verdict error above.
-  // LEGACY FACE (T10-B5 L2 contrast, MEASURED this round, `b5-l2legacy-team3.raw` /
-  // sandbox Walftn/YEexwe/GP9flY lead boot.log): the earlier draft of this comment
-  // told "the transitional 0.2.0-rc.2 host exposes BOTH faces (startContinuable ∧
-  // startActivation) so the discriminator returns undefined (runtime-shape.ts:104-105)
-  // and the verdict stays FAILED for the whole boot" — the retained red sandboxes
-  // refute BOTH facts (T10 评审1): the installed 0.2.0 host tree has ZERO
-  // `startActivation` hits (grep over the dsh install lib → 0 matches), so the
-  // both-faces branch never ran, and the boot log self-proves the probe DID settle
-  // and discriminate: `[omo-agents] runtime shape=legacy (source=probe)`.
-  // TRUE root cause — the SAME race class as the activation arm above: the shared
-  // `omoRuntimeShape` channel is settled only by the post-boot probe, so a read
-  // fired before settle returns the non-terminal pending token
-  // (`shape=pending source=pending`, boot.log:46/47/71 in all three red sandboxes)
-  // and the lead's first team_create fail-louds by the T4 contract (never pick an
-  // arm on a non-terminal verdict). The LEGACY-lane fix of that round (declaring
-  // `OMO_RUNTIME_SHAPE='legacy'` to skip the probe wait) was RETIRED at T12b when
-  // the legacy arm was deleted — the knob above now always declares 'child-preset',
-  // the single settled form. The boot-log quotes above stay as measurement record.
-  env.OMO_RUNTIME_SHAPE = 'child-preset'
+  // F1 (ARB-4 C2) — THE PRODUCT KNOB IS GONE. This line used to state
+  // `OMO_RUNTIME_SHAPE='child-preset'` for every spawned seat, and that single
+  // line was what made the whole e2e fleet dodge the DEFAULT path: the three
+  // consumers snapshotted the shape holder at apply time, so without the knob a
+  // first `team_create` fail-louded `runtime shape unresolved (reader returned
+  // null)` even after the probe settled (ARB-4 `default-path-team-run2` 实锤:
+  // boot.log:50-74 — consumers pending at :44/:45/:73 while the producer settled
+  // at :74; the first team_create's tool/result carries the verbatim error).
+  // C2 retired the consumer-side shape judgment: team_create admits on the host
+  // face (startActivation/drainDescendants present, team-create.ts 3.5), the copy
+  // paths always serve the activation form, and the producers keep their own
+  // host discrimination (runtime-shape.ts, DP-2). With NO knob set here, every
+  // scenario now rides the DEFAULT probe path — which is exactly the coverage
+  // ARB-4 asked for as its hard gate ("新增无-knob 场景" satisfied canonically,
+  // not by an extra scenario). The quoted root-cause record above stays in the
+  // arbitration evidence; the knob itself is deleted.
   return env
 }
 
@@ -18610,9 +18592,8 @@ function buildExpectedInjectedText(keywordType) {
   // T12a-B2FIX-C — 构造点 shape 臂（51B 逐字节归因，实测 0.2.2-rc.2）：
   // 产品在产品进程的**构造点**把 vendor 正文过 `keywordActivationCopy`
   // (messages.ts:242/464/507/575)，shape 判定由 omo-hooks 在 apply 期接线
-  // (`setRuntimeShapeReader(() => consumedRuntimeShape)`，messages.ts:797-799)。
-  // drive 进程不接线 → `readRuntimeShapeVerdict()`=undefined → 预期侧一直构造
-  // legacy 正文；rc.2 活体字节在 offset 15201 起不同：
+  // F1 (ARB-4 C2) 单形化：reader 接线链已退役，产品构造点恒过 activation 表；
+  // drive 预期侧对 SAME 导出过 SAME 表，不再靠 shape 猜测。历史偏移记录：
   // `run_in_background: true` → `activation (rc.2 has no background knob)`
   // (+51B，carrier 32265B vs 预期 32214B，留档沙箱 /tmp/omo-dsh-e2e-XpHeoR
   // 逐字节实测)。修=预期侧对 SAME 导出 `rewriteActivationCopy` 以 SAME shape
@@ -18620,12 +18601,10 @@ function buildExpectedInjectedText(keywordType) {
   const texts = E2E_SHAPE === E2E_SHAPE_ACTIVATION
     ? {
       ...KEYWORD_TEXTS,
-      ultrawork: keywordDetectorMessages.rewriteActivationCopy(
-        KEYWORD_TEXTS.ultrawork, keywordDetectorMessages.ACTIVATION_COPY_SHAPE),
-      hyperplan: keywordDetectorMessages.rewriteActivationCopy(
-        KEYWORD_TEXTS.hyperplan, keywordDetectorMessages.ACTIVATION_COPY_SHAPE),
-      team: keywordDetectorMessages.rewriteActivationCopy(
-        KEYWORD_TEXTS.team, keywordDetectorMessages.ACTIVATION_COPY_SHAPE),
+      // F1 (ARB-4 C2) 单形化：表恒执行，shape 入参随消费面退役。
+      ultrawork: keywordDetectorMessages.rewriteActivationCopy(KEYWORD_TEXTS.ultrawork),
+      hyperplan: keywordDetectorMessages.rewriteActivationCopy(KEYWORD_TEXTS.hyperplan),
+      team: keywordDetectorMessages.rewriteActivationCopy(KEYWORD_TEXTS.team),
     }
     : KEYWORD_TEXTS
   const deps = { texts, agentName: 'sisyphus' }

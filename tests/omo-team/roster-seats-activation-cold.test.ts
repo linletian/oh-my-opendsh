@@ -44,7 +44,7 @@ import {
   type TeamContinuableChannel,
 } from '../../patches/omo-dsh/omo-team/src/tools/team-create.ts'
 
-const presetShape = () => ({ shape: 'child-preset', source: 'explicit' }) as const
+// F1 (ARB-4 C2)：presetShape 随消费面 shape reader 退役。
 
 function rosterRow(id: string): RosterEntry {
   const row = ROSTER.find((entry) => entry.id === id)
@@ -217,7 +217,7 @@ describe('P6.5-T10-B3 Q-17 冷恢复 / 跨重启 name 重用（DUPLICATE_AGENT_N
     const store1 = new TeamStateStore(buildTeamModeConfig({ OMO_TEAM_BASE_DIR: baseDir }))
     const ch1 = makeRestartChannel(catalog)
     const first = await executeTeamCreate({ inline_spec: SPEC_ONE_ANALYST }, { agent: lead, signal: new AbortController().signal },
-      { subagents: ch1, store: store1, runtimeShape: presetShape })
+      { subagents: ch1, store: store1 })
     expect(first.members[0]!.activationName).toBe('lead/structure-analyst')
 
     // ── RESTART: brand-new store over the SAME base_dir (fresh process),
@@ -252,7 +252,7 @@ describe('P6.5-T10-B3 Q-17 冷恢复 / 跨重启 name 重用（DUPLICATE_AGENT_N
     const store1 = new TeamStateStore(buildTeamModeConfig({ OMO_TEAM_BASE_DIR: baseDir }))
     const ch1 = makeRestartChannel(catalog)
     const first = await executeTeamCreate({ inline_spec: SPEC_ONE_ANALYST }, { agent: leadA, signal: new AbortController().signal },
-      { subagents: ch1, store: store1, runtimeShape: presetShape })
+      { subagents: ch1, store: store1 })
     expect(catalog.occupied.has('structure-analyst')).toBe(true)
 
     // ── RESTART: new channel + new store + a DIFFERENT lead session, SAME catalog.
@@ -261,7 +261,7 @@ describe('P6.5-T10-B3 Q-17 冷恢复 / 跨重启 name 重用（DUPLICATE_AGENT_N
     const ch2 = makeRestartChannel(catalog)
     const leadB = makeLeadAgent('lead-session-B')
     const err = await executeTeamCreate({ inline_spec: SPEC_ONE_ANALYST }, { agent: leadB, signal: new AbortController().signal },
-      { subagents: ch2, store: store2, runtimeShape: presetShape }).catch((e) => e)
+      { subagents: ch2, store: store2 }).catch((e) => e)
     const msg = String(err instanceof Error ? err.message : err)
     expect(ch2.specs).toHaveLength(1) // the reuse attempt really reached the channel
     expect(msg).toContain('DUPLICATE_AGENT_NAME')
@@ -293,7 +293,7 @@ describe('P6.5-T10-B3 Q-17 冷恢复 / 跨重启 name 重用（DUPLICATE_AGENT_N
     const ch1 = makeRestartChannel(catalog)
     const first = await executeTeamCreate({ inline_spec: SPEC_ONE_ANALYST },
       { agent: makeLeadAgent('lead-A'), signal: new AbortController().signal },
-      { subagents: ch1, store: store1, runtimeShape: presetShape })
+      { subagents: ch1, store: store1 })
     expect(catalog.occupied.has('structure-analyst')).toBe(true)
 
     // Restart: a NEW two-member team reuses the occupied name as member #2, so
@@ -311,7 +311,7 @@ describe('P6.5-T10-B3 Q-17 冷恢复 / 跨重启 name 重用（DUPLICATE_AGENT_N
       ],
     }
     const err = await executeTeamCreate({ inline_spec: twoMember }, { agent: leadB, signal: new AbortController().signal },
-      { subagents: ch2, store: store2, runtimeShape: presetShape }).catch((e) => e)
+      { subagents: ch2, store: store2 }).catch((e) => e)
     const msg = String(err instanceof Error ? err.message : err)
     expect(msg).toContain('DUPLICATE_AGENT_NAME')
     expect(msg).toContain('structure-analyst')

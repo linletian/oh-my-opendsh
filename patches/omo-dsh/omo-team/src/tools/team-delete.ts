@@ -85,12 +85,11 @@
 // **整树兜底 `drainDescendants([lead])` 恰一次**（第二道闸）。
 // legacy 臂（`drainContinuableChildren` + 尝试全集 interrupt 语义）已随 0.2.0
 // 旧通道整体删除。
-// 形态判定（钉死裁定 T10-B2-①b 的单形延续：**run 自带的 durable 标记为准**）：
-// `member.activationName`（B1 落 sidecar 的持久标记）在场 = activation 拆除；
-// 缺席 = legacy lineage 的回落拆除已随 T12b 删除——**具名 fail-loud**，不猜、
-// 不回落（DP-2 裁定 2026-12-08）。全局 shape reader（`deps.runtimeShape`，与
-// team_create 同一个组装点）只做**交叉核对**：reader 与 durable 冲突时 durable
-// 赢并打 NOTE（保留的冲突面 = reader 非终态而 durable 已指 activation）。
+// 形态判定（钉死裁定 T10-B2-①b 的单形延续 + F1/ARB-4 C2 消费面退役：
+// **run 自带的 durable 标记为准**）：`member.activationName`（B1 落 sidecar 的
+// 持久标记）在场 = activation 拆除；缺席 = legacy lineage 的回落拆除已随 T12b
+// 删除——**具名 fail-loud**，不猜、不回落（DP-2 裁定 2026-12-08）。全局 shape
+// reader（`deps.runtimeShape`）随消费面退役删除——单形世界不再有跨形冲突可核对。
 // **OBS-1 落地（B1 遗留验收条目：违约句柄不入账）**：activation 臂里凡是有
 // sessionId、账上应有 activation（activationName 在册）却在句柄账中缺席的成员
 // = 违约句柄——它没有任何精确 dispose 覆盖，因此整树兜底 `drainDescendants
@@ -101,7 +100,7 @@
 // 全集，账停在 `deleting`。
 
 import { TEAM_DELETABLE_MEMBER_PHASES, type TeamStateStore } from '../team/team-state.ts'
-import type { TeamAgent, TeamContinuableChannel, ResolvedTeamRuntimeShape } from './team-create.ts'
+import type { TeamAgent, TeamContinuableChannel } from './team-create.ts'
 import type { TeamLiveAgents } from './team-message.ts'
 
 /** 工具名（manifest.ts team_delete 行的 id 同一词汇）。 */
@@ -143,40 +142,30 @@ export interface TeamDeleteDeps {
   readonly subagents: TeamContinuableChannel
   readonly agents: TeamLiveAgents
   readonly store: TeamStateStore
-  /**
-   * T10-B2：全局 shape 的**交叉核对** reader（与 team_create 同一个组装点 =
-   * index.ts 的 `readTeamCreateRuntimeShape`）。OPTIONAL 是刻意的：拆除臂的
-   * 权威判据是 run 自身的 durable 标记（`activationName`），reader 只核对不
-   * 决断；缺席 = 少一道核对、语义不变（旧调用方零改动）。
-   */
-  readonly runtimeShape?: () => ResolvedTeamRuntimeShape | undefined
+  // F1 (ARB-4 C2)：`runtimeShape` 交叉核对 reader 退役——拆除臂的权威判据是
+  // run 自身的 durable 标记（`activationName`）+ 通道必选件在场，单形世界
+  // 不再读全局 shape 服务。
 }
 
 /**
- * 拆除形态（T10-B2-①b）。`teardownShape` 是分派结果，`conflictNote` 是
- * durable 与全局 reader 冲突时的具名一句话（无冲突 = undefined）。
- * 判据顺序钉死：durable（`activationName` / 句柄账在场）→ reader 核对 →
- * durable 缺席时才看通道的臂；两者都指不了 = `TEARDOWN_SHAPE_UNRESOLVED`。
+ * 拆除形态（T10-B2-①b 单形延续 + F1/ARB-4 C2）。判据顺序钉死：durable
+ * （`activationName` / 句柄账在场）→ 通道必选件在场；durable 缺席 =
+ * `TEARDOWN_SHAPE_UNRESOLVED` 具名 fail-loud。全局 shape reader 已退役，
+ * 不再有 durable-vs-global 的冲突面。
  */
 export interface TeamTeardownShape {
   readonly teardownShape: 'activation'
-  readonly conflictNote?: string
 }
 
-/** 形态判定核（纯函数，单测直钉三臂 + 冲突 + 未定四条腿）。 */
+/** 形态判定核（纯函数，单测直钉 durable 在场/缺席 + 通道缺臂三条腿）。 */
 export function resolveTeamTeardownShape(
   run: { members: readonly { sessionId?: string; activationName?: string }[] },
-  // 两枚都是 OPTIONAL 入参：判定的对象正是"这面 face 有没有这条收摊路"，
+  // OPTIONAL 入参保持：判定的对象正是"这面 face 有没有这条收摊路"，
   // 声明成必填就等于把待测的缺席预先补上（那才是假绿的温床）。
   channel: { drainDescendants?: TeamContinuableChannel['drainDescendants'] },
-  reader: (() => ResolvedTeamRuntimeShape | undefined) | undefined,
 ): TeamTeardownShape {
   const durableActivation = run.members.some((member) => member.activationName !== undefined)
   const hasActivationArm = typeof channel.drainDescendants === 'function'
-  const verdict = typeof reader === 'function' ? reader() : undefined
-  const globalTerminal = verdict !== null && typeof verdict === 'object'
-    && verdict.shape === 'child-preset'
-    && (verdict.source === 'explicit' || verdict.source === 'probe')
   if (durableActivation) {
     if (!hasActivationArm) {
       throw new TeamDeleteError(
@@ -184,12 +173,7 @@ export function resolveTeamTeardownShape(
         'TEARDOWN_SHAPE_UNRESOLVED',
       )
     }
-    // 保留的冲突面（T10-B2-①b durable 赢）：全局 reader 非终态而 durable 已
-    // 指 activation——durable ledger 赢，具名 NOTE。
-    const conflictNote = globalTerminal
-      ? undefined
-      : `global runtime shape reader has no terminal child-preset verdict (returned ${JSON.stringify(verdict ?? null)}) but this run's durable activationName ledger says child-preset — the durable ledger wins for this teardown`
-    return { teardownShape: 'activation', ...(conflictNote !== undefined ? { conflictNote } : {}) }
+    return { teardownShape: 'activation' }
   }
   // durable 缺席（T12b-B1a，DP-2）：legacy lineage 的回落拆除臂已删——
   // 具名 fail-loud，不猜、不回落。
@@ -198,6 +182,7 @@ export function resolveTeamTeardownShape(
     'TEARDOWN_SHAPE_UNRESOLVED',
   )
 }
+
 /** execute 的第二参（同族工具同一形状）。 */
 interface TeamDeleteToolExec {
   readonly agent?: TeamAgent
@@ -302,10 +287,7 @@ export async function executeTeamDelete(
   }
   const current = deps.store.get(teamRunId) ?? state
   // 形态判定在任何开火**之前**（fail-loud 的牙齿：判不出形就不碰树、不碰账）。
-  const teardown = resolveTeamTeardownShape(current, deps.subagents, deps.runtimeShape)
-  if (teardown.conflictNote !== undefined) {
-    console.log(`${LOG_PREFIX} NOTE team ${teamRunId}: ${teardown.conflictNote}`)
-  }
+  const teardown = resolveTeamTeardownShape(current, deps.subagents)
   const interruptedSessionIds: string[] = []
   const interruptFaults: string[] = []
   // ── activation 单臂（T12b-B1a）：逐成员 interrupt（成功开火集）───────────

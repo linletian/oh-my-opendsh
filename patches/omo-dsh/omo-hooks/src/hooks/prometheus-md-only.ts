@@ -941,8 +941,9 @@ export const registerPrometheusMdOnly: HookRegistrar = (
   // 同段纪律）。若 `agentPresets` 在注入批次里晚于本 hook 才可见，一次性获面就意味着
   // **整个进程生命周期只剩 legacy persona 腿**——而 rc.2 的 activation descriptor 不带
   // persona（Q-4 §a/F-5）⇒ **prometheus child 的 deny 闸永久漏判**。现在改成
-  // `ctx.inject` 的 runtime-shape 消费者范式（同文件 `workingDirectory`、
-  // ulw-execute 的 `jobs`、index.ts 的 `omoRuntimeShape`）：注册期能拿到就用，拿不到
+  // `ctx.inject` 的延迟获面范式（同文件 `workingDirectory`、ulw-execute 的
+  // `jobs`；index.ts 曾经的 `omoRuntimeShape` 消费腿已在 F1/ARB-4 C2 退役）：
+  // 注册期能拿到就用，拿不到
   // 就武装两条延迟臂，晚到的面**刷新同一个变量**，消费点经 getter 现读 ⇒
   // 「晚可见」不再等于「永不可见」。两臂分开武装是因为 inject 要求列出的依赖全部
   // 在场，`['agentPresets','sessionProjections']` 合成一条在两个版本上都永不触发。

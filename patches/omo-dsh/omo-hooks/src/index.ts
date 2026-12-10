@@ -157,10 +157,7 @@ import { registerBashFileReadGuard } from './hooks/bash-file-read-guard.ts'
 import { registerTodoContinuationEnforcer } from './hooks/todo-continuation-enforcer.ts'
 import { registerEmptyTaskResponseDetector } from './hooks/empty-task-response-detector.ts'
 import { registerSessionNotification } from './hooks/session-notification.ts'
-import {
-  registerBackgroundNotification,
-  setRuntimeShapeReader,
-} from './hooks/background-notification.ts'
+import { registerBackgroundNotification } from './hooks/background-notification.ts'
 import { registerEditErrorRecovery } from './hooks/edit-error-recovery.ts'
 import { registerJsonErrorRecovery } from './hooks/json-error-recovery.ts'
 import { registerToolOutputTruncator } from './hooks/tool-output-truncator.ts'
@@ -654,62 +651,15 @@ export function runHookRegistrations(
  * runHookRegistrations (unit-tested), so this function stays a one-line
  * assembly and the markers cannot drift from their tests.
  */
-/** T4-B1b: the STASHED shape consumed from `omoRuntimeShape` (no branching —
- * T8/T10 own dispatch; tests read this face). */
-export let consumedRuntimeShape: { shape: string; source: string } | undefined
+// F1 (ARB-4 C2) · 消费面退役：`consumedRuntimeShape` stash、apply 期的
+// `setRuntimeShapeReader` 接线与 shape 服务的注入回调（含 degraded / NOTE
+// 话术）整体删除。三插件在 apply 期一次性
+// 快照 shape holder，probe settle 后无人再消费（ARB-4 `default-path-team-run2`
+// 实锤）；单形世界里 omo-hooks 不读 shape 服务——keyword/read 文案始终执行
+// activation 重写、background-notification 始终走 rc.2/bash-only 面（见各自
+// 模块头注）。
 
 export function apply(ctx: HooksRegistrationContext): void {
-  // T8-B1 (双形裁定): hand the STASH to the one consumer that dispatches on it.
-  // `background-notification` splits its notify face by shape (child-preset = bash
-  // jobs only, the `subagent` branch retired because rc.2 delivers the parent its
-  // own name-ified notice); the READER is a closure over the live `consumedRuntimeShape`
-  // binding, so a probe that settles after apply still reaches it, and the hook
-  // module stays free of a value cycle back into this file. An UNSETTLED stash reads
-  // `undefined`, which that gate documents as the notify-all fail-open default (the
-  // 0.2.0 legacy arm itself was DELETED at T12b) — fail towards
-  // telling the user, never towards silence.
-  setRuntimeShapeReader(() => consumedRuntimeShape)
-  // T4-B1b (plan §4.3 R2-H-4, q15): consume `omoRuntimeShape` — STASH +
-  // ONE marker line only, NO shape-branching behaviour (dispatch belongs to
-  // T8/T10). q15 measured: `inject` carries NO activation gate for custom
-  // services — with the provider absent the callback still fires and reads
-  // undefined — so absence must be LOUD (degraded marker), never silent.
-  // THREE layers, each with its own named line (tester D-2/D-3):
-  //   ① terminal value (shape = 'child-preset', the ONLY accepted form since
-  //      T12b-B1a, AND source ∈ {explicit,probe}) → the success marker + the stash;
-  //   ② a NON-terminal token ('pending'/'failed' — the producer publishes a
-  //      MUTABLE holder whose first value is exactly {shape:'pending',
-  //      source:'pending'}, runtime-shape.ts) or an absent service → the
-  //      degraded line; NOTHING is stashed, so no proof can ever read
-  //      `runtime shape=pending` as a settled verdict;
-  //   ③ the inject FACE itself absent → a named NOTE (console.warn, the
-  //      P2-T16 provide-face precedent in this very file at
-  //      provideStopContinuationGuard), naming the explicit channel the
-  //      operator has instead — never a silent shape-inert pass.
-  try {
-    if (typeof ctx.inject === 'function') {
-      void ctx.inject(['omoRuntimeShape'], (injected) => {
-        const value = injected.omoRuntimeShape as { shape?: unknown; source?: unknown } | undefined
-        const shape = value !== null && typeof value === 'object' ? value.shape : undefined
-        const source = value !== null && typeof value === 'object' ? value.source : undefined
-        if (shape === 'child-preset'
-          && (source === 'explicit' || source === 'probe')) {
-          consumedRuntimeShape = { shape, source }
-          console.log(`[omo-hooks] runtime shape=${shape} (source=${source})`)
-        } else {
-          console.log('[omo-hooks] runtime shape degraded: omoRuntimeShape unresolved '
-            + `(shape=${String(shape)} source=${String(source)}) — nothing consumed; `
-            + 'set OMO_RUNTIME_SHAPE=child-preset or await the settled probe')
-        }
-      })
-    } else {
-      console.warn('[omo-hooks] omoRuntimeShape NOTE: this host exposes no ctx.inject; '
-        + 'the runtime shape is NOT consumed by omo-hooks and no probe runs here — '
-        + 'state it explicitly with OMO_RUNTIME_SHAPE=child-preset (plan §4.3)')
-    }
-  } catch (err) {
-    console.log(`[omo-hooks] runtime shape degraded: ${err instanceof Error ? err.message : String(err)}`)
-  }
   // P4-T8: the guard is published BEFORE the registration loop, so a registrar
   // (H-03 reads it) — and the omo-commands plugin, whenever it mounts — can already
   // resolve it while listeners are being wired.

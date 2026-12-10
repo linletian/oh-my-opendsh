@@ -69,10 +69,11 @@
 // 携带）+ delivery='parent' + 成员 leaf name + 逐成员精确 dispose +
 // 整树兜底 drainDescendants([lead])。T10 的 legacy 双形臂
 // （startContinuable/drainContinuableChildren/三件套 request）已于 T12b 删除。
-// shape 来源（钉死裁定 T10-B1-①）：index.ts 组装点注入的 runtimeShape reader
-// ——显式 row Config `runtimeShape`（team-row-config.ts）优先，其次是 T4-B1b
-// 消费的 `omoRuntimeShape` stash（consumedRuntimeShape）；两者皆缺席 =
-// fail-loud（T4 契约：缺席绝不静默降级，omo-hooks/index.ts:659-711 同族先例）。
+// 形态判据（F1 · ARB-4 C2 消费面退役）：T10-B1-① 的 runtimeShape reader 链
+// （row Config `runtimeShape` / `omoRuntimeShape` stash）已整体删除——单形世界
+// 无 shape 可判，准入 = 下方 3.5 段的宿主必选件在场检查（startActivation /
+// drainDescendants 缺席 = 组装说谎，具名抛）；主持有面健康由 producer
+// （omo-agents）注册编排负责（DP-2 宿主判别保留在 runtime-shape.ts 生产侧）。
 // 直调三前提（T1-B3a，Q-5 实测钉死）：prompt 必为 **content-block 数组**
 // （字符串不抛但被 withResultDeliveryGuidance 的 [...prompt] 静默字符化——
 // assertTeamActivationSpec 一律拒）、label+signal 必传；service 句柄
@@ -126,21 +127,11 @@ const LOG_PREFIX = '[omo-team team_create]'
 // ContinuableStart/SubagentInterruptAuthority）与 dsh-agent/lib/types/
 // runtime-types.d.ts（Agent.inject / agent/created payload / Agent.ctx）。
 
-// ── T10 通道形态词汇（T12b-B1a 单形化；shape token 与 omo-agents
-// runtime-shape.ts 的 RuntimeShape/ConcertoCompositionShape 交叉等值——
-// 同一 tokens 表，tests/omo-team/team-channel-shape.test.ts 逐字钉死）──────
-
-/** 运行时形态词汇（T12b-B1a 删 'legacy' 臂后只剩 'child-preset' = 0.2.2-rc.2 扁平形）。 */
-export type TeamRuntimeShape = 'child-preset'
-
-/** 形态来源（'explicit' = row Config 显式声明；'probe' = omoRuntimeShape 探测产物）。 */
-export type TeamRuntimeShapeSource = 'explicit' | 'probe'
-
-/** 已定形的 shape 判定（终态 token 才配进通道分派；'pending'/'failed' 非终态）。 */
-export interface ResolvedTeamRuntimeShape {
-  readonly shape: TeamRuntimeShape
-  readonly source: TeamRuntimeShapeSource
-}
+// ── F1 (ARB-4 C2) · 通道形态词汇退役 ──────────────────────────────────────────
+// `TeamRuntimeShape` / `TeamRuntimeShapeSource` / `ResolvedTeamRuntimeShape` 随
+// 消费面 shape 判定一并删除：单形世界执行面不再携带 shape 分派入参；
+// 'child-preset' 仅作为日志/回执的事实词保留（与 omo-agents runtime-shape.ts
+// producer 词汇交叉等值，tests/omo-team/team-create.test.ts 钉）。
 
 /**
  * 新形（child-preset）扁平成员启动形——rc.2 `SubagentActivationSpec` 的
@@ -246,35 +237,8 @@ export function assertTeamActivationSpec(spec: unknown, memberName: string): ass
   }
 }
 
-/**
- * shape 判定核：向 deps 携带的 reader 要一次终态判定，缺席/非终态 =
- * **fail-loud**（T4 契约——「探测不可得时必须显式配置」，绝不静默选臂）。
- * 错误文案给出可行动的两条正路（row Config `runtimeShape` / 等 omoRuntimeShape
- * settled probe 落定），与 omo-hooks/index.ts:659-711 的 degraded-marker 族同话术。
- */
-export function resolveTeamCreateRuntimeShape(
-  read: (() => ResolvedTeamRuntimeShape | undefined) | undefined,
-): ResolvedTeamRuntimeShape {
-  if (typeof read !== 'function') {
-    throw new Error(
-      'team_create: the dual-shape channel has no runtimeShape reader — index.ts must wire one '
-      + '(explicit row Config `runtimeShape` or the settled `omoRuntimeShape` stash). '
-      + 'Absence of a shape verdict is fail-loud by the T4 contract — nothing defaults.',
-    )
-  }
-  const verdict = read()
-  if (verdict === null || typeof verdict !== 'object'
-    || verdict.shape !== 'child-preset'
-    || (verdict.source !== 'explicit' && verdict.source !== 'probe')) {
-    throw new Error(
-      `team_create: runtime shape unresolved (reader returned ${JSON.stringify(verdict ?? null)}) — `
-      + 'set the row Config `runtimeShape: child-preset`, or await the settled omoRuntimeShape probe '
-      + '(OMO_RUNTIME_SHAPE=child-preset). The legacy verdict was deleted at T12b; a non-terminal '
-      + 'verdict (pending/failed/absent) never picks a channel arm — fail-loud by the T4 contract.',
-    )
-  }
-  return { shape: verdict.shape, source: verdict.source }
-}
+// F1 (ARB-4 C2) · `resolveTeamCreateRuntimeShape` 判定核退役：单形世界无终态
+// shape 判定可要；准入判据收敛为执行链 3.5 段的宿主必选件在场检查。
 
 // ── T10 拆除面接缝（B2 消费）：句柄账的家在 team-state.ts ──────────────────
 // 句柄账（**进程内** name→handle + 持久 sidecar name）由 team-state.ts 的
@@ -312,7 +276,7 @@ interface TeamToolExec {
   readonly signal: AbortSignal
 }
 
-/** 工具层装配依赖：通道 + 状态机 + shape 判定（单测注入 mock，生产由 index.ts 供真件）。 */
+/** 工具层装配依赖：通道 + 状态机（单测注入 mock，生产由 index.ts 供真件）。 */
 export interface TeamCreateDeps {
   readonly subagents: TeamContinuableChannel
   readonly store: TeamStateStore
@@ -322,14 +286,8 @@ export interface TeamCreateDeps {
    * 就生效——本字段是 Config 从 apply 到 spec 校验的唯一通路。
    */
   readonly maxMembers?: number
-  /**
-   * T10-B1：双形通道的 shape 判定 reader（REQUIRED——通道没有 shape 来源 =
-   * 组装缺件，编译期拒；运行时读不到终态判定 = resolveTeamCreateRuntimeShape
-   * fail-loud）。生产实现在 index.ts：显式 row Config `runtimeShape` 优先，
-   * 次为 T4-B1b 的 consumedRuntimeShape stash（闭包读活绑定，apply 时不锁死
-   * ——rc.2 的 shape 在 boot ~3s 才 settle，早于任何 team_create 调用）。
-   */
-  readonly runtimeShape: () => ResolvedTeamRuntimeShape | undefined
+  // F1 (ARB-4 C2)：`runtimeShape` reader 入参退役——单形世界的准入判据是
+  // executeTeamCreate 3.5 段的宿主必选件在场检查，不再是 shape 终态判定。
 }
 
 const describeError = (err: unknown): string =>
@@ -469,14 +427,13 @@ export async function executeTeamCreate(
     })
   }
 
-  // 3.5) shape 判定先于任何落账与通道调用——缺席/非终态 = fail-loud
-  // （T4 契约），坏配置不留下 failed run 的残账；单形终态判定 + 通道必选件
-  // 在场同刻验（startActivation/drainDescendants 缺席 = 组装说谎，具名抛）。
-  const shape = resolveTeamCreateRuntimeShape(deps.runtimeShape)
+  // 3.5) 宿主必选件在场检查先于任何落账与通道调用（F1 · ARB-4 C2：
+  // shape 判定已退役，该在场检查即 team_create 的准入判据——ARB-4：该检查
+  // 已足够）——缺席 = 组装说谎，具名抛，不留下 failed run 的残账。
   if (typeof deps.subagents.startActivation !== 'function') {
     throw new Error(
       'team_create: the channel carries no startActivation — the single-form channel is '
-      + 'misassembled (rc.2 face missing). Fix the mount (pin/runtimeShape); '
+      + 'misassembled (rc.2 face missing). Fix the mount (pin); '
       + 'the deleted startContinuable arm is not a fallback.',
     )
   }
@@ -501,7 +458,7 @@ export async function executeTeamCreate(
   })
   console.log(`${LOG_PREFIX} creating team ${state.teamRunId} '${state.teamName}' with ${plans.length} member(s)`)
 
-  // 5) 逐成员启动（T12b-B1a 单形，shape 已在 3.5 定形）：provider 'spawn'
+  // 5) 逐成员启动（T12b-B1a 单形；F1/ARB-4 C2：准入=3.5 段在场检查）：provider 'spawn'
   // （rc.2 spawn-in-process 注册名 'spawn'，Config 默认值亲验）。briefing
   // 不在这里（独立注入帧，见文件头机制段）。
   const startedChildIds: string[] = []
@@ -620,7 +577,7 @@ export async function executeTeamCreate(
   // 全员就位 → active。briefing 注入与成员工具面已在各自的 agent/created 里
   // 完成（监听串行 await，成员启动解析前已发生——时序注见注册段）。
   await deps.store.transition(state.teamRunId, 'active')
-  console.log(`${LOG_PREFIX} team ${state.teamRunId} active (shape=${shape.shape}, source=${shape.source})`)
+  console.log(`${LOG_PREFIX} team ${state.teamRunId} active (child-preset)`)
   return {
     teamRunId: state.teamRunId,
     teamName: state.teamName,

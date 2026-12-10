@@ -687,31 +687,10 @@ describe('P6.5-T10-B2 executeTeamDelete — activation arm precision (0.2.2-rc.2
     expect(store.get(teamRunId)!.status).toBe('deleting')
   })
 
-  it('a global verdict that contradicts the durable ledger loses to it, with a NOTE line', async () => {
-    const { deps, teamRunId, channel } = await makeActivationFixture()
-    const leadAgent = makeAgent(LEAD)
-    const logs: string[] = []
-    const realLog = console.log
-    console.log = (line?: unknown) => { logs.push(String(line)) }
-    let status: string | undefined
-    try {
-      // T12b 单形：全局裁定再也不能说 'legacy'——它的 contradiction 只剩
-      // UNRESOLVED（undefined）。durable activationName 账仍必须赢过沉默的
-      // 全局面并打 NOTE（牙不变，只是矛盾的另一边换了 spelling）。
-      const result = await executeTeamDelete(
-        { teamRunId },
-        { agent: leadAgent, signal: abortSignal },
-        { ...deps, runtimeShape: () => undefined },
-      )
-      status = result.status
-    } finally {
-      console.log = realLog
-    }
-    expect(status).toBe('deleted')
-    expect(channel.legacyDrainCalls).toBe(0)
-    expect(channel.backstopCalls).toHaveLength(1)
-    expect(logs.filter((line) => line.includes('durable activationName ledger says child-preset'))).toHaveLength(1)
-  })
+  // F1 (ARB-4 C2)：原「global verdict contradicts durable ledger → NOTE」腿
+  // 随消费面 shape reader 退役删除——单形世界不再有 durable-vs-global 的
+  // 矛盾面；durable activationName 账是唯一形态判据（正例见上面各 happy 腿，
+  // 反例见下一条 legacy 血统 fail-loud 腿）。
 
   it('a legacy run (no activationName) is a NAMED fail-loud: the legacy teardown arm was deleted at T12b (DP-2)', async () => {
     const { deps, teamRunId, channel } = await makeActivationFixture()
@@ -761,29 +740,26 @@ describe('P6.5-T10-B2 executeTeamDelete — activation arm precision (0.2.2-rc.2
   })
 })
 
-describe('P6.5-T12b resolveTeamTeardownShape — the dispatch core (pure, 单形)', { timeout: 20_000 }, () => {
+describe('F1 (ARB-4 C2) resolveTeamTeardownShape — 单形判定核（durable + face, 无 reader）', { timeout: 20_000 }, () => {
   const activationFace = { drainDescendants: async () => undefined } as const
 
-  it('durable activationName wins over a non-terminal global reader (durable ledger is the authority)', () => {
-    expect(resolveTeamTeardownShape({ members: [{ sessionId: 'c1', activationName: 'analyst' }] }, activationFace, () => ({ shape: 'legacy', source: 'explicit' } as never)))
-      .toMatchObject({ teardownShape: 'activation', conflictNote: expect.any(String) })
-    // 终态 reader 同判 = 无冲突注。
-    expect(resolveTeamTeardownShape({ members: [{ sessionId: 'c1', activationName: 'analyst' }] }, activationFace, () => ({ shape: 'child-preset', source: 'probe' })))
+  it('durable activationName + the drain arm = activation teardown, nothing else', () => {
+    expect(resolveTeamTeardownShape({ members: [{ sessionId: 'c1', activationName: 'analyst' }] }, activationFace))
       .toEqual({ teardownShape: 'activation' })
   })
 
-  it('durable absence is now the SECOND named throw direction (legacy fallback deleted at T12b, DP-2)', () => {
-    expect(() => resolveTeamTeardownShape({ members: [{ sessionId: 'c1' }] }, activationFace, () => ({ shape: 'child-preset', source: 'probe' })))
+  it('durable absence stays the SECOND named throw direction (legacy fallback deleted at T12b, DP-2)', () => {
+    expect(() => resolveTeamTeardownShape({ members: [{ sessionId: 'c1' }] }, activationFace))
       .toThrow(/no member of this run carries an activationName/)
     let absenceCode = 'NOT-THROWN'
     try {
-      resolveTeamTeardownShape({ members: [{ sessionId: 'c1' }] }, activationFace, undefined)
+      resolveTeamTeardownShape({ members: [{ sessionId: 'c1' }] }, activationFace)
     } catch (err) {
       absenceCode = (err as { code?: string }).code ?? 'NO-CODE'
     }
     expect(absenceCode).toBe('TEARDOWN_SHAPE_UNRESOLVED')
     // activation 血统但通道缺 drainDescendants = 组装说谎，照样具名拒。
-    expect(() => resolveTeamTeardownShape({ members: [{ activationName: 'analyst' }] }, {}, undefined))
+    expect(() => resolveTeamTeardownShape({ members: [{ activationName: 'analyst' }] }, {}))
       .toThrow(/no drainDescendants arm/)
   })
 })

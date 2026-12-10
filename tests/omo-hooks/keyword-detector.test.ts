@@ -124,6 +124,7 @@ import {
   buildHyperplanUltraworkMessage,
   buildUltraworkMessage,
   describeInstructionTexts,
+  keywordActivationCopy,
   loadInstructionTexts,
   needsRosterNote,
   stripFrontmatter,
@@ -212,6 +213,14 @@ const teamVendor = readFileSync(TEAM_VENDOR_PATH, 'utf8')
 const loaded = loadInstructionTexts()
 if (!loaded.ok) throw new Error(`vendored instruction texts unavailable: ${JSON.stringify(loaded.failures)}`)
 const TEXTS = loaded.texts
+// F1 (ARB-4 C2) 单形：buildXxxMessage 恒过 activation 表（无 verdict 可等），
+// 所以注入面的锚点 = `keywordActivationCopy(vendor)`；盘上 vendor 仍是原文
+// （TEXTS.*），两把尺各自钉——表若空转，anchor 与 TEXTS 相等即红。
+const COPY = {
+  ultrawork: keywordActivationCopy(TEXTS.ultrawork),
+  hyperplan: keywordActivationCopy(TEXTS.hyperplan),
+  team: keywordActivationCopy(TEXTS.team),
+}
 
 // ── fixtures ────────────────────────────────────────────────────────────────
 
@@ -1094,11 +1103,11 @@ describe('P4-T12 ⑥ the injected text is the vendored body, and the listener ne
     expect(TEXTS.ultrawork).toMatch(/^<ultrawork-mode>/)
     expect(TEXTS.ultrawork).toMatch(/<\/ultrawork-mode>\s*$/)
     // The body follows the note verbatim, and the tag pair is still unique to it.
-    expect(message).toContain(TEXTS.ultrawork)
+    expect(message).toContain(COPY.ultrawork)
     expect(message.endsWith(`</ultrawork-mode>\n\n${ROSTER_TAIL_NOTE}`)).toBe(true)
     expect(message.split('</ultrawork-mode>')).toHaveLength(2)
     expect(message).toContain(ULTRAWORK_BANNER_LINE)
-    expect(message).toContain(TEXTS.ultrawork)
+    expect(message).toContain(COPY.ultrawork)
     // The reviewer narrowing (S-2): the vendor body names two agents the roster
     // does not have, and the tail note maps them to the two that exist.
     for (const literal of UNMAPPED_REVIEWER_LITERALS) {
@@ -1192,7 +1201,7 @@ describe('P4-T12 ⑥ the injected text is the vendored body, and the listener ne
     // exist in this deployment — P4-T1 flagged the path inconsistency).
     const message = buildHyperplanMessage({ texts: TEXTS, agentName: 'sisyphus' })
     expect(message).toContain(HYPERPLAN_BANNER_LINE)
-    expect(message).toContain(TEXTS.hyperplan)
+    expect(message).toContain(COPY.hyperplan)
     expect(message).toContain('`team_create`')
     expect(message).toContain('`task_send`')
     expect(message).toContain('`team_delete`')
@@ -1218,9 +1227,9 @@ describe('P4-T12 ⑥ the injected text is the vendored body, and the listener ne
     // Upstream getHyperplanUltraworkMessage = BANNER + "\n\n" + ultrawork.
     const message = buildHyperplanUltraworkMessage({ texts: TEXTS, agentName: 'sisyphus' })
     expect(message.startsWith(COMBO_BANNER_PREFIX)).toBe(true)
-    expect(message).toContain(TEXTS.ultrawork)
+    expect(message).toContain(COPY.ultrawork)
     expect(message).not.toContain('<hyperplan-mode>')
-    expect(message).not.toContain(TEXTS.hyperplan)
+    expect(message).not.toContain(COPY.hyperplan)
   })
 
   it('the roster tail note is suppressed inside a reviewer seat, added elsewhere', () => {
