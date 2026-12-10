@@ -121,6 +121,145 @@ export const TEAM_MEMBER_DEFAULT_INITIAL_PROMPT =
 /** 本文件的日志前缀（与 index.ts 的 `[omo-team]` 面区分：工具层事件独立前缀）。 */
 const LOG_PREFIX = '[omo-team team_create]'
 
+// ── F6b (Phase6.5-T12b) · 成员席位路由 override 消费点 ──────────────────────
+// WHY（测试层成本钩子，生产默认零变化——业主裁定 D25 / ARB-4 决策③；F6 真机
+// 16/28 的结构性定位，.omo/evidence/p65t12b/f6/INDEX.md §4）：boot resolver 的
+// env override 不含 team_create 成员 spawn 面——成员实骑 TEAM_ROSTER_SEAT_
+// ACTIVATIONS 静态表（原 :486），「9 席可 override」在本面不成立。本钩子=
+// **运行时消费覆盖，不改数据源**：默认=静态表逐字节（opt-in 门缺席，且不读
+// 裸 env ⇒ 生产回归铁律）；opt-in 在册 + env 在册 ⇒ 成员实走 override 路由
+// （D25 的成本降低由路由选择兑现）。
+// 一致性接口 = resolveModelRoutes 同款 env 对 `OMO_<SEAT>_{PROVIDER,MODEL}`
+// （l2-drive seatEnvNames/PROTECTED_SEATS 即此面，roster.ts routeEnvVars 同名
+// 事实源；读纪律同款：env>默认、trim、set-but-blank 具名抛）。omo-team 禁
+// import omo-agents（roster-seats.ts 头纪律）⇒ 本块是该读规则的**最小声明式
+// 复制**并在此登记；防漂移单测=tests/omo-team/team-create.test.ts 用 roster.ts
+// 的 MODEL_ROUTE_ENV_VARS 真值作 env 键做行为钉（ONE-WAY SYNC：roster.ts →
+// roster-seats.ts / 本消费点 env 语义 → 测试期望，漂移同 commit 修）。
+//
+// ── F6c (F6-R2 MAJOR-1) · 消费改显式 opt-in 门 ──────────────────────────────
+// F6b 的实现是「全局 env 存在性门」：`OMO_<SEAT>_{PROVIDER,MODEL}` 在场即
+// 消费/即拒。但那 11 对 env 名**不是测试层私有命名**——它们是生产既有、
+// README 明文记载的 override 面（README_zh-CN.md:98 sisyphus / :106
+// multimodal-looker、docs/manual-testing.md:20），由 omo-agents 的
+// model-routes.ts resolveModelRoutes 在 boot 期真实消费。后果（F6-R2 §5
+// 实锤）：用户按 README 设 OMO_SISYPHUS_PROVIDER=studio2207/Qwen3.8-27B-4bit
+// 去改**指挥席**路由，team_create 却在一个与之无关的成员面上硬抛——生产
+// 语义上 no-op 的设置（甚至等于自身默认值）也抛，生产用户新增一个无授权的
+// 生产硬失败。结构性放大：TEAM_ROSTER_SEAT_ACTIVATIONS 只有 hephaestus /
+// sisyphus-junior 两席 ⇒ 保护席永不是成员席 ⇒ 旧保护扫描的唯一活触发路径
+// 就是「一个与本队无关的已文档化生产 env 在场」，落点与意图错位。
+// 修法（F6-R2 选项①+②组合，登记取舍）：
+//  ① 显式 opt-in 门 `OMO_TEST_SEAT_ROUTE_OVERRIDE=1`：缺席 ⇒ 本面**完全不读**
+//     env 对（即使 OMO_SISYPHUS_* 等生产 env 在场）＝无条件静态表，生产 README
+//     语义回归原样，env-collision 三场景全部不再抛。测试层成本钩子不再在生产
+//     里默认上膛；l2-drive 仅在 override 腿经 spawnEnv 显式开启。
+//     具名选择登记：沿用 F6-R2 §5-① 建议名 OMO_TEST_SEAT_ROUTE_OVERRIDE——
+//     `OMO_TEST_` 前缀自证测试层作用域，且不与任何已文档化生产 env 名碰撞
+//     （仓内除本评审外零引用，grep 亲验）。值域：仅 "1" 武装；其它值含
+//     set-but-blank = 具名抛（测试面误配静默失效=假绿，比抛更坏）。
+//  ② 保护席判定收窄到**成员自身席**：成员席 ∈ 保护集 ⇒ 具名拒（现役成员
+//     hephaestus/sisyphus-junior 均非保护集 ⇒ 该臂是防 roster 未来扩席的
+//     防御性钉，非现存活路径）；非成员席的保护 env 在场**不再**是 team_create
+//     的事——那由 omo-agents resolver 在自己的面上处理。
+// 文案改正：旧文案 "its production route stays untouched" 为**假**（生产
+// resolver 确实消费该 env 对，F6-R2 §5 CASE 2 路由真被改）。新文案如实：
+// 该 env 对由 omo-agents resolver 在 boot 期消费于该席自身路由，本拒绝只
+// 圈定 team_create 成员面。
+// 新增生产行为登记（F6-R2 §5 附带登记）：opt-in 在册时 team_create 成员面
+// **新消费**全部 11 对 `OMO_<SEAT>_{PROVIDER,MODEL}`（含 9 个已文档化生产
+// env 对）——这与 omo-agents 面一致，但超出「env 缺席 = 零变化」的声明范围，
+// 已在 docs/decisions.md D26 登记。
+/** l2-drive PROTECTED_SEATS 的最小声明式复制（D25 保护名单，同 commit 对账）。 */
+const PROTECTED_SEAT_ROUTES = Object.freeze({
+  sisyphus: 'conductor — AC-5 distinct-pair contract (FR-5)',
+  'multimodal-looker': 'image capability fidelity — official/deepseek-flash',
+}) as Readonly<Record<string, string>>
+
+/** env 读取面（process.env 兼容；单测经 deps.routeEnv 注入，生产缺省=process.env）。 */
+export type TeamRouteEnv = Readonly<Record<string, string | undefined>>
+
+/** 席位 → 生产 env 对名（与 roster.ts routeEnvVars / l2-drive seatEnvNames 字节同构；测试钉死）。 */
+export function seatRouteEnvNames(seat: string): readonly [string, string] {
+  const stem = seat.toUpperCase().replace(/-/g, '_')
+  return [`OMO_${stem}_PROVIDER`, `OMO_${stem}_MODEL`]
+}
+
+/** resolveModelRoutes.readRouteField 同款读纪律：env>默认、trim、set-but-blank 具名抛。 */
+function readSeatRouteField(env: TeamRouteEnv, envVar: string, fallback: string): string {
+  const raw = env[envVar]
+  if (raw === undefined) return fallback
+  const trimmed = raw.trim()
+  if (trimmed.length === 0) {
+    throw new Error(
+      `team_create: ${envVar} is set but blank - unset it to use the production static-table `
+      + `route ("${fallback}") or give it a non-empty value`,
+    )
+  }
+  return trimmed
+}
+
+/**
+ * 成员席位路由 override 的**显式 opt-in 门**（F6c · F6-R2 MAJOR-1 修法①）。
+ * 缺席 ⇒ 未武装（本面完全不读 `OMO_<SEAT>_{PROVIDER,MODEL}`，生产 README 语义
+ * 原样）；仅 `"1"` ⇒ 武装；其它值（含 set-but-blank）⇒ 具名抛——测试层误配
+ * 若静默不武装，成员会带着生产路由跑完测试而全绿（假绿），比响亮失败更坏。
+ */
+export const TEAM_SEAT_ROUTE_OVERRIDE_OPT_IN_ENV = 'OMO_TEST_SEAT_ROUTE_OVERRIDE'
+
+export function resolveSeatRouteOverrideArmed(
+  env: TeamRouteEnv = process.env,
+): boolean {
+  const raw = env[TEAM_SEAT_ROUTE_OVERRIDE_OPT_IN_ENV]
+  if (raw === undefined) return false
+  if (raw.trim() === '1') return true
+  throw new Error(
+    `team_create: ${TEAM_SEAT_ROUTE_OVERRIDE_OPT_IN_ENV} is set to "${raw}" - the only accepted value is `
+    + `"1" (explicit test-layer opt-in that arms OMO_<SEAT>_{PROVIDER,MODEL} member-route overrides). `
+    + 'Unset it to keep the production static-table routes; a wrong value here fails loudly rather than '
+    + 'silently running members on production routes.',
+  )
+}
+
+/**
+ * 成员席位生效路由解析（F6c：显式 opt-in 门在前）。
+ * 未武装（默认/生产）⇒ **无条件静态表**：本函数不读任何 `OMO_<SEAT>_*`，
+ * 即使已文档化的生产 env 对（OMO_SISYPHUS_* / OMO_MULTIMODAL_LOOKER_*）在场
+ * 也不读不抛——那些由 omo-agents resolver 在自己的面上消费（F6-R2 MAJOR-1）。
+ * 武装 ⇒ 逐字段消费 override；成员席 ∈ 保护集 ⇒ 具名拒（防御臂：现役成员
+ * 均非保护席）；位置在 store.create 之前，零残账。
+ * `overrode` = 该席确已消费 override（日志/核对面）。
+ */
+export function resolveMemberSeatRoute(
+  seat: string,
+  fallback: { readonly provider: string; readonly model: string },
+  env: TeamRouteEnv = process.env,
+): { readonly provider: string; readonly model: string; readonly overrode: boolean } {
+  if (!resolveSeatRouteOverrideArmed(env)) {
+    return { provider: fallback.provider, model: fallback.model, overrode: false }
+  }
+  const protectedReason = PROTECTED_SEAT_ROUTES[seat]
+  if (protectedReason !== undefined) {
+    const [providerVar, modelVar] = seatRouteEnvNames(seat)
+    throw new Error(
+      `team_create: seat "${seat}" cannot be a team_create member seat while `
+      + `${TEAM_SEAT_ROUTE_OVERRIDE_OPT_IN_ENV}=1 - the seat is protected (${protectedReason}) `
+      + '(D25 - same refusal as the l2-drive precheck exit 2). Note: '
+      + `${providerVar}/${modelVar} is a documented production override pair that the omo-agents `
+      + 'boot resolver (model-routes.ts resolveModelRoutes) consumes for that seat\'s OWN route; '
+      + 'this refusal delimits the team_create member face only. Remove the seat from the roster to proceed.',
+    )
+  }
+  const [providerVar, modelVar] = seatRouteEnvNames(seat)
+  const provider = readSeatRouteField(env, providerVar, fallback.provider)
+  const model = readSeatRouteField(env, modelVar, fallback.model)
+  return {
+    provider,
+    model,
+    overrode: env[providerVar] !== undefined || env[modelVar] !== undefined,
+  }
+}
+
 // ── 宿主面的最小结构化声明（零 @deepseek-ai import，duck-typed ctx 纪律）────
 // 每个成员的形状都对照 dsh 安装件的真实类型收窄到本文件用得到的子集；
 // 真实类型：dsh-subagent/lib/types/types.d.ts（ContinuableStartSpec/
@@ -286,6 +425,12 @@ export interface TeamCreateDeps {
    * 就生效——本字段是 Config 从 apply 到 spec 校验的唯一通路。
    */
   readonly maxMembers?: number
+  /**
+   * F6b（D25 测试层成本钩子）：席位路由 override 的 env 读取面。**缺省=
+   * process.env**（生产 index.ts 不传——生产路径零装配变化）；单测注入静态
+   * 对象免污染进程环境。undefined/空对象 ⇒ 静态表逐字节（零行为变化）。
+   */
+  readonly routeEnv?: TeamRouteEnv
   // F1 (ARB-4 C2)：`runtimeShape` reader 入参退役——单形世界的准入判据是
   // executeTeamCreate 3.5 段的宿主必选件在场检查，不再是 shape 终态判定。
 }
@@ -352,6 +497,8 @@ interface MemberSpawnPlan {
   readonly initialPrompt: string
   /** 席位激活行（唯一形态 {agentPreset, agentOptions}；T12b 三件套已随旧形删）。 */
   readonly activation: TeamSeatActivationRow
+  /** 生效路由 = 静态表 agentOptions ⊕ env override（F6b；env 缺席=静态表逐字节）。 */
+  readonly agentOptions: { readonly provider: string; readonly model: string }
   readonly childId: string
 }
 
@@ -417,12 +564,25 @@ export async function executeTeamCreate(
     if (!activationSeat.ok) {
       throw new Error(`team_create: member '${member.name}' rejected — ${activationSeat.reason}`)
     }
+    // F6b/F6c 消费点（见文件头 override 段）：opt-in 门缺席⇒本面不读 env，
+    // fallback==静态表逐字节（生产 README 语义原样，F6-R2 MAJOR-1 已修）；
+    // opt-in 在册⇒逐字段 override 路由，成员席 ∈ 保护集⇒具名抛（防御臂）。
+    // 抛的位置在 store.create 之前，零残账（与 3.5 段在场检查同哲学）。
+    const route = resolveMemberSeatRoute(
+      member.seat,
+      activationSeat.activation.agentOptions,
+      deps.routeEnv ?? process.env,
+    )
+    if (route.overrode) {
+      console.log(`${LOG_PREFIX} seat '${member.seat}' route overridden by env -> ${route.provider}/${route.model} (test-layer override ACTIVE via ${TEAM_SEAT_ROUTE_OVERRIDE_OPT_IN_ENV}=1, D25)`)
+    }
     plans.push({
       name: member.name,
       seat: member.seat,
       ...(member.category === undefined ? {} : { category: member.category }),
       initialPrompt: member.prompt ?? TEAM_MEMBER_DEFAULT_INITIAL_PROMPT,
       activation: activationSeat.activation,
+      agentOptions: { provider: route.provider, model: route.model },
       childId: randomUUID(),
     })
   }
@@ -483,7 +643,10 @@ export async function executeTeamCreate(
           // 字符串在这里就没机会出现）。
           prompt: [{ type: 'text', text: plan.initialPrompt }],
           parent: lead,
-          agentOptions: { ...plan.activation.agentOptions },
+          // 生效路由：默认=TEAM_ROSTER_SEAT_ACTIVATIONS 静态表逐字（零变化），
+          // env override 对在册时=override（F6b 测试层成本钩子，见 override 段；
+          // agentPreset 恒静态表——override 只换路由不换 preset 引用）。
+          agentOptions: { ...plan.agentOptions },
           // agentPreset 引用 T3/T4 已注册 child preset id（零 resolve：引用
           // 来自 TEAM_ROSTER_SEAT_ACTIVATIONS 的现有 roster 数据，不新建）。
           agentPreset: plan.activation.agentPreset,

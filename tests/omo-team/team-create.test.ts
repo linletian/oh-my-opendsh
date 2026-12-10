@@ -38,11 +38,18 @@ import {
   createTeamCreateDefinition,
   executeTeamCreate,
   registerTeamCreateSurface,
+  resolveMemberSeatRoute,
+  resolveSeatRouteOverrideArmed,
+  seatRouteEnvNames,
+  TEAM_SEAT_ROUTE_OVERRIDE_OPT_IN_ENV,
   type TeamActivationSpec,
   type TeamAgent,
   type TeamContinuableChannel,
   type TeamMemberActivation,
 } from '../../patches/omo-dsh/omo-team/src/tools/team-create.ts'
+// F6b 防漂移钉的事实源：omo-agents 的 env 名派生表（roster.ts 的下游派生，
+// member-validator.test.ts 跨包 import 先例）——roster.ts routeEnvVars 漂移即红。
+import { DEFAULT_MODEL_ROUTES, MODEL_ROUTE_ENV_VARS } from '../../patches/omo-dsh/omo-agents/src/model-routes.ts'
 import {
   TEAM_ROSTER_SEAT_ACTIVATIONS,
   resolveTeamSeatActivation,
@@ -1078,5 +1085,250 @@ describe('F1 (ARB-4 C2) 单形准入——no shape reader, face presence decides
     await expect(executeTeamCreate({ inline_spec: VALID_SPEC }, exec(agent), { subagents: noActivation, store }))
       .rejects.toThrow(/carries no startActivation/)
     expect(store.participantOf(agent.session.header.id)).toBeUndefined()
+  })
+})
+
+// ── F6b (Phase6.5-T12b) · team_create 成员席位路由 override 消费 ──────────────
+// D25 / ARB-4 决策③落地（F6 INDEX.md §4 结构边界闭环）：成员 startActivation
+// 的 agentOptions 默认=TEAM_ROSTER_SEAT_ACTIVATIONS 静态表逐字节（零变化），
+// env 对 OMO_<SEAT>_{PROVIDER,MODEL} 在册⇒override（测试层成本钩子）。env 名
+// 消费经 roster.ts 派生的 MODEL_ROUTE_ENV_VARS 真值作键——两表防漂移，roster
+// 漂移即红。保护席（sisyphus/multimodal-looker）env 在场=具名拒（对齐 l2-drive
+// exit 2，零残账）。
+describe('F6b/F6c (Phase6.5-T12b/D25) — member-seat route override consumption at team_create (explicit opt-in gate, F6-R2 MAJOR-1)', { timeout: 20_000 }, () => {
+  const STUDIO = Object.freeze({ provider: 'studio2207', model: 'Qwen3.8-Flash-Next-oQ4e-mtp' })
+  const WORKER_SEATS = ['sisyphus-junior', 'hephaestus'] as const
+  const studioEnv = (seats: readonly string[]): Record<string, string> => {
+    const env: Record<string, string> = {}
+    for (const seat of seats) {
+      const pair = MODEL_ROUTE_ENV_VARS[seat as keyof typeof MODEL_ROUTE_ENV_VARS]
+      env[pair.provider] = STUDIO.provider
+      env[pair.model] = STUDIO.model
+    }
+    return env
+  }
+  // F6c (F6-R2 MAJOR-1) · 显式 opt-in 门：本面只在它在册时才读 OMO_<SEAT>_*。
+  const OPT_IN = Object.freeze({ [TEAM_SEAT_ROUTE_OVERRIDE_OPT_IN_ENV]: '1' })
+  /**
+   * README 明文记载的**生产** override env 对（README_zh-CN.md:98 sisyphus /
+   * :106 multimodal-looker、docs/manual-testing.md:20）——由 omo-agents 的
+   * resolveModelRoutes 在 boot 期消费，**不是** team_create 的入参。F6b 的
+   * 「全局 env 存在性门」让它们在场即抛（MAJOR-1）；F6c 后必须静默走静态表。
+   */
+  const DOCUMENTED_PROD_ENVS = Object.freeze([
+    Object.freeze({ name: 'sisyphus at its own default (production no-op)', env: { OMO_SISYPHUS_PROVIDER: 'deepseek-official', OMO_SISYPHUS_MODEL: 'deepseek-v4-pro' } }),
+    Object.freeze({ name: 'sisyphus to a different route (documented use)', env: { OMO_SISYPHUS_PROVIDER: 'studio2207', OMO_SISYPHUS_MODEL: 'Qwen3.8-27B-4bit' } }),
+    Object.freeze({ name: 'multimodal-looker pair (documented use)', env: { OMO_MULTIMODAL_LOOKER_PROVIDER: 'deepseek-official', OMO_MULTIMODAL_LOOKER_MODEL: 'deepseek-flash' } }),
+  ])
+
+  it('anti-drift pin: seatRouteEnvNames byte-matches roster.ts MODEL_ROUTE_ENV_VARS for both worker seats', () => {
+    for (const seat of WORKER_SEATS) {
+      expect(seatRouteEnvNames(seat)).toEqual([
+        MODEL_ROUTE_ENV_VARS[seat].provider,
+        MODEL_ROUTE_ENV_VARS[seat].model,
+      ])
+    }
+  })
+
+  it('opt-in gate: armed ONLY by OMO_TEST_SEAT_ROUTE_OVERRIDE=1 — absent (even with documented production env) ⇒ disarmed; illegal values refuse by name (F6c)', () => {
+    // 具名登记：OMO_TEST_ 前缀自证测试层作用域，与任何已文档化生产 env 名不碰撞。
+    expect(TEAM_SEAT_ROUTE_OVERRIDE_OPT_IN_ENV).toBe('OMO_TEST_SEAT_ROUTE_OVERRIDE')
+    expect(resolveSeatRouteOverrideArmed({})).toBe(false)
+    // 生产 README env 在场 ⇒ 仍未武装（那些归 omo-agents resolver，F6-R2 §5）。
+    for (const prod of DOCUMENTED_PROD_ENVS) {
+      expect(resolveSeatRouteOverrideArmed(prod.env)).toBe(false)
+    }
+    expect(resolveSeatRouteOverrideArmed(OPT_IN)).toBe(true)
+    expect(resolveSeatRouteOverrideArmed({ [TEAM_SEAT_ROUTE_OVERRIDE_OPT_IN_ENV]: ' 1 ' })).toBe(true)
+    // 误配具名抛：静默不武装意味着成员带着生产路由跑完全程而全绿（假绿）。
+    for (const bad of ['0', 'true', 'on', '', '   ', 'yes']) {
+      expect(() => resolveSeatRouteOverrideArmed({ [TEAM_SEAT_ROUTE_OVERRIDE_OPT_IN_ENV]: bad }))
+        .toThrow(/OMO_TEST_SEAT_ROUTE_OVERRIDE is set to .* only accepted value is "1"/s)
+    }
+  })
+
+  it('F6c MAJOR-1 regression pin: opt-in ABSENT ⇒ static table byte-exact and NO throw, even with documented production env pairs present (README semantics restored)', () => {
+    const fb = TEAM_ROSTER_SEAT_ACTIVATIONS.hephaestus.agentOptions
+    const fbJunior = TEAM_ROSTER_SEAT_ACTIVATIONS['sisyphus-junior'].agentOptions
+    expect(resolveMemberSeatRoute('hephaestus', fb, {})).toEqual({ provider: fb.provider, model: fb.model, overrode: false })
+    for (const prod of DOCUMENTED_PROD_ENVS) {
+      for (const [seat, fallback] of [['hephaestus', fb], ['sisyphus-junior', fbJunior]] as const) {
+        // F6b 在此硬抛（「route override refused」）；F6c 后：不读、不抛、静态表。
+        expect(() => resolveMemberSeatRoute(seat, fallback, prod.env)).not.toThrow()
+        expect(resolveMemberSeatRoute(seat, fallback, prod.env))
+          .toEqual({ provider: fallback.provider, model: fallback.model, overrode: false })
+      }
+    }
+    // 成员自身 env 在场但门未武装 ⇒ 同样不消费（生产默认零感知）。
+    expect(resolveMemberSeatRoute('hephaestus', fb, { [MODEL_ROUTE_ENV_VARS.hephaestus.provider]: STUDIO.provider }))
+      .toEqual({ provider: fb.provider, model: fb.model, overrode: false })
+  })
+
+  it('resolveMemberSeatRoute (opt-in ARMED): per-field override; set-but-blank throws naming the var; protected MEMBER seat refuses with honest wording (defensive arm)', () => {
+    const fb = TEAM_ROSTER_SEAT_ACTIVATIONS.hephaestus.agentOptions
+    // 武装 + env 缺席 ⇒ 仍静态表。
+    expect(resolveMemberSeatRoute('hephaestus', fb, OPT_IN)).toEqual({ provider: fb.provider, model: fb.model, overrode: false })
+    // resolveModelRoutes 同款逐字段纪律：只 override provider 时 model 仍走默认。
+    expect(resolveMemberSeatRoute('hephaestus', fb, { ...OPT_IN, [MODEL_ROUTE_ENV_VARS.hephaestus.provider]: STUDIO.provider }))
+      .toEqual({ provider: STUDIO.provider, model: fb.model, overrode: true })
+    expect(() => resolveMemberSeatRoute('hephaestus', fb, { ...OPT_IN, [MODEL_ROUTE_ENV_VARS.hephaestus.model]: '   ' }))
+      .toThrow(/OMO_HEPHAESTUS_MODEL is set but blank/)
+    // 防御臂：现役成员（hephaestus/sisyphus-junior）均非保护席 ⇒ 该判定只在
+    // roster 未来扩席时活；此处以受保护席作 seat 入参钉语义 + 钉文案为真。
+    for (const protectedSeat of ['sisyphus', 'multimodal-looker'] as const) {
+      const [pv, mv] = seatRouteEnvNames(protectedSeat)
+      expect(() => resolveMemberSeatRoute(protectedSeat, { provider: 'x', model: 'y' }, { ...OPT_IN, [pv]: STUDIO.provider }))
+        .toThrow(new RegExp(`seat "${protectedSeat}" cannot be a team_create member seat`))
+      // 文案改正：旧文案断言 "its production route stays untouched" 为**假**
+      // （生产 resolver 确实消费该对）；新文案必须点名 omo-agents resolver 并
+      // 把拒绝圈定在 team_create 成员面。
+      const err = (() => { try { resolveMemberSeatRoute(protectedSeat, { provider: 'x', model: 'y' }, { ...OPT_IN, [pv]: STUDIO.provider }) } catch (e) { return (e as Error).message } return '' })()
+      expect(err).toMatch(/resolveModelRoutes/)
+      expect(err).toMatch(/team_create member face only/)
+      expect(err).not.toMatch(/production route stays untouched/)
+      // 非成员席的保护 env 在场，即便武装，也不拦成员面。
+      expect(resolveMemberSeatRoute('hephaestus', fb, { ...OPT_IN, [mv]: 'deepseek-flash' }))
+        .toEqual({ provider: fb.provider, model: fb.model, overrode: false })
+    }
+  })
+
+  it('override ACTIVE (opt-in armed) ⇒ both member lanes ride the studio route; agentPreset stays the static-table reference', async () => {
+    const channel = makeActivationChannel()
+    const store = makeStore()
+    const { agent } = makeLeadAgent()
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined)
+    try {
+      const result = await executeTeamCreate({ inline_spec: VALID_SPEC }, exec(agent), {
+        subagents: channel, store, routeEnv: { ...OPT_IN, ...studioEnv(WORKER_SEATS) },
+      })
+      expect(result.status).toBe('active')
+      expect(channel.activations[0].agentOptions).toEqual(STUDIO) // analyst seat = sisyphus-junior
+      expect(channel.activations[1].agentOptions).toEqual(STUDIO) // builder seat = hephaestus
+      expect(channel.activations[0].agentPreset).toBe(TEAM_ROSTER_SEAT_ACTIVATIONS['sisyphus-junior'].agentPreset)
+      expect(channel.activations[1].agentPreset).toBe(TEAM_ROSTER_SEAT_ACTIVATIONS.hephaestus.agentPreset)
+      const overrideLines = log.mock.calls.map((c) => String(c[0])).filter((l) => l.includes('route overridden by env'))
+      expect(overrideLines.length).toBe(2)
+      // 日志如实点名 opt-in 来源（F6c：不再让读者以为生产默认就会这样）。
+      expect(overrideLines.every((l) => l.includes('OMO_TEST_SEAT_ROUTE_OVERRIDE=1'))).toBe(true)
+      // 静态表本体一字未动（消费覆盖不改数据源）。
+      expect(TEAM_ROSTER_SEAT_ACTIVATIONS.hephaestus.agentOptions).toEqual({ provider: 'deepseek-official', model: 'deepseek-v4-pro' })
+    } finally {
+      log.mockRestore()
+    }
+  })
+
+  it('gate disarmed ⇒ production static routes byte-exact + ZERO override log lines, whatever the env holds (zero-change iron law, F6c widened)', async () => {
+    // 未武装的三种在场形态：空 env / README 记载的生产 override env 对（F6b 在此
+    // 硬抛）/ 成员自身 override env 对（F6b 在此消费——F6c 后生产默认不读）。
+    const disarmedEnvs: Array<{ name: string; env: Record<string, string> }> = [
+      { name: 'empty', env: {} },
+      ...DOCUMENTED_PROD_ENVS.map((p) => ({ name: p.name, env: { ...p.env } })),
+      { name: 'member override env WITHOUT opt-in', env: studioEnv(WORKER_SEATS) },
+    ]
+    for (const variant of disarmedEnvs) {
+      const channel = makeActivationChannel()
+      const store = makeStore()
+      const { agent } = makeLeadAgent()
+      const log = vi.spyOn(console, 'log').mockImplementation(() => undefined)
+      try {
+        await executeTeamCreate({ inline_spec: VALID_SPEC }, exec(agent), { subagents: channel, store, routeEnv: variant.env })
+        expect(channel.activations[0].agentOptions, variant.name).toEqual({ provider: 'deepseek', model: 'deepseek-flash' })
+        expect(channel.activations[1].agentOptions, variant.name).toEqual({ provider: 'deepseek-official', model: 'deepseek-v4-pro' })
+        // 与 roster 默认路由同源（防两表漂移的第二面）。
+        expect(channel.activations[1].agentOptions).toEqual(DEFAULT_MODEL_ROUTES.hephaestus)
+        expect(log.mock.calls.map((c) => String(c[0])).filter((l) => l.includes('route overridden by env')).length, variant.name).toBe(0)
+      } finally {
+        log.mockRestore()
+      }
+    }
+  })
+
+  it('F6c MAJOR-1 tool-level pin: documented production env present WITHOUT opt-in ⇒ team_create succeeds (F6b threw here), zero ledger residue change', async () => {
+    for (const prod of DOCUMENTED_PROD_ENVS) {
+      const channel = makeActivationChannel()
+      const store = makeStore()
+      const { agent } = makeLeadAgent()
+      const log = vi.spyOn(console, 'log').mockImplementation(() => undefined)
+      try {
+        const result = await executeTeamCreate({ inline_spec: VALID_SPEC }, exec(agent), {
+          subagents: channel, store, routeEnv: { ...prod.env },
+        })
+        expect(result.status, prod.name).toBe('active')
+        expect(channel.activations.length, prod.name).toBe(2)
+        expect(channel.activations[1].agentOptions, prod.name).toEqual({ provider: 'deepseek-official', model: 'deepseek-v4-pro' })
+        expect(log.mock.calls.map((c) => String(c[0])).filter((l) => /refused/i.test(l)).length, prod.name).toBe(0)
+      } finally {
+        log.mockRestore()
+      }
+    }
+  })
+
+  it('illegal opt-in value at the tool face ⇒ named refusal BEFORE store.create, zero ledger residue (fail-loud on test misconfiguration)', async () => {
+    for (const bad of ['0', 'true', '']) {
+      const channel = makeActivationChannel()
+      const store = makeStore()
+      const { agent } = makeLeadAgent()
+      await expect(executeTeamCreate({ inline_spec: VALID_SPEC }, exec(agent), {
+        subagents: channel, store, routeEnv: { [TEAM_SEAT_ROUTE_OVERRIDE_OPT_IN_ENV]: bad, ...studioEnv(WORKER_SEATS) },
+      })).rejects.toThrow(/OMO_TEST_SEAT_ROUTE_OVERRIDE is set to/)
+      expect(channel.activations.length).toBe(0)
+      expect(store.participantOf(agent.session.header.id)).toBeUndefined()
+    }
+  })
+
+  it('process.env is the production default read face: disarmed there ⇒ static despite documented env; opt-in there ⇒ override rides; set-but-blank refuses; env restored byte-exact (hygiene)', async () => {
+    const names = [
+      ...seatRouteEnvNames('hephaestus'),
+      ...seatRouteEnvNames('sisyphus-junior'),
+      ...seatRouteEnvNames('sisyphus'),
+      TEAM_SEAT_ROUTE_OVERRIDE_OPT_IN_ENV,
+    ]
+    const saved = names.map((n) => process.env[n])
+    names.forEach((n) => { delete process.env[n] })
+    try {
+      // clean process.env，无 routeEnv ⇒ 静态表逐字节（生产路径语义）。
+      const channel = makeActivationChannel()
+      const store = makeStore()
+      const { agent } = makeLeadAgent()
+      await executeTeamCreate({ inline_spec: VALID_SPEC }, exec(agent), { subagents: channel, store })
+      expect(channel.activations[1].agentOptions).toEqual({ provider: 'deepseek-official', model: 'deepseek-v4-pro' })
+      // 生产裸 process.env 里 README 记载的生产 override 在场、门未武装 ⇒ 不读不抛。
+      process.env.OMO_SISYPHUS_PROVIDER = 'studio2207'
+      process.env.OMO_SISYPHUS_MODEL = 'Qwen3.8-27B-4bit'
+      const channelP = makeActivationChannel()
+      await executeTeamCreate({ inline_spec: VALID_SPEC }, exec(agent), { subagents: channelP, store: makeStore() })
+      expect(channelP.activations[1].agentOptions).toEqual({ provider: 'deepseek-official', model: 'deepseek-v4-pro' })
+      // 成员 override env 在场但门未武装 ⇒ 同样静态（F6b 在此会消费——已收紧）。
+      process.env[MODEL_ROUTE_ENV_VARS.hephaestus.provider] = STUDIO.provider
+      process.env[MODEL_ROUTE_ENV_VARS.hephaestus.model] = STUDIO.model
+      const channelD = makeActivationChannel()
+      await executeTeamCreate({ inline_spec: VALID_SPEC }, exec(agent), { subagents: channelD, store: makeStore() })
+      expect(channelD.activations[1].agentOptions).toEqual({ provider: 'deepseek-official', model: 'deepseek-v4-pro' })
+      // 武装（process.env 真读）⇒ 成员实走 override。
+      process.env[TEAM_SEAT_ROUTE_OVERRIDE_OPT_IN_ENV] = '1'
+      const channel2 = makeActivationChannel()
+      const store2 = makeStore()
+      const lead2 = makeLeadAgent()
+      await executeTeamCreate({ inline_spec: VALID_SPEC }, exec(lead2.agent), { subagents: channel2, store: store2 })
+      expect(channel2.activations[1].agentOptions).toEqual(STUDIO)
+      // set-but-blank 经 process.env 同样具名抛（武装态下）。
+      process.env[MODEL_ROUTE_ENV_VARS.hephaestus.model] = ''
+      const channel3 = makeActivationChannel()
+      await expect(executeTeamCreate({ inline_spec: VALID_SPEC }, exec(lead2.agent), { subagents: channel3, store: makeStore() }))
+        .rejects.toThrow(/OMO_HEPHAESTUS_MODEL is set but blank/)
+      expect(channel3.activations.length).toBe(0)
+    } finally {
+      names.forEach((n, i) => {
+        if (saved[i] === undefined) delete process.env[n]
+        else process.env[n] = saved[i]
+      })
+    }
+    // byte-exact 还原 ⇒ 生产路由腿复绿（负例还原自证）。
+    const channel4 = makeActivationChannel()
+    const store4 = makeStore()
+    const lead4 = makeLeadAgent()
+    await executeTeamCreate({ inline_spec: VALID_SPEC }, exec(lead4.agent), { subagents: channel4, store: store4 })
+    expect(channel4.activations[0].agentOptions).toEqual({ provider: 'deepseek', model: 'deepseek-flash' })
+    expect(channel4.activations[1].agentOptions).toEqual({ provider: 'deepseek-official', model: 'deepseek-v4-pro' })
   })
 })
