@@ -397,15 +397,15 @@ describe('P5-T5 executeTeamCreate — first-failure rollback', { timeout: 20_000
     const message = (err as Error).message
     expect(message).toContain('team_create rolled back')
     expect(message).toContain("member 'deep-builder' failed to start")
-    expect(message).toContain('1 already-created member(s) interrupted and drained')
+    expect(message).toContain('1 already-created member(s) interrupted and precisely disposed')
 
-    // The FIRST child was created, so it must be interrupted + drained.
+    // The FIRST child was created, so it must be interrupted + precisely
+    // disposed. F3/ARB-4 C3: 回滚**不再固定尾步整树 drain**——drainDescendants
+    // 会把 lead 永久关进 closingRoots，正常回滚逐 activation 精确收柄即可。
     const firstChildId = channel.starts[0]!.childId!
     expect(channel.interrupts).toEqual([{ targetSessionId: firstChildId, authorityKind: 'ancestor' }])
-    // T12b-B1a 单形回滚：逐成员精确 dispose + 整树兜底 drainDescendants([lead])。
     expect(channel.disposeCalls.get('structure-analyst')).toBe(1)
-    expect(channel.drains).toHaveLength(1)
-    expect(channel.drains[0]!.parents).toHaveLength(1)
+    expect(channel.drains).toHaveLength(0)
 
     // The run reached 'failed'. teamOfLead reads the ledger REGARDLESS of
     // status (it returns the row), so it still names the failed run; the
@@ -451,15 +451,16 @@ describe('P5-T5 executeTeamCreate — first-failure rollback', { timeout: 20_000
     expect(message).toContain(`host returned childId rogue-host-id-2 for reserved ${channel.starts[1]!.childId}`)
     expect(message).toContain('team_create rolled back')
     expect(message).toContain("member 'deep-builder' failed to start")
-    expect(message).toContain('1 already-created member(s) interrupted and drained')
+    expect(message).toContain('1 already-created member(s) interrupted and precisely disposed')
 
     // Rollback fired on the ALREADY-CREATED member only: child 0 gets the
-    // interrupt + drain; the rogue id was never adopted into startedChildIds.
+    // interrupt + precise dispose; the rogue id was never adopted into
+    // startedChildIds——未入账的违约 id 无人认领、也从未被整树兜底牵连
+    // （F3/C3：正常回滚零 drain，兜底只属于在册句柄缺位的 GAP）。
     const firstChildId = channel.starts[0]!.childId!
     expect(channel.interrupts).toEqual([{ targetSessionId: firstChildId, authorityKind: 'ancestor' }])
-    // 违约 id 不被采纳：dispose 只覆盖真建成的 member 1，兜底照开一次。
     expect(channel.disposeCalls.get('structure-analyst')).toBe(1)
-    expect(channel.drains).toHaveLength(1)
+    expect(channel.drains).toHaveLength(0)
 
     // The run reached 'failed' and the lead is freed to retry.
     expect(store.teamOfLead('lead-session-1')?.status).toBe('failed')
@@ -877,7 +878,7 @@ describe('P6.5-T10 executeTeamCreate — child-preset 新臂：扁平 startActiv
     expect(channel.drains).toHaveLength(0)
   })
 
-  it('rollback on second member: interrupts + precisely disposes the created member, forgets handles, then whole-tree drainsDescendants([lead])', async () => {
+  it('rollback on second member: interrupts + precisely disposes the created member, forgets handles, ZERO whole-tree drain on the normal rollback (F3/ARB-4 C3)', async () => {
     const channel = makeActivationChannel()
     const store = makeStore()
     const { agent } = makeLeadAgent()
@@ -889,14 +890,46 @@ describe('P6.5-T10 executeTeamCreate — child-preset 新臂：扁平 startActiv
     }
     const err = await executeTeamCreate({ inline_spec: VALID_SPEC }, exec(agent), { subagents: channel, store }).catch((e) => e)
     expect(String(err.message)).toContain("team_create rolled back: member 'deep-builder' failed to start")
-    // 首成员：interrupt(ancestor) + dispose 恰一次 + 退账 + 整树兜底 drain。
+    // 首成员：interrupt(ancestor) + dispose 恰一次 + 退账；**零整树 drain**
+    // （把 drain 加回正常回滚尾步=本钉红）。
     expect(channel.interrupts).toEqual([{ targetSessionId: channel.activations[0]!.childId, authorityKind: 'ancestor' }])
     expect(channel.handles[0]!.disposeCalls).toBe(1)
     const runId = err.message.match(/team (\S+) is failed/)![1]!
     expect(store.get(runId)!.status).toBe('failed')
     expect(store.retainedActivationHandles(runId).size).toBe(0) // dispose 全成功 → 退账
+    expect(channel.drains).toHaveLength(0)
+    // 返回文本明示：精确 dispose 为主、会话仍可委派；不冒报 DRAINING。
+    expect(String(err.message)).toContain('precise-dispose-only, NO whole-tree drain')
+    expect(String(err.message)).not.toContain('DRAINING')
+  })
+
+  it('rollback GAP (started member lost its handle): whole-tree backstop fires ONCE and the error says DRAINING (C3-④)', async () => {
+    const channel = makeActivationChannel()
+    const store = makeStore()
+    const { agent } = makeLeadAgent()
+    // 违约构造 = recordActivation 之后句柄立刻丢账（跨 epoch 漏记的可测形状，
+    // 与 team-delete OBS-1 腿同一构造家族）：成员已在 durable 账上（roster 有
+    // activationName）、已进 startedChildIds，句柄账却是空的——精确面无覆盖。
+    const origRecord = store.recordActivation.bind(store)
+    const origStart = channel.startActivation!.bind(channel)
+    channel.startActivation = async (spec) => {
+      if (spec.name === 'deep-builder') throw new Error('mock: second member rejected')
+      return origStart(spec)
+    }
+    store.recordActivation = (async (teamRunId: string, memberName: string, activation: never) => {
+      await origRecord(teamRunId, memberName, activation)
+      if (memberName === 'structure-analyst') store.forgetActivationHandles(teamRunId)
+    }) as typeof store.recordActivation
+    const err = await executeTeamCreate({ inline_spec: VALID_SPEC }, exec(agent), { subagents: channel, store }).catch((e) => e)
+    const msg = String(err.message)
+    expect(msg).toContain('team_create rolled back')
+    // GAP 兜底恰一次，且错误文本**明示** DRAINING（缺这半句=本钉红）。
     expect(channel.drains).toHaveLength(1)
-    expect(channel.drains[0]!.parents[0]).toBe(agent) // drainDescendants([lead])
+    expect(channel.drains[0]!.parents[0]).toBe(agent)
+    expect(msg).toContain('activation ledger GAP')
+    expect(msg).toContain('structure-analyst')
+    expect(msg).toContain('NOW DRAINING/CLOSED')
+    expect(store.get(msg.match(/team (\S+) is failed/)![1]!)!.status).toBe('failed')
   })
 
   // T10 微修腿（评审2号 B1-MAJOR / 变异 MU-1）：既有回滚腿只钉「dispose 全成功 →
@@ -930,9 +963,10 @@ describe('P6.5-T10 executeTeamCreate — child-preset 新臂：扁平 startActiv
     const handles = store.retainedActivationHandles(runId)
     expect(handles.size).toBe(1)
     expect(handles.get('structure-analyst')!.childId).toBe(channel.activations[0]!.childId)
-    // dispose 恰一次尝试（不重放）；整树兜底 drain 照跑，不因 dispose 失败跳过。
+    // dispose 恰一次尝试（不重放）；F3/ARB-4 C3-③：dispose fault **不升级
+    // 整树关停**——epoch 留在账上等 B2 精确重试，drainDescendants 不调。
     expect(channel.handles[0]!.disposeCalls).toBe(1)
-    expect(channel.drains).toHaveLength(1)
+    expect(channel.drains).toHaveLength(0)
   })
 
   it('DUPLICATE_AGENT_NAME → fail-loud with actionable text, run failed, first member rolled back', async () => {
@@ -947,7 +981,8 @@ describe('P6.5-T10 executeTeamCreate — child-preset 新臂：扁平 startActiv
     expect(msg).toContain('ACTION:')            // 可行动错误（裁定③）
     expect(msg).toContain('team_create rolled back')
     expect(channel.handles[0]!.disposeCalls).toBe(1)
-    expect(channel.drains).toHaveLength(1)
+    // F3/C3：句柄在册精确 dispose ⇒ 回滚零整树 drain（旧"回滚必 drain"已废）。
+    expect(channel.drains).toHaveLength(0)
   })
 
   it('host violating the reserved childId breaks loudly (same contract text as legacy)', async () => {
@@ -997,7 +1032,7 @@ describe('P6.5-T10 executeTeamCreate — child-preset 新臂：扁平 startActiv
     const runId = msg.match(/team (\S+) is failed/)![1]!
     expect(store.get(runId)!.status).toBe('failed')
     expect(store.retainedActivationHandles(runId).size).toBe(0)
-    expect(msg).toContain('0 already-created member(s) interrupted and drained')
+    expect(msg).toContain('0 already-created member(s) interrupted and precisely disposed')
     // 拒收不等于吞掉：仍走首败回滚骨架（run 翻 failed + 原文冒泡）。
     expect(msg).toContain('team_create rolled back')
   })

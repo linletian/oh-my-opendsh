@@ -526,8 +526,9 @@ export async function executeTeamCreate(
 
   // 首败回滚骨架（先翻 failed 让嵌套闸即时松绑，再 interrupt 已建成员——
   // authority 'ancestor' 携 lead 活体，语义对齐上游 spawn-members 的首败
-  // 回滚 + 任务书 P5-T5 钉死序）：句柄精确 dispose + 整树兜底
-  // drainDescendants([lead])。
+  // 回滚 + 任务书 P5-T5 钉死序）：**句柄精确 dispose 为主**（F3/ARB-4 C3：
+  // 整树 drainDescendants([lead]) 不再是固定尾步，仅 ledger GAP 才兜底一次
+  // 并明示 DRAINING）。
   async function rollBackFirstFailure(teamRunId: string, failedMember: string, lead: TeamAgent, err: unknown): Promise<Error> {
     // `lead` 作参数收 narrow：外层 `let lead` 的判空 narrowing 不跨进嵌套函数（TS），
     // 而两个调用点都已在同一函数体内判过 undefined——把活体 lead 交进来再也不会是 undefined。
@@ -544,32 +545,45 @@ export async function executeTeamCreate(
     // Q-6 幂等）。清单 = store 的 T10 账（唯一读面）；全部 dispose 成功才
     // forgetActivationHandles 退账——有 fault 就把清单留在账上，让 B2 的
     // team_delete 重试腿还能看见未收摊的 epoch（响亮优于静默丢）。
-    {
-      let disposeFaults = 0
-      for (const [memberName, activation] of deps.store.retainedActivationHandles(teamRunId)) {
-        try {
-          await activation.dispose()
-        } catch (rollbackErr) {
-          disposeFaults += 1
-          faults.push(`dispose ${memberName}: ${describeError(rollbackErr)}`)
-        }
-      }
-      if (disposeFaults === 0) deps.store.forgetActivationHandles(teamRunId)
-    }
-    // 有已建成员才 drain：空清单不调通道（drain([]) 是通道上的无意义往返，
-    // 零成员回滚的真相是「什么都没发生」，不是「drain 了零个」）。
-    if (startedChildIds.length > 0) {
+    let disposeFaults = 0
+    const retained = deps.store.retainedActivationHandles(teamRunId)
+    for (const [memberName, activation] of retained) {
       try {
-        // 整树兜底（逐成员 dispose 之外的第二道闸，plan §4.6 team-delete
-        // 同构语义的 create 回滚腿）：入参是活体 lead Agent（typert 签名）。
+        await activation.dispose()
+      } catch (rollbackErr) {
+        disposeFaults += 1
+        faults.push(`dispose ${memberName}: ${describeError(rollbackErr)}`)
+      }
+    }
+    if (disposeFaults === 0) deps.store.forgetActivationHandles(teamRunId)
+    // F3 / ARB-4 C3——回滚同样以精确 dispose 为主，整树 drain 不再是固定尾步：
+    // rc.2 `drainDescendants([lead])` 把 lead 加进 closingRoots 后**永久关掉
+    // 该会话的一切后续委派**（manager.ts:289-298 + assertAdmitting :693-706），
+    // "回滚一次就把 lead 的委派永久闭死"正是 R2-M1 要拆的洞。兜底只属于
+    // **ledger GAP**：已建成员（startedChildIds 在场、activation 已入 durable
+    // 账）却在句柄账缺位（recordActivation 未竟/句柄漏记），精确面覆盖不到
+    // 才开火，且开火即在错误文本**明示** DRAINING；普通 dispose fault 走上方
+    // 留账纪律（epoch 留在账上等 B2 重试），不自动扩大成整树关停。
+    const gapNames = plans
+      .filter((plan) => startedChildIds.includes(plan.childId))
+      .map((plan) => plan.name)
+      .filter((name) => !retained.has(name))
+    let backstopFired = false
+    if (gapNames.length > 0) {
+      backstopFired = true
+      try {
         await deps.subagents.drainDescendants([lead])
       } catch (rollbackErr) {
         faults.push(`drain: ${describeError(rollbackErr)}`)
       }
+      console.log(
+        `${LOG_PREFIX} NOTE team ${teamRunId}: rollback activation ledger GAP — member(s) ${gapNames.join(', ')} started (durable activation on the roster) but have NO retained handle; precise dispose could not cover them, the whole-tree backstop drainDescendants([lead]) fired once — EXPLICIT: this lead session's delegation is now DRAINING/CLOSED, further delegation on this root throws DRAINING until the root session disposes, and non-team children of the same tree were drained too`,
+      )
     }
     return new Error(
       `team_create rolled back: member '${failedMember}' failed to start: ${describeError(err)} — `
-      + `${startedChildIds.length} already-created member(s) interrupted and drained; team ${teamRunId} is failed`
+      + `${startedChildIds.length} already-created member(s) interrupted and precisely disposed (precise-dispose-only, NO whole-tree drain; this session stays open for new delegation); team ${teamRunId} is failed`
+      + `${backstopFired ? ` — WARNING: activation ledger GAP (${gapNames.join(', ')}) forced the whole-tree backstop drainDescendants([lead]); this lead session's delegation is NOW DRAINING/CLOSED until the root session disposes (non-team children of the same tree drained too)` : ''}`
       + `${faults.length > 0 ? ` (rollback faults: ${faults.join('; ')})` : ''}`,
     )
   }

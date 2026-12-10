@@ -194,7 +194,8 @@ describe('P5-T7 executeTeamDelete — DELETABLE 门禁', { timeout: 20_000 }, as
     // 表是法、TEARDOWN_FAULT 是实证，两例合读才是序（评审 T7-NIT 的如实措辞）。
     const states = store.listAll().filter((row) => row.teamRunId === teamRunId).map((row) => row.status)
     expect(states).toEqual(['deleted'])
-    // interrupt+drain 调用序：逐成员 interrupt（ancestor=lead）→ 一把 drain。
+    // interrupt 调用序：逐成员 interrupt（ancestor=lead）；收柄=逐 activation
+    // 精确 dispose（F3/ARB-4 C3 后不再有一把整树 drain——见下面的零 drain 钉）。
     expect(channel.interrupts.map((row) => row.targetSessionId)).toEqual(['child-analyst', 'child-builder'])
     // 调用参数**逐字钉死**（评审 T7-MAJOR 的单测半）：深等值携**活体实例**，
     // 与 T5 回滚臂对拍——team-create.test.ts:306/:358 钉的是同一对语义
@@ -214,12 +215,16 @@ describe('P5-T7 executeTeamDelete — DELETABLE 门禁', { timeout: 20_000 }, as
     // keepInbox:false——「保 inbox」的 e2e 主锚因此不在参数面而在通道面
     // （delete 后原生再投落库：drive.mjs postDeleteNativeDeliveryLandedAtAnalyst）。
     expect(channel.interrupts.every((row) => Object.keys(row.authority).sort().join(',') === 'agent,kind')).toBe(true)
-    // T12b-B1a：drain = 整树兜底 drainDescendants([lead]) 恰一次（活体 lead）。
-    expect(channel.drains).toHaveLength(1)
-    expect(channel.drains[0]!.parentId).toBe(LEAD)
-    expect(channel.drains[0]!.parents[0]).toBe(leadAgent)
+    // F3 (ARB-4 C3)：正常路径**零整树 drain**——drainDescendants 会把 lead
+    // 永久关进 closingRoots（rc.2 manager.ts:289-298），正常拆除只走逐
+    // activation 精确 dispose；把 drain 加回正常路径 = 本钉当场红（R2-M1）。
+    expect(channel.drains).toHaveLength(0)
     // 逐成员精确 dispose 各恰一次（句柄账唯一读面）。
     expect([...channel.disposeCalls.entries()]).toEqual([['analyst', 1], ['builder', 1]])
+    // 返回面明示：正常拆除=精确 dispose 为主、会话仍可委派（不得冒报的相反面
+    // 在下面 GAP 兜底腿钉 DRAINING）。
+    expect(result.note).toContain('NO whole-tree drain')
+    expect(result.note).toContain('stays open for new delegation')
     // tombstone：状态行在、参与索引撤。
     expect(store.get(teamRunId)!.status).toBe('deleted')
     expect(store.participantOf(LEAD)).toBeUndefined()
@@ -251,14 +256,20 @@ describe('P5-T7 executeTeamDelete — DELETABLE 门禁', { timeout: 20_000 }, as
     const { deps, teamRunId, store } = await makeFixture()
     await approveBoth(store, teamRunId)
     await executeTeamDelete({ teamRunId }, { agent: makeAgent(LEAD), signal: abortSignal }, deps)
+    // F3/ARB-4 C3-⑤ 的取证前置：首轮拆除已把句柄账退空。
+    expect(store.retainedActivationHandles(teamRunId).size).toBe(0)
     const again = await executeTeamDelete({ teamRunId }, { agent: makeAgent(LEAD), signal: abortSignal }, deps)
     expect(again.status).toBe('deleted')
     expect(store.get(teamRunId)!.status).toBe('deleted')
+    // C3-⑤ 正钉：重删**零开火**——句柄账空是已收摊事实，不得把带
+    // activationName 的历史成员误判成 GAP 再开整树兜底永久闭闸。
+    expect((deps.subagents as unknown as MockChannel).drains).toHaveLength(0)
+    expect(again.note).toContain('idempotent re-delete')
   })
 })
 
 describe('P5-T7 executeTeamDelete — force 旁路与 lead-only', { timeout: 20_000 }, async () => {
-  it('force tears down RUNNING members: force-complete first, then interrupt + drain', async () => {
+  it('force tears down RUNNING members: force-complete first, then interrupt + precise dispose (zero whole-tree drain)', async () => {
     const { deps, teamRunId, store, channel } = await makeFixture()
     await store.setMemberPhase(teamRunId, 'analyst', 'running')
     await store.setMemberPhase(teamRunId, 'builder', 'running')
@@ -271,7 +282,8 @@ describe('P5-T7 executeTeamDelete — force 旁路与 lead-only', { timeout: 20_
     expect(result.forceCompletedMembers).toEqual(['analyst', 'builder'])
     expect(result.interruptedSessionIds).toEqual(['child-analyst', 'child-builder'])
     expect(channel.interrupts).toHaveLength(2)
-    expect(channel.drains).toHaveLength(1)
+    // F3/C3：force 也不豁免整树 drain——句柄账全覆盖就精确收柄，零兜底。
+    expect(channel.drains).toHaveLength(0)
     expect(store.get(teamRunId)!.status).toBe('deleted')
   })
 
@@ -367,8 +379,9 @@ describe('P5-T7 executeTeamDelete — force 旁路与 lead-only', { timeout: 20_
     expect(store.get(teamRunId)!.status).toBe('deleted')
   })
 
-  it('P5-T16 (MAJOR-1) a drain fault does NOT close the ledger — the run stays deleting and may retry', async () => {
-    // 第二轮评审 MAJOR-1 的正面腿：**drain 失败不许收账**。
+  it('P5-T16 (MAJOR-1) recast on the GAP-only backstop: a drain fault does NOT close the ledger, DRAINING is disclosed, retry completes', async () => {
+    // 第二轮评审 MAJOR-1 的正面腿（F3/ARB-4 C3 后重铸：整树 drain 只活在
+    // GAP 兜底路上，本腿因此把 failDrain 配在 GAP 形状上）。
     // 原生 `interrupt` 只是发起异步取消；DSH 的 `drainChildren` 在
     // exact-live-parent 校验失败时**在任何 child release 之前**抛
     // `UNAUTHORIZED`（dsh-subagent/lib/index.js:929-940）——所以 drain 失败
@@ -376,23 +389,28 @@ describe('P5-T7 executeTeamDelete — force 旁路与 lead-only', { timeout: 20_
     // 参与索引）会制造**无主且仍在运行**的成员。
     const { deps, teamRunId, store, channel } = await makeFixture()
     await approveBoth(store, teamRunId)
+    // GAP 构造（兜底开火的唯一合法入口）：句柄账清掉，activationName 仍在。
+    store.forgetActivationHandles(teamRunId)
     channel.failDrain = true
     const err = await rejectionOf(executeTeamDelete({ teamRunId }, { agent: makeAgent(LEAD), signal: abortSignal }, deps))
     expect(err.code).toBe('TEARDOWN_FAULT')
     expect(err.message).toContain('drain:')
     expect(err.message).toContain('the ledger is NOT closed')
+    // C3-④ 的抛出半：兜底已开火（root 先入 closingRoots 再 dispose），错误
+    // 文本必须明示 DRAINING，不得只留后台日志。
+    expect(err.message).toContain('DRAINING')
     // 账留在 deleting，参与索引**不动**（成员仍属于本队，不是孤儿）。
-    // （`participationOfMember` 刻意**不**按状态过滤——那正是「成员还属于本队」
-    // 的读面；`participantOf` 会按 ACTIVE 三态过滤，`deleting` 不在其中。）
     expect(store.get(teamRunId)!.status).toBe('deleting')
     expect(store.participationOfMember('child-analyst')).toBeDefined()
     expect(store.participationOfMember('child-builder')).toBeDefined()
-    // 重跑即续上（interrupt/drain 幂等）。
+    expect(channel.drains).toHaveLength(1)
+    // 重跑即续上（GAP 重算→兜底再开一次，幂等）。
     channel.failDrain = false
     const retry = await executeTeamDelete({ teamRunId }, { agent: makeAgent(LEAD), signal: abortSignal }, deps)
     expect(retry.status).toBe('deleted')
     expect(store.get(teamRunId)!.status).toBe('deleted')
     expect(store.participationOfMember('child-analyst')).toBeUndefined()
+    expect(channel.drains).toHaveLength(2)
   })
 
   it('P5-T16 (MINOR-6) the idempotent re-delete succeeds (deleted is terminal — no INVALID_TRANSITION)', async () => {
@@ -463,17 +481,17 @@ describe('P5-T7 team-delete vocabulary & surface', { timeout: 20_000 }, async ()
   })
 })
 
-// ── P6.5-T10-B2 · 拆除双形：activation 臂（0.2.2-rc.2）+ OBS-1 兜底 ─────────
+// ── P6.5-T10-B2 · activation 臂（0.2.2-rc.2）+ OBS-1 兜底（F3/C3 收窄）────
 // T12b-B1a：上面的整份文件已整体翻上 activation 单形（legacy drain 臂已删）；
-// 这一段钉 activation 臂的精确性细节（OBS-1/fault 不退账/零孤儿）：
+// F3 (ARB-4 C3) 再收窄一档——**精确 dispose 为主，整树 drain 仅限 GAP 兜底**：
 //   * **精确性**：逐成员 interrupt（成功开火集）→ 逐成员 dispose **恰一次/枚**
-//     → 整树兜底 `drainDescendants([lead])` **恰一次**；`drainContinuable
-//     Children` 与 `startContinuable` 在本臂**一次都不许出现**（旧臂混进新形
-//     的每一次调用都是可测的谎）；
-//   * **OBS-1（B1 遗留验收条目：违约句柄不入账）**：账上有 activationName 却
-//     没有句柄的成员，兜底闸必须为他們开火并留下可 grep 的具名 GAP 行；
-//   * **fault 不退账（MU-1 同构）**：dispose 失败 ⇒ 句柄账留在账上、账停在
-//     'deleting'、兜底照开（不受 dispose 成败门约束）；
+//     → 正常路径整树兜底 **零调用**（把 drain 加回正常尾步=当场红）；
+//     `drainContinuableChildren` 与 `startContinuable` 在本臂**一次都不许出现**；
+//   * **OBS-1（违约句柄不入账）**：账上有 activationName 却没有句柄的成员，
+//     兜底闸为他們开火一次并留具名 GAP 行，**且 NOTE/返回都明示 DRAINING**
+//     （C3-④）；deleted 重删不再误判 GAP（C3-⑤，兜底不再开火）；
+//   * **fault 不退账（MU-1 同构）**：dispose/interrupt fault ⇒ 句柄账留在账上、
+//     账停在 'deleting'、**不自动升级整树关停**（C3-③），重试腿逐枚精确重放；
 //   * **零孤儿（Q-6）**：只经 store 面 + 多轮采样断言（句柄账 size、参与索引、
 //     run 态）——不依赖 agents.list/agents.get 任一枚（rc.2 activation 子不在
 //     ctx.agents 里，拿它当存活面就是 T9 评审 F-01 那种恒真断言）。
@@ -576,7 +594,7 @@ async function makeActivationFixture(names: readonly string[] = ['analyst', 'bui
 }
 
 describe('P6.5-T10-B2 executeTeamDelete — activation arm precision (0.2.2-rc.2)', { timeout: 20_000 }, () => {
-  it('per-member interrupt + dispose×1 per handle + drainDescendants([lead]) exactly once; the legacy arm is never touched', async () => {
+  it('per-member interrupt + dispose×1 per handle, ZERO whole-tree drain on the normal path (F3/ARB-4 C3); the legacy arm is never touched', async () => {
     const { deps, teamRunId, store, channel, leadAgent } = await makeActivationFixture()
     // 采样第 0 轮（拆除前）：句柄账满、参与账在。
     expect(store.retainedActivationHandles(teamRunId).size).toBe(2)
@@ -591,8 +609,13 @@ describe('P6.5-T10-B2 executeTeamDelete — activation arm precision (0.2.2-rc.2
     // 精确 dispose：每枚句柄恰一次，且发生在 interrupt 之后（先停火再收柄）。
     expect([...channel.handles.values()].map((handle) => handle.disposeCalls)).toEqual([1, 1])
     expect(channel.disposeOrder).toEqual(['analyst', 'builder'])
-    // 整树兜底恰一次，入参就是活体 lead 单例。
-    expect(channel.backstopCalls).toEqual([{ parentId: LEAD, sameAsLead: true }])
+    // F3/ARB-4 C3 的**红证钉**：正常路径（句柄账全覆盖、dispose 全成功）
+    // 整树 drain **零调用**——把一把 drainDescendants([lead]) 加回正常尾步，
+    // 本钉当场红（同一钉在 drive.mjs 的 delete→explore 尾腿有真机互证）。
+    expect(channel.backstopCalls).toHaveLength(0)
+    // 返回面明示"仍可委派"（不冒报的相反面由 OBS-1 腿钉 DRAINING）。
+    expect(result.note).toContain('NO whole-tree drain')
+    expect(result.note).toContain('stays open for new delegation')
     // 旧臂零调用。
     expect(channel.legacyDrainCalls).toBe(0)
     // 采样第 1 轮（成功后）：句柄账退空、参与索引撤账、run 落在 deleted。
@@ -625,12 +648,23 @@ describe('P6.5-T10-B2 executeTeamDelete — activation arm precision (0.2.2-rc.2
     expect(gapLines).toHaveLength(1)
     expect(gapLines[0]).toContain('analyst')
     expect(gapLines[0]).toContain('builder')
+    // C3-④ 明示钉：兜底开火的 NOTE 与工具返回必须都说出 DRAINING——只写
+    // "loud-but-checked" 不再够格（把 EXPLICIT/DRAINING 从句子里删掉=本钉红）。
+    expect(gapLines[0]).toContain('DRAINING')
+    expect(result!.note).toContain('WARNING')
+    expect(result!.note).toContain('DRAINING/CLOSED')
     // 采样两轮（成功收口后）：句柄账仍空、零孤儿、run 终态——不经 agents 面。
     expect(store.retainedActivationHandles(teamRunId).size).toBe(0)
     expect(store.get(teamRunId)!.status).toBe('deleted')
+    // C3-⑤ 的 GAP 形态腿：兜底收过账的 deleted run 重删——deleted 入口态
+    // 不再把带 activationName 的历史成员判成 GAP，兜底**不再开火**。
+    const again = await executeTeamDelete({ teamRunId }, { agent: leadAgent, signal: abortSignal }, deps)
+    expect(again.status).toBe('deleted')
+    expect(channel.backstopCalls).toHaveLength(1)
+    expect(again.note).toContain('idempotent re-delete')
   })
 
-  it('a dispose fault keeps the handle ledger open, fires the backstop anyway, and leaves the run in deleting', async () => {
+  it('a dispose fault keeps the handle ledger open, does NOT escalate to a whole-tree drain, and leaves the run in deleting', async () => {
     const { deps, teamRunId, store, channel } = await makeActivationFixture()
     const leadAgent = makeAgent(LEAD)
     channel.failDisposeOn.add('analyst')
@@ -639,25 +673,28 @@ describe('P6.5-T10-B2 executeTeamDelete — activation arm precision (0.2.2-rc.2
     expect(err.message).toContain('dispose: analyst')
     // MU-1 纪律：有 fault ⇒ 不退账（builder 那枚已成功也留在账上，重试腿看得见）。
     expect(store.retainedActivationHandles(teamRunId).size).toBe(2)
-    // 兜底不受 dispose 成败门约束（OBS-1 的无条件半）。
-    expect(channel.backstopCalls).toHaveLength(1)
+    // F3/ARB-4 C3-③：普通 dispose fault **不自动扩大成整树关停**——留账
+    // 具名重试是正解，把兜底"不受 dispose 成败门约束"照开的旧语义已废
+    // （每次 dispose 失败就永久关闭 lead 委派 = R2-M1 的另一副面孔）。
+    expect(channel.backstopCalls).toHaveLength(0)
     expect(channel.legacyDrainCalls).toBe(0)
     // 账不收口：停在 deleting（重删合法），tombstone 未立、参与索引未撤。
     expect(store.get(teamRunId)!.status).toBe('deleting')
     expect(store.participationOfMember('child-analyst')?.teamRunId).toBe(teamRunId)
 
-    // 重试腿：fault 清掉后同一 teamRunId 再删——dispose 幂等重放、兜底再开一次、
-    // 第二轮才退账（多轮采样把「第一次没退、第二次退了」钉成可测序列）。
+    // 重试腿：fault 清掉后同一 teamRunId 再删——dispose 幂等重放、**仍零兜底**
+    // （逐枚精确覆盖，无需整树）、第二轮才退账（多轮采样把「第一次没退、
+    // 第二次退了」钉成可测序列）。
     channel.failDisposeOn.clear()
     const retry = await executeTeamDelete({ teamRunId }, { agent: leadAgent, signal: abortSignal }, deps)
     expect(retry.status).toBe('deleted')
     expect([...channel.handles.values()].map((handle) => handle.disposeCalls)).toEqual([2, 2])
-    expect(channel.backstopCalls).toHaveLength(2)
+    expect(channel.backstopCalls).toHaveLength(0)
     expect(store.retainedActivationHandles(teamRunId).size).toBe(0)
     expect(store.get(teamRunId)!.status).toBe('deleted')
   })
 
-  it('an interrupt fault puts only the un-fired member out of the interrupted set (precise set), disposes the whole ledger, and stays in deleting', async () => {
+  it('an interrupt fault puts only the un-fired member out of the interrupted set (precise set), disposes the whole ledger precisely with zero drain, keeps the ledger for retry, and stays in deleting', async () => {
     const { deps, teamRunId, store, channel } = await makeActivationFixture()
     const leadAgent = makeAgent(LEAD)
     channel.failInterruptOn.add('child-analyst')
@@ -668,9 +705,18 @@ describe('P6.5-T10-B2 executeTeamDelete — activation arm precision (0.2.2-rc.2
     expect(err.message).toContain('analyst:')
     // 句柄账全体仍是 dispose 清单——interrupt 没停住的成员，驻留 epoch 更要收回。
     expect([...channel.handles.values()].map((handle) => handle.disposeCalls)).toEqual([1, 1])
-    expect(channel.backstopCalls).toHaveLength(1)
+    // 正常句柄全覆盖 ⇒ 零整树 drain（会话不因此闭闸）。
+    expect(channel.backstopCalls).toHaveLength(0)
     expect(store.get(teamRunId)!.status).toBe('deleting')
+    // F3 退账门收紧：**任一 fault 不退账**——句柄留在账上，重试腿逐枚精确
+    // 重放（Q-6 幂等），永远不需要整树兜底来找未收的 epoch。
+    expect(store.retainedActivationHandles(teamRunId).size).toBe(2)
+    // 重试腿：interrupt 恢复后重删——全成功 ⇒ 退账 + deleted；零 drain。
+    channel.failInterruptOn.clear()
+    const retry = await executeTeamDelete({ teamRunId }, { agent: leadAgent, signal: abortSignal }, deps)
+    expect(retry.status).toBe('deleted')
     expect(store.retainedActivationHandles(teamRunId).size).toBe(0)
+    expect(channel.backstopCalls).toHaveLength(0)
   })
 
   it('a child-preset run on a face without drainDescendants is a named refusal BEFORE any fire (no interrupt, no dispose, no drain)', async () => {

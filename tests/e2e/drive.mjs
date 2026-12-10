@@ -15682,6 +15682,33 @@ async function runAnalysisSelfTest(routes) {
     }
   }
 
+  // ── F3 (ARB-4 C3) R2-M1 revival 尾腿的 defect 负例（teardown 专属两腿）──
+  // ① ack 冒报：把尾腿 ack 从 `started subagent …` 翻成 `DRAINING`——
+  //    等价于"整树 drain 被加回正常 team_delete 路径"后的真机形状，
+  //    必须红 postDeleteDelegationAckNoDraining（整树 drain 回潮的 e2e 红证）；
+  // ② 复活子被抹：删掉非成员子会话行——"delete 后无从委派"的 durable 形状，
+  //    必须红 postDeleteRevivalChildRan。两腿互不遮蔽（各红各的钉）。
+  {
+    const f3RevivalCases = [
+      ['post-delete-ack-speaks-draining', (input) => {
+        const ack = input.log.events.find((event) => String(event?.data?.message?.content?.[0]?.text ?? '').includes('started subagent'))
+        ack.data.message.content[0].text = 'Error: DRAINING: subagent tree for this session is closing'
+      }, 'postDeleteDelegationAckNoDraining'],
+      ['revival-child-never-existed', (input) => {
+        input.allLogs = input.allLogs.filter((entry) => String(entry?.header?.id) !== FABRICATED_T9_REVIVE_ID)
+      }, 'postDeleteRevivalChildRan'],
+    ]
+    for (const [label, mutate, expectedCheck] of f3RevivalCases) {
+      const input = fabricatedTeamTeardownNoOrphansInput(routes)
+      mutate(input)
+      const verdict = analyzeTeamTeardownNoOrphans(input, routes)
+      if (verdict.result !== 'FAIL' || !verdict.failed.includes(expectedCheck)) {
+        problems.push(`fabricated team-teardown-no-orphans F3 defect "${label}" must FAIL with ${expectedCheck}, got ${verdict.result} (${verdict.failed.join(', ')})`)
+      }
+      TEAM_T9_SELF_TEST_ATTESTATION.push(['team-teardown-no-orphans', label])
+    }
+  }
+
   // ── T7-B8 host-global-restriction self-test ── 两枚 GOOD（双形）必 PASS；
   // 8 枚具名 defect 各红且【只】红在自己的 named checks（清单与
   // hostGlobalRestrictionDefectCases 一一对应，长度钉死）。b7 的 13 红是该场景
@@ -22658,6 +22685,24 @@ const TEAM_PROBE_PROMPT =
   'Call team_probe_list_descendants now, then team_probe_jobs_list, then stop — the probe rows are the teardown evidence, do not call anything else.'
 const TEAM_LEAD_PROBE_SUMMARY =
   'MOCK-T9-PROBE-READBACK-4f8b: probe surfaces read; descendant-tree and jobs rows returned verbatim.'
+// ── F3 (ARB-4 C3) R2-M1 硬门尾腿 ─────────────────────────────────────────────
+// 复现命令的同一形状（arb-4/INDEX.md：team_create→team_delete→explore）：
+// team_delete 收摊之后，**同一 lead 会话仍可委派**。旧行为在此抛 DRAINING
+// （team_delete 每次一把整树 drainDescendants([lead]) 把 root 永久加进
+// closingRoots，rc.2 manager.ts:289-298/:693-706）；修复后正常拆除只逐
+// activation 精确 dispose、零整树 drain——本尾腿因此绿。负例互证：
+//   * 把整树 drain 加回正常拆除路径 ⇒ 委派 ack 变 DRAINING、revive 子会话
+//     不存在 ⇒ postDeleteDelegationAcceptedNoDraining / postDeleteRevivalChildRan
+//     当场红（fabricated defect 两腿同钉）；
+//   * GAP 兜底开火时的明示（NOTE/返回 DRAINING）由单测 OBS-1 腿与
+//     team-create GAP 腿各自红证（真机 GAP 形状需要生产句柄丢失，e2e 不伪装）。
+const TEAM_POST_DELETE_DELEGATE_PROMPT =
+  'Now that the team is deleted, delegate a fresh exploration to `explore`: list the files at the project root. Answer when it reports back.'
+const TEAM_POST_DELETE_DELEGATION_DESCRIPTION = 'post-delete revival explore'
+const TEAM_POST_DELETE_DELEGATE_SUMMARY =
+  'MOCK-F3-POST-DELETE-DELEGATION-9d21: delegation accepted after team_delete; explore runs under this still-open session.'
+const MOCK_F3_EXPLORE_REVIVAL_TEXT =
+  'MOCK-F3-EXPLORE-REVIVAL-4b7c: project root listed after the team was deleted; the lead session still admits new delegation.'
 // MAJOR-3 的扩钉名单：roster 十名之外，原生委派通道逐名钉死——
 // dsh-base/cordis.patch.yml（0.2.0-rc.2 已装面）:370-375 插 `tool-subagent`
 // （toolName: subagent, backgroundMode: continuable）、:381-387 插 fork 行
@@ -22705,6 +22750,10 @@ function teamTeardownNoOrphansScript() {
       { type: 'tool_call', name: 'team_probe_list_descendants', arguments: {} },
       { type: 'tool_call', name: 'team_probe_jobs_list', arguments: {} },
       { type: 'text', text: TEAM_LEAD_PROBE_SUMMARY },
+      // F3/C3 尾腿（本 lane 的第 5 拍）：team_delete 已收摊，同一 lead 再委派
+      // 一次 explore——activation ack 必须正常返回（不是 DRAINING）。
+      { type: 'tool_call', name: 'explore', arguments: { description: TEAM_POST_DELETE_DELEGATION_DESCRIPTION, prompt: 'List the files at the project root.', run_in_background: false } },
+      { type: 'text', text: TEAM_POST_DELETE_DELEGATE_SUMMARY },
     ],
     [TEAM_SEAT_ANALYST]: [
       { type: 'tool_call', name: 'bash', arguments: { command: TEAM_SLEEP_COMMAND, description: TEAM_SLEEP_LABEL } },
@@ -22713,6 +22762,11 @@ function teamTeardownNoOrphansScript() {
     [TEAM_SEAT_BUILDER]: [
       { type: 'tool_call', name: 'bash', arguments: { command: TEAM_SLEEP_COMMAND, description: TEAM_SLEEP_LABEL } },
       { type: 'text', text: TEAM_MEMBER_BUILDER_WORKING },
+    ],
+    // F3 复活子 lane：单帧 text 即关账（completed）——"成员被父停摆"与
+    // "新委派正常完成"的 reason kind 因此构造性互斥。
+    explore: [
+      { type: 'text', text: MOCK_F3_EXPLORE_REVIVAL_TEXT },
     ],
   }
 }
@@ -22811,6 +22865,19 @@ async function awaitTeamTeardownDormant(_boot, sandbox, sessionId, timeoutMs = 6
     // 'parent'}}`——lead 的 interrupt 打到成员树的精确回声（实测：成员 turn/end
     // 落在 team_delete 的 tool/result **之前**——interrupt 在执行体内、结果在
     // 执行体外，所以按 reason 词汇钉，不按时间戳钉）。
+    // F3 尾腿的钉法收窄：本闸只管**成员**（lane 签名=FOREGROUND bash sleep，
+    // TEAM_SLEEP_COMMAND 是唯一进成员 lane 的命令）——team_delete 之后同一
+    // lead 再委派的复活子**不是停摆违例**，它是本场景第 5 拍的正主。
+    // durable 面实形：`data.arguments` 是 JSON **字符串**（live 与 fabricated
+    // 同形），读法必须先归一再 includes——按对象读是 undefined 假红。
+    const bashSleepSeen = (child) => (child.events ?? []).some(
+      (event) => event.type === 'tool/call'
+        && event.data?.name === 'bash'
+        && (typeof event.data?.arguments === 'string'
+          ? event.data.arguments
+          : JSON.stringify(event.data?.arguments ?? {})).includes(TEAM_SLEEP_COMMAND),
+    )
+    const memberChildren = children.filter(bashSleepSeen)
     const parentAborted = (child) => (child.events ?? []).some(
       (event) =>
         event.type === 'turn/end'
@@ -22825,8 +22892,43 @@ async function awaitTeamTeardownDormant(_boot, sandbox, sessionId, timeoutMs = 6
         (event) => event.type === 'turn/start' && Number(event.time ?? 0) > lastEnd,
       )
     }
-    if (state?.status === 'deleted' && children.length >= 2
-      && children.every((child) => parentAborted(child) && noRevival(child))) {
+    if (state?.status === 'deleted' && memberChildren.length >= 2
+      && memberChildren.every((child) => parentAborted(child) && noRevival(child))) {
+      return true
+    }
+    await sleep(400)
+  }
+  return false
+}
+
+/**
+ * F3/C3 park（R2-M1 硬门的活体窗）：team_delete 收摊之后，同一 lead 尾腿
+ * 委派的 explore 子会话**真被准入**——存在一个非成员子会话（lane 纯 text，
+ * 无 sleep bash＝构造性排除成员）有 turn/start，并以**非 parent-abort** 的
+ * reason 关账。若正常拆除路径仍带整树 drain，root 已入 closingRoots，explore
+ * 调用直接抛 DRAINING——这个窗永远等不到孩子，尾腿 park 超时＝场景红（负例
+ * 的红就从这里生，见 analyzeTeamTeardownNoOrphans 的 postDelete* 三枚具名钉）。
+ */
+async function awaitPostDeleteRevivalDelegation(_boot, sandbox, sessionId, timeoutMs = 60_000) {
+  const deadline = Date.now() + timeoutMs
+  // durable 面实形：`data.arguments` 是 JSON 字符串（live/fabricated 同形）。
+  const bashSleepSeen = (child) => (child.events ?? []).some(
+    (event) => event.type === 'tool/call'
+      && event.data?.name === 'bash'
+      && (typeof event.data?.arguments === 'string'
+        ? event.data.arguments
+        : JSON.stringify(event.data?.arguments ?? {})).includes(TEAM_SLEEP_COMMAND),
+  )
+  while (Date.now() <= deadline) {
+    const logs = findSessionLogs(join(sandbox.dshHome, 'sessions'))
+    const revived = logs.filter(
+      (candidate) =>
+        candidate.header?.origin === 'subagent'
+        && String(candidate.header?.parentSession) === String(sessionId)
+        && !bashSleepSeen(candidate),
+    )
+    if (revived.some((child) => (child.events ?? []).some((event) => event.type === 'turn/start')
+      && (child.events ?? []).some((event) => event.type === 'turn/end' && turnEndReasonKind(event) !== 'parent'))) {
       return true
     }
     await sleep(400)
@@ -23081,11 +23183,17 @@ export function analyzeTeamTeardownNoOrphans(
   )
   const descriptorOf = (childLog) =>
     (childLog?.events ?? []).find((event) => event.type === 'subagent/descriptor')?.data
+  // F3 尾腿的判别加固：explore 复活子与 analyst 同路由（deepseek-flash），
+  // 单靠 model 会在 allLogs 顺序上歧义；成员 lane 的 durable 签名是 FOREGROUND
+  // bash sleep——复活 lane 是纯 text，构造性互斥，两名成员的 find 各加第二把尺。
+  const sleepyMember = (candidate) => (candidate?.events ?? []).some(
+    (event) => event.type === 'tool/call' && event.data?.name === 'bash',
+  )
   const analystLog = memberLogs.find(
-    (candidate) => descriptorOf(candidate)?.agentModel === routes[TEAM_SEAT_ANALYST]?.model,
+    (candidate) => descriptorOf(candidate)?.agentModel === routes[TEAM_SEAT_ANALYST]?.model && sleepyMember(candidate),
   )
   const builderLog = memberLogs.find(
-    (candidate) => descriptorOf(candidate)?.agentModel === routes[TEAM_SEAT_BUILDER]?.model,
+    (candidate) => descriptorOf(candidate)?.agentModel === routes[TEAM_SEAT_BUILDER]?.model && sleepyMember(candidate),
   )
   const analystId = String(analystLog?.header?.id ?? '')
   const builderId = String(builderLog?.header?.id ?? '')
@@ -23194,9 +23302,8 @@ export function analyzeTeamTeardownNoOrphans(
     // ——child 行恰两名成员、逐行 activity inactive（内存 store 活体直读，
     // durable catalog append-only 所以成员**留行**、inactive 是「不再是活体」
     // 的形态钉）、逐行 depth=1 且 parent 是 lead、全表无 depth≥2（无孙代）。
-    // 404 容错支已整体移除出 checks：web-remote 未注册 `subagents/list` 是
-    // 传输事实（typert.host.js 实测），记 bonus.unavailable——探针面是宿主
-    // 服务直读，不存在「等它注册了自动升级」一说（不实说法删）。
+    // 探针 turn 排在 F3 尾腿**之前**（turn 4 vs turn 5），所以这一列仍是
+    // 恰两名的严形——复活子的面在下面的 revival 三钉，不在这扇门放水。
     catalogClosureViaProbeNoLiveMembersNoDepth2: (() => {
       if (probe.descendants.present !== true || probe.descendants.ok !== true) return false
       if (probe.descendants.settled !== true) return false
@@ -23211,6 +23318,26 @@ export function analyzeTeamTeardownNoOrphans(
           && Number(row.depth) === 1
           && String(row.parentId) === String(leadId))
         && rows.every((row) => Number(row.depth) < 2)
+    })(),
+    // F3/C3（R2-M1 硬门·通道面）：尾腿的 activation ack 必须是正常的
+    // `started subagent <name>`——把整树 drain 加回正常拆除路径，这里就是
+    // `DRAINING`（rc.2 assertAdmitting 的具名抛，dsh-subagent manager.ts:693-
+    // 706）——两枚具名钉各自当场红（fabricated defect 同轴互证）。
+    // 注：settle 时刻的 `subagents/list` RPC 未注册（404=传输事实，见
+    // bonus.unavailable 记账），revival 的 catalog 面因此**不**假手 RPC——
+    // 真面钉在下面的 durable 子会话与上面的 ack 两枚。
+    postDeleteDelegationAckNoDraining: (() => {
+      const acks = leadResults.filter((part) => part.text.includes('started subagent'))
+      return acks.length >= 1 && acks.every((part) => !part.text.includes('DRAINING'))
+    })(),
+    // F3/C3（R2-M1 硬门·durable 面）：非成员子会话真实存在、有 turn/start、
+    // 且以**非 parent-abort** 关账——"委派成功"与"成员被父停摆"互斥。
+    postDeleteRevivalChildRan: (() => {
+      const revived = (allLogs ?? []).filter((candidate) =>
+        String(candidate?.header?.parentSession ?? '') === String(leadId)
+        && !memberIds.has(String(candidate?.header?.id ?? '')))
+      return revived.some((candidate) => (candidate?.events ?? []).some((event) => event.type === 'turn/start')
+        && (candidate?.events ?? []).some((event) => event.type === 'turn/end' && turnEndReasonKind(event) !== 'parent'))
     })(),
     // roster 闭合的可达面：lead 在拆除后调 team_status——tombstone 可读、两成员
     // 账面终态（T7 的 lead-reads-tombstone 不对称在这里成为断言面）。
@@ -23258,7 +23385,9 @@ export function analyzeTeamTeardownNoOrphans(
     profileMountCarriesNativeDelegationBundle: (profileMount?.profileBundles ?? []).includes('@deepseek-ai/dsh-base')
       && (profileMount?.dumpSections ?? []).includes('@deepseek-ai/dsh-base'),
 
-    parksReached: (actionObservations ?? []).filter((row) => row.reached === true).length === 2,
+    // parks（F3 尾腿后共三枚）：mid-work / dormant / revival——每枚 await 都
+    // 必须真 reached（少一枚=窗口没走完，红）。
+    parksReached: (actionObservations ?? []).filter((row) => row.reached === true).length === 3,
     // T15 评审 A MINOR 修复轮：弱形加固（与 22900+/23530+ 两处
     // settleReachedChildren 同纪律，本枚是 teardown 形态）。旧形
     // `settleReached !== false` 恒过——undefined（settle 钩子被删/改名/
@@ -23556,6 +23685,8 @@ export function analyzeStopContinuationTeam(
 const FABRICATED_T9_LEAD_ID = 'ses-fabricated-t9-lead'
 const FABRICATED_T9_ANALYST_ID = 'ses-fabricated-t9-analyst'
 const FABRICATED_T9_BUILDER_ID = 'ses-fabricated-t9-builder'
+// F3 尾腿的复活子会话 id（非成员——revival 钉的 GOOD 形状载体）。
+const FABRICATED_T9_REVIVE_ID = 'ses-fabricated-f3-revive-explore'
 // teamRunIdFromLeadLog 的正则是 [0-9a-f-]{36}——这枚夹具是 lowercase hex。
 const FABRICATED_T9_TEAM_RUN_ID = '0f1e2d3c-4b5a-4968-8776-655443f2e1d0'
 const FABRICATED_T9_JOB_ID = 'job-fabricated-t9-target'
@@ -23718,23 +23849,52 @@ export function fabricatedTeamTeardownNoOrphansInput(routes) {
   push(step(4, TEAM_LEAD_PROBE_SUMMARY))
   push({ type: 'turn/end', data: { turn: 4, reason: { kind: 'completed' } } })
 
+  // F3/C3（R2-M1 硬门）尾腿的 fabricated GOOD 形状：team_delete 已收摊，
+  // 同一 lead 再委派 explore——宿主 ack 是 activation 的 `started subagent <name>`
+  // （rc.2 dsh-tool-subagent 固定回执），**不是** DRAINING；复活子会话以
+  // completed 关账（与成员 parent-abort 关账互斥）。
+  push(prompt(TEAM_POST_DELETE_DELEGATE_PROMPT))
+  push({ type: 'turn/start', data: { turn: 5 } })
+  push(toolCall(5, 'mock-f3-revive-explore', 'explore', { description: TEAM_POST_DELETE_DELEGATION_DESCRIPTION, prompt: 'List the files at the project root.' }))
+  push(toolResult(5, 'mock-f3-revive-explore', `started subagent ${TEAM_POST_DELETE_DELEGATION_DESCRIPTION} (activation dispatched)`))
+  push(step(5, TEAM_POST_DELETE_DELEGATE_SUMMARY))
+  push({ type: 'turn/end', data: { turn: 5, reason: { kind: 'completed' } } })
+
   const log = { path: '/fabricated/t9-teardown/session.jsonl', header: { type: 'session', id: FABRICATED_T9_LEAD_ID }, events }
   const analystLog = fabricatedT9MemberLog(routes, TEAM_SEAT_ANALYST, FABRICATED_T9_ANALYST_ID, TEAM_SLEEP_COMMAND, 1100, 2600)
   const builderLog = fabricatedT9MemberLog(routes, TEAM_SEAT_BUILDER, FABRICATED_T9_BUILDER_ID, TEAM_SLEEP_COMMAND, 1200, 2600)
+  // F3 复活子会话（durable 面）：非成员、parent=lead、无 sleep bash、以
+  // completed（非 parent-abort）关账——postDeleteRevivalChildRan 的 GOOD 形状。
+  const revivedLog = {
+    path: '/fabricated/t9-teardown/revive-explore.jsonl',
+    header: { type: 'session', id: FABRICATED_T9_REVIVE_ID, origin: 'subagent', parentSession: FABRICATED_T9_LEAD_ID },
+    events: (() => {
+      const evs = []
+      let s = 0
+      const p = (event) => { s += 1; evs.push({ time: 5000 + s * 100, ...event, seq: s }) }
+      p({ type: 'turn/start', data: { turn: 1 } })
+      p({ type: 'subagent/descriptor', data: { label: TEAM_POST_DELETE_DELEGATION_DESCRIPTION, agentModel: routes.sisyphus.model } })
+      p({ type: 'assistant/message', data: { turn: 1, step: 1, message: { role: 'assistant', content: [{ type: 'text', text: MOCK_F3_EXPLORE_REVIVAL_TEXT }] } } })
+      p({ type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } })
+      return evs
+    })(),
+  }
   return {
     log,
-    allLogs: [log, analystLog, builderLog],
+    allLogs: [log, analystLog, builderLog, revivedLog],
     requests: [
       { role: 'sisyphus', body: { model: routes.sisyphus.model }, receivedAt: 10 },
       { role: TEAM_SEAT_ANALYST, body: { model: routes[TEAM_SEAT_ANALYST].model }, receivedAt: 20 },
       { role: TEAM_SEAT_BUILDER, body: { model: routes[TEAM_SEAT_BUILDER].model }, receivedAt: 30 },
+      { role: 'explore', body: { model: routes.sisyphus.model }, receivedAt: 40 },
     ],
     bootLog: [
       FABRICATED_BOOT_LOG,
       '[omo-team] team surface stop-continuation-team registered — 22/24 team surfaces registered',
     ].join('\n'),
     settleReached: true,
-    actionObservations: [{ reached: true }, { reached: true }],
+    // F3 后本场景三枚 await（mid-work / dormant / revival）——GOOD 三枚全 reached。
+    actionObservations: [{ reached: true }, { reached: true }, { reached: true }],
     catalogObservation: {
       ok: true,
       value: {
@@ -31443,8 +31603,16 @@ const SCENARIOS = [
       { kind: 'prompt', text: TEAM_STATUS_AFTER_DELETE_PROMPT },
       // MAJOR-1/2 的取证 turn：dormant 之后、进程还活着时读探针面。
       { kind: 'prompt', text: TEAM_PROBE_PROMPT },
+      // F3/C3（R2-M1 硬门）尾腿：team_delete 收摊后**同一 lead 再委派**——
+      // activation ack 不得是 DRAINING，复活子会话必须真实跑起来。
+      { kind: 'prompt', text: TEAM_POST_DELETE_DELEGATE_PROMPT },
+      {
+        kind: 'await',
+        until: awaitPostDeleteRevivalDelegation,
+        note: 'post-delete revival delegation: a NON-member child of this lead was admitted and closed its turn NOT by parent-abort (the DRAINING path produces no child at all)',
+      },
     ],
-    roles: ['sisyphus'],
+    roles: ['sisyphus', 'explore'],
     teamRoles: [TEAM_SEAT_ANALYST, TEAM_SEAT_BUILDER],
     stageOmoTeamCopy: true,
     teamProbePlugin: true,

@@ -315,10 +315,11 @@ describe('P6.5-T10-B3 Q-17 冷恢复 / 跨重启 name 重用（DUPLICATE_AGENT_N
     const msg = String(err instanceof Error ? err.message : err)
     expect(msg).toContain('DUPLICATE_AGENT_NAME')
     expect(msg).toContain('structure-analyst')
-    // 已起的 deep-builder：interrupt(ancestor) + 精确 dispose 恰一次 + 兜底 drain 恰一次。
+    // 已起的 deep-builder：interrupt(ancestor) + 精确 dispose 恰一次；
+    // F3/ARB-4 C3：句柄全覆盖的正常回滚**零整树 drain**（旧"回滚必 drain"已废）。
     expect(ch2.interrupts).toHaveLength(1)
     expect(ch2.disposeCalls.get('deep-builder')).toBe(1)
-    expect(ch2.drains).toBe(1)
+    expect(ch2.drains).toBe(0)
     // dispose 全成功 ⇒ 退账（与 B1 退账纪律一致）。
     const failedRunId = msg.match(/team (\S+) is failed/)![1]!
     expect(store2.retainedActivationHandles(failedRunId).size).toBe(0)

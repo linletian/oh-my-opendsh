@@ -885,6 +885,16 @@ function cascadeTeamMembers(
     try {
       teamDrain = Promise.all([
         ...pendingDisposes,
+        // F3/ARB-4 C3 核对注（仅注释，行为不变）：本臂是 **stop-continuation
+        // 级联**——用户经 /stop-continuation 明确要求终结本会话的一切续跑
+        // （jobs 取消 + goal pause + 成员树停摆），会话确实要结束，整树
+        // drainDescendants([lead]) 在此是**合法终态级联**（ARB-4 允许 session
+        // 终态整树关停），与 team_delete/team-create 的"常态化整树尾巴"不同族，
+        // 不随 F3 收窄。明示核对：GAP 名单在 :843-847 具名 NOTE；关账行 :890
+        // `drain settled — whole-tree backstop released the subagent tree`；
+        // rc.2 语义原文（"Close admission and stop all instances in the selected
+        // subagent trees"，types/index.d.ts:224 引文见 :425-428）已在本文件
+        // 成文——drain 后本 root 的委派随会话终结关闭，直至 root dispose。
         subagents.drainDescendants!([leadAgent]).then(
           () => {
             teamLog(`drain settled — whole-tree backstop released the subagent tree of team ${teamRunId} rooted at session ${sessionId}`)

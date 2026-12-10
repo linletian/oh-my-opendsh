@@ -81,8 +81,18 @@
 // 逐成员 interrupt（**成功开火集**才进 `interruptedSessionIds`——清单要精确，
 // 冒报不留）→ **逐成员精确 dispose**（清单唯一来源 =
 // `store.retainedActivationHandles(teamRunId)`，B1 的进程内句柄账；`dispose()`
-// 只释放该枚 activation 的驻留 epoch，Q-6 幂等，绝不指后续 resume）→
-// **整树兜底 `drainDescendants([lead])` 恰一次**（第二道闸）。
+// 只释放该枚 activation 的驻留 epoch，Q-6 幂等，绝不指后续 resume）。
+// **F3 / ARB-4 C3 改判——精确 dispose 为主，整树 drain 不再是固定尾步**：
+// rc.2 `drainDescendants(root)` 会先把 root 加进 closingRoots 再 dispose 整树
+// （dsh-subagent manager.ts:289-298），root 还在 = 该会话一切后续委派永久
+// DRAINING（assertAdmitting :693-706），且连坐非本队孩子——旧版"每次 delete
+// 都整树兜底一把"与此契约冲突（R2-M1 实证：team_create→team_delete→explore
+// 抛 DRAINING）。正常路径（无 GAP、dispose 全成功）**零整树 drain**，
+// 拆完可再组队（:68 契约）自此可兑现；整树兜底只在 **ledger GAP**
+//（activationName 在册而句柄账缺位，精确面覆盖不到）时开火一次，
+// 且开火即**明示** DRAINING（NOTE 行 + 工具返回 note）；deleted 重删是
+// 真正幂等 no-op（入口态 deleted = 已收摊退账，不得误判 GAP，C3-⑤）；
+// 普通 dispose fault 走**留账具名重试**（MU-1），不自动扩大成整树关停。
 // legacy 臂（`drainContinuableChildren` + 尝试全集 interrupt 语义）已随 0.2.0
 // 旧通道整体删除。
 // 形态判定（钉死裁定 T10-B2-①b 的单形延续 + F1/ARB-4 C2 消费面退役：
@@ -303,17 +313,28 @@ export async function executeTeamDelete(
       interruptFaults.push(`${member.name}: ${err instanceof Error ? err.message : String(err)}`)
     }
   }
-  // ── 精确 dispose + 整树兜底 ────
+  // ── 精确 dispose 为主 + GAP 才兜底（F3 / ARB-4 C3）────────────────────────
+  // rc.2 宿主事实（manager.ts:289-298 / :693-706）：`drainDescendants(root)`
+  // 把 root 加进 closingRoots 后**整树永久关准入**——root 还在时该会话的后续
+  // 一切委派（explore/atlas/再次 team_create）都抛 DRAINING，整树还连坐非本队
+  // 孩子。因此整树 drain **不再是拆除的固定尾步**：正常路径逐 activation 精确
+  // dispose 就收摊完毕，会话对后续委派保持开放（"拆完可再组队" :68 的成文
+  // 契约自此可兑现）。
   let disposeFaults: string[] = []
   let disposedMemberNames: string[] = []
   let gapMemberNames: string[] = []
   let drainFault: string | undefined
+  let backstopFired = false
+  // deleted 重删真正幂等（ARB-4 C3-⑤）：入口态已是 deleted = 上一轮已精确
+  // 收摊并 forgetActivationHandles 退账——句柄账空是**已收摊**的事实，不是
+  // GAP。把历史成员误判成 GAP 再开整树兜底，就是本批要拆掉的永久闭闸。
+  const alreadyDeletedAtEntry = state.status === 'deleted'
   {
+    const retained = deps.store.retainedActivationHandles(teamRunId)
     // OBS-1（B1 遗留验收条目）：账上应有 activation（activationName 在册）、
     // 会话可寻址，句柄账里却没有这枚句柄 = 违约句柄——精确 dispose 覆盖不到
-    // 它，兜底闸必须为它开。点名，不静默。
-    const retained = deps.store.retainedActivationHandles(teamRunId)
-    gapMemberNames = current.members
+    // 它，兜底闸只为它开。点名，不静默。
+    gapMemberNames = alreadyDeletedAtEntry ? [] : current.members
       .filter((member) => member.sessionId !== undefined
         && member.activationName !== undefined
         && !retained.has(member.name))
@@ -324,27 +345,34 @@ export async function executeTeamDelete(
         await activation.dispose()
         disposedMemberNames.push(memberName)
       } catch (err) {
-        // MU-1 同构纪律：dispose 失败**不退账**（下面的 forget 由全成功门控），
-        // 未收的 epoch 留在账上，重试腿看得见。
+        // MU-1 同构纪律：dispose 失败**不退账**（下面的 forget 由无 fault 全
+        // 成功门控），未收的 epoch 留在账上，重试腿看得见。**也不自动扩大成
+        // 整树关停**（ARB-4 C3-③）：普通 dispose fault 走留账具名重试，
+        // 整树兜底只属于 GAP——留账重试是这条纪律的执行面。
         disposeFaults.push(`${memberName}: ${err instanceof Error ? err.message : String(err)}`)
       }
     }
-    // 整树兜底 drainDescendants([lead]) **恰一次**（T10-B2-① / OBS-1）：
-    // 有成员在场（含违约句柄成员）就开火——它是 GAP 成员唯一的收摊面，
-    // 因此不受"dispose 全成功"门约束；零成员的 run 不调（真相是"没树可 drain"）。
-    if (current.members.some((member) => member.sessionId !== undefined)) {
+    // 整树兜底 drainDescendants([lead]) **仅当 ledger GAP**（F3/ARB-4 C3-③）：
+    // GAP 成员没有任何精确覆盖，兜底是他们唯一的收摊面；zero-GAP 的正常路径
+    // 一次都不调。开火即明示（NOTE + 下面的工具返回 note）：本会话委派自此
+    // 进入 DRAINING/关闭，同树非本队孩子一并受影响。
+    if (gapMemberNames.length > 0) {
+      backstopFired = true
       try {
         await deps.subagents.drainDescendants([interruptAgent])
       } catch (err) {
         drainFault = err instanceof Error ? err.message : String(err)
       }
-    }
-    if (gapMemberNames.length > 0) {
       console.log(
-        `${LOG_PREFIX} NOTE team ${teamRunId}: activation ledger GAP — member(s) ${gapMemberNames.join(', ')} carry an activationName but have NO retained handle in the ledger (违约句柄不入账, OBS-1); precise dispose could not cover them, the whole-tree backstop drainDescendants([lead]) fired once to collect them (loud-but-checked)`,
+        `${LOG_PREFIX} NOTE team ${teamRunId}: activation ledger GAP — member(s) ${gapMemberNames.join(', ')} carry an activationName but have NO retained handle in the ledger (违约句柄不入账, OBS-1); precise dispose could not cover them, the whole-tree backstop drainDescendants([lead]) fired once to collect them (loud-but-checked) — EXPLICIT: this lead session's delegation is now DRAINING/CLOSED, further delegation on this root throws DRAINING until the root session disposes, and non-team children of the same tree were drained too`,
       )
     }
-    if (disposeFaults.length === 0) deps.store.forgetActivationHandles(teamRunId)
+    // 退账门（F3 收紧）：**任一 fault（interrupt/dispose/drain）都不退账**——
+    // 账不收口时句柄留在账上，重试腿逐枚精确重放（dispose Q-6 幂等），
+    // 永远不需要靠整树兜底来找未收的 epoch。
+    if (interruptFaults.length === 0 && disposeFaults.length === 0 && drainFault === undefined) {
+      deps.store.forgetActivationHandles(teamRunId)
+    }
   }
 
   // P5-T16（评审 MAJOR-1 更正）：**任一拆解 fault ⇒ 账不收口**。
@@ -375,7 +403,10 @@ export async function executeTeamDelete(
     throw new TeamDeleteError(
       `${TEAM_DELETE_TOOL_NAME}: teardown faults for team ${teamRunId}: ${faults.join('; ')} — `
       + `the ledger is NOT closed and the run stays in 'deleting' (a member may still be resident and running, so closing the ledger would orphan it); `
-      + `re-run ${TEAM_DELETE_TOOL_NAME} for the same teamRunId to finish the teardown (interrupts and drains are idempotent)`,
+      // GAP 兜底一旦开火，即便 drain 抛错 root 也已入 closingRoots（rc.2
+      // manager.ts:289-298 先入集再 dispose）——抛出的错误同样必须明示（C3-④）。
+      + (backstopFired ? `NOTE: the whole-tree backstop drainDescendants([lead]) FIRED for the activation ledger GAP — this lead session's delegation is DRAINING/CLOSED until the root session disposes (non-team children of the same tree were drained too); ` : '')
+      + `re-run ${TEAM_DELETE_TOOL_NAME} for the same teamRunId to finish the teardown (interrupts and dispose are idempotent)`,
       'TEARDOWN_FAULT',
     )
   }
@@ -389,7 +420,11 @@ export async function executeTeamDelete(
     await deps.store.transition(teamRunId, 'deleted')
   }
   deps.store.retireRunIndexes(teamRunId)
-  const teardownClause = `activation arm: ${interruptedSessionIds.length} interrupted + ${disposedMemberNames.length} activation(s) disposed precisely + whole-tree drainDescendants([lead]) backstop${gapMemberNames.length > 0 ? ` (OBS-1 gap covered: ${gapMemberNames.join(', ')})` : ''}`
+  // 返回面必须如实分账两种拆除形态（ARB-4 C3-④）：正常=零整树 drain、会话
+  // 仍可委派；GAP 兜底开火=DRAINING 明示，不得再冒报"可再组队"。
+  const teardownClause = backstopFired
+    ? `activation arm: ${interruptedSessionIds.length} interrupted + ${disposedMemberNames.length} activation(s) disposed precisely + whole-tree drainDescendants([lead]) backstop FIRED ONCE for the activation-ledger GAP (${gapMemberNames.join(', ')}) — this lead session is now DRAINING: further delegation on this root throws DRAINING until the root session disposes, non-team children of the same tree drained too`
+    : `activation arm: ${interruptedSessionIds.length} interrupted + ${disposedMemberNames.length} activation(s) disposed precisely, NO whole-tree drain (precise-dispose-only; this lead session stays open for new delegation)`
   console.log(
     `${LOG_PREFIX} team ${teamRunId} deleted (${teardownClause}, forced=${forced}${forceCompletedMembers.length > 0 ? `, force-completed: ${forceCompletedMembers.join(', ')}` : ''})`,
   )
@@ -399,7 +434,11 @@ export async function executeTeamDelete(
     forced,
     forceCompletedMembers,
     interruptedSessionIds,
-    note: `team ${teamRunId} deleted — member sessions interrupted with inbox preserved (native keepInbox); the teamRunId is now retired`,
+    note: backstopFired
+      ? `team ${teamRunId} deleted — WARNING: activation ledger GAP (${gapMemberNames.join(', ')}) forced the whole-tree backstop drainDescendants([lead]); this lead session's delegation is NOW DRAINING/CLOSED — further delegation on this root session throws DRAINING until the root session disposes, and non-team children of the same tree were drained too; the teamRunId is now retired`
+      : alreadyDeletedAtEntry
+        ? `team ${teamRunId} re-deleted — idempotent re-delete of an already-deleted run: the handles were retired by the earlier delete, nothing was disposed or drained again; the teamRunId stays retired`
+        : `team ${teamRunId} deleted — member sessions interrupted with inbox preserved (native keepInbox); activations disposed precisely with NO whole-tree drain, this session stays open for new delegation; the teamRunId is now retired`,
   }
 }
 
