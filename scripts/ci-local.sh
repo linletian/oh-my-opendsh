@@ -8,8 +8,11 @@
 # twin of `continue-on-error`, whose only meaning is 'this step does not fail
 # the job') and gates 4-8 still run. What DOES guard the red set is the gate 3
 # VERIFICATION step right after it: it parses the tee'd driver verdict and
-# asserts 43 PASS / 5 RED / 48 with the red set EQUAL to the five-name G-family
-# roster (T12a ledger b2fix-d/INDEX.md:76-80). Any 6th red, any roster drift,
+# asserts 45 PASS / 3 RED / 48 with the red set EQUAL to the three-name G-family
+# roster (T12b-F2 sync: G-B1's two scenarios — webfetch-private-target-unprobed
+# and web-search-fetch-roundtrip — turned green on the plugin-side pre-execute
+# deny, retiring their waiver legs; the ledger batch owns the plans/ prose).
+# Any 4th red, any roster drift,
 # any skip, any other tally exits non-zero THERE and stops the chain. A
 # continue-on-error whose verdict nobody reads would be a silent skip; this
 # verdict is parsed and asserted, so the waiver stays auditable. Gates 1-2 and
@@ -67,7 +70,7 @@ run_gate "unit tests"         pnpm vitest run
 # Gate 3 ACTIVATION face (T12b-B1c DP-3: activation is the driver's OWN default
 # now — the shape env knobs are gone, mirrors the workflow step). KNOWN-RED
 # WAIVER ROSTER, not an effective exemption (owner ruling
-# 2026-12-08): the driver is expected 43/48, so ITS OWN non-zero exit does not
+# 2026-12-08, narrowed by the F2 sync): the driver is expected 45/48, so ITS OWN non-zero exit does not
 # stop the chain here — that is the local twin of the workflow step's
 # continue-on-error, whose only meaning is 'this step does not fail the job'.
 # The step is not swallowed either: the exit code is printed, the full output
@@ -97,13 +100,13 @@ cat "$OMO_GATE3_LOG"
 if [[ "$OMO_GATE3_RC" != "0" ]]; then
   echo "ci-local: gate ${STAGE}/8 (mock-LLM e2e) exited ${OMO_GATE3_RC} — under the registered waiver the chain continues; the verification below decides whether this is still the EXACT shape that was waived" >&2
 else
-  echo "ci-local: gate ${STAGE}/8 (mock-LLM e2e) exited 0 — 48/48 green against a live 5-name waiver roster is itself a drift, and the verification below fails on it" >&2
+  echo "ci-local: gate ${STAGE}/8 (mock-LLM e2e) exited 0 — 48/48 green against a live 3-name waiver roster is itself a drift, and the verification below fails on it" >&2
 fi
 # Gate 3 verification — the half of the waiver that is NOT waived. Preflight
 # first (cheap): the judgement block must be the SAME text in this file and in
 # the workflow; then the tee'd verdict is parsed and asserted. Both files carry
 # the block between the two anchored markers below.
-echo "ci-local: gate ${STAGE}/8 verification — 43/48 with the red set EXACTLY the G-family roster"
+echo "ci-local: gate ${STAGE}/8 verification — 45/48 with the red set EXACTLY the G-family roster"
 OMO_G3_DIFF_SED='/^[[:space:]]*#[[:space:]]*: OMO-G3-VERIFY-BEGIN/,/^[[:space:]]*#[[:space:]]*: OMO-G3-VERIFY-END/p'
 if ! diff -u \
      <(sed -n "$OMO_G3_DIFF_SED" .github/workflows/ci.yml | sed 's/^[[:space:]]*//') \
@@ -115,9 +118,9 @@ if ! diff -u \
 fi
 rm -f "${TMPDIR:-/tmp}/omo-g3-verify-drift.$$.diff"
 #: OMO-G3-VERIFY-BEGIN — the judgement itself. Keep this block
-#: D-accounting (T12b-B1e): registered scenarios deleted by name = D=0 — the monomorphic pass deleted only fixtures/stamps INSIDE scenarios, no scenario registration; N=48-D=48, red=5 (the five G-family names below, untouched), pass=N-5=43, skipped=0.
+#: D-accounting (T12b-F2 sync): registered scenarios deleted by name = D=0 — no scenario registration moved; N=48-D=48, red=3 (the three G-family names below), pass=N-3=45, skipped=0. G-B1 retired TWO legs green (webfetch-private-target-unprobed + web-search-fetch-roundtrip: the plugin now denies non-public targets pre-execute — ARB-4 C1), so its waiver legs leave the roster; the waiver itself retires only by owner ruling.
 #: byte-identical (after dedent) with scripts/ci-local.sh.
-OMO_G_FAMILY_ROSTER='["json-error-recovery-pi-ai-lane","empty-task-response-corrected","webfetch-private-target-unprobed","web-search-fetch-roundtrip","web-search-credential-missing"]'
+OMO_G_FAMILY_ROSTER='["json-error-recovery-pi-ai-lane","empty-task-response-corrected","web-search-credential-missing"]'
 node --input-type=module -e '
   import { readFileSync } from "node:fs"
   const [logPath, rosterJson] = process.argv.slice(1)
@@ -137,22 +140,22 @@ node --input-type=module -e '
   const reds = verdict.scenarios.filter((s) => s.result !== "PASS" && !sealedSkip(s)).map((s) => s.name)
   const c = verdict.scenarioCounts
   if (c.total !== 48) problems.push(`scenarioCounts.total=${c.total}, want 48`)
-  if (c.pass !== 43) problems.push(`scenarioCounts.pass=${c.pass}, want 43 — the waiver covers exactly one tally`)
-  if (c.red !== 5) problems.push(`scenarioCounts.red=${c.red}, want 5 — the waiver covers exactly five reds`)
+  if (c.pass !== 45) problems.push(`scenarioCounts.pass=${c.pass}, want 45 — the waiver covers exactly one tally`)
+  if (c.red !== 3) problems.push(`scenarioCounts.red=${c.red}, want 3 — the waiver covers exactly three reds`)
   if (c.skipped !== 0) problems.push(`scenarioCounts.skipped=${c.skipped}, want 0 — a skipped scenario never reached a verdict and is not on the roster`)
   if (new Set(reds).size !== reds.length) problems.push(`duplicate scenario names among the reds: ${reds.join(", ")}`)
   if (reds.length !== verdict.scenarios.filter((s) => s.result === "FAIL").length) problems.push("the driver counted a red that is not a FAIL row — the tally and the rows disagree")
   const extras = reds.filter((n) => !roster.includes(n))
   const missing = roster.filter((n) => !reds.includes(n))
-  if (extras.length > 0) problems.push(`red scenario(s) OUTSIDE the registered G-family roster (a 6th red is hard RED): ${extras.join(", ")}`)
+  if (extras.length > 0) problems.push(`red scenario(s) OUTSIDE the registered G-family roster (a 4th red is hard RED): ${extras.join(", ")}`)
   if (missing.length > 0) problems.push(`registered G-family red(s) that did NOT report red — only upstream retiring them (ledger) moves this roster, never a quiet green: ${missing.join(", ")}`)
-  if (verdict.result !== "FAIL") problems.push(`the driver verdict itself reads ${verdict.result} while 5 scenarios are registered red — one of the two moved`)
+  if (verdict.result !== "FAIL") problems.push(`the driver verdict itself reads ${verdict.result} while 3 scenarios are registered red — one of the two moved`)
   if (problems.length > 0) {
     console.error(`gate3-verify: FAIL — the gate 3 known-red waiver is not holding its exact shape (${reds.length} red reported: ${reds.join(", ")})`)
     for (const p of problems) console.error(`gate3-verify:   · ${p}`)
     process.exit(1)
   }
-  console.log(`gate3-verify: PASS — ${c.pass} PASS / ${c.red} RED / ${c.total} total, skipped ${c.skipped}, red set EQUAL to the 5-name G-family waiver roster (order-insensitive set equality): ${reds.join(", ")}`)
+  console.log(`gate3-verify: PASS — ${c.pass} PASS / ${c.red} RED / ${c.total} total, skipped ${c.skipped}, red set EQUAL to the 3-name G-family waiver roster (order-insensitive set equality): ${reds.join(", ")}`)
 ' "${OMO_GATE3_LOG:?gate3-verify needs the tee log written by the gate 3 step}" "$OMO_G_FAMILY_ROSTER"
 #: OMO-G3-VERIFY-END
 OMO_G3_VERIFY_RC=$?
@@ -189,5 +192,5 @@ run_gate "session-free proofs" env OMO_RC2_NODE_MODULES="$OMO_RC2_NODE_MODULES" 
 echo ""
 # NOT "all 8 gates green" — gate 3 is red by design under a registered waiver
 # and an honest closing line says so (BUMP-R2 delta review R-1).
-echo "ci-local: DONE — 8 gates run; gate 3 sits under the registered G-family known-red waiver (43/48 machine-checked against the 5-name roster), gates 1-2 and 4-8 green (same chain as .github/workflows/ci.yml)"
+echo "ci-local: DONE — 8 gates run; gate 3 sits under the registered G-family known-red waiver (45/48 machine-checked against the 3-name roster), gates 1-2 and 4-8 green (same chain as .github/workflows/ci.yml)"
 exit 0

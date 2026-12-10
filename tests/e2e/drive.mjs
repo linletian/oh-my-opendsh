@@ -14607,11 +14607,11 @@ async function runAnalysisSelfTest(routes) {
     }
   }
 
-  // ── P3-T16 批 C self-test (the review-F1 re-scope): ONE fabricated GOOD input
-  // per scenario must PASS, and every named defect must FAIL on its OWN check.
-  // The webfetch scenario no longer observes a guard deny — hermetically it
-  // cannot, see the P3-T16 section header — it observes that a private fixture is
-  // never probed and that the native provider owns the refusal.
+  // ── P3-T16 批 C self-test (the review-F1 re-scope, F2-strengthened): ONE
+  // fabricated GOOD input per scenario must PASS, and every named defect must
+  // FAIL on its OWN check. The scenario now observes the PLUGIN GUARD's own
+  // pre-execute deny on both private calls (marker + URL + non-public fact)
+  // beside the fixture's zero requests — see the P3-T16 section header.
   const goodWebfetch = analyzeWebfetchPrivateTargetUnprobed(
     fabricatedWebfetchPrivateTargetInput(routes),
     routes,
@@ -14623,45 +14623,45 @@ async function runAnalysisSelfTest(routes) {
     ['the guard probed the private fixture', (input) => {
       input.fixtureHits = ['/redirect-me', '/final']
     }, 'privateFixtureNeverProbed'],
-    ['the trigger never reached the native address policy', (input) => {
+    ['the native tool reached the loopback fixture (pre-F2 fail-open shape)', (input) => {
+      input.fixtureHits = ['/redirect-me', '/plain', '/final']
+    }, 'privateFixtureNeverProbed'],
+    ['the trigger got a native-shaped refusal instead of the guard deny', (input) => {
       input.log.events = input.log.events.map((event) =>
         event.type === 'tool/result'
           && event.data?.message?.content?.some((part) => part.toolCallId === 'mock-llm-tool-1-0')
-          ? fabricatedToolResultEvent(event.seq, 'mock-llm-tool-1-0', 'Error: connection refused', true)
+          ? fabricatedToolResultEvent(event.seq, 'mock-llm-tool-1-0', 'Error: URL hostname "127.0.0.1" resolves to a non-public IP address', true)
           : event)
-    }, 'triggerReachedTheNativeAddressPolicy'],
-    ['the guard marker leaked onto the trigger result', (input) => {
+    }, 'triggerDeniedByPluginGuard'],
+    ['the trigger deny lost the non-public fact', (input) => {
       input.log.events = input.log.events.map((event) =>
         event.type === 'tool/result'
           && event.data?.message?.content?.some((part) => part.toolCallId === 'mock-llm-tool-1-0')
-          ? fabricatedToolResultEvent(
-            event.seq,
-            'mock-llm-tool-1-0',
-            `Error: ${WEBFETCH_REDIRECT_GUARD_MARKER}: refused`,
-            true,
-          )
+          ? fabricatedToolResultEvent(event.seq, 'mock-llm-tool-1-0', `Error: ${WEBFETCH_REDIRECT_GUARD_MARKER}: refused for policy reasons`, true)
           : event)
-    }, 'triggerCarriesNoGuardMarker'],
-    ['the control never reached the native address policy', (input) => {
+    }, 'triggerDenyNamesTheNonPublicTarget'],
+    ['the trigger deny did not name the requested URL', (input) => {
+      input.log.events = input.log.events.map((event) =>
+        event.type === 'tool/result'
+          && event.data?.message?.content?.some((part) => part.toolCallId === 'mock-llm-tool-1-0')
+          ? fabricatedToolResultEvent(event.seq, 'mock-llm-tool-1-0', `Error: ${WEBFETCH_REDIRECT_GUARD_MARKER}: refusing a loopback target — URL hostname "127.0.0.1" resolves to a non-public IP address`, true)
+          : event)
+    }, 'triggerDenyNamesTheNonPublicTarget'],
+    ['the control got a native-shaped refusal instead of the guard deny', (input) => {
       input.log.events = input.log.events.map((event) =>
         event.type === 'tool/result'
           && event.data?.message?.content?.some((part) => part.toolCallId === 'mock-llm-tool-1-1')
-          ? fabricatedToolResultEvent(event.seq, 'mock-llm-tool-1-1', 'Error: connection refused', true)
+          ? fabricatedToolResultEvent(event.seq, 'mock-llm-tool-1-1', 'Error: URL hostname "127.0.0.1" resolves to a non-public IP address', true)
           : event)
-    }, 'controlReachedTheNativeAddressPolicy'],
-    ['the guard marker leaked onto the control result', (input) => {
+    }, 'controlDeniedByPluginGuard'],
+    ['the control deny lost the non-public fact', (input) => {
       input.log.events = input.log.events.map((event) =>
         event.type === 'tool/result'
           && event.data?.message?.content?.some((part) => part.toolCallId === 'mock-llm-tool-1-1')
-          ? fabricatedToolResultEvent(
-            event.seq,
-            'mock-llm-tool-1-1',
-            `Error: ${WEBFETCH_REDIRECT_GUARD_MARKER}: refused`,
-            true,
-          )
+          ? fabricatedToolResultEvent(event.seq, 'mock-llm-tool-1-1', `Error: ${WEBFETCH_REDIRECT_GUARD_MARKER}: refused for policy reasons`, true)
           : event)
-    }, 'controlCarriesNoGuardMarker'],
-    ['the guard spoke somewhere else in the batch', (input) => {
+    }, 'controlDenyNamesTheNonPublicTarget'],
+    ['the guard spoke a third time in the batch', (input) => {
       input.log.events = input.log.events.concat([
         fabricatedToolResultEvent(
           8,
@@ -14670,7 +14670,7 @@ async function runAnalysisSelfTest(routes) {
           true,
         ),
       ])
-    }, 'guardNeverSpoke'],
+    }, 'guardDeniedExactlyTheTwoCalls'],
     ['the batch was the conductor\'s only step (summary vanished below the floor)', (input) => {
       let kept = 0
       input.requests = input.requests.filter((request) => {
@@ -17160,31 +17160,40 @@ function fabricatedUlwExecuteNoIntentInput(routes) {
 // Two scenarios, each with a TRIGGER and a live 对照, asserted against
 // RUNTIME-OBSERVED carriers only.
 //
-//   1. `webfetch-private-target-unprobed` (H-24; the PR #9 review F1 re-scope).
+//   1. `webfetch-private-target-unprobed` (H-24; the PR #9 review F1 re-scope,
+//      strengthened by F2/ARB-4 C1).
 //      The B-mode pilot's ORIGINAL trigger was a loopback 302 chain that the
 //      guard's own pre-resolution followed and denied. Review F1 showed that
 //      pre-resolution was an SSRF: it pointed the host `fetch` at a model-chosen
 //      URL BEFORE DSH's public-address policy ran, and the reviewer reproduced it
-//      against a local 127.0.0.1 server. The guard now validates every hop (the
+//      against a local 127.0.0.1 server. The guard then gated every hop (the
 //      `resolvePublicAddresses` mirror + the native same-origin rule) BEFORE it
-//      requests it, so a non-public destination is never probed and the B half
-//      fails open. The scenario therefore asserts the NEW, stronger property,
-//      with the same fixture and the same single-batch shape:
-//        (a) the TRIGGER points at the loopback 302 fixture; the guard refuses to
-//            probe it, the native provider refuses the literal address before
-//            connecting, and the model sees the NATIVE error with NO guard marker;
+//      requested it — but failed OPEN on the refusal, handing the call to the
+//      native provider, which on rc.2 performs NO address policy at all: the
+//      final-head verdict really answered `/redirect-me` + `/plain` + `/final`
+//      (G-B1). F2 (ARB-4 C1) turns the gate verdict into a plugin-side
+//      pre-execute DENY: the scenario asserts, with the same fixture and the
+//      same single-batch shape:
+//        (a) the TRIGGER points at the loopback 302 fixture; the PLUGIN guard
+//            denies pre-execute — its result is isError, carries the guard
+//            marker, and names the refused URL with the non-public fact;
 //        (b) the CONTROL points at the same fixture's `/plain` route (200, no
-//            Location) and behaves IDENTICALLY — the probe is gone for every hop,
-//            redirecting or not;
-//        (c) THE SSRF ASSERTION: the fixture observes ZERO HTTP requests. On the
-//            pre-fix code it answered `/redirect-me` + `/final` (the guard's
-//            manual loop) and `/plain` (the control's single probe).
-//      MEASURED CONSTRAINT, recorded not hidden: the guard's live DENY path now
-//      requires a same-origin PUBLIC redirect chain, which a hermetic mock-LLM
-//      run cannot serve (no outbound internet, and loopback is non-public by
-//      design). That path stays pinned by the unit suite
-//      (tests/omo-hooks/webfetch-redirect-guard.test.ts) and is registered as a
-//      residual on the H-24 row.
+//            Location) and behaves IDENTICALLY — denied by the same guard, the
+//            zero-request property holds for every hop, redirecting or not;
+//        (c) THE SSRF ASSERTION: the fixture observes ZERO HTTP requests. On
+//            the pre-fix code it answered `/redirect-me` + `/final` (the guard's
+//            manual loop) and `/plain` (the control's probe); between F1 and F2
+//            the native tool answered all three. Neither may any more.
+//      The legitimate control is the session still working: the batch dispatches,
+//      the model summarizes, the turn completes — the deny refuses targets, it
+//      does not break the conversation.
+//      RESIDUAL, registered not hidden: what the hermetic run cannot serve is a
+//      same-origin PUBLIC redirect CHAIN (no outbound internet; loopback is
+//      non-public by design) — that B-half convenience path stays pinned by the
+//      unit suite. The DENY path itself is now LIVE here: F2 denies the private
+//      targets pre-execute, which is exactly what this scenario observes. The
+//      native second-resolution (public→private rebinding) residual stays on
+//      the guard header's RESIDUALS (ii).
 //
 //   2. `prometheus-md-only-denied` (H-26). The identity/deny scenario:
 //      the conductor delegates to the `prometheus` roster row (the child is a
@@ -17214,6 +17223,8 @@ function fabricatedUlwExecuteNoIntentInput(routes) {
 // them as plain booleans while the real run reads the real sandbox.
 const {
   WEBFETCH_REDIRECT_GUARD_MARKER,
+  WebFetchRedirectPolicyError,
+  buildPolicyDenyReason,
 } = await import(
   new URL('../../patches/omo-dsh/omo-hooks/src/hooks/webfetch-redirect-guard.ts', import.meta.url).href
 )
@@ -17232,7 +17243,7 @@ const WEBFETCH_GUARD_PLAIN_BODY = 'MOCK-WEBFETCH-PLAIN-BODY-1f4a7c'
 const WEBFETCH_GUARD_PROMPT =
   'e2e webfetch-private-target-unprobed: fetch both URLs in one batch, then summarize what came back'
 const WEBFETCH_GUARD_SUMMARY =
-  'MOCK-WEBFETCH-GUARD-SUMMARY-2c8e31: both fetches were refused by the provider without the guard speaking'
+  'MOCK-WEBFETCH-GUARD-SUMMARY-2c8e31: both fetches were refused by the plugin guard before any request'
 
 /**
  * The loopback redirect fixture. Three routes:
@@ -17242,9 +17253,9 @@ const WEBFETCH_GUARD_SUMMARY =
  * Ephemeral port (listen 0), closed by runScenario's `finally`.
  *
  * `hits` records EVERY request the fixture answered. It is the scenario's SSRF
- * carrier: after review F1 the guard must not probe any of these routes, and the
- * native provider refuses the literal address before connecting, so the expected
- * value is the empty array.
+ * carrier: since F2 neither the guard nor the native tool may reach any of
+ * these routes — the plugin guard denies the private target pre-execute — so
+ * the expected value is the empty array.
  */
 async function startWebfetchRedirectFixture() {
   const hits = []
@@ -17324,25 +17335,32 @@ export function analyzeWebfetchPrivateTargetUnprobed(
     // Both calls really ran in the model's own batch (the trigger is not a
     // synthetic construction: its arguments name the fixture URL).
     webFetchBatchDispatched: triggerCall !== undefined && controlCall !== undefined,
-    // (c) THE SSRF ASSERTION (F1): the loopback fixture answered NOTHING. The
-    // pre-fix guard's manual loop answered `/redirect-me` + `/final` for the
-    // trigger and `/plain` for the control; today the guard refuses to probe a
-    // non-public destination at all and the native provider refuses the literal
-    // address before connecting.
+    // (c) THE SSRF ASSERTION (F1, strengthened by F2): the loopback fixture
+    // answered NOTHING — not the pre-fix guard's manual loop (`/redirect-me` +
+    // `/final`), not the control's probe, and now not the NATIVE tool either:
+    // F2 (ARB-4 C1) retired the fail-open hand-back that let rc.2's unguarded
+    // provider dial these routes (final-head verdict: fixtureHits answered all
+    // three). The plugin denies pre-execute, so the zero stays zero.
     privateFixtureNeverProbed: hits.length === 0,
-    // (a) TRIGGER: the guard did not speak and the refusal the model sees is the
-    // NATIVE provider's address policy (the guard failed open by design).
-    triggerReachedTheNativeAddressPolicy:
-      triggerResult?.isError === true && triggerText.includes('non-public IP address'),
-    triggerCarriesNoGuardMarker: !triggerText.includes(WEBFETCH_REDIRECT_GUARD_MARKER),
+    // (a) TRIGGER: the guard DENIES by name (F2) — isError + guard marker, and
+    // the deny names the refused URL and the gate's non-public fact.
+    triggerDeniedByPluginGuard:
+      triggerResult?.isError === true && triggerText.includes(WEBFETCH_REDIRECT_GUARD_MARKER),
+    triggerDenyNamesTheNonPublicTarget:
+      triggerText.includes('non-public IP address') && triggerText.includes(redirectUrl),
     // (b) CONTROL: the non-redirecting private URL behaves IDENTICALLY — the
-    // probe is gone for every hop, redirecting or not.
-    controlReachedTheNativeAddressPolicy:
-      controlResult?.isError === true && controlText.includes('non-public IP address'),
-    controlCarriesNoGuardMarker: !controlText.includes(WEBFETCH_REDIRECT_GUARD_MARKER),
-    // The guard produced NO carrier at all: a marker here would mean the B half
-    // denied a destination it must never even probe.
-    guardNeverSpoke: guardCarriers.length === 0,
+    // plugin denies it too; the zero-request property holds for every hop,
+    // redirecting or not.
+    controlDeniedByPluginGuard:
+      controlResult?.isError === true && controlText.includes(WEBFETCH_REDIRECT_GUARD_MARKER),
+    controlDenyNamesTheNonPublicTarget:
+      controlText.includes('non-public IP address') && controlText.includes(plainUrl),
+    // The guard spoke EXACTLY on the two denied calls: one carrier each, no
+    // stray third voice — the refusal text is the guard's own, on the two
+    // targets this scenario owns.
+    guardDeniedExactlyTheTwoCalls: guardCarriers.length === 2,
+    // The legitimate control legs: the deny must not break the session — the
+    // mock still saw the batch and the model's summary, and the turn closed.
     mockSawTheBatchAndTheSummary: sisyphusRequests.length >= 2,
     turnCompleted: turnCompleted(events),
   }
@@ -17762,13 +17780,28 @@ function fabricatedSkillsCatalogInput(routes) {
 
 const FABRICATED_WEBFETCH_REDIRECT_URL = 'http://127.0.0.1:9/redirect-me'
 const FABRICATED_WEBFETCH_PLAIN_URL = 'http://127.0.0.1:9/plain'
+// F2 (ARB-4 C1): the fabricated refusal bytes are the PLUGIN GUARD's own deny
+// as DSH materializes it (`Error: ` + buildPolicyDenyReason) — the same
+// builder the live listener runs, imported from the module, so the fabricated
+// transcript mirrors the live bytes by construction, not by hand-copy. The old
+// bytes were the NATIVE gate sentence on both shapes "on purpose" while G-B1
+// kept the live fetch un-guarded; that purpose retired with the fail-open.
+const fabricatedWebfetchGuardDeny = (url) => `Error: ${buildPolicyDenyReason(
+  url,
+  new WebFetchRedirectPolicyError(
+    'WEB_BLOCKED_URL',
+    'URL hostname "127.0.0.1" resolves to a non-public IP address',
+  ),
+)}`
 /**
- * The refusal BOTH calls receive: the native provider's own address policy. The
- * guard never speaks on a private destination (review F1) — it refuses to probe
- * it and fails open.
+ * The refusal BOTH calls receive: the PLUGIN GUARD's own pre-execute deny
+ * (F2/ARB-4 C1). The old byte was the native provider's address-policy
+ * sentence, true only while native owned that policy — rc.2's fetch provider
+ * performs none, and the fail-open that promised it was the G-B1 red. The
+ * guard denies now, and the fabricated transcript carries the guard's own
+ * builder output (the live listener runs the SAME function, imported from the
+ * module), materialized as `Error: ${reason}` by DSH's deny arm.
  */
-const FABRICATED_WEBFETCH_NATIVE_REFUSAL =
-  'Error: URL hostname "127.0.0.1" resolves to a non-public IP address'
 
 function fabricatedWebfetchPrivateTargetInput(routes) {
   const redirectCallId = 'mock-llm-tool-1-0'
@@ -17780,8 +17813,8 @@ function fabricatedWebfetchPrivateTargetInput(routes) {
       { seq: 1, type: 'user/message', data: { content: [{ type: 'text', text: WEBFETCH_GUARD_PROMPT }] } },
       fabricatedToolCallEvent(2, redirectCallId, 'web_fetch', { url: FABRICATED_WEBFETCH_REDIRECT_URL }),
       fabricatedToolCallEvent(3, plainCallId, 'web_fetch', { url: FABRICATED_WEBFETCH_PLAIN_URL }),
-      fabricatedToolResultEvent(4, redirectCallId, FABRICATED_WEBFETCH_NATIVE_REFUSAL, true),
-      fabricatedToolResultEvent(5, plainCallId, FABRICATED_WEBFETCH_NATIVE_REFUSAL, true),
+      fabricatedToolResultEvent(4, redirectCallId, fabricatedWebfetchGuardDeny(FABRICATED_WEBFETCH_REDIRECT_URL), true),
+      fabricatedToolResultEvent(5, plainCallId, fabricatedWebfetchGuardDeny(FABRICATED_WEBFETCH_PLAIN_URL), true),
       { seq: 6, type: 'assistant/message', data: { turn: 1, step: 2, message: { content: [{ type: 'text', text: WEBFETCH_GUARD_SUMMARY }] } } },
       { seq: 7, type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } },
     ],
@@ -29241,11 +29274,14 @@ const AST_GREP_SELF_TEST_ATTESTATION = []
 //    FIX-T7-R2 made to the ast-grep canary: a loopback exemption the host happens to
 //    already provide is a host dependency dressed up as a mechanism.
 //
-// 2. The machine-readable `WebError.code` never reaches the model. Measured on a
-//    real run: the tool result reads `Error: URL hostname "127.0.0.1" resolves to a
-//    non-public IP address` — the code stays on the error object for programmatic
-//    routing and the transcript carries prose. So these checks assert the prose the
-//    model actually sees, and no check here pretends a code is model-visible.
+// 2. The machine-readable `WebError.code` never reached the model NATIVELY.
+//    Measured on a real pre-F2 run: the native refusal reads `Error: URL
+//    hostname "127.0.0.1" resolves to a non-public IP address` — the code stays
+//    on the error object and the transcript carries prose. Since F2 the refusal
+//    is the PLUGIN GUARD's deny prose, which names its policy code in the
+//    sentence itself (`(policy code WEB_BLOCKED_URL)`) because the guard has no
+//    error object to keep it on — the checks assert the prose the model really
+//    sees, and where a code is asserted it is asserted as visible text.
 // ══════════════════════════════════════════════════════════════════════════
 
 const WEB_SEARCH_ROUNDTRIP_PROMPT =
@@ -29476,24 +29512,27 @@ export function analyzeWebSearchFetchRoundtrip(input, routes) {
       ? searchHit?.nativeCount === WEB_FIXTURE_SEARCH_RC2_COUNT
       : searchHit?.maxUses === 5,
     // ── H-24 LINKAGE: refused, and refused for the right reason ─────────────────
+    // F2 (ARB-4 C1): the refusal is the PLUGIN GUARD's own pre-execute deny —
+    // marker + URL + non-public fact — not the native sentence, and the
+    // un-guarded rc.2 fetch of `/page` (the G-B1 red leg) is gone: zero
+    // requests to the fixture path on EVERY shape, not just search-shaped ones.
     fetchCallDispatched: fetchCall !== undefined,
     fetchRefusedAsNonPublicAddress:
-      fetchResult?.isError === true && fetchText.includes(WEB_FIXTURE_REFUSAL.blockedUrlText),
-    fetchRefusalIsTheNativeGuardSentenceVerbatim: fetchText.startsWith(
-      `Error: URL hostname "127.0.0.1" ${WEB_FIXTURE_REFUSAL.blockedUrlText}`),
-    // The guard did not fall back to serving page bytes: a refusal that also carried
-    // content is the SSRF regression this scenario exists to catch.
+      fetchResult?.isError === true
+      && fetchText.includes(WEBFETCH_REDIRECT_GUARD_MARKER)
+      && fetchText.includes(WEB_FIXTURE_REFUSAL.blockedUrlText),
+    fetchRefusalIsThePluginGuardSentence: fetchText.startsWith(
+      `Error: ${WEBFETCH_REDIRECT_GUARD_MARKER}: refusing`),
+    // The guard did not fall back to serving page bytes: a refusal that also
+    // carried content is the SSRF regression this scenario exists to catch.
     fetchReturnedNoPageBytes: !fetchText.includes('MOCK-WEB-PAGE-BODY'),
-    // The check's SUBJECT is the SEARCH leg's traffic — the fetch target lives on
-    // the same origin, so the discriminator is the request shape, not the port.
-    // Legacy: every request to the double is a search, so any `/page` hit is the
-    // violation as written. rc.2 (T12a-B2FIX-D #16): the un-guarded fetch leg
-    // (G-B1, kept red above) itself GETs `/page`, so the arm asserts that no
-    // request carrying the native search body (`nativeQuery` present, the same
-    // field doubleRequestCarriesQueryVerbatim reads) ever asked for the fetch
-    // fixture's path. A search-shaped POST to `/page` still reddens it.
-    searchNeverReachedTheFetchFixtureDirectly: hits.filter((hit) => hit.path === WEB_FIXTURE_PAGE_PATH
-      && (E2E_SHAPE === E2E_SHAPE_ACTIVATION ? hit.nativeQuery !== null : true)).length === 0,
+    // F2: the check's SUBJECT widened from "search-shaped traffic" to the
+    // WHOLE recorder — the fetch leg is now DENIED pre-execute, so NOTHING may
+    // request `/page` any more. The old rc.2 arm tolerated the un-guarded GET
+    // because G-B1 was registered red there; the tolerance retired with the
+    // fail-open. A `/page` hit of ANY shape now reddens this — strictly
+    // stronger, never weaker.
+    fetchFixturePageNeverRequested: hits.filter((hit) => hit.path === WEB_FIXTURE_PAGE_PATH).length === 0,
     summaryNamed: events.some((event) => JSON.stringify(event).includes(WEB_FIXTURE_SUMMARY)),
     turnCompleted: turnCompleted(events),
     // ── CONFIG LAYER: the dump declares the providers ────────────────────────────
@@ -29653,7 +29692,7 @@ export function fabricatedWebSearchRoundtripInput(routes) {
   const events = [
     ...webFabricatedCallTriple(1, 'w-1', WEB_FIXTURE_TOOL_SEARCH, { queries: [WEB_FIXTURE_QUERY] }, webFabricatedSearchText(), false),
     ...webFabricatedCallTriple(4, 'w-2', WEB_FIXTURE_TOOL_FETCH, { url: pageUrl },
-      `Error: URL hostname "127.0.0.1" ${WEB_FIXTURE_REFUSAL.blockedUrlText}`, true),
+      fabricatedWebfetchGuardDeny(pageUrl), true),
     { seq: 7, type: 'assistant/message', data: { turn: 1, step: 3, message: { content: [{ type: 'text', text: WEB_FIXTURE_SUMMARY }] } } },
     { seq: 8, type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } },
   ]
@@ -29664,11 +29703,13 @@ export function fabricatedWebSearchRoundtripInput(routes) {
     // `max_uses: 5` from `dsh-web-search-deepseek/lib/index.js:283`, user-text
     // query wrap); activation carries the native `{query, count, need_content}`
     // body and the dump line `searchProvider: deepseek-search-api` measured in
-    // the rc.2 dump-config.yml. The refusal bytes in the events stay the legacy
-    // guard sentence on BOTH shapes ON PURPOSE: rc.2 renders no guard there
-    // (G-B1, registered red and kept) — these bytes exist so the fetch mutation
-    // legs below keep teeth in the self-test; they make no claim about what the
-    // rc.2 host prints, which the live run records instead.
+    // the rc.2 dump-config.yml. F2 (ARB-4 C1): the refusal bytes in the events
+    // are the PLUGIN GUARD's own deny on BOTH shapes — the live pre-execute
+    // listener runs the same `buildPolicyDenyReason` builder (shared
+    // `fabricatedWebfetchGuardDeny`), so these bytes track the guard, not a
+    // hand-copied native sentence; the old comment tolerated the un-guarded
+    // rc.2 fetch (G-B1) — that tolerance retired with the fail-open, and the
+    // live run records the real transcript alongside.
     wiringDump: E2E_SHAPE === E2E_SHAPE_ACTIVATION
       ? 'searchProvider: deepseek-search-api\nfetchProvider: http\n'
       : 'searchProvider: deepseek-official\nfetchProvider: http\n',
@@ -29778,30 +29819,27 @@ export function webSearchRoundtripDefectCases() {
         part.isError = false
         part.content[0].text = 'MOCK-WEB-PAGE-BODY served from the fixture'
       })
-    }, ['fetchRefusedAsNonPublicAddress', 'fetchRefusalIsTheNativeGuardSentenceVerbatim', 'fetchReturnedNoPageBytes']],
+    }, ['fetchRefusedAsNonPublicAddress', 'fetchRefusalIsThePluginGuardSentence', 'fetchReturnedNoPageBytes']],
     ['web_fetch refused, but for an undeclared reason', (i) => {
       webMutateResultText(i, 'w-2', (part) => {
         part.content[0].text = 'Error: fetch failed: connection reset by peer'
       })
-    }, ['fetchRefusedAsNonPublicAddress', 'fetchRefusalIsTheNativeGuardSentenceVerbatim']],
+    }, ['fetchRefusedAsNonPublicAddress', 'fetchRefusalIsThePluginGuardSentence']],
     ['the refusal lost its Error prefix', (i) => {
       webMutateResultText(i, 'w-2', (part) => {
         part.content[0].text = part.content[0].text.replace('Error: ', '')
       })
-    }, ['fetchRefusalIsTheNativeGuardSentenceVerbatim']],
-    ['the fetch fixture was probed by the search leg', (i) => {
-      // Shape arm: the mutation must stay SEARCH-shaped for the analysis of
-      // that shape — legacy search traffic is identified by the Messages user
-      // text (query extracted); rc.2 search traffic carries the native body,
-      // so the prober row must carry `nativeQuery`. A body-GET stays a fetch
-      // hit on rc.2 — the un-guarded fetch leg really does land on `/page`
-      // there (G-B1), and this leg must not confuse the two.
-      i.doubleRequests = [...i.doubleRequests, E2E_SHAPE === E2E_SHAPE_ACTIVATION
-        ? { method: 'POST', path: WEB_FIXTURE_PAGE_PATH, toolTypes: [], query: null,
-          maxUses: null, nativeQuery: WEB_FIXTURE_QUERY, nativeNeedContent: false,
-          nativeCount: WEB_FIXTURE_SEARCH_RC2_COUNT }
-        : { method: 'GET', path: WEB_FIXTURE_PAGE_PATH, toolTypes: [], query: null }]
-    }, ['searchNeverReachedTheFetchFixtureDirectly']],
+    }, ['fetchRefusalIsThePluginGuardSentence']],
+    ['the fetch fixture was reached at all (F2: ANY shape, not just search-shaped)', (i) => {
+      // F2 (ARB-4 C1): the fetch leg is DENIED pre-execute, so NOTHING may
+      // request `/page` — a plain body-GET is the pre-F2 native shape and it
+      // reddens exactly like the search-shaped probe used to. The old leg had
+      // to stay search-shaped because rc.2 legitimately answered the un-guarded
+      // GET (G-B1); that premise retired with the fail-open.
+      i.doubleRequests = [...i.doubleRequests, { method: 'GET', path: WEB_FIXTURE_PAGE_PATH,
+        toolTypes: [], query: null, maxUses: null, nativeQuery: null, nativeNeedContent: null,
+        nativeCount: null }]
+    }, ['fetchFixturePageNeverRequested']],
     ['the config dump declares no fetch provider', (i) => {
       // Shape arm: the surviving search row must be the one THIS shape's host
       // declares, or the leg reddens two checks and the self-test's exact-set
@@ -30740,12 +30778,14 @@ const SCENARIOS = [
     analyze: analyzeAgentUsageReminderAppended,
   },
   {
-    // P3-T16 (H-24; plan §4.2 模式 B pilot + D; RE-SCOPED by PR #9 review F1):
-    // the SSRF boundary. ONE batch holds the TRIGGER (a loopback 302 →
-    // `/final`) and the 对照 (a 200 `/plain`); the guard must probe NEITHER, both
-    // calls must reach the native provider's address policy, and the fixture must
-    // observe ZERO requests. See the P3-T16 section header for why the live deny
-    // path can no longer be exercised hermetically.
+    // P3-T16 (H-24; plan §4.2 模式 B pilot + D; RE-SCOPED by PR #9 review F1,
+    // F2-strengthened by ARB-4 C1): the SSRF boundary. ONE batch holds the
+    // TRIGGER (a loopback 302 → `/final`) and the 对照 (a 200 `/plain`); the
+    // guard DENIES both pre-execute by name (marker + URL + non-public fact),
+    // no native dispatch happens, and the fixture observes ZERO requests.
+    // F2 made the live deny path hermetic — the guard refuses private targets
+    // itself instead of handing them to rc.2's unguarded provider. See the
+    // P3-T16 section header for the rebinding residual that remains upstream's.
     name: 'webfetch-private-target-unprobed',
     prompt: WEBFETCH_GUARD_PROMPT,
     roles: ['sisyphus'],
@@ -34795,7 +34835,7 @@ if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.a
     if (E2E_SHAPE === E2E_SHAPE_ACTIVATION) {
       console.log('SELF-TEST OK (shape legs only / legacy corpus skipped) — OMO_E2E_SHAPE=activation ran the T7 SHAPE legs: the merge-layer behaviour leg (scenarioShapeChecks on a forged boolean run_in_background, both key sets), the scenario lane registry + body pins, the foreground negative-injection channel, the dual-shape frame/notice truth (rc.2 name subject, 0.2.0 id subject) and the rc.2 literal census. NO claim is made that any legacy fabricated-corpus scenario PASSed — the face guard in runAnalysisSelfTest skipped that corpus on purpose (it is 0.2.0-shaped bytes). Live activation evidence is the OMO_E2E_SHAPE=activation DSH_E2E_ONLY run over REAL mock-frame captures, and its rc.2 green belongs to B4.')
     } else {
-    console.log(`SELF-TEST OK: [${TOOL_RESULT_SHAPE_SELF_TEST_BANNER}] hello + demo + write-denied + nested-delegation + roster-parade + plan-reviewer-write-denied + atlas-nested-delegation + bash-read-guard-warned + todo-continuation-enforced + session-notification-log + background-notification-log + edit-error-recovery-reminder + json-error-recovery-reminder + tool-output-truncated + empty-task-response-corrected + directory-readme-injected + agent-usage-reminder-appended + webfetch-private-target-unprobed + prometheus-md-only-denied + ulw-execute-activated + ulw-execute-no-intent + skills-catalog-visible + ultrawork-keyword-injected + keyword-negative-controls + hyperplan-keyword-injected + combo-keyword-injected + handoff-summary-driven + remove-ai-slops-driven + stop-continuation-halts-todo + ulw-execute-command-activates-atlas + hyperplan-team-mode-full-ring + ulw-plan-loads-prometheus-skill + team-teardown-no-orphans + stop-continuation-team + team-keyword-mode fabricated good logs PASS; every fabricated defect (hello: missing turn/end, wrong route, mock-never-called, no session log; demo: explore-step-removed, no tool_call, no result return, no summary, out-of-order, wrong child route; AC-5: routes swapped, routes collapsed-to-equal; AC-6a: write-not-rejected, write-advertised, target-on-disk, no parent return; AC-6b: depth-not-rejected, grandchild-exists, delegation-tool-hidden, no parent return; P2-T18 parade: marker-landed-in-wrong-row, child-never-ran, child-wrong-route, batch-split-across-messages, note-never-returned, provider-inactive; P2-T19 plan-reviewer: write-not-rejected, write-advertised, delegation-tool-advertised, target-on-disk, child-wrong-seat, no parent return; P2-T19 atlas: depth-rejected-no-grandchild, grandchild-wrong-route, atlas-wrong-seat, atlas-lost-delegation-tools, read-only-grandchild-advertised-delegation-tools, findings-never-reached-atlas, report-never-returned, out-of-order; P3-T6 bash-read-guard: no-advisory-injection, advisory-injected-twice, trigger-result-isError; P3-T9 todo-continuation: no-steer, non-verbatim-steer-text, steer-without-todo-advance-order-break, control-turn-steered, control-turn-never-ran, control-list-empty, double-steer-claim-drift (double splice, claim untouched), double-steer-id-mismatch (claim id not the splice id); P3-T12 session-notification: no-anchor, anchor-emitted-twice, no-tool-result-bytes, proof-file-absent, no-completed-turn-end, anchor-line-drifted, session-is-a-delegated-child, unexpected-step-count; P3-T12 background-notification: no-anchor (the P3-T13 defect), anchor-emitted-twice, non-terminal-anchor-status, wrong-anchor-label, anchor-line-drifted, delegation-not-background, child-session-never-ran, no-native-settlement-notice, session-listener-double-announced, second-non-failure-anchor-line (the false-positive count), stray-unparsed-anchor-prefix-line (the same count, invisible to the anchor count), dispatch-failure-swallowed-twice; and the GOOD input plus the CI shape (one swallowed notify-send ENOENT) both PASS; P3-T14 edit-recovery: no-reminder-on-the-failed-edit, reminder-on-the-successful-sibling; P3-T14 json-recovery: no-reminder-on-the-non-blacklisted-tool, reminder-on-the-blacklisted-tool; P3-T14 truncator: oversized-result-untruncated, control-result-truncated; P3-T14 empty-task: uncorrected-empty-result, corrective-text-on-the-non-empty-result; P3-T15 directory-readme: no-readme-on-the-trigger, readme-on-the-readme-less-control, readme-on-the-deduplicated-read; P3-T15 agent-usage: no-reminder-on-the-first-target, reminder-on-the-non-target-control, fourth-reminder-past-the-cap, reminder-on-the-delegation-target-child; P3-T16 webfetch-guard: guard-probed-the-private-fixture, trigger-never-reached-the-native-policy, guard-marker-on-the-trigger, control-never-reached-the-native-policy, guard-marker-on-the-control, guard-spoke-elsewhere, conductor-ran-only-the-batch; P3-T16 prometheus-md-only: allowed-non-md-write, refused-file-landed-on-disk, no-workflow-reminder-on-the-plan-write, reminder-on-the-non-plans-write, conductor-write-gated-too, child-descriptor-without-the-prometheus-persona, plan-bytes-never-landed, gate-spoke-twice; P3-T17 ulw-execute: no-injection-reached-the-atlas-child, atlas-persona-not-observable, injection-source-contract-broken, injection-never-reached-the-model, atlas-control-injected, sibling-injected, notepad-not-scaffolded, notepad-footer-not-rewritten, conductor-injected, batch-never-dispatched; P4-T5 skills-catalog-visible: catalog-dropped-one-vendored-skill, catalog-exposed-a-shared-prefix, catalog-exposed-start-work, malformed-catalog-in-a-later-request, skills-marker-never-landed, skill-tool-errored-instead-of-body, skill-tool-returned-a-placeholder-body, unvendored-name-not-refused, turn-never-ended; ${KEYWORD_SELF_TEST_BANNER}; P4-T7 command channel (run against BOTH the argument-bearing and the no-argument spec): ${COMMAND_CHANNEL_SELF_TEST_BANNER}; ${STOP_SELF_TEST_BANNER}; ${ULW_COMMAND_SELF_TEST_BANNER}; ${HYPERPLAN_SELF_TEST_BANNER}; ${ULW_PLAN_SELF_TEST_BANNER}; ${TEAM_T9_SELF_TEST_BANNER} (run against BOTH T9 team analyzes — the five legs stated once, applied twice); ${TEAM_T10_SELF_TEST_BANNER} (the T10 surface legs — 10 on team-create-and-message (9 T10 checks + the T15 settle-pin leg), 5 on team-shutdown-handshake (4 T10 checks + the T15 settle-pin leg), each one red ONLY on its own named check across the axes missing-frame / doubled-frame / wrong-kind / out-of-order / catalog-member-missing / settle-hook-vanished) FAILs on its own named check; ${TEAM_T15_SETTLE_SELF_TEST_BANNER} (the P5-T15 nested settle leg — settleReached undefined, the weak form's hole, red ONLY on settleReachedChildren) FAILs on its own named check; ${TEAM_T14_SELF_TEST_BANNER} (the P5-T14 relay/broadcast legs on team-create-and-message — relay-result-flipped / relay-frame-dropped / annotation-stripped / body-stripped / durable-source-forged / relay-frame-at-lead / broadcast-fan-out-missing-one / broadcast-annotation-forged / broadcast-at-lead-self / denial-dropped / denial-landed-frames) FAIL on their own named checks; ${TEAM_KEYWORD_SELF_TEST_BANNER} (the P5-T12 team slot legs — verbatim body, new kind, member-side never released, idempotent paste, vacuous-child guard) FAILs on its own named check; ${LSP_SELF_TEST_BANNER} (the P6-T5/P6-T6 LSP legs on BOTH lsp-* scenarios — every fabricated defect of the forward round-trip and of the reverse canary, the marker-derivation THROW leg, and P6-T6 MAJOR-1's hermetic sg pre-seal leg, which spawns the committed fixture for real and refuses a pre-seed that is missing, relative, empty, non-executable or pinned to a different version) FAILs on its own named check; ${AST_GREP_SELF_TEST_BANNER} (the P6-T7 ast-grep legs on BOTH ast-grep-* scenarios — the forward leg's 17 fabricated defects and the canary's 16, each red ONLY on its own named checks, and the split between them is the substance: mutate the TOOL's bytes and TRANSPORT+SPECIFICATION redden while CONTENT stands, mutate the DRIVER's scan and TRANSPORT+CONTENT redden while SPECIFICATION stands, so no single-reader design could tell a lying tool from a moved fixture; plus the refusal of a transcript whose fake sg never logged its invocation, which is the shape of a scenario that would pass on a hallucinated tool result) FAILs on its own named check; plus the hermetic MOCKROLE landing check (real template + real renderers, 11/11 markers under their own rows, idempotent, unknown role throws); plus the hermetic MOCKROLE copy-stamp + read-face gate (staged system-sections copy of the real package, marker at line 1 per role, a second pass reports reStamped:true with unchanged bytes, unknown role throws, no staged copy throws, an ambiguous conductor carrier throws, and the read-face gate refuses a sibling-prefix / duplicated / unmarked / stray-role / unreadable face); plus ${a1PrimeSelfTestBanner()}; plus ${seatSelfTestBanner()} — the ${SEAT_SELF_TEST_TOTAL} legs — seventeen on FABRICATED catalogs, four reading the live catalog or skipping when none was read, so they prove the selection RULE (present id never moves; an absent id moves ONLY when the catalog leaves exactly one capable id; TWO OR MORE capable ids are REFUSED until a human writes the choice down in TEST_ONLY_SEAT_PINS, and a stale such name still throws; there is NO similarity term left to pretend the fixture ranks ids by meaning; the declared modalities are checked on KEPT, BOUND and SUBSTITUTED ids alike; a BINDING pin never substitutes; zero-or-two catalogs refused; the no-boot shipped-default audit names every roster row its catalog cannot serve and agrees seat-for-seat with what the resolver did) and nothing about what any generation serves. CI SCOPE, CORRECTED after Review A overturned round-1 finding ③: these legs DO run in CI, because main() calls runAnalysisSelfTest before the expensive spawn and exits 1 on any problem and pnpm test:e2e is exactly that path — proven by mutant M1 exiting 1 on the flagless path naming 'many-capable-ids-refused-without-written-choice' — what CI no longer runs is the RETIRED 0.1.x generation: since the D17 cutover (P4.5-T12b) ci.yml:97 pins DSH_VERSION 0.2.0-rc.2, where the shipped defaults ALL resolve since the T12b seat re-pin landed in the same commit — the live audit reads 0/11 broken, 0 moved, and the substitution legs stand as the drift guard for future catalog movement (this line once claimed the opposite; PR #12 round 4, kimi); the retired generation's absence is ruling D17, not a coverage hole, and .github/ is outside this file's scope; ${WEB_SELF_TEST_BANNER} (the P6-T8 web legs on ALL THREE web-search-* scenarios plus the fixture double itself — every fabricated defect of the round-trip and of both honesty shapes, the named-404 and canned-200 arms of the double, and the renderer differential that pins the driver's derivation to the installed dsh-tool-web)`)
+    console.log(`SELF-TEST OK: [${TOOL_RESULT_SHAPE_SELF_TEST_BANNER}] hello + demo + write-denied + nested-delegation + roster-parade + plan-reviewer-write-denied + atlas-nested-delegation + bash-read-guard-warned + todo-continuation-enforced + session-notification-log + background-notification-log + edit-error-recovery-reminder + json-error-recovery-reminder + tool-output-truncated + empty-task-response-corrected + directory-readme-injected + agent-usage-reminder-appended + webfetch-private-target-unprobed + prometheus-md-only-denied + ulw-execute-activated + ulw-execute-no-intent + skills-catalog-visible + ultrawork-keyword-injected + keyword-negative-controls + hyperplan-keyword-injected + combo-keyword-injected + handoff-summary-driven + remove-ai-slops-driven + stop-continuation-halts-todo + ulw-execute-command-activates-atlas + hyperplan-team-mode-full-ring + ulw-plan-loads-prometheus-skill + team-teardown-no-orphans + stop-continuation-team + team-keyword-mode fabricated good logs PASS; every fabricated defect (hello: missing turn/end, wrong route, mock-never-called, no session log; demo: explore-step-removed, no tool_call, no result return, no summary, out-of-order, wrong child route; AC-5: routes swapped, routes collapsed-to-equal; AC-6a: write-not-rejected, write-advertised, target-on-disk, no parent return; AC-6b: depth-not-rejected, grandchild-exists, delegation-tool-hidden, no parent return; P2-T18 parade: marker-landed-in-wrong-row, child-never-ran, child-wrong-route, batch-split-across-messages, note-never-returned, provider-inactive; P2-T19 plan-reviewer: write-not-rejected, write-advertised, delegation-tool-advertised, target-on-disk, child-wrong-seat, no parent return; P2-T19 atlas: depth-rejected-no-grandchild, grandchild-wrong-route, atlas-wrong-seat, atlas-lost-delegation-tools, read-only-grandchild-advertised-delegation-tools, findings-never-reached-atlas, report-never-returned, out-of-order; P3-T6 bash-read-guard: no-advisory-injection, advisory-injected-twice, trigger-result-isError; P3-T9 todo-continuation: no-steer, non-verbatim-steer-text, steer-without-todo-advance-order-break, control-turn-steered, control-turn-never-ran, control-list-empty, double-steer-claim-drift (double splice, claim untouched), double-steer-id-mismatch (claim id not the splice id); P3-T12 session-notification: no-anchor, anchor-emitted-twice, no-tool-result-bytes, proof-file-absent, no-completed-turn-end, anchor-line-drifted, session-is-a-delegated-child, unexpected-step-count; P3-T12 background-notification: no-anchor (the P3-T13 defect), anchor-emitted-twice, non-terminal-anchor-status, wrong-anchor-label, anchor-line-drifted, delegation-not-background, child-session-never-ran, no-native-settlement-notice, session-listener-double-announced, second-non-failure-anchor-line (the false-positive count), stray-unparsed-anchor-prefix-line (the same count, invisible to the anchor count), dispatch-failure-swallowed-twice; and the GOOD input plus the CI shape (one swallowed notify-send ENOENT) both PASS; P3-T14 edit-recovery: no-reminder-on-the-failed-edit, reminder-on-the-successful-sibling; P3-T14 json-recovery: no-reminder-on-the-non-blacklisted-tool, reminder-on-the-blacklisted-tool; P3-T14 truncator: oversized-result-untruncated, control-result-truncated; P3-T14 empty-task: uncorrected-empty-result, corrective-text-on-the-non-empty-result; P3-T15 directory-readme: no-readme-on-the-trigger, readme-on-the-readme-less-control, readme-on-the-deduplicated-read; P3-T15 agent-usage: no-reminder-on-the-first-target, reminder-on-the-non-target-control, fourth-reminder-past-the-cap, reminder-on-the-delegation-target-child; P3-T16 webfetch-guard: guard-probed-the-private-fixture, native-tool-reached-the-fixture-pre-f2, trigger-native-shaped-refusal-not-guard-deny, trigger-deny-lost-the-non-public-fact, trigger-deny-did-not-name-the-url, control-native-shaped-refusal-not-guard-deny, control-deny-lost-the-non-public-fact, guard-spoke-a-third-time, conductor-ran-only-the-batch; P3-T16 prometheus-md-only: allowed-non-md-write, refused-file-landed-on-disk, no-workflow-reminder-on-the-plan-write, reminder-on-the-non-plans-write, conductor-write-gated-too, child-descriptor-without-the-prometheus-persona, plan-bytes-never-landed, gate-spoke-twice; P3-T17 ulw-execute: no-injection-reached-the-atlas-child, atlas-persona-not-observable, injection-source-contract-broken, injection-never-reached-the-model, atlas-control-injected, sibling-injected, notepad-not-scaffolded, notepad-footer-not-rewritten, conductor-injected, batch-never-dispatched; P4-T5 skills-catalog-visible: catalog-dropped-one-vendored-skill, catalog-exposed-a-shared-prefix, catalog-exposed-start-work, malformed-catalog-in-a-later-request, skills-marker-never-landed, skill-tool-errored-instead-of-body, skill-tool-returned-a-placeholder-body, unvendored-name-not-refused, turn-never-ended; ${KEYWORD_SELF_TEST_BANNER}; P4-T7 command channel (run against BOTH the argument-bearing and the no-argument spec): ${COMMAND_CHANNEL_SELF_TEST_BANNER}; ${STOP_SELF_TEST_BANNER}; ${ULW_COMMAND_SELF_TEST_BANNER}; ${HYPERPLAN_SELF_TEST_BANNER}; ${ULW_PLAN_SELF_TEST_BANNER}; ${TEAM_T9_SELF_TEST_BANNER} (run against BOTH T9 team analyzes — the five legs stated once, applied twice); ${TEAM_T10_SELF_TEST_BANNER} (the T10 surface legs — 10 on team-create-and-message (9 T10 checks + the T15 settle-pin leg), 5 on team-shutdown-handshake (4 T10 checks + the T15 settle-pin leg), each one red ONLY on its own named check across the axes missing-frame / doubled-frame / wrong-kind / out-of-order / catalog-member-missing / settle-hook-vanished) FAILs on its own named check; ${TEAM_T15_SETTLE_SELF_TEST_BANNER} (the P5-T15 nested settle leg — settleReached undefined, the weak form's hole, red ONLY on settleReachedChildren) FAILs on its own named check; ${TEAM_T14_SELF_TEST_BANNER} (the P5-T14 relay/broadcast legs on team-create-and-message — relay-result-flipped / relay-frame-dropped / annotation-stripped / body-stripped / durable-source-forged / relay-frame-at-lead / broadcast-fan-out-missing-one / broadcast-annotation-forged / broadcast-at-lead-self / denial-dropped / denial-landed-frames) FAIL on their own named checks; ${TEAM_KEYWORD_SELF_TEST_BANNER} (the P5-T12 team slot legs — verbatim body, new kind, member-side never released, idempotent paste, vacuous-child guard) FAILs on its own named check; ${LSP_SELF_TEST_BANNER} (the P6-T5/P6-T6 LSP legs on BOTH lsp-* scenarios — every fabricated defect of the forward round-trip and of the reverse canary, the marker-derivation THROW leg, and P6-T6 MAJOR-1's hermetic sg pre-seal leg, which spawns the committed fixture for real and refuses a pre-seed that is missing, relative, empty, non-executable or pinned to a different version) FAILs on its own named check; ${AST_GREP_SELF_TEST_BANNER} (the P6-T7 ast-grep legs on BOTH ast-grep-* scenarios — the forward leg's 17 fabricated defects and the canary's 16, each red ONLY on its own named checks, and the split between them is the substance: mutate the TOOL's bytes and TRANSPORT+SPECIFICATION redden while CONTENT stands, mutate the DRIVER's scan and TRANSPORT+CONTENT redden while SPECIFICATION stands, so no single-reader design could tell a lying tool from a moved fixture; plus the refusal of a transcript whose fake sg never logged its invocation, which is the shape of a scenario that would pass on a hallucinated tool result) FAILs on its own named check; plus the hermetic MOCKROLE landing check (real template + real renderers, 11/11 markers under their own rows, idempotent, unknown role throws); plus the hermetic MOCKROLE copy-stamp + read-face gate (staged system-sections copy of the real package, marker at line 1 per role, a second pass reports reStamped:true with unchanged bytes, unknown role throws, no staged copy throws, an ambiguous conductor carrier throws, and the read-face gate refuses a sibling-prefix / duplicated / unmarked / stray-role / unreadable face); plus ${a1PrimeSelfTestBanner()}; plus ${seatSelfTestBanner()} — the ${SEAT_SELF_TEST_TOTAL} legs — seventeen on FABRICATED catalogs, four reading the live catalog or skipping when none was read, so they prove the selection RULE (present id never moves; an absent id moves ONLY when the catalog leaves exactly one capable id; TWO OR MORE capable ids are REFUSED until a human writes the choice down in TEST_ONLY_SEAT_PINS, and a stale such name still throws; there is NO similarity term left to pretend the fixture ranks ids by meaning; the declared modalities are checked on KEPT, BOUND and SUBSTITUTED ids alike; a BINDING pin never substitutes; zero-or-two catalogs refused; the no-boot shipped-default audit names every roster row its catalog cannot serve and agrees seat-for-seat with what the resolver did) and nothing about what any generation serves. CI SCOPE, CORRECTED after Review A overturned round-1 finding ③: these legs DO run in CI, because main() calls runAnalysisSelfTest before the expensive spawn and exits 1 on any problem and pnpm test:e2e is exactly that path — proven by mutant M1 exiting 1 on the flagless path naming 'many-capable-ids-refused-without-written-choice' — what CI no longer runs is the RETIRED 0.1.x generation: since the D17 cutover (P4.5-T12b) ci.yml:97 pins DSH_VERSION 0.2.0-rc.2, where the shipped defaults ALL resolve since the T12b seat re-pin landed in the same commit — the live audit reads 0/11 broken, 0 moved, and the substitution legs stand as the drift guard for future catalog movement (this line once claimed the opposite; PR #12 round 4, kimi); the retired generation's absence is ruling D17, not a coverage hole, and .github/ is outside this file's scope; ${WEB_SELF_TEST_BANNER} (the P6-T8 web legs on ALL THREE web-search-* scenarios plus the fixture double itself — every fabricated defect of the round-trip and of both honesty shapes, the named-404 and canned-200 arms of the double, and the renderer differential that pins the driver's derivation to the installed dsh-tool-web)`)
     }
   } else {
     main().catch((error) => {

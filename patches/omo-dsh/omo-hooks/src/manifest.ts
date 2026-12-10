@@ -726,8 +726,12 @@ const MANIFEST_ROWS = [
   //    本移植的残余价值。**SSRF 处置（PR #9 评审 F1）**：早前登记的「预解析请求
   //    绕过 DSH public-address 策略 = upstream parity」已被独立评审推翻并修复——
   //    每一跳请求前先做 `resolvePublicAddresses` 镜像校验（DNS → 逐个地址判定非公网
-  //    → 终止链路）+ 原生同源约束；非公网目标绝不预解析，B 段 fail open，拒绝文案
-  //    仍由原生 provider 给出。回归：单测「私网目标零 fetch」+ e2e
+  //    → 终止链路）+ 原生同源约束；非公网目标绝不预解析。**F2（ARB-4 C1）退役本段
+  //    的 fail open**：门裁定的拒绝（非公网目标/跨源跳/非法 URL）转为 pre-execute
+  //    具名 DENY（reason 点名被拒 URL + 非公网事实），先于原生 dispatch——构造上
+  //    零原生 dispatch、零请求；仍 fail open 的只剩 post-gate 传输噪声臂。原生
+  //    二次解析（public→private rebinding）残面登记于 guard header RESIDUALS (ii)。
+  //    回归：单测「私网目标零 fetch」+ e2e
   //    `webfetch-private-target-unprobed`（loopback fixture 观测到 0 次请求）。
   {
     id: 'webfetch-redirect-guard',
@@ -750,7 +754,10 @@ const MANIFEST_ROWS = [
     // `webfetch-redirect-denied` by PR #9 review F1: a hermetic loopback fixture
     // can no longer exercise the live deny (a private destination must not be
     // probed at all), so the scenario now asserts the SSRF boundary — the fixture
-    // observes zero requests and the native provider owns the refusal.
+    // observes zero requests and the PLUGIN guard owns the refusal: F2 (ARB-4 C1)
+    // denies every gate verdict pre-execute by name, BEFORE native dispatch (the
+    // old fail-open that handed refusals to rc.2's unguarded provider is retired);
+    // the rebinding residual is registered on the guard header's RESIDUALS (ii).
     status: 'ported',
   },
   // H-26 — phase3-hooks.md §1 P4 行（批 C）。**B + D 组合行**（同 H-24 记录纪律）：

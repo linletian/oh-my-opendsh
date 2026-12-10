@@ -66,7 +66,7 @@ run_gate "L2 evidence (per matrix row)" node scripts/check-l2-evidence.mjs
 
 echo ""
 # NOT "all 8 gates green" — gate 3 sits under the registered G-family known-red
-# waiver (43/48 machine-checked against the 5-name roster); gates 1-2 and 4-8 are
+# waiver (45/48 machine-checked against the 3-name roster); gates 1-2 and 4-8 are
 # the green set (same wording as ci-local.sh's closing line, BUMP-R2 R-1).
-echo "release-check: PASS — gates run; gate 3 under the registered G-family waiver (43/48 vs 5-name roster), gates 1-2 and 4-8 green"
+echo "release-check: PASS — gates run; gate 3 under the registered G-family waiver (45/48 vs 3-name roster), gates 1-2 and 4-8 green"
 exit 0
