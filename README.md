@@ -73,11 +73,13 @@ targets**, each on its own route binding.
   > never reads (silent no-op). Until then, install from a repo checkout instead (Option C in the
   > guide). PR #12 review; watched by the weekly compat-probe sentinel.
   >
-  > 🧪 **Phase 6.5 runtime note — the T12b activation flip landed (2026-12-07):** the compat `tested`
-  > dsh upper bound is **0.2.2-rc.2**, and that `tested` row is itself the tested target. npm
+  > 🧪 **Phase 6.5 runtime note — the T12b activation flip landed (2026-12-07); DP-1' exact-pin gate landed 2026-12-10 (ARB-4 D1-A):** the compat `tested`
+  > dsh upper bound is **0.2.2-rc.2**, and that `tested` row is itself the tested target — and since
+  > DP-1' it is the ONLY supported version: the installer installs `0.2.2-rc.2` and nothing else,
+  > refusing every other version BY NAME before any write and printing the upgrade command. npm
   > **`next`** and **`latest`** — measured 2026-12-07, raw in `.omo/evidence/p65t12b/flip-fix2/` — are
   > **`0.2.2-rc.5`**, i.e. **above** this bound: an implicit `latest` install is **refused by name** by
-  > the tested-upper-bound guard (rc=1, nothing written). Install the tested target explicitly:
+  > the gate (rc=1, nothing written). Install the supported target explicitly:
   > `npm i -g @deepseek-ai/dsh@0.2.2-rc.2`. The global dsh **is** `0.2.2-rc.2` since this flip
   > (`dsh --version` verified). The `v0.2` alias stays frozen (owner ruling F-8). Dual-runtime work still
   > requires isolated `DSH_HOME`, profile, and session store paths.
@@ -133,9 +135,25 @@ rather than in code.
 
 ## Current Status
 
-🟢 **MVP v0.2 line; dsh 0.2.0-rc.2 pinned (D17 cutover — 0.1.x compatibility dropped)** — the pin named
-here is the **CI pin** (`DSH_VERSION` in `.github/workflows/ci.yml`); moving it is the `scripts/bump-dsh.sh`
-batch's job, not this flip's. For the runtime install guidance see the note above (tested bound `0.2.2-rc.2`).
+🟢 **MVP v0.2 line; dsh `0.2.2-rc.2` is the supported runtime (DP-1', ARB-4 D1-A, 2026-12-10)** — the **CI pin** is **0.2.2-rc.2** (`DSH_VERSION` in
+`.github/workflows/ci.yml`, flipped from `0.2.0-rc.2` at the P6.5-T12b activation flip); moving it is the `scripts/bump-dsh.sh`
+batch's job, not this flip's. Historical pin: `0.2.0-rc.2` from the D17 cutover (0.1.x compatibility dropped).
+For the runtime install guidance see the note above (supported exact pin `0.2.2-rc.2`).
+
+### Security (G-B1 fixed state, ARB-4 C1)
+
+- **Private targets are refused by name with ZERO requests.** The webfetch guard plugin gates the fetch
+  tools BY TOOL ID — `web_fetch`/`webfetch` executions are evaluated at `tools/pre-execute` before the
+  native tool runs; a target resolving to a non-public (private/loopback/link-local) address is denied
+  there with a named error carrying the URL and the `non-public IP address` fact — the native fetch
+  never starts, so the fixture servers in the regression probe record `fixtureHits=[]`. `web_search`
+  itself does NOT pass through this plugin: a private URL surfaced in search results is refused by the
+  SUBSEQUENT `web_fetch` of that URL (e2e face: `web-search-fetch-roundtrip` →
+  `fetchRefusedAsNonPublicAddress`).
+- **Residual face, stated honestly:** the guard validates the address set it resolved; the native
+  provider resolves the hostname again on its own, so a malicious public→private DNS rebinding can
+  still land a request on a private address between check and fetch. Closing rebinding completely needs
+  an upstream pinned-connection fix or a controlled provider in this repo — not claimed closed here.
 
 - ✅ Feasibility report complete ([`docs/feasibility-report.md`](./docs/feasibility-report.md), 16 sections: 2026-08-16 main body + 2026-08-19 follow-up research + 2026-08-29 follow-up note + 2026-09-11 OMO v5.0 errata)
 - ✅ 18 decisions confirmed + 6 risk dispositions registered (see the [decision record](./docs/decisions.md))
@@ -190,7 +208,7 @@ The version management & release process (decision D13; principles: automation f
 
 | Item | Value |
 |---|---|
-| **DSH version** | **0.2.0-rc.2** (MIT; CI-pinned since the D17 cutover, P4.5-T12b — 0.1.x compatibility dropped; this row states the **CI pin**, which the `scripts/bump-dsh.sh` batch moves — the installed/tested runtime is `0.2.2-rc.2`, see the install note above) — seat ids re-pinned to the 0.2.x route catalogs in the same change ([analysis](./docs/dsh-0.2.0-rc.2-review.md)). Historical pins: 0.1.5-rc.1 (verified end-to-end in the 2026-09-10 upgrade, [review](./docs/dsh-0.1.5-rc.1-review.md), [pitfalls P-20](./docs/mvp-pitfalls.md)), 0.1.0-rc.6 (MVP closeout), with 0.1.2-alpha.1 reviewed but never pinned |
+| **DSH version** | **0.2.2-rc.2** (MIT; CI-pinned since the P6.5-T12b activation flip — this row states the **CI pin**, which the `scripts/bump-dsh.sh` batch moves; under DP-1' (ARB-4 D1-A) it is also the installer's ONLY supported exact version, see the install note above) — seat ids re-pinned to the 0.2.x route catalogs in the D17 cutover change ([analysis](./docs/dsh-0.2.0-rc.2-review.md)). Historical pins: 0.2.0-rc.2 (D17 cutover, P4.5-T12b — 0.1.x compatibility dropped; since T12b the runtime is single-form and the installer refuses this version by name), 0.1.5-rc.1 (verified end-to-end in the 2026-09-10 upgrade, [review](./docs/dsh-0.1.5-rc.1-review.md), [pitfalls P-20](./docs/mvp-pitfalls.md)), 0.1.0-rc.6 (MVP closeout), with 0.1.2-alpha.1 reviewed but never pinned |
 | **OMO upstream** | 19 core packages + 4 small adapters (harness-agnostic) (SUL-1.0); **baseline frozen at v4.19.4** (D14) — v5.0 surveyed 2026-09-11, tracked for awareness only |
 | **This project's license** | **MIT OR SUL-1.0** (dual license) |
 | **OMO LICENSE (original text)** | [`LICENSES/oh-my-openagent.LICENSE.md`](./LICENSES/oh-my-openagent.LICENSE.md) |

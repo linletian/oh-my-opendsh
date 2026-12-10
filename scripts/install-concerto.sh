@@ -16,9 +16,14 @@
 #                            agentOptions at your own second route instead)
 #   EXPLORE_PROVIDER / EXPLORE_MODEL
 #                            override the explore route inside agentOptions
-#   OMO_ALLOW_UNTESTED_DSH=1 dev-only override of the tested-upper-bound guard
-#                            (TESTED_MAX below): installs anyway, with a loud
-#                            WARNING line; never set this for a real install
+#   OMO_ALLOW_UNTESTED_DSH=1 dev-only override of the exact-pin gate (DP-1',
+#                            ARB-4 D1-A): a NON-pin version installs anyway with
+#                            a loud WARNING (development experiment — the support
+#                            declaration stays '0.2.2-rc.2' ONLY and this run is
+#                            covered by no compat `tested` row); the override is
+#                            capped at TESTED_MAX below — even with it set, a
+#                            version ABOVE TESTED_MAX is refused by name. Never
+#                            set this for a real install.
 #   OMO_INSTALL_FROM_LOCAL=1 dev-only (T11-B1 ruling 6): stage_sources copies
 #                            the preset sources from THIS checkout instead of
 #                            fetching them from GitHub — lets the T11 fresh-
@@ -26,13 +31,21 @@
 #                            end. Default path: ZERO behaviour change (GitHub tag).
 #
 # Requirements:
-#   dsh >= 0.2 (the only supported face — declaration): python3 WITH PyYAML
-#   on PATH (pip install pyyaml — macOS ships a python3 that has neither).
-#   dsh < 0.2 is REFUSED by name: 0.1.x compatibility was dropped by ruling
-#   D17 (task book 四之二十二, commit 2323658); the filediscovery face this
-#   installer used to select for MINOR==1 was deleted in P4.5-T13 because
-#   0.2.x never reads $DSH_HOME/.agent-presets/ off disk — an installer that
-#   still took that leg would install nothing and say nothing.
+#   dsh 0.2.2-rc.2 EXACTLY is the ONLY supported version (DP-1', ARB-4 D1-A,
+#   owner ruling 2026-12-10): every other version — in-range or beyond — is
+#   REFUSED BY NAME before a single byte is written, and the refusal prints
+#   the upgrade command `npm i -g @deepseek-ai/dsh@0.2.2-rc.2`. Supporting a
+#   released-but-incompatible runtime (0.2.0-rc.x installs used to succeed
+#   onto a host whose runtime is single-form-incompatible since T12b) was the
+#   ARB-4 R1-2 blocker this decision closes.
+#   The declaration face still needs python3 WITH PyYAML on PATH (pip install
+#   pyyaml — macOS ships a python3 that has neither).
+#   dsh < 0.2 stays REFUSED by name independently of the pin: 0.1.x
+#   compatibility was dropped by ruling D17 (task book 四之二十二, commit
+#   2323658); the filediscovery face this installer used to select for
+#   MINOR==1 was deleted in P4.5-T13 because 0.2.x never reads
+#   $DSH_HOME/.agent-presets/ off disk — an installer that still took that
+#   leg would install nothing and say nothing.
 set -eu
 
 TAG="${CONCERTO_TAG:-v0.2}"
@@ -48,15 +61,16 @@ D="${DSH_HOME:-${HOME}/.dsh}"
 DECL_PATCH="${D}/profiles/web/cordis.patch.yml"
 SET="${D}/settings.yaml"
 
-# TESTED_MAX — the tested-upper-bound gate (phase 6.5 T0-6; plan
-# docs/plans/phase6.5-dev/phase6.5-tasks.md §T0 第 6 条, review M-1). This is
-# the highest dsh version this installer is tested on: every newer version is
-# refused BY NAME until it becomes a `tested` row in .omo/compat.yaml. The
-# guard lives in the compat matrix's shadow — it is the promise of that row,
-# enforced at the one place every user actually touches.
-# T12b FLIPPED this pin to "0.2.2-rc.2" in the SAME commit that moved the
-# 0.2.2-rc.2 row of .omo/compat.yaml to `tested:` — never earlier, never later
-# (ruling 4; pending list .omo/evidence/p65t12a/b4/pending-activation.md §2).
+# TESTED_MAX — the OVERRIDE CEILING (DP-1', ARB-4 D1-A, owner ruling
+# 2026-12-10: 裁定保留本常量为 override 上界，登记). Its former role as the
+# tested-upper-bound gate is RETIRED — the default path no longer admits any
+# version by range; it admits ONLY the exact pin below and refuses everything
+# else BY NAME before any write. What survives of this constant is the ceiling
+# of the OMO_ALLOW_UNTESTED_DSH=1 dev override: even with the override set, a
+# version ABOVE TESTED_MAX is refused by name (the override never carries a
+# version beyond the tested frontier). Same value, same compat `tested` row
+# promise (T12b flip: pin and .omo/compat.yaml tested row moved together, and
+# the DP-1' semantic change moved with them — never earlier, never later).
 TESTED_MAX="0.2.2-rc.2"
 
 # ---- install-shape pins (phase 6.5 T11-B1; plan §4.7, rulings 1/2/4) -------
@@ -77,15 +91,16 @@ TESTED_MAX="0.2.2-rc.2"
 # prefix matching ("0.2.2-rc.2+build" / "0.2.2-rc20" are NOT the pin).
 # T12b-B1a (DP-1, 业主裁定 2026-12-08): the LEGACY shape is DELETED — the
 # pin no longer SELECTS between two forms; child-preset is the ONLY form the
-# installer can render. The pin now marks the TESTED combination: head == pin
-# installs silently (tested); every other version that reaches the write stage
-# (in-bound non-pin, or an OMO_ALLOW_UNTESTED_DSH=1 passthrough) installs
-# child-preset too, but gets a loud UNTESTED-version WARNING naming itself
-# (建议显式 pin). 越界版本被具名拒绝 remains the guard's own arm (no override
-# → named refusal above TESTED_MAX) — the single guard, unchanged.
-# Face pin: tests/omo-agents/installer-declaration-face.test.ts (T33 arm).
-# The TESTED_MAX flip stayed with the pin in one commit (ruling 4) — T12b moved
-# both together, as the comment above TESTED_MAX records; nothing else moves here.
+# installer can render.
+# DP-1' (ARB-4 D1-A, 业主裁定 2026-12-10): the pin is now ALSO the support
+# gate — head == pin installs silently (the tested combination); EVERY other
+# version is refused by name BEFORE any write, with the upgrade command
+# (npm i -g @deepseek-ai/dsh@<pin>), unless the dev override admits it below
+# the TESTED_MAX ceiling with a loud WARNING. The old "in-bound non-pin
+# installs with a warning" auto-allow arm is RETIRED — it wrote a known-
+# incompatible single-form child-preset onto 0.2.0-rc.x hosts (ARB-4 R1-2).
+# Face pins: tests/omo-agents/installer-declaration-face.test.ts (T33 arm) +
+# c41/c41.1 in scripts/verify-concerto-static.mjs (mirror truth table).
 NEW_SHAPE_PIN_EXACT="0.2.2-rc.2"
 OMO_INSTALL_SHAPE=""
 
@@ -127,42 +142,36 @@ else
   exit 1
 fi
 
-# ---- tested-upper-bound guard (phase 6.5 T0-6; plan §T0 第 6 条, M-1) ------
+# ---- DP-1' exact-pin version gate (ARB-4 D1-A, 业主裁定 2026-12-10; ARB-4/
+# INDEX.md §4 D1) --------------------------------------------------------------
 # The lower gate above only extracts MAJOR.MINOR — it files 0.2.1-rc.5 and
-# 0.2.0-rc.2 on the SAME side (">= 0.2"). Correct for a lower bound, WRONG for
-# an upper bound, so this block brings its own prerelease-aware comparator
-# (dsh_ver_cmp). Semantics, pinned by T33 in
-# tests/omo-agents/installer-declaration-face.test.ts:
-#   • numeric MAJOR.MINOR.PATCH on the core; missing fields pad to 0, so
-#     "0.2" reads as "0.2.0"; leading junk ("dsh 0.2.0-rc.2") is stripped;
-#   • TESTED_MAX is the INCLUSIVE bound of its tested MAJOR.MINOR.PATCH
-#     TRIPLE (主线程裁定, plan phase6.5-tasks.md §T0 完成判定「正例（0.2.0
-#     通过）」): everything ≤ TESTED_MAX passes (0.2.0-rc.1, 0.2.0-rc.2,
-#     0.2.2-rc.1 — measured against the TESTED_MAX above, raw
-#     .omo/evidence/p65t12b/act-b2/03-cmp-truth-table-0.2.2-rc.2.raw),
-#     AND the stable release of that same triple passes too — 0.2.2 compares
-#     EQUAL to TESTED_MAX=0.2.2-rc.2, it sits ON the tested bound, not above
-#     it; T12b-B1a (DP-1): only the EXACT pin installs warning-free — a
-#     stable release of the tested triple lands in-bound as an UNTESTED
-#     child-preset install and IS warned by name (the legacy-form warning
-#     that once covered this row died with the legacy renderer);
-#   • a HIGHER prerelease of the same triple still REFUSES (0.2.2-rc.3 >
-#     0.2.2-rc.2), and every cross-triple bump REFUSES (0.2.3-rc.1,
-#     0.2.9-rc.1, 1.0.0 — ahead of the whole tested triple; 0.1.x stays the
-#     lower gate's job);
-#   • two prereleases compare dot-separated identifier by identifier: digit
-#     runs numerically (rc.9 < rc.10), other text by ASCII (alpha < rc).
-# The refusal is BY NAME (version + TESTED_MAX) and lands BEFORE any download,
-# directory, or file — a refused run writes nothing. OMO_ALLOW_UNTESTED_DSH=1
-# is the dev-only override kept SEPARATE from compat `tested` (M-1) so the
-# T11 fresh-install driver is never blocked by its own guard: it installs,
-# but prints a loud WARNING naming itself on every run.
-#
+# 0.2.0-rc.2 on the SAME side (">= 0.2"). Under the old tested-RANGE regime
+# that was tolerable next to an upper bound; under DP-1' the default path has
+# no range at all: the ONLY version it installs is the exact pin, and every
+# other version — 0.2.0-rc.1, 0.2.0-rc.2, 0.2.1-*, 0.2.2-rc.1, 0.2.2 stable,
+# anything beyond — is refused BY NAME before a single byte is written, with
+# the upgrade command printed (existing users on 0.2.0-rc.2 must be told how
+# to reach the supported runtime, not left with a dead end).
+# The truth table, pinned by T33 in tests/omo-agents/installer-declaration-
+# face.test.ts and mirrored by c41 in scripts/verify-concerto-static.mjs:
+#   detected == NEW_SHAPE_PIN_EXACT (semver-shaped) → INSTALL, silent
+#   non-pin, no override                              → REFUSE by name + npm
+#        i -g @deepseek-ai/dsh@<pin>; zero writes
+#   non-pin + OMO_ALLOW_UNTESTED_DSH=1, <= TESTED_MAX
+#       → INSTALL + loud dev-experiment WARNING (support declaration unchanged)
+#   non-pin + OMO_ALLOW_UNTESTED_DSH=1, > TESTED_MAX
+#       → REFUSE by name (the override ceiling is absolute; zero writes)
+#   dsh < 0.2 / unreadable version                   → REFUSE (lower gate, kept)
+# The old 界内自动放行 (in-range auto-allow) and the TESTED_MAX upper-bound
+# semantics are RETIRED with this ruling — the comparator below now answers
+# only the override-ceiling question. The refusal is BY NAME (version +
+# supported pin + upgrade command) and lands BEFORE any download, directory,
+# or file — a refused run writes nothing.
 # F-11 INTENT REGISTER (behaviour lands in the T11 overlay, NOT here — this
 # comment adds no behaviour): when a new runtime turns the native agent-team /
 # tool-agent-team rows hostile, the T11 installer overlay disables or isolates
-# them (native-team disable / per-team isolation), and TESTED_MAX flips only
-# with the compat `tested` row — never before.
+# them (native-team disable / per-team isolation), and the pin/ceiling move
+# only with the compat `tested` row — never before.
 # >>> TESTED-MAX-CMP-FUNCS-BEGIN (T33 sources this block verbatim via sh -s) >>>
 _ver_digits() { case "$1" in ''|*[!0-9]*) return 1 ;; *) return 0 ;; esac; }
 _ver_head() { # <version> — first digit-starting field: 'dsh 0.2.0-rc.2' → '0.2.0-rc.2'
@@ -248,79 +257,61 @@ dsh_ver_cmp() {
   _pre_cmp "$_ca" "$_cb"
 }
 # <<< TESTED-MAX-CMP-FUNCS-END <<<
-if [ "${OMO_ALLOW_UNTESTED_DSH:-}" = "1" ]; then
-  echo "WARNING: OMO_ALLOW_UNTESTED_DSH=1 — untested dsh, dev override of the tested-upper-bound guard (TESTED_MAX=${TESTED_MAX}, detected ${DSH_VER}); this install is NOT covered by a compat 'tested' row."
-  OMO_GUARD_BYPASSED=1
-else
+# DP-1' DECISION BODY (ARB-4 D1-A). ONE head extraction — the q8 discriminator
+# (.omo/evidence/p65t1/q8-installer-probe.md): semver-shaped head AND the
+# ORIGINAL STRING equals the pin; no range logic, no prefix matching
+# ("0.2.2-rc.2+build" / "0.2.2-rc20" are NOT the pin) — then four arms:
+#   1. head == pin (semver-shaped)          → install, SILENT (the tested combo)
+#   2. non-pin + override, <= TESTED_MAX   → install + loud dev-experiment WARNING
+#   3. non-pin + override, >  TESTED_MAX   → refuse by name (ceiling absolute)
+#   4. non-pin, no override                → refuse by name + upgrade command
+# The override against the EXACT pin is a harmless no-op — arm 1 fires first
+# and the pin installs silently either way; the override only ever admits
+# non-pin versions below the ceiling, and it never changes the shape: the
+# child-preset form is the ONLY form the installer renders (legacy renderer
+# deleted, T12b-B1a/DP-1).
+OMO_SHAPE_HEAD="$(printf '%s' "$DSH_VER" | sed -e 's/^[^0-9]*//' -e 's/[[:space:]].*$//')"
+OMO_GUARD_BYPASSED=""
+if [ "$OMO_SHAPE_HEAD" = "$NEW_SHAPE_PIN_EXACT" ]; then
+  # Arm 1 — the exact pin. The semver-shape test keeps the pin honest if the
+  # pin itself is ever re-spelled; semver.valid(v)!==null && v === pin, shell.
+  if printf '%s' "$OMO_SHAPE_HEAD" | grep -qE '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$'; then
+    OMO_INSTALL_SHAPE="child-preset"
+  else
+    echo "error: shape pin '$NEW_SHAPE_PIN_EXACT' matched but the detected version head '$OMO_SHAPE_HEAD' is not semver-shaped — refusing, nothing has been written." >&2
+    exit 1
+  fi
+elif [ "${OMO_ALLOW_UNTESTED_DSH:-}" = "1" ]; then
+  # Arm 2/3 — dev override. It lifts the exact-pin gate for versions UP TO
+  # TESTED_MAX (the override ceiling — 裁定保留 TESTED_MAX 为 override 上界) and
+  # nothing beyond; every version it admits installs the single child-preset
+  # shape LOUDLY, warned BY NAME, support declaration unchanged. The old
+  # 界内/越界 distinction is retired: the override is ONE dev arm with ONE
+  # ceiling question, answered by the prerelease-aware comparator above.
+  # NOTE (F4b/INFO-1): semver build metadata 不构成 pin 差异 — '0.2.2-rc.2+build'
+  # is NON-PIN by head-exactness and fails closed through this arm; the 'above
+  # TESTED_MAX' wording is the comparator's conservative answer, the refusal stands.
   _UB_CMP="$(dsh_ver_cmp "$DSH_VER" "$TESTED_MAX")" || {
     echo "error: cannot compare dsh version '${DSH_VER}' against TESTED_MAX=${TESTED_MAX} — refusing, nothing has been written." >&2
     exit 1
   }
   if [ "$_UB_CMP" -gt 0 ]; then
-    # MESSAGE HYGIENE (p65t0-b3 A): never hardcode a FUTURE version or a plan
-    # milestone into this refusal — a frozen "0.2.2-rc.2 turns tested only at
-    # T12a" goes stale the moment the pin moves on its own schedule. The
-    # clause below carries the same pointer (compat tested row ↔ TESTED_MAX
-    # flip together — see the TESTED_MAX declaration note at the top) phrased
-    # in terms that evolve WITH ${TESTED_MAX}, so this text stays true at
-    # every pin the guard can carry.
-    echo "error: untested dsh version '${DSH_VER}' is above TESTED_MAX=${TESTED_MAX} — this installer is tested up to ${TESTED_MAX} only (the tested row of .omo/compat.yaml; that row moves exactly when the TESTED_MAX pin above moves). Install dsh <= ${TESTED_MAX}, or set OMO_ALLOW_UNTESTED_DSH=1 to override this tested-upper-bound guard for DEVELOPMENT ONLY. Nothing has been written." >&2
+    echo "error: dsh version '${DSH_VER}' is above TESTED_MAX=${TESTED_MAX} — even OMO_ALLOW_UNTESTED_DSH=1 never carries a version past the override ceiling. Supported: exactly '${NEW_SHAPE_PIN_EXACT}' — npm i -g @deepseek-ai/dsh@${NEW_SHAPE_PIN_EXACT}. Nothing has been written." >&2
     exit 1
   fi
+  OMO_GUARD_BYPASSED=1
+  OMO_INSTALL_SHAPE="child-preset"
+  echo "WARNING: OMO_ALLOW_UNTESTED_DSH=1 — untested dsh, dev override: installing '${DSH_VER}' on the child-preset shape WITHOUT an exact-pin test. The ONLY supported version is the exact pin '${NEW_SHAPE_PIN_EXACT}' and this run is covered by NO compat 'tested' row — Dev-only, not a tested combination; the support declaration is unchanged. Ceiling honoured: TESTED_MAX=${TESTED_MAX}. ACTION for a supported install: npm i -g @deepseek-ai/dsh@${NEW_SHAPE_PIN_EXACT} and rerun WITHOUT the override."
+else
+  # Arm 4 — NON-PIN without the override: REFUSE BY NAME, BEFORE any download,
+  # directory, or file (zero-write contract, same as T7/T8/T14). The message
+  # carries version + supported version + the upgrade command, because the
+  # existing public sits on 0.2.0-rc.2 and a bare refusal would strand it.
+  echo "error: unsupported dsh version '${DSH_VER}' — this installer supports ONLY the exact version '${NEW_SHAPE_PIN_EXACT}' (the tested pin, the 'tested' row of .omo/compat.yaml; 0.2.0-rc.x, 0.2.1-*, 0.2.2-rc.1 and 0.2.2-stable are NOT supported — their runtimes are incompatible with the single-form child-preset composition since T12b). Upgrade first: npm i -g @deepseek-ai/dsh@${NEW_SHAPE_PIN_EXACT} (verify with 'dsh --version'), then re-run. DEVELOPMENT EXPERIMENT only: OMO_ALLOW_UNTESTED_DSH=1 installs anyway with a loud WARNING, never above TESTED_MAX=${TESTED_MAX}. Nothing has been written." >&2
+  exit 1
 fi
 echo "==> detected dsh ${DSH_VER} — install face: ${DSH_FACE}"
-
-# ---- install-shape decision (T11-B1 ruling 1/2/4; q8 discriminator) ---------
-# Extract the version HEAD exactly the way the tested-upper-bound comparator does
-# (_ver_head: strip leading junk, cut at whitespace — "dsh 0.2.2-rc.2" tolerates
-# the real `dsh --version` banner), then apply the ORIGINAL-STRING pin test.
-# Arms, exhaustively:
-#   head == NEW_SHAPE_PIN_EXACT  → child-preset, TESTED combination, silent
-#   everything else reaching write  → child-preset + UNTESTED-version WARNING
-#     (DP-1 ruling 2026-12-08: the legacy form is DELETED — non-pin in-bound
-#     versions (e.g. 0.2.2-rc.1) and the OMO_ALLOW_UNTESTED_DSH=1 passthrough
-#     alike install the ONLY remaining shape, warned BY NAME with the advice
-#     to pin exactly; 警告 keyed on the VERSION, never on the override).
-#     越界版本被具名拒绝 stays the GUARD's job (no override → refusal above
-#     TESTED_MAX, text naming the override).
-OMO_SHAPE_HEAD="$(printf '%s' "$DSH_VER" | sed -e 's/^[^0-9]*//' -e 's/[[:space:]].*$//')"
-case "$OMO_SHAPE_HEAD" in
-  "$NEW_SHAPE_PIN_EXACT")
-    # Exact string equality already excludes anything semver-invalid ("0.2.2-rc20"
-    # ≠ the pin); the semver-shape test below keeps the pin honest if the pin
-    # itself is ever re-spelled. semver.valid(v)!==null && v === pin, in shell.
-    if printf '%s' "$OMO_SHAPE_HEAD" | grep -qE '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$'; then
-      OMO_INSTALL_SHAPE="child-preset"
-    else
-      echo "error: shape pin '$NEW_SHAPE_PIN_EXACT' matched but the detected version head '$OMO_SHAPE_HEAD' is not semver-shaped — refusing, nothing has been written." >&2
-      exit 1
-    fi
-    ;;
-  *)
-    # DP-1 (业主裁定 2026-12-08): EVERY version that reaches the write stage
-    # installs the CHILD-PRESET shape — the legacy renderer is DELETED, there
-    # is no other form to render. In-bound non-pin (and override-passthrough)
-    # versions get the loud UNTESTED-version WARNING below; 越界版本被具名拒绝
-    # stays the GUARD's own arm above (TESTED_MAX + OMO_ALLOW_UNTESTED_DSH).
-    OMO_INSTALL_SHAPE="child-preset"
-    ;;
-esac
-# T12b-B1a (DP-1, 业主裁定 2026-12-08): the SHAPE can never be legacy any
-# more — the legacy renderer was deleted. What remains warned BY NAME is the
-# VERSION: every non-pin version that reaches the write stage installs the
-# child-preset shape UNTESTED on that exact version, so the warning advises an
-# explicit pin. 界内非 pin 照常安装（单一 TESTED_MAX 守卫已放行）；越界版本
-# 被具名拒绝 stays the GUARD's own arm（无 override → named refusal above
-# TESTED_MAX）。The OMO_GUARD_BYPASSED=1 branch keeps its own dev-override
-# first clause — that is the text installer-declaration-face.test.ts pins.
-if [ "$OMO_SHAPE_HEAD" != "$NEW_SHAPE_PIN_EXACT" ]; then
-  if [ "${OMO_GUARD_BYPASSED:-}" = "1" ]; then
-    echo "WARNING: dev-override is carrying dsh '${DSH_VER}' on the child-preset shape WITHOUT an exact-pin test — the tested pin is '${NEW_SHAPE_PIN_EXACT}' EXACTLY and this version is not it; this combination is untested. Dev-only, not a tested combination."
-  else
-    echo "WARNING: dsh '${DSH_VER}' is not the exact-tested pin '${NEW_SHAPE_PIN_EXACT}' — it installs the child-preset shape UNTESTED on this version (in-bound per TESTED_MAX=${TESTED_MAX}, but never proven on it). ACTION: install dsh explicitly at ${NEW_SHAPE_PIN_EXACT} and rerun for the tested combination."
-  fi
-fi
-echo "==> install shape: ${OMO_INSTALL_SHAPE} (pin: new=${NEW_SHAPE_PIN_EXACT}, TESTED_MAX=${TESTED_MAX})"
+echo "==> install shape: ${OMO_INSTALL_SHAPE} (supported pin: ${NEW_SHAPE_PIN_EXACT}, override ceiling TESTED_MAX=${TESTED_MAX})"
 
 # T12b-B1a: render_patch_block (the LEGACY renderer: persona/toolFilter/
 # {{cwd}}/8-space re-indent) is DELETED — render_patch_block_child below is

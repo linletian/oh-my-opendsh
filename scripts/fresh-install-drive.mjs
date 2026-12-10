@@ -47,30 +47,43 @@
 // installed-cordis.patch.yml, raw-plugin-add.log, boot.log, session.jsonl(s),
 // mock-lane.json, tool-catalog-probe.json, wire-tools-raw.json, verdict.json.
 //
-// CARRIER TRUTH (F-3, p65t11 b2-tester): the two rc.2 WARNING lines
-// (OMO_ALLOW_UNTESTED_DSH=1 override + ==> WARNING: OMO_INSTALL_FROM_LOCAL=1)
-// live in raw-install.log — they are the INSTALLER's stdout, captured at the
-// spawnSync that writes that file. They are NOT in boot.log (boot.log carries
-// the dsh process output only); every detail/registration text below names the
-// real carrier, with the line number it was measured on.
+// CARRIER TRUTH (F-3, p65t11 b2-tester; DP-1' sync F4b): installer WARNING lines
+// live in the raw log of the spawn that produced them, captured at the spawnSync
+// that writes that file. They are NOT in boot.log (boot.log carries the dsh
+// process output only); every detail/registration text below names the real
+// carrier, with the line number it was measured on. Under DP-1' the rc.2 PIN leg
+// is SILENT about the override — raw-install.log carries
+// `==> WARNING: OMO_INSTALL_FROM_LOCAL=1` but NEVER a `WARNING: OMO_ALLOW_UNTESTED_DSH`
+// line (arm 1 fires first; asserted by pin-install-silent-no-override-warning);
+// the loud override WARNING lives on its own stub carrier raw-warning-override-leg.log
+// (stub dsh 0.2.2-rc.1 BELOW the ceiling + override = arm 2: installs, warns by name).
 //
-// F-2 (p65t11 b2-tester): `refuse-guard-proven-first` used to be `!/nothing has
-// been written/.test(stdout-before-first-banner)` on an install that CARRIED the
-// override — always true, plus a detail statically claiming "guard passed via
-// override". It is replaced by a REAL guard-refusal probe: a second installer run
-// with NO override, asserting rc!=0, the named refusal line taken from the actual
+// F-2 (p65t11 b2-tester; DP-1' sync F4b): `refuse-guard-proven-first` used to be
+// `!/nothing has been written/.test(stdout-before-first-banner)` on an install that
+// CARRIED the override — always true, plus a detail statically claiming "guard passed
+// via override". It is replaced by a REAL guard-refusal probe: a second installer run
+// asserting rc!=0, the named refusal line taken from the actual
 // output, the zero-write sentence case-insensitively (the installer prints
 // "Nothing has been written."), the refusal sitting in segment[0] (before any
 // `==>` write banner), and the refusal home holding NO patch file. Every detail is
 // generated from those measurements. The install leg keeps
 // `installer-rc0` (M3 proven: removing the override turns this leg RED).
-// T12b FLIP ADAPTATION: the probe's CLI is now a STUB answering `dsh --version`
-// with 0.2.3-rc.1 — one rc ABOVE the flipped TESTED_MAX=0.2.2-rc.2. Pre-flip the
-// probe rode the leg's real rc.2 PATH because 0.2.2-rc.2 sat above the bound;
-// post-flip rc.2 IS the bound and installs by itself, so a real-CLI refusal probe
-// would go red without the guard changing. The guard reads `dsh --version` and
-// refuses BEFORE any download, directory or file — the real runtime is never
-// reached, so the stub answers exactly the question this arm asks.
+// T12b FLIP ADAPTATION + F4b ARM-3 SYNC: the probe's CLI is a STUB answering
+// `dsh --version` with 0.2.3-rc.1 — one rc ABOVE the ceiling TESTED_MAX=0.2.2-rc.2
+// — and since F4b the probe runs WITH `OMO_ALLOW_UNTESTED_DSH=1`: under the DP-1'
+// decision body an above-ceiling stub WITHOUT the override lands on arm 4
+// (`unsupported dsh version … supports ONLY the exact version …`), whose text the
+// driver's `is above TESTED_MAX` grep never sees (F4-R2 MAJOR-1: the real driver run
+// went RED 61/64 on a CORRECT installer). WITH the override the same stub hits ARM 3
+// — "even OMO_ALLOW_UNTESTED_DSH=1 never carries a version past the override
+// ceiling" — and that ONE refusal line satisfies all three driver regexes at once
+// (`is above TESTED_MAX=0.2.2-rc.2` + `OMO_ALLOW_UNTESTED_DSH=1` + `0.2.3-rc.1`;
+// measured byte at f4-r2 §5.5). REGISTRATION: the probe now measures the
+// OVERRIDE-ABOVE-CEILING refusal arm — the zero-write sentence, the refusal before
+// any `==>` banner and the no-patch-file claims stay byte-for-byte the same three
+// assertions. The guard reads `dsh --version` and refuses BEFORE any download,
+// directory or file — the real runtime is never reached, so the stub answers exactly
+// the question this arm asks.
 //
 // F-4 (p65t11 b2-tester): deleting one assertion line (explore 子会话首轮) left
 // BOTH legs green — only a shared 76<78 count tripwire noticed. Each leg now owns
@@ -145,7 +158,7 @@ const LEGS = [
     binJs: GLOBAL_DSH_BINJS, // = the machine's global dsh CLI, 0.2.2-rc.2 since the flip (command -v + realpath — never a hardcoded user path)
     binJsClaim: 'global dsh on PATH (resolved via command -v + realpath) — 0.2.2-rc.2 since the T12b flip',
     pathPrepend: [], // the global bin IS rc.2 now; the retired pre-flip /tmp/dsh-0.2.2-rc.2 tree is gone
-    installerEnv: { OMO_ALLOW_UNTESTED_DSH: '1' }, // M-1 dev override per task book — kept AFTER the T12b flip: at TESTED_MAX=0.2.2-rc.2 the guard passes this leg by itself, so the override is belt-and-braces, retained so the M-1 "loud WARNING, installs anyway" face stays observed on the rc.2 leg
+    installerEnv: { OMO_ALLOW_UNTESTED_DSH: '1' }, // M-1 dev override per task book — DP-1' FACT (F4b rewrite): the exact pin passes via ARM 1, so on this rc.2 leg the override is a SILENT no-op (pin-install-silent-no-override-warning asserts zero override-WARNING lines here); the override's loud-WARNING face is observed on the non-pin <=ceiling stub install (0.2.2-rc.1 + override, raw-warning-override-leg.log), and an override above the ceiling is REFUSED (arm 3, guard-refuse probe). Pin silent; override loud only off-pin; ceiling absolute.
     // F1 (ARB-4 C2): the OMO_RUNTIME_SHAPE knob is DELETED here — the fresh
     // install path must be the DEFAULT path: no env, probe settles the shape,
     // consumers no longer read it, team surfaces admit on the host face.
@@ -222,7 +235,7 @@ const FOOT_CHECK_IDS = ['leg-required-checks-complete', 'leg-emitted-ids-all-reg
 const LEG_REQUIRED_CHECK_IDS = {
   'fresh-rc2': [
     'bin-resolved', 'version-is-0.2.2-rc.2', 'installer-rc0', 'installed-patch-exists',
-    'warning-untested-dsh-override', 'warning-local-sources',
+    'warning-untested-dsh-override', 'warning-local-sources', 'pin-install-silent-no-override-warning',
     'guard-refuse-rc-nonzero', 'guard-refuse-named-message', 'guard-refuse-zero-write-claim',
     'guard-first-before-write-banner', 'guard-refuse-wrote-nothing',
     'patch-contains:id_preset-omo-explore', 'patch-contains:id_preset-concerto', 'patch-contains:disabled_true',
@@ -646,28 +659,34 @@ async function runLeg(leg) {
   if (leg.name === 'fresh-rc2') {
     // F-3: carrier = raw-install.log (this installer spawn's stdout+stderr, the file
     // written two lines above), NOT boot.log. Details quote the measured line number.
+    // DP-1' FACT (F4b): this is the EXACT-PIN leg — arm 1 fires first, so the leg is
+    // SILENT about the override even though installerEnv SETS OMO_ALLOW_UNTESTED_DSH=1
+    // (pin-install-silent-no-override-warning binds the silence; the override's
+    // loud-WARNING face is measured on the arm-2 stub carrier below).
     const warnLines = installLog.split('\n').map((l, i) => ({ l, i })).filter(({ l }) => /WARNING/.test(l))
-    const overrideWarn = warnLines.find(({ l }) => /WARNING: OMO_ALLOW_UNTESTED_DSH=1/.test(l))
     const localWarn = warnLines.find(({ l }) => /WARNING: OMO_INSTALL_FROM_LOCAL=1/.test(l))
-    A.check('warning-untested-dsh-override', overrideWarn !== undefined,
-      `carrier=raw-install.log (installer stdout) L${overrideWarn?.i ?? '-'} '${(overrideWarn?.l ?? '').trim().slice(0, 140)}'`)
+    const pinOverrideWarns = installLog.split('\n').filter((l) => /WARNING: OMO_ALLOW_UNTESTED_DSH/.test(l))
+    A.check('pin-install-silent-no-override-warning', pinOverrideWarns.length === 0,
+      `carrier=raw-install.log (installer stdout, OMO_ALLOW_UNTESTED_DSH=1 SET) override-WARNING lines=${pinOverrideWarns.length} — DP-1' arm 1: exact pin installs silently, the override never speaks`)
     A.check('warning-local-sources', localWarn !== undefined,
       `carrier=raw-install.log (installer stdout) L${localWarn?.i ?? '-'} '${(localWarn?.l ?? '').trim().slice(0, 140)}'`)
 
-    // F-2: REAL guard-refusal probe. NO OMO_ALLOW_UNTESTED_DSH → the tested-upper-
-    // bound guard must refuse BY NAME before it writes a byte. Separate throwaway
-    // home; nothing on the install path depends on it. Raw mirrored to
-    // raw-guard-refuse.log.
-    // T12b FLIP ADAPTATION: this probe used to run on the leg's own rc.2 PATH,
-    // because 0.2.2-rc.2 sat ABOVE the pre-flip TESTED_MAX=0.2.0-rc.2. Post-flip
-    // 0.2.2-rc.2 IS the bound and installs by itself, so a refusal probe pinned to
-    // it would go red WITHOUT the guard changing behaviour. The probe therefore
-    // stubs the CLI it probes (the guard runs `dsh --version` and refuses BEFORE
-    // any download, directory or file — the real runtime is never reached, so a
-    // stub answers the question the arm actually asks) at one rc ABOVE the bound,
-    // 0.2.3-rc.1, and keeps every measurement identical: rc!=0, the named refusal
-    // read from real output, the zero-write sentence, refusal before the first
-    // `==>` banner, no patch file in the refusal home.
+    // F-2 + F4b ARM-3 SYNC: REAL guard-refusal probe — stub dsh `0.2.3-rc.1`
+    // (one rc ABOVE the ceiling TESTED_MAX=0.2.2-rc.2) running WITH
+    // OMO_ALLOW_UNTESTED_DSH=1, so the refusal is DP-1' ARM 3 ("even
+    // OMO_ALLOW_UNTESTED_DSH=1 never carries a version past the override ceiling")
+    // — the override never crosses the ceiling, refused BY NAME before a byte is
+    // written. WITHOUT the override the same stub falls to arm 4 (`unsupported dsh
+    // version …`), whose text carries no `is above TESTED_MAX` — that mismatch made
+    // the first DP-1' driver run RED 61/64 on a CORRECT installer (F4-R2 MAJOR-1).
+    // Separate throwaway home; nothing on the install path depends on it. Raw
+    // mirrored to raw-guard-refuse.log. The guard runs `dsh --version` and refuses
+    // BEFORE any download, directory or file (installer grep: `dsh` is never invoked
+    // beyond version detection), so a stub answers the question the arm actually
+    // asks; every measurement stays: rc!=0, the named refusal read from real output
+    // (three regexes at once: above-ceiling + OMO_ALLOW_UNTESTED_DSH=1 named +
+    // 0.2.3-rc.1), the zero-write sentence, refusal before the first `==>` banner,
+    // no patch file in the refusal home.
     const refuseRoot = join(root, 'guard-refuse')
     const refuseHome = join(refuseRoot, 'home')
     const refuseDsh = join(refuseRoot, 'dsh')
@@ -679,7 +698,7 @@ async function runLeg(leg) {
     chmodSync(join(refuseBin, 'dsh'), 0o755)
     const refuse = spawnSync('bash', [join(REPO_ROOT, 'scripts', 'install-concerto.sh')], {
       cwd: REPO_ROOT,
-      env: { PATH: `${refuseBin}:${PATH}`, HOME: refuseHome, USERPROFILE: refuseHome, DSH_HOME: refuseDsh, TMPDIR: refuseRoot, OMO_INSTALL_FROM_LOCAL: '1' },
+      env: { PATH: `${refuseBin}:${PATH}`, HOME: refuseHome, USERPROFILE: refuseHome, DSH_HOME: refuseDsh, TMPDIR: refuseRoot, OMO_INSTALL_FROM_LOCAL: '1', OMO_ALLOW_UNTESTED_DSH: '1' },
       encoding: 'utf8', timeout: 120_000,
     })
     const rOut = refuse.stdout ?? ''
@@ -695,9 +714,9 @@ async function runLeg(leg) {
     const refusePatchThere = existsSync(refusePatch)
     const refuseTree = spawnSync('bash', ['-c', `find ${JSON.stringify(refuseRoot)} -type f | head -20`], { encoding: 'utf8' })
     writeFileSync(join(ev, 'raw-guard-refuse.log'),
-      `# rc=${refuse.status}\n$ bash scripts/install-concerto.sh  (cwd=${REPO_ROOT}, HOME=${refuseHome}, DSH_HOME=${refuseDsh}, OMO_INSTALL_FROM_LOCAL=1, NO OMO_ALLOW_UNTESTED_DSH)\n--- stdout ---\n${rOut}--- stderr ---\n${rErr}--- files left under ${refuseRoot} ---\n${refuseTree.stdout ?? ''}`)
+      `# rc=${refuse.status}\n$ bash scripts/install-concerto.sh  (cwd=${REPO_ROOT}, HOME=${refuseHome}, DSH_HOME=${refuseDsh}, OMO_INSTALL_FROM_LOCAL=1, OMO_ALLOW_UNTESTED_DSH=1 — DP-1' ARM 3: override never crosses the ceiling)\n--- stdout ---\n${rOut}--- stderr ---\n${rErr}--- files left under ${refuseRoot} ---\n${refuseTree.stdout ?? ''}`)
     A.check('guard-refuse-rc-nonzero', refuse.status !== 0,
-      `refusal-probe rc=${refuse.status} (install-with-override leg rc=${inst.status}; TESTED_MAX guard refuses the 0.2.3-rc.1 stub — one rc above the flipped bound — without the override)`)
+      `refusal-probe rc=${refuse.status} (install-with-override leg rc=${inst.status}; DP-1' ARM 3 refuses the 0.2.3-rc.1 stub — one rc above the ceiling — even WITH OMO_ALLOW_UNTESTED_DSH=1 set)`)
     A.check('guard-refuse-named-message', refusalIdx !== -1 && /OMO_ALLOW_UNTESTED_DSH=1/.test(refusalLine) && /0\.2\.3-rc\.1/.test(refusalLine) && /TESTED_MAX=0\.2\.2-rc\.2/.test(refusalLine),
       `raw-guard-refuse.log L${refusalIdx} '${refusalLine.slice(0, 150)}'`)
     A.check('guard-refuse-zero-write-claim', zeroWrite,
@@ -706,6 +725,39 @@ async function runLeg(leg) {
       `refusal@L${refusalIdx} first '==>' write-banner@L${bannerIdx} (stdout bytes=${rOut.length} banners=${(rOut.match(/==>/g) ?? []).length}) → guard fired first`)
     A.check('guard-refuse-wrote-nothing', !refusePatchThere,
       `${refusePatch} exists=${refusePatchThere}; files under ${refuseRoot}: ${(refuseTree.stdout ?? '').trim().split('\n').filter(Boolean).join(' , ') || '(none)'}`)
+
+    // DP-1' ARM 2 OBSERVATION MOVED HERE (F4b): the loud override WARNING cannot be
+    // observed on the exact-pin leg anymore (arm 1 installs silently — see
+    // pin-install-silent-no-override-warning above), so the driver runs a dedicated
+    // STUB install: non-pin dsh 0.2.2-rc.1, BELOW the ceiling, WITH the override, in
+    // its own throwaway HOME/DSH_HOME. Arm 2 installs it LOUDLY and the WARNING names
+    // version + pin + ceiling; rc must be 0 (a failing install is not the observed
+    // face). Raw mirrored to raw-warning-override-leg.log. The stub dsh is never
+    // booted (the installer invokes `dsh` only for the version gate), and every byte
+    // this install writes lands under the throwaway root, removed with it at leg end.
+    const warnRoot = join(root, 'override-warn')
+    const warnHome = join(warnRoot, 'home')
+    const warnDsh = join(warnRoot, 'dsh')
+    const warnBin = join(warnRoot, 'bin')
+    mkdirSync(warnHome, { recursive: true })
+    mkdirSync(warnDsh, { recursive: true })
+    mkdirSync(warnBin, { recursive: true })
+    writeFileSync(join(warnBin, 'dsh'), '#!/bin/sh\necho "0.2.2-rc.1"\n')
+    chmodSync(join(warnBin, 'dsh'), 0o755)
+    const warnRun = spawnSync('bash', [join(REPO_ROOT, 'scripts', 'install-concerto.sh')], {
+      cwd: REPO_ROOT,
+      env: { PATH: `${warnBin}:${PATH}`, HOME: warnHome, USERPROFILE: warnHome, DSH_HOME: warnDsh, TMPDIR: warnRoot, OMO_INSTALL_FROM_LOCAL: '1', OMO_ALLOW_UNTESTED_DSH: '1' },
+      encoding: 'utf8', timeout: 120_000,
+    })
+    const wOut = `${warnRun.stdout ?? ''}${warnRun.stderr ?? ''}`
+    const wLines = wOut.split('\n')
+    const wIdx = wLines.findIndex((l) => /WARNING: OMO_ALLOW_UNTESTED_DSH=1/.test(l))
+    const wLine = wIdx === -1 ? '' : wLines[wIdx].trim()
+    const warnPatch = join(warnDsh, 'profiles', 'web', 'cordis.patch.yml')
+    writeFileSync(join(ev, 'raw-warning-override-leg.log'),
+      `# rc=${warnRun.status}\n$ bash scripts/install-concerto.sh  (cwd=${REPO_ROOT}, HOME=${warnHome}, DSH_HOME=${warnDsh}, OMO_INSTALL_FROM_LOCAL=1, OMO_ALLOW_UNTESTED_DSH=1 — DP-1' ARM 2 stub leg: non-pin 0.2.2-rc.1 <= TESTED_MAX installs LOUDLY)\n--- stdout ---\n${warnRun.stdout ?? ''}--- stderr ---\n${warnRun.stderr ?? ''}--- patch written under ${warnDsh}: ${existsSync(warnPatch)} ---`)
+    A.check('warning-untested-dsh-override', warnRun.status === 0 && wIdx !== -1 && /0\.2\.2-rc\.1/.test(wLine) && /0\.2\.2-rc\.2/.test(wLine) && /TESTED_MAX=0\.2\.2-rc\.2/.test(wLine),
+      `carrier=raw-warning-override-leg.log (stub dsh 0.2.2-rc.1 + override, installer stdout) rc=${warnRun.status} L${wIdx} '${wLine.slice(0, 140)}' — DP-1' ARM 2: installs anyway, WARNING names version + pin + ceiling`)
   }
 
   // 2) `dsh plugin add` ×4 — the SAME four packages as cold-start.sh:73-87,

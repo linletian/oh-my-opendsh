@@ -19,6 +19,16 @@
 #
 # Row status: tested | untested | broken | dropped — see docs/release-process.
 # Release gate: the row a release is made on must be `tested`.
+#
+# DP-1' SECTION CALIBER (ARB-4 D1-A, 业主裁定 2026-12-10; F4 迁移, 登记取舍):
+# the renderer (scripts/render-compat-matrix.mjs — NOT in this batch's write
+# scope) emits ONLY the `tested:` and `untested:` sections, so the
+# broken/dropped 历史口径 lives INSIDE the `untested:` section as rows whose
+# note names the dropped/broken status explicitly. The 0.2.0-rc.2 row migrated
+# out of `tested:` under this caliber: on the current single-form child-preset
+# HEAD it is a runtime-incompatible combination (installer refuses it by
+# name), and its old `tested` status must no longer read as a support promise.
+# Its evidence stays valid FOR THE CODE AT THE COMMIT IT NAMES, not for HEAD.
 
 schema: 1
 
@@ -43,24 +53,16 @@ tested:
     omo: "4.19.4"
     date: "2026-12-06"
     evidence: ".omo/evidence/p65t12b/l2-flip/l2-rc2.md"
-    note_en: "phase 6.5 target runtime — TESTED at the T12b activation flip. Static review report: docs/dsh-0.2.2-rc.2-review_zh-CN.md; the T0 isolated probe tree / DSH_HOME evidence: .omo/evidence/p65t0/; fresh L2 for this row: the evidence column above. The global dsh is 0.2.2-rc.2 from this flip on (npm i -g, verified by `dsh --version`), and the installer's TESTED_MAX moved to 0.2.2-rc.2 in this same commit. npm next/latest (measured 2026-12-07) are 0.2.2-rc.5 — ABOVE this bound, so an implicit-latest install is refused by name at the guard; installing this row's tested target must name it explicitly (@deepseek-ai/dsh@0.2.2-rc.2). Dist-tag drift is registered weekly by the check-compat-probes sentinel; the 0.2.2-rc.1 row below stays untested by design, watched by the same sentinel"
-    note_zh: "phase 6.5 目标运行时——在 T12b 激活翻转点转为已测试。静态复核报告：docs/dsh-0.2.2-rc.2-review_zh-CN.md；T0 的隔离安装树 / DSH_HOME 证据：.omo/evidence/p65t0/；本行的新鲜 L2 见证据列。全局 dsh 自本翻转起为 0.2.2-rc.2（npm i -g，`dsh --version` 亲验），安装器的 TESTED_MAX 在同一 commit 翻到 0.2.2-rc.2。npm next/latest（2026-12-07 实测）为 0.2.2-rc.5——在本上界之上，隐式 latest 安装会被守卫具名拒绝；安装本行已测试目标须显式指定 @deepseek-ai/dsh@0.2.2-rc.2。dist-tag 漂移由周哨兵 check-compat-probes 登记；下方 0.2.2-rc.1 行按设计保持 untested，由同一哨兵盯梢"
+    note_en: "phase 6.5 target runtime — TESTED at the T12b activation flip; since DP-1' (ARB-4 D1-A, 2026-12-10) this row is also the installer's EXACT SUPPORT PIN: in the single-form child-preset world it is the ONLY version the installer installs on the default path, every other version is refused by name before any write (upgrade command printed), and the dev override (OMO_ALLOW_UNTESTED_DSH=1) admits only versions at/below the TESTED_MAX ceiling — which equals this pin — with a loud warning. Static review report: docs/dsh-0.2.2-rc.2-review_zh-CN.md; the T0 isolated probe tree / DSH_HOME evidence: .omo/evidence/p65t0/; fresh L2 for this row: the evidence column above. The global dsh is 0.2.2-rc.2 from this flip on (npm i -g, verified by `dsh --version`). npm next/latest (measured 2026-12-07) are 0.2.2-rc.5 — above the pin, refused by name at the gate even under the override; installing this row's supported target must name it explicitly (@deepseek-ai/dsh@0.2.2-rc.2). Dist-tag drift is registered weekly by the check-compat-probes sentinel; the auxiliary rows below are support-refused by default and watched by the same sentinel"
+    note_zh: "phase 6.5 目标运行时——在 T12b 激活翻转点转为已测试；自 DP-1'（ARB-4 D1-A，2026-12-10）起本行同时是安装器的精确支持 pin：单形 child-preset 世界里，这是默认路径唯一可安装的版本，其余版本在任何写盘前被具名拒绝（并打印升级命令），dev override（OMO_ALLOW_UNTESTED_DSH=1）只放行不高于 TESTED_MAX 上界（上界即本 pin）的版本且打印响亮警告。静态复核报告：docs/dsh-0.2.2-rc.2-review_zh-CN.md；T0 的隔离安装树 / DSH_HOME 证据：.omo/evidence/p65t0/；本行的新鲜 L2 见证据列。全局 dsh 自本翻转起为 0.2.2-rc.2（npm i -g，`dsh --version` 亲验）。npm next/latest（2026-12-07 实测）为 0.2.2-rc.5——在 pin 之上，即使带 override 也被具名拒绝；安装本行受支持目标须显式指定 @deepseek-ai/dsh@0.2.2-rc.2。dist-tag 漂移由周哨兵 check-compat-probes 登记；下方辅助行默认即被拒绝安装，由同一哨兵盯梢"
 
   # P4.5-T13 cross-section migration (plan §4.7, review R1-I1): the 0.2.0-rc.2 row
   # moved here from `untested:` with the {our, date, evidence} field set completed.
-  # `our: "unreleased"` is the develop line's PRE-REGISTRATION per release-process
-  # §2a — the combination was proven on develop @ 2323658 and no released version
-  # yet contains that work; release-bump.mjs UPGRADES this row in place at release
-  # (it is the ONLY row the identity rewrite may touch).
-  # The two 0.1.5-rc.1 rows below stay untouched: historical records, each true of
-  # the runtime it was tested on; 0.1.x support was dropped by ruling D17 (2323658).
-  - our: "unreleased"
-    dsh: "0.2.0-rc.2"
-    omo: "4.19.4"
-    date: "2026-10-06"
-    evidence: "CI run 37476903377 — commit 2323658 — 8/8 gates green on dsh 0.2.0-rc.2 (D7-pin install with frozen transitive tree / typecheck / unit tests / mock-LLM e2e / doctor-lite / license / concerto-static / docs-consistency / session-free proofs — per-gate sub-counts live in that run's own log, NOT here: they rot the moment a check is added — docs-consistency gained d10 in PR #12, and this string's 'docs 9-9' went stale the same day; task book 四之二十二); local T13 re-run: .omo/evidence/p45t13/T13-cleanup.md"
-    note_en: "P4.5 cutover combination, tested on the develop line: the register() outlet + declarative installer face replaced the deleted .agent-presets file discovery (the static review docs/dsh-0.2.0-rc.2-review.md is superseded by runtime evidence), ctx.jobs moved to events.subscribe, session-log v4 envelope parsed by the e2e driver. 0.1.x compatibility is DROPPED (ruling D17, commit 2323658) — this row is the non-regression signal of record: green CI on 0.2.0-rc.2 replaces green CI on 0.1.5-rc.1"
-    note_zh: "P4.5 切换组合，已在 develop 线上验证：register() 出口 + 声明式安装器面取代了被删的 .agent-presets 文件发现（docs/dsh-0.2.0-rc.2-review_zh-CN.md 的静态复核已被运行时证据取代），ctx.jobs 迁至 events.subscribe，会话日志 v4 信封由 e2e 驱动解析。0.1.x 兼容性已放弃（裁决 D17，提交 2323658）——本行是记录在案的非回归信号：0.2.0-rc.2 上的 CI 绿取代 0.1.5-rc.1 上的 CI 绿"
+  # F4 DP-1' MIGRATION (ARB-4 D1-A, 业主裁定 2026-12-10): this row moved OUT of
+  # `tested:` — see its new home in the `untested:` section with the
+  # broken/dropped 历史口径 note. The tested combination it recorded was the code
+  # at commit 2323658; the current single-form child-preset HEAD is runtime
+  # incompatible with that host and the installer refuses it by name.
 
   - our: "0.2.1"
     dsh: "0.1.5-rc.1"
@@ -101,6 +103,18 @@ tested:
     note_zh: "当前 DSH 运行时重验证：concerto_verify 22/22 PASS"
 
 untested:
+  # F4 DP-1' MIGRATION (ARB-4 D1-A, 业主裁定 2026-12-10): the 0.2.0-rc.2 row
+  # moved HERE from `tested:` under the broken/dropped 历史口径 registered in the
+  # header — the renderer only emits tested/untested sections (render support for
+  # a standalone dropped: section was NOT added: render-compat-matrix.mjs is
+  # outside this batch's write scope), so the dropped status is carried by this
+  # row's note, which must always be read together with the table cell.
+  - dsh: "0.2.0-rc.2"
+    omo: "4.19.4"
+    since: "2026-12-10"
+    note_en: "DROPPED/BROKEN historical caliber — migrated out of `tested:` by F4 (ARB-4 R1-2/D1-A). It WAS tested at commit 2323658 (CI run 37476903377, 8/8 gates green — that record stays true FOR THE CODE AT THAT COMMIT, not for the single-form child-preset HEAD): on today's HEAD the runtime is single-form-incompatible since T12b (startActivation-only host; the legacy render path was deleted), and the installer REFUSES this version by name before any write — install dsh 0.2.2-rc.2 instead (`npm i -g @deepseek-ai/dsh@0.2.2-rc.2`). The former tested-row fields (our: unreleased, date: 2026-10-06, evidence: CI run 37476903377 / .omo/evidence/p45t13/T13-cleanup.md) are preserved here so the old evidence keeps pointing at the commit it proved"
+    note_zh: "dropped/broken 历史口径——由 F4 自 `tested:` 迁出（ARB-R1-2/D1-A）。它在提交 2323658 上确曾 tested（CI run 37476903377，8/8 门全绿——该记录只对当时那份代码为真，不对单形 child-preset 的当前 HEAD 为真）：当前 HEAD 上该运行时自 T12b 起 single-form 不兼容（宿主只认 startActivation，旧渲染路径已删除），安装器在任何写盘前把它具名拒绝——请改装 dsh 0.2.2-rc.2（`npm i -g @deepseek-ai/dsh@0.2.2-rc.2`）。原 tested 行字段（our: unreleased、date: 2026-10-06、证据：CI run 37476903377 / .omo/evidence/p45t13/T13-cleanup.md）在本行文字中保留，旧证据继续指向它当时所证明的提交"
+
   # The 0.2.0-rc.2 row migrated to `tested:` in P4.5-T13 (see the note there);
   # 0.1.2-rc.1 stays as the historical record of the superseded pin ladder.
   - dsh: "0.1.2-rc.1"

@@ -28,7 +28,9 @@
 //       answers null (→ LOUD) on a nameless row — never `[object Object]`.
 //   F-2 the tautological `refuse-guard-proven-first` + its static "guard passed via
 //       override" detail are GONE, replaced by the five measured refusal-probe ids.
-//   F-3 the rc.2 WARNING pair is attributed to raw-install.log, its real carrier.
+//   F-3 every WARNING is attributed to its real carrier: raw-install.log (the exact-pin
+//       leg — SILENT about the override since DP-1', F4b) and raw-warning-override-leg.log
+//       (the arm-2 stub install: 0.2.2-rc.1 + override = loud, names version+pin+ceiling).
 //   F-4 every leg owns a registry + count floor, so deleting ONE assertion line
 //       (explore 子会话首轮) yields missing=[that id] and exit 3 — not green.
 //
@@ -236,7 +238,7 @@ describe('fresh-install-drive (T11-B2) smoke', { timeout: 20_000 }, () => {
     expect(text).toContain('wire-tools-raw.json')
   })
 
-  // F-2 (b2 tester): the old `refuse-guard-proven-first` was a tautology (the leg
+  // F-2 (b2 tester; DP-1' sync F4b): the old `refuse-guard-proven-first` was a tautology (the leg
   // installed WITH the override, then asserted the refusal text was absent) and its
   // detail statically claimed "guard passed via override". This pins that the fake is
   // gone and that a REAL refusal probe stands in its place: non-zero rc, the named
@@ -244,6 +246,10 @@ describe('fresh-install-drive (T11-B2) smoke', { timeout: 20_000 }, () => {
   // case-INSENSITIVELY (the installer writes "Nothing has been written."), the
   // refusal sitting before any `==>` write banner, and the refusal home holding no
   // patch file. Details are generated from the measurements, not hardcoded.
+  // F4b ARM-3 SYNC: the probe stubs 0.2.3-rc.1 WITH OMO_ALLOW_UNTESTED_DSH=1, so the
+  // refusal is DP-1' arm 3 (override never crosses the ceiling); without the override
+  // the same stub prints arm 4's `unsupported dsh version …` text and mismatches the
+  // `is above TESTED_MAX` grep (F4-R2 MAJOR-1: real driver run RED 61/64).
   it('F-2: the guard-refusal probe replaced the tautology, with measured detail', () => {
     const text = readFileSync(DRIVER, 'utf8')
     expect(text).not.toMatch(/A\.check\(\s*'refuse-guard-proven-first'/)
@@ -255,31 +261,45 @@ describe('fresh-install-drive (T11-B2) smoke', { timeout: 20_000 }, () => {
     expect(text).toContain('/nothing has been written\\./i')
     expect(text).toContain('is above TESTED_MAX')
     expect(text).toContain('raw-guard-refuse.log')
-    expect(text).toContain('NO OMO_ALLOW_UNTESTED_DSH')
+    // F4b: the probe runs WITH the override and the refusal names it; the pre-F4b
+    // arm-4 carrier marker 'NO OMO_ALLOW_UNTESTED_DSH' must have ZERO residue:
+    expect(text).toContain("OMO_ALLOW_UNTESTED_DSH=1 — DP-1' ARM 3")
+    expect(text).not.toContain('NO OMO_ALLOW_UNTESTED_DSH')
     // a refusal home is its OWN throwaway HOME/DSH_HOME, never the install home:
     expect(text).toContain('guard-refuse')
-    // T12b flip adaptation: the probe stubs its CLI one rc ABOVE the flipped
-    // bound (0.2.3-rc.1 > TESTED_MAX=0.2.2-rc.2) and pins BOTH version tokens on
-    // the refusal line — the arm cannot silently slide back onto rc.2 (which now
-    // installs by itself) or onto a stale bound:
+    // T12b flip adaptation + F4b ARM-3 sync: the probe stubs its CLI one rc ABOVE the
+    // ceiling (0.2.3-rc.1 > TESTED_MAX=0.2.2-rc.2) WITH the override, and pins BOTH
+    // version tokens on the refusal line — the arm cannot silently slide back onto rc.2
+    // (the exact pin installs silently) or onto a stale bound:
     expect(text).toContain('0.2.3-rc.1')
     expect(text).toMatch(/\/0\\\.2\\\.3-rc\\\.1\/\.test\(refusalLine\) && \/TESTED_MAX=0\\\.2\\\.2-rc\\\.2\//)
   })
 
-  // F-3 (b2 tester): the rc.2 WARNING pair lives in raw-install.log (the installer's
-  // own stdout, mirrored by the spawnSync that writes it), NOT in boot.log (which
-  // carries only the booted dsh process). The registered text must name the carrier
-  // the bytes were measured in.
-  it('F-3: the two rc.2 WARNING lines are attributed to raw-install.log', () => {
+  // F-3 (b2 tester; DP-1' sync F4b): every WARNING lives in the raw log of the spawn
+  // that produced it, NOT in boot.log (which carries only the booted dsh process).
+  // Under DP-1' the carriers SPLIT: raw-install.log is the exact-pin leg and must be
+  // SILENT about the override (pin-install-silent-no-override-warning; the
+  // local-sources WARNING still fires there), while the loud override WARNING is
+  // measured on the arm-2 stub carrier raw-warning-override-leg.log (non-pin
+  // 0.2.2-rc.1 BELOW the ceiling + override: installs rc=0, WARNING names
+  // version + pin + ceiling). The registered text names each carrier.
+  it('F-3: WARNINGs attributed to real carriers (pin leg silent; arm-2 stub leg loud)', () => {
     const text = readFileSync(DRIVER, 'utf8')
     expect(text).toContain('carrier=raw-install.log')
+    expect(text).toContain('carrier=raw-warning-override-leg.log')
     expect(text).toContain("CARRIER TRUTH")
     expect(text).toMatch(/NOT in boot\.log/)
-    // the carrier read is the installer spawn's own output, and each WARNING is bound
-    // to its literal so a missing line goes RED (not a bare /WARNING/ match):
-    expect(text).toContain("A.check('warning-untested-dsh-override', overrideWarn !== undefined")
+    // pin leg binds SILENCE (zero override-WARNING lines with the override SET),
+    // local-sources binds its literal, and the loud override WARNING is now bound to
+    // the stub install rc + the refusal-free arm-2 face + all THREE name tokens
+    // (version + pin + ceiling) — missing lines go RED, never bare /WARNING/ matches:
+    expect(text).toContain("A.check('pin-install-silent-no-override-warning', pinOverrideWarns.length === 0")
     expect(text).toContain("A.check('warning-local-sources', localWarn !== undefined")
+    expect(text).toContain("A.check('warning-untested-dsh-override', warnRun.status === 0 && wIdx !== -1")
+    expect(text).toContain('/0\\.2\\.2-rc\\.1/.test(wLine) && /0\\.2\\.2-rc\\.2/.test(wLine) && /TESTED_MAX=0\\.2\\.2-rc\\.2/.test(wLine)')
     expect(text).toContain('WARNING: OMO_INSTALL_FROM_LOCAL=1')
+    // ZERO residue of the pre-F4b shape (the override WARNING was pinned on the pin leg):
+    expect(text).not.toContain("A.check('warning-untested-dsh-override', overrideWarn !== undefined")
     const warnIdx = text.indexOf('WARNING')
     expect(warnIdx).toBeGreaterThan(-1)
   })

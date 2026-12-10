@@ -34,6 +34,14 @@
 //       "remains 0.2.0-rc.2" — a stale install instruction, not stale history).
 //       Sentence-anchored, so dated historical prose stays out of scope;
 //       fail-closed: a README that lost the sentence goes RED, not green.
+//   d12 the CURRENT CI-pin SENTENCE in BOTH READMEs equals the workflow's
+//       DSH_VERSION (ARB-4 R2-四.2/C5: READMEs' Current Status still named
+//       0.2.0-rc.2 as the CI pin while .github/workflows/ci.yml had already
+//       moved to 0.2.2-rc.2 — a stale current fact on the first page users
+//       read). Anchored on the CURRENT-tense pattern only ("**CI pin** is
+//       **X**" / "**CI pin** 现为 **X**"), so historical flip prose
+//       ("flipped 0.1.5-rc.1 -> 0.2.0-rc.2") never enters scope — C5's 历史
+//       段落不改写 rule; fail-closed: a README that lost the sentence goes RED.
 //
 // Usage: node scripts/check-docs-consistency.mjs [--json]
 // Exit: 1 iff any check FAILs.
@@ -264,6 +272,53 @@ async function run() {
       ? `TESTED_MAX=${testedMax}; ${boundReadings.join(', ')} — all name it`
       : `TESTED_MAX=${testedMax}; ${boundReadings.join(', ')} — every README tested-upper-bound sentence must name ${testedMax} (anchor missing = the instruction lost its pin)`
   results.push(check('d11', 'READMEs tested-upper-bound sentence == installer TESTED_MAX', boundOk, boundDetail))
+
+  // d12 — the CURRENT CI-PIN SENTENCE in both READMEs equals the workflow's
+  // DSH_VERSION (ARB-4 R2-四.2/C5 anti-rot gate, added by F4; gate count
+  // 11 -> 12 联动登记: ci-local.sh/release-check.sh run this script whole,
+  // 计数控钉 only in this file's summary line).
+  //
+  // The fact that rotted: both READMEs' Current Status named `0.2.0-rc.2` as
+  // the CI pin while ci.yml's DSH_VERSION had moved to `0.2.2-rc.2` at the
+  // T12b activation flip. d11 pins the TESTED_MAX sentence; nothing pinned
+  // the CI-pin sentence. Same method as d11: anchor on the CURRENT-tense
+  // sentence ONLY — historical prose (the D17 flip "from 0.1.5-rc.1 to
+  // 0.2.0-rc.2", review records, the Key Facts 历史 pin list) never matches
+  // this pattern and must never be rewritten to match today.
+  // Fail-closed both ways: no anchor = no pin = FAIL; a wrong value = FAIL.
+  let ciPin = null
+  let ciText = ''
+  try { ciText = readFileSync(join(REPO_ROOT, '.github', 'workflows', 'ci.yml'), 'utf8') } catch { /* missing → fail below */ }
+  const ciM = ciText.match(/^([ \t]*)DSH_VERSION:[ \t]*([0-9][^\s#]*)/m)
+  if (ciM) ciPin = ciM[2]
+  const CIPIN_SENTENCE_RES = [
+    // EN: "the **CI pin** ... is **X**" (the modifier between **CI pin** and
+    // ' is ' may not contain '*', so past-tense 'was' and prose lists stay out)
+    /\*\*CI pin\*\*[^*.]{0,80} is \*\*(\d+\.\d+\.\d+(?:-[0-9A-Za-z][0-9A-Za-z.]*)?)\*\*/g,
+    // ZH: "**CI pin** 现为 **X**" / "**CI pin** 为 **X**"
+    /\*\*CI pin\*\*[^*。]{0,40}(?:现为|当前为|为)\s*\*\*(\d+\.\d+\.\d+(?:-[0-9A-Za-z][0-9A-Za-z.]*)?)\*\*/g,
+  ]
+  const ciPinReadings = []
+  let ciPinOk = ciPin !== null
+  for (const file of boundDocFiles) {
+    let text = ''
+    try { text = readFileSync(join(REPO_ROOT, file), 'utf8') } catch { /* missing → fail below */ }
+    const flat = flatten(text)
+    const found = []
+    for (const re of CIPIN_SENTENCE_RES) {
+      for (const m of flat.matchAll(re)) found.push(m[1])
+    }
+    if (ciPin === null) ciPinOk = false
+    else if (found.length === 0) ciPinOk = false
+    else if (!found.every((v) => v === ciPin)) ciPinOk = false
+    ciPinReadings.push(`${file}: ${found.length === 0 ? 'NO CURRENT CI-PIN ANCHOR SENTENCE' : found.join('/')}`)
+  }
+  const ciPinDetail = ciPin === null
+    ? 'DSH_VERSION not found in .github/workflows/ci.yml — nothing to compare against; ' + ciPinReadings.join(', ')
+    : ciPinOk
+      ? `ci.yml DSH_VERSION=${ciPin}; ${ciPinReadings.join(', ')} — all current CI-pin sentences name it`
+      : `ci.yml DSH_VERSION=${ciPin}; ${ciPinReadings.join(', ')} — every README current CI-pin sentence must name ${ciPin} (missing = the fact lost its pin; a stale value = the fact is wrong)`
+  results.push(check('d12', 'READMEs current CI-pin sentence == workflow DSH_VERSION', ciPinOk, ciPinDetail))
 
   const json = process.argv.includes('--json')
   if (json) {

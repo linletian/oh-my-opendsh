@@ -69,10 +69,11 @@ preset 携带 **11-agent 名册**：指挥 **sisyphus** + **10 个委派目标**
   > 它写进 `.agent-presets/`，而 dsh ≥ 0.2 不读该目录（静默装不上）。发版前请改用仓库
   > checkout 安装（指南里的方式 C）。PR #12 评审；周哨兵盯梢中。
   >
-  > 🧪 **Phase 6.5 运行时注记——T12b 激活翻转已落地（2026-12-07）**：compat `tested` 的 dsh
-  > 已测试上界现为 **0.2.2-rc.2**，该 `tested` 行本身即已测试目标。npm **`next`** 与 **`latest`**
+  > 🧪 **Phase 6.5 运行时注记——T12b 激活翻转已落地（2026-12-07）；DP-1' 精确 pin 门已于 2026-12-10 落地（ARB-4 D1-A）**：compat `tested` 的 dsh
+  > 已测试上界现为 **0.2.2-rc.2**，该 `tested` 行本身即已测试目标——且自 DP-1' 起它就是唯一受支持版本：安装器只装 `0.2.2-rc.2`，
+  > 其余一切版本在任何写盘前**具名拒绝**并打印升级命令。npm **`next`** 与 **`latest`**
   > （2026-12-07 实测，raw 见 `.omo/evidence/p65t12b/flip-fix2/`）均为 **`0.2.2-rc.5`**，在本上界
-  > **之上**：隐式 `latest` 安装会被已测试上界守卫**具名拒绝**（rc=1，零写盘）。安装已测试目标须显式指定
+  > **之上**：隐式 `latest` 安装会被门**具名拒绝**（rc=1，零写盘）。安装受支持目标须显式指定
   > `npm i -g @deepseek-ai/dsh@0.2.2-rc.2`。全局 dsh 自本翻转起**就是** `0.2.2-rc.2`（`dsh --version` 亲验）。
   > `v0.2` 别名保持冻结（业主裁定 F-8）。双运行时工作仍须使用独立的 `DSH_HOME`、profile、session store 路径。
 
@@ -120,9 +121,21 @@ env 对逐 agent 覆盖，因此模型链留在配置里，而不在代码里。
 
 ## 当前状态
 
-🟢 **MVP v0.2 线；dsh 0.2.0-rc.2 已 pin（D17 切换——放弃 0.1.x 兼容）**——这里的 pin 指 **CI pin**
-（`.github/workflows/ci.yml` 的 `DSH_VERSION`）；移动它归 `scripts/bump-dsh.sh` 批，不属于本次翻转。
-安装口径见上方的运行时注记（已测试上界 `0.2.2-rc.2`）。
+🟢 **MVP v0.2 线；dsh `0.2.2-rc.2` 是受支持运行时（DP-1'，ARB-4 D1-A，2026-12-10）**——**CI pin** 现为 **0.2.2-rc.2**
+（`.github/workflows/ci.yml` 的 `DSH_VERSION`，于 P6.5-T12b 激活翻转点从 `0.2.0-rc.2` 翻上）；移动它归 `scripts/bump-dsh.sh` 批，不属于本次翻转。
+历史 pin：`0.2.0-rc.2`（D17 切换——放弃 0.1.x 兼容）。
+安装口径见上方的运行时注记（受支持精确 pin `0.2.2-rc.2`）。
+
+### 安全（G-B1 修复后状态，ARB-4 C1）
+
+- **私网目标被插件具名拒绝，零请求。** webfetch 守卫插件按工具 id 点名把关——`web_fetch`/`webfetch`
+  调用在原生工具执行前经 `tools/pre-execute` 判定：解析到非公网（私网/回环/链路本地）地址的目标在该
+  钩子被具名拒绝，拒绝理由携带 URL 与 `non-public IP address` 事实——原生 fetch 根本不启动，回归探针里的
+  fixture 服务器记录 `fixtureHits=[]`。`web_search` 调用本身不经本插件：搜索结果里的私网 URL 由随后的
+  `web_fetch` 拒绝（e2e 面：`web-search-fetch-roundtrip` → `fetchRefusedAsNonPublicAddress`）。
+- **残面如实说明：** 守卫校验的是它自己解析出的地址集；原生 provider 会按主机名再次自行解析，
+  因此恶意的 public→private DNS rebinding 仍可能在「校验之后、发出请求之前」的窗口把请求落到私网。
+  rebinding 的完全闭合需上游恢复固定连接地址方案，或由本仓提供受控 provider——此处不宣称已闭合。
 
 - ✅ 调研报告完成（[`docs/feasibility-report_zh-CN.md`](./docs/feasibility-report_zh-CN.md)，16 节：2026-08-16 主体 + 2026-08-19 追加调研 + 2026-08-29 follow-up note + 2026-09-11 OMO v5.0 勘误）
 - ✅ 18 项决策已确认 + 6 项风险处置已登记（详见[项目决策记录](./docs/decisions_zh-CN.md)）
@@ -177,7 +190,7 @@ MVP 产品需求文档（已采纳，决策 D11）见 [MVP PRD：协奏骨架](.
 
 | 项 | 值 |
 |---|---|
-| **DSH 版本** | **0.2.0-rc.2**（MIT；自 D17 切换（P4.5-T12b）起 CI-pinned——0.1.x 兼容性放弃；本行说的是 **CI pin**，移动它归 `scripts/bump-dsh.sh` 批——已安装/已测试运行时为 `0.2.2-rc.2`，见上方安装注记）——席位 id 已在同一次变更中重钉到 0.2.x 路由目录（[分析报告](./docs/dsh-0.2.0-rc.2-review_zh-CN.md)）。历史 pin：0.1.5-rc.1（2026-09-10 升级中端到端验证，[复核报告](./docs/dsh-0.1.5-rc.1-review.md)、[踩坑 P-20](./docs/mvp-pitfalls.md)）、0.1.0-rc.6（MVP 结项）；0.1.2-alpha.1 曾复核但从未 pin |
+| **DSH 版本** | **0.2.2-rc.2**（MIT；自 P6.5-T12b 激活翻转起 CI-pinned——本行说的是 **CI pin**，移动它归 `scripts/bump-dsh.sh` 批；DP-1'（ARB-4 D1-A）下它同时是安装器唯一受支持的精确版本，见上方安装注记）——席位 id 已在 D17 切换变更中重钉到 0.2.x 路由目录（[分析报告](./docs/dsh-0.2.0-rc.2-review_zh-CN.md)）。历史 pin：0.2.0-rc.2（D17 切换，P4.5-T12b——放弃 0.1.x 兼容；自 T12b 起运行时单形，安装器已将其具名拒绝）、0.1.5-rc.1（2026-09-10 升级中端到端验证，[复核报告](./docs/dsh-0.1.5-rc.1-review.md)、[踩坑 P-20](./docs/mvp-pitfalls.md)）、0.1.0-rc.6（MVP 结项）；0.1.2-alpha.1 曾复核但从未 pin |
 | **OMO 上游** | 19 个 core 包 + 4 个小 adapter（harness-agnostic）（SUL-1.0）；**基线冻结 v4.19.4**（D14）——v5.0 已于 2026-09-11 调研，仅作认知跟踪 |
 | **本项目 license** | **MIT OR SUL-1.0**（dual license） |
 | **OMO LICENSE 原文** | [`LICENSES/oh-my-openagent.LICENSE.md`](./LICENSES/oh-my-openagent.LICENSE.md) |

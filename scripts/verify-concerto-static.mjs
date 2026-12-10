@@ -1297,20 +1297,26 @@ async function run() {
     && String(presetDoc.name).length > 0 && String(presetDoc.description).length > 0),
     presetDoc ? `name="${presetDoc.name}"` : 'preset.yml unavailable (see c01)'))
 
-  // ── c41/c42 — INSTALLER DUAL-SHAPE RENDER + NEGATIVE LEGS (P6.5-T11-B1;
-  // plan §4.7 rulings 1–7). OFFLINE by construction: OMO_INSTALL_FROM_LOCAL=1
-  // (no network), stub `dsh --version` on PATH, throwaway DSH_HOME under the
-  // system tmp, removed in the finally. Four arms:
-  //   legacy (0.2.0-rc.2): byte-preserving old form — suffix/persona/toolFilter
-  //     IN, child preset row + overlay rows ABSENT (ruling 2);
-  //   new-shape (0.2.2-rc.2 + OMO_ALLOW_UNTESTED_DSH=1): child row FIRST,
-  //     concerto second; delegation row = exactly the five new keys; tool-fs
-  //     applyPatch:false (F-10); MANAGED native-team overlay disabled:true ×2
-  //     (ruling 3, T4-B2b precedent); zero prompt-variable bytes; the boundary
-  //     clauses on stdout (rulings 1/5);
-  //   refuse arms (0.2.9-rc.1 ±override): named refusals, zero file written
-  //     (完成判定「越界版本被具名拒绝」, ruling 4).
-  // c42 then MUTATES the rendered new-shape text IN MEMORY and proves the SAME
+  // ── c41/c42 — INSTALLER DP-1' EXACT-PIN GATE RENDER + NEGATIVE LEGS
+  // (P6.5-T11-B1 §4.7 rulings 1–7; truth table RE-MIRRORED by F4 to DP-1',
+  // ARB-4 D1-A owner ruling 2026-12-10). OFFLINE by construction:
+  // OMO_INSTALL_FROM_LOCAL=1 (no network), stub `dsh --version` on PATH,
+  // throwaway DSH_HOME under the system tmp, removed in the finally. Five arms,
+  // the DP-1' truth table mirrored:
+  //   exact-pin (0.2.2-rc.2, NO override): the ONLY default-path install —
+  //     child row FIRST, concerto second; delegation row = exactly the five new
+  //     keys; tool-fs applyPatch:false (F-10); MANAGED native-team overlay
+  //     disabled:true ×2; zero prompt-variable bytes; boundary clauses on
+  //     stdout (rulings 1/5); SILENT (no untested/override WARNING);
+  //   refuse arms (0.2.0-rc.2 / 0.2.1-rc.5 / 0.2.2-stable / 0.2.9-rc.1, no
+  //     override): named refusal — version + supported pin + the npm upgrade
+  //     command — zero file written (DP-1' 全拒臂: 0.2.0-rc.x installs used to
+  //     SUCCEED here; that was the ARB-4 R1-2 blocker);
+  //   override-ceiling refusal (0.2.3-rc.1 + OMO_ALLOW_UNTESTED_DSH=1): even
+  //     the override never passes TESTED_MAX — named refusal, zero writes;
+  //   override green arm lives in c41.1 (0.2.2-rc.1 + override: installs the
+  //     child shape LOUDLY, never legacy bytes).
+  // c42 then MUTATES the rendered exact-pin text IN MEMORY and proves the SAME
   // checker goes red on every mutation — 负例腿必须能红, no installer byte moved.
   {
     const TMP = mkdtempSync(join(tmpdir(), 'p65t11-c41-'))
@@ -1355,50 +1361,54 @@ async function run() {
         if ((text.match(/# OMO-INSTALLER:MANAGED native-team-disable/g) || []).length !== 2) problems.push('MANAGED overlay markers must number exactly 2')
         return problems
       }
-      const aNew = runInstaller('0.2.2-rc.2', 'new', true)
-      const aGuard = runInstaller('0.2.9-rc.1', 'refuse-guard', false)
-      const aShape = runInstaller('0.2.9-rc.1', 'override-unpinned', true)
+      // Arm 1 — EXACT PIN, no override: the only default-path install (DP-1').
+      const aExact = runInstaller('0.2.2-rc.2', 'exact', false)
+      // Arms 2..4 — default-path named refusals (DP-1' 全拒臂): every non-pin
+      // version, former-in-range or beyond, refused BEFORE any write. The
+      // 0.2.0-rc.2 leg is the ARB-4 R1-2 version that used to INSTALL here.
+      const refuseArms = ['0.2.0-rc.2', '0.2.1-rc.5', '0.2.2', '0.2.9-rc.1'].map(
+        (v) => [v, runInstaller(v, `refuse-${v}`, false)])
+      // Arm 5 — override above the ceiling: refuses even with the override set.
+      const aOverRefuse = runInstaller('0.2.3-rc.1', 'override-above', true)
       const armProblems = []
-      if (aNew.r.status !== 0) armProblems.push(`new-shape arm exited ${aNew.r.status}: ${aNew.out.slice(-300)}`)
-      if (aGuard.r.status === 0) armProblems.push('refuse-guard arm INSTALLS but must REFUSE')
-      // T13's pinned contract (T12b-B1c, DP-1=b): OMO_ALLOW_UNTESTED_DSH=1
-      // INSTALLS ANYWAY and now renders the CHILD-PRESET shape (legacy is deleted)
-      // WITH a WARNING that the version is not the exact-tested pin. The override
-      // lifts the GUARD, it never picks a shape other than the single child form.
-      if (aShape.r.status !== 0) armProblems.push(`override-unpinned arm exited ${aShape.r.status} but T13 pins the override to install-anyway: ${aShape.out.slice(-300)}`)
-      if (!/above TESTED_MAX=0\.2\.2-rc\.2/.test(aGuard.out)) armProblems.push('refuse-guard: named refusal (above TESTED_MAX) not printed')
-      if (existsSync(join(TMP, 'home-refuse-guard', '.dsh', 'profiles', 'web', 'cordis.patch.yml'))) armProblems.push('refuse-guard wrote cordis.patch.yml — refusal must write nothing')
-      if (existsSync(join(TMP, 'home-override-unpinned', '.dsh', 'profiles', 'web', 'cordis.patch.yml'))) {
-        const overText = readFileSync(join(TMP, 'home-override-unpinned', '.dsh', 'profiles', 'web', 'cordis.patch.yml'), 'utf8')
-        if (!overText.includes('preset-omo-explore')) armProblems.push('override-unpinned did NOT render the single child-preset shape — the only form shipped is child-preset')
-        if (/^[ \t]*toolFilter:/m.test(overText)) armProblems.push('override-unpinned carried the deleted legacy toolFilter trio')
-        if (!/child-preset shape WITHOUT an exact-pin test/.test(aShape.out)) armProblems.push('override-unpinned: the child-shape-not-tested-pin WARNING is missing')
-      } else if (aShape.r.status === 0) armProblems.push('override-unpinned installed successfully (T13) but wrote no cordis.patch.yml')
-      if (existsSync(aNew.patchPath)) {
-        newShapeText = readFileSync(aNew.patchPath, 'utf8')
-        armProblems.push(...newShapeProblems(newShapeText).map((p) => `new-shape: ${p}`))
+      if (aExact.r.status !== 0) armProblems.push(`exact-pin arm exited ${aExact.r.status}: ${aExact.out.slice(-300)}`)
+      if (/OMO_ALLOW_UNTESTED_DSH=1|dev override|not the exact-tested pin/.test(aExact.out)) armProblems.push("exact-pin arm printed an untested/override WARNING — the tested combination installs SILENTLY under DP-1'")
+      for (const [v, a] of refuseArms) {
+        if (a.r.status === 0) armProblems.push(`${v}: default arm INSTALLS but DP-1' REFUSES every non-pin version`)
+        if (!a.out.includes(v)) armProblems.push(`${v}: refusal does not name the version`)
+        if (!/npm i -g @deepseek-ai\/dsh@0\.2\.2-rc\.2/.test(a.out)) armProblems.push(`${v}: refusal missing the upgrade command npm i -g @deepseek-ai/dsh@0.2.2-rc.2`)
+        if (!/nothing has been written/i.test(a.out)) armProblems.push(`${v}: refusal missing the zero-write sentence`)
+        if (existsSync(a.patchPath)) armProblems.push(`${v}: refusal wrote cordis.patch.yml — refusal must write nothing`)
+      }
+      if (aOverRefuse.r.status === 0) armProblems.push('override-above arm installs but 0.2.3-rc.1 is above TESTED_MAX — the ceiling is absolute')
+      if (!/above TESTED_MAX=0\.2\.2-rc\.2/.test(aOverRefuse.out)) armProblems.push('override-above: named refusal (above TESTED_MAX) not printed')
+      if (existsSync(aOverRefuse.patchPath)) armProblems.push('override-above wrote cordis.patch.yml — refusal must write nothing')
+      if (existsSync(aExact.patchPath)) {
+        newShapeText = readFileSync(aExact.patchPath, 'utf8')
+        armProblems.push(...newShapeProblems(newShapeText).map((p) => `exact-pin: ${p}`))
         for (const clause of ['NO restriction owner', 'apply_patch ABSENT', 'agent-team / tool-agent-team NOT adopted', 'bundle OPEN = NOT SUPPORTED']) {
-          if (!aNew.out.includes(clause)) armProblems.push(`boundary clause missing from installer output: "${clause}"`)
+          if (!aExact.out.includes(clause)) armProblems.push(`boundary clause missing from installer output: "${clause}"`)
         }
-      } else armProblems.push('new-shape arm produced no cordis.patch.yml')
-      results.push(check('c41', 'installer child-preset render (single form)', armProblems.length === 0,
+      } else armProblems.push('exact-pin arm produced no cordis.patch.yml')
+      results.push(check('c41', "installer DP-1' exact-pin render + named refusals + override ceiling", armProblems.length === 0,
         armProblems.length === 0
-          ? 'arms green: child-before-concerto + applyPatch:false + overlay disabled ×2 + boundary clauses / guard refusal by name / override-unpinned renders child + not-tested-pin WARNING'
+          ? 'arms green: exact-pin(0.2.2-rc.2, silent) child-before-concerto + applyPatch:false + overlay disabled ×2 + boundary clauses / default refuses 0.2.0-rc.2+0.2.1-rc.5+0.2.2-stable+0.2.9-rc.1 by name (version+pin+npm upgrade, zero writes) / override-above 0.2.3-rc.1 refused at ceiling TESTED_MAX=0.2.2-rc.2'
           : armProblems.join('; ').slice(0, 800)))
 
-      // c41.1 — the non-pin same-triple leg at the install level, T12b-B1c
-      // REWRITTEN to the single child-preset form (was 'exact-pin→legacy'). Its
-      // former mission ("exact-pin→legacy, prefix→new") died with legacy; what the
-      // leg still guards is the shape ROUTING at install level for a version that is
-      // NOT the exact pin but dev-overrides through the guard: it must render the
-      // single CHILD-PRESET shape WITH the not-tested-pin WARNING — never the
-      // deleted legacy bytes. 旧形字节 now = {{cwd}} suffix ABSENT · preset-omo-
-      // explore PRESENT · MANAGED overlay rows = 2 · the child-shape WARNING named.
+      // c41.1 — the OVERRIDE GREEN arm, REWRITTEN by F4 (登记: its DP-1-era
+      // mission "in-bound non-pin installs child + warning" retired with the
+      // in-range auto-allow at DP-1'; the leg survives re-pointed at what the
+      // override still owes: a non-pin dev-override AT/BELOW the ceiling installs
+      // the single CHILD-PRESET shape LOUDLY — never the deleted legacy bytes
+      // ({{cwd}} suffix ABSENT · preset-omo-explore PRESENT · MANAGED overlay
+      // rows = 2) — with the dev-experiment WARNING naming version+pin+ceiling.)
       const aOverrideRc1 = runInstaller('0.2.2-rc.1', 'override-rc1', true)
       const rc1Problems = []
-      if (aOverrideRc1.r.status !== 0) rc1Problems.push(`override-rc1 arm exited ${aOverrideRc1.r.status} but the override installs anyway (child-preset): ${aOverrideRc1.out.slice(-300)}`)
-      if (/above TESTED_MAX/.test(aOverrideRc1.out)) rc1Problems.push('override-rc1 hit the TESTED_MAX refusal — OMO_ALLOW_UNTESTED_DSH=1 must lift the guard, not refuse')
+      if (aOverrideRc1.r.status !== 0) rc1Problems.push(`override-rc1 arm exited ${aOverrideRc1.r.status} but a non-pin version at/below the ceiling installs via the override: ${aOverrideRc1.out.slice(-300)}`)
+      if (/above TESTED_MAX/.test(aOverrideRc1.out)) rc1Problems.push('override-rc1 hit the TESTED_MAX ceiling refusal — 0.2.2-rc.1 is BELOW the override ceiling and must install')
+      if (!/OMO_ALLOW_UNTESTED_DSH=1/.test(aOverrideRc1.out)) rc1Problems.push('override-rc1: the dev-override WARNING is missing — the override installs LOUDLY')
       if (!/child-preset shape WITHOUT an exact-pin test/.test(aOverrideRc1.out)) rc1Problems.push("override-rc1: the child-shape-not-tested-pin WARNING is missing — a non-exact-pin dev override installs the child-preset shape and must say it is untested on this version")
+      if (!/npm i -g @deepseek-ai\/dsh@0\.2\.2-rc\.2/.test(aOverrideRc1.out)) rc1Problems.push('override-rc1: the WARNING must carry the upgrade command to the supported pin')
       if (existsSync(aOverrideRc1.patchPath)) {
         const rc1Text = readFileSync(aOverrideRc1.patchPath, 'utf8')
         if (/Your working directory is \{\{cwd\}\}\./.test(rc1Text)) rc1Problems.push('override-rc1 carried the deleted legacy {{cwd}} suffix')
@@ -1407,9 +1417,9 @@ async function run() {
         const rc1Managed = (rc1Text.match(/# OMO-INSTALLER:MANAGED native-team-disable/g) || []).length
         if (rc1Managed !== 2) rc1Problems.push(`override-rc1 MANAGED overlay rows = ${rc1Managed}, must be 2 (child-preset overlay)`)
       } else if (aOverrideRc1.r.status === 0) rc1Problems.push('override-rc1 installed (rc=0) but wrote no cordis.patch.yml')
-      results.push(check('c41.1', 'installer non-pin same-triple renders child-preset + WARNING (single form)', rc1Problems.length === 0,
+      results.push(check('c41.1', 'installer override arm renders child-preset + loud WARNING (single form)', rc1Problems.length === 0,
         rc1Problems.length === 0
-          ? '0.2.2-rc.1 + OMO_ALLOW_UNTESTED_DSH=1 -> rc=0 + child-preset ({​{cwd}} ABSENT, preset-omo-explore PRESENT, MANAGED overlay = 2) + child-shape not-tested-pin WARNING named by version — the exact-pin→legacy routing retired with legacy at T12b'
+          ? '0.2.2-rc.1 + OMO_ALLOW_UNTESTED_DSH=1 -> rc=0 + child-preset (legacy-suffix ABSENT, preset-omo-explore PRESENT, MANAGED overlay = 2) + dev-experiment WARNING named by version+pin+ceiling — the in-range auto-allow retired at DP-1\', this arm now guards only what the override still owes'
           : rc1Problems.join('; ').slice(0, 800)))
 
       // c42 — negative legs IN MEMORY (ruling 5). Each mutation must light the
