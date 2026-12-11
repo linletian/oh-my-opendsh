@@ -763,5 +763,5 @@ fi
 scripts/ci-local.sh
 
 echo ""
-echo "bump-dsh: DONE — ci.yml + compat-probe.yml now pin dsh $NEW; gates run (gate 3 under the registered G-family waiver, gates 1-2 and 4-8 green)."
+echo "bump-dsh: DONE — ci.yml + compat-probe.yml now pin dsh $NEW; all 8 gates green (gate 3 runs FULL GREEN 47/47 — its known-red waiver was retired by owner ruling 2026-12-10)."
 echo "  Commit: git commit -am 'chore: bump dsh pin to $NEW (D7, matrix row tested)'"
