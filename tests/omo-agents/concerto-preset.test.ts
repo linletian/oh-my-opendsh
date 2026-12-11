@@ -26,6 +26,7 @@ import {
   CONCERTO_BROKEN_ABSENT,
   CONCERTO_PRESET_FILES,
   CONCERTO_PRESET_ID,
+  CONCERTO_CHILD_PRESET_TEMPLATE_FILE,
   CONCERTO_REGISTER_FACE_ABSENT_LINE,
   CONCERTO_ROSTER_EMPTY,
   CONCERTO_TEMPLATE_DIR,
@@ -44,6 +45,7 @@ import {
   registerConcertoPreset,
   renderAgentDenyIntoComposition,
   renderAgentOptionsIntoComposition,
+  renderAgentPresetIntoComposition,
   renderAgentPersonaIntoComposition,
   renderConcertoComposition,
   renderExploreAgentOptionsIntoComposition,
@@ -59,10 +61,15 @@ import {
   denyToolNamesFor,
 } from '../../patches/omo-dsh/omo-agents/src/roster'
 import type { AgentId } from '../../patches/omo-dsh/omo-agents/src/roster'
-import { buildAgentPersona } from '../../patches/omo-dsh/omo-agents/src/persona-prompts'
-import { PERSONA_TEXT_SENTINEL } from '../../patches/omo-dsh/omo-agents/src/system-prompt'
+import { PERSONA_TEXT_SENTINEL, buildSisyphusSystemPrompt } from '../../patches/omo-dsh/omo-agents/src/system-prompt'
 import { resolveModelRoutes } from '../../patches/omo-dsh/omo-agents/src/model-routes'
 import { loadYamlDialect } from '../../scripts/doctor-lite.mjs'
+// T4-B1a F1 guard: run the gate's OWN exported implementation — no second
+// guard in the suite. The gate's self-run guard makes this import inert.
+// tsconfig has allowJs:false — same handling the repo gives untyped script
+// faces; the .d.mts sidecar belongs to the scripts/ owner, not this batch.
+// @ts-ignore -- untyped .mjs gate face (runtime-checked by its own exports)
+import { newShapeAgentPresetProblems } from '../../scripts/verify-concerto-static.mjs'
 
 // Independently computed expectation (not taken from the module) so the test
 // proves the module's import.meta.url resolution, not its own input.
@@ -123,29 +130,14 @@ const DELEGATION_ORDER = [
 const READ_ONLY_IDS = ['explore', 'oracle', 'librarian', 'plan-consultant', 'plan-reviewer', 'prometheus']
 const WORKER_IDS = ['hephaestus', 'sisyphus-junior']
 
-/** Spot-check headings: first heading of each system-sections/<id>-persona.md. */
-const PERSONA_HEADINGS: Record<string, string> = {
-  explore: '# Explore: Read-Only Retrieval Agent',
-  hephaestus: '# Hephaestus: Autonomous Deep Worker',
-  oracle: '# Oracle: Read-Only Technical Advisor',
-  librarian: '# The Librarian: Documentation and OSS Source Search',
-  'plan-consultant': '# Plan Consultant: Pre-Planning Gap Analysis',
-  'plan-reviewer': '# Plan Reviewer: Plan Critic and Review Gate',
-  atlas: '# Atlas: Master Orchestrator (TODO Execution)',
-  'multimodal-looker': '# Multimodal Looker: Media and Document Analysis',
-  'sisyphus-junior': '# Sisyphus-Junior: Focused Task Executor',
-  prometheus: '# Prometheus: Interview-Style Strategic Planner',
-}
-
-/** The 29 sentinels of the T8 + P2-T15 template, from the renderer's naming. */
+/** The 21 sentinels of the T12b SOLE child-preset template, from the
+ *  renderer's naming — derived census 1 prefix + N agentOptions + N PRESET_ID
+ *  (the persona/deny families left with the legacy template at T12b). */
 function templateSentinels(): string[] {
   const sentinels = [`prefix: ${PERSONA_TEXT_SENTINEL}`]
   for (const entry of DELEGATION_ENTRIES) {
-    sentinels.push(`persona: ${agentSentinelName(entry.id, 'PERSONA')}`)
     sentinels.push(`agentOptions: ${agentSentinelName(entry.id, 'AGENT_OPTIONS')}`)
-    if (denyToolNamesFor(entry) !== undefined) {
-      sentinels.push(`deny: ${agentSentinelName(entry.id, 'DENY')}`)
-    }
+    sentinels.push(`agentPreset: ${agentSentinelName(entry.id, 'PRESET_ID')}`)
   }
   return sentinels
 }
@@ -156,12 +148,16 @@ describe('omo-agents concerto preset sync (T6)', () => {
     expect(CONCERTO_TEMPLATE_DIR.startsWith('/')).toBe(true)
   })
 
-  it('ships exactly the two preset files the roster reads (preset.yml + agent.cordis.yml)', () => {
+  it('ships exactly the two preset files the sync materializes (preset.yml + agent.cordis.yml)', () => {
     expect([...CONCERTO_PRESET_FILES]).toEqual(['preset.yml', 'agent.cordis.yml'])
-    for (const file of CONCERTO_PRESET_FILES) {
-      const content = readFileSync(join(EXPECTED_TEMPLATE_DIR, file), 'utf8')
-      expect(content.trim().length).toBeGreaterThan(0)
-    }
+    // T12b: the write-set PAIR names stay, but the ONLY delegation-row
+    // template on disk is the child-preset one — `agent.cordis.yml` exists
+    // solely as the RENDERED output name, never as a shipped template.
+    const content = readFileSync(join(EXPECTED_TEMPLATE_DIR, 'preset.yml'), 'utf8')
+    expect(content.trim().length).toBeGreaterThan(0)
+    const childTemplate = readFileSync(join(EXPECTED_TEMPLATE_DIR, CONCERTO_CHILD_PRESET_TEMPLATE_FILE), 'utf8')
+    expect(childTemplate.trim().length).toBeGreaterThan(0)
+    expect(existsSync(join(EXPECTED_TEMPLATE_DIR, 'agent.cordis.yml'))).toBe(false)
   })
 
   it('shipped preset.yml carries the real 协奏模式 / Concerto Mode display name', () => {
@@ -171,8 +167,8 @@ describe('omo-agents concerto preset sync (T6)', () => {
     expect(CONCERTO_PRESET_ID).toBe('concerto')
   })
 
-  it('shipped agent.cordis.yml keeps the delegation tools (orchestration-first composition)', () => {
-    const composition = readFileSync(join(EXPECTED_TEMPLATE_DIR, 'agent.cordis.yml'), 'utf8')
+  it('shipped child-preset template keeps the delegation tools (orchestration-first composition)', () => {
+    const composition = readFileSync(join(EXPECTED_TEMPLATE_DIR, CONCERTO_CHILD_PRESET_TEMPLATE_FILE), 'utf8')
     expect(composition).toContain('@deepseek-ai/dsh-tool-subagent')
   })
 
@@ -244,16 +240,17 @@ describe('omo-agents concerto preset sync (T6)', () => {
   })
 })
 
-describe('concerto template — the 12-row delegation roster (P2-T15)', () => {
-  const template = readFileSync(join(EXPECTED_TEMPLATE_DIR, 'agent.cordis.yml'), 'utf8')
+describe('concerto child-preset template — the 11-row delegation roster (T12b)', () => {
+  const template = readFileSync(join(EXPECTED_TEMPLATE_DIR, CONCERTO_CHILD_PRESET_TEMPLATE_FILE), 'utf8')
 
-  it('carries control + list-agents + one tool-subagent row per roster delegation entry, in roster order', async () => {
-    const group = delegationGroup(await loadYamlDialect(join(EXPECTED_TEMPLATE_DIR, 'agent.cordis.yml')))
+  it('carries control + one tool-subagent row per roster delegation entry, in roster order — NO list-agents (F-B2a-1)', async () => {
+    const group = delegationGroup(await loadYamlDialect(join(EXPECTED_TEMPLATE_DIR, CONCERTO_CHILD_PRESET_TEMPLATE_FILE)))
     expect(group.map((row) => row.id)).toEqual([
       'tool-subagent-control',
-      'tool-subagent-list-agents',
       ...DELEGATION_ORDER.map((id) => `tool-subagent-${id}`),
     ])
+    // F-B2a-1: the unmountable list-agents row left with the legacy template.
+    expect(group.map((row) => row.id)).not.toContain('tool-subagent-list-agents')
     // F1 (PR #1 review, 2026-09-04): no generic spawn/fork row, no product row.
     expect(group.some((row) => row.config?.toolName === 'subagent')).toBe(false)
     expect(group.some((row) => row.config?.toolName === 'subagent_fork')).toBe(false)
@@ -262,14 +259,14 @@ describe('concerto template — the 12-row delegation roster (P2-T15)', () => {
     expect(template).not.toContain('toolName: subagent_fork')
   })
 
-  it('declares every sentinel exactly once (29: 1 conductor prefix + 10 persona + 10 agentOptions + 8 deny)', () => {
+  it('declares every sentinel exactly once (21: 1 conductor prefix + 10 agentOptions + 10 PRESET_ID)', () => {
     const sentinels = templateSentinels()
-    expect(sentinels).toHaveLength(29)
+    expect(sentinels).toHaveLength(21)
     for (const sentinel of sentinels) {
       expect(template.split(sentinel).length - 1, sentinel).toBe(1)
     }
-    // The deny family is per-row unique: the old inline explore triple is gone
-    // and the class filters are sentinels now, not literals.
+    // The persona/deny families are gone entirely (T12b): per-row content
+    // lives in the registered child presets, referenced via agentPreset:.
     expect(template).not.toContain('deny: [write')
     expect(template).not.toContain('deny: [write, edit, explore]')
     // Sentinel delimiters appear ONLY in value/sentinel positions, never inside
@@ -289,10 +286,10 @@ describe('concerto rendered composition — per-row contract (P2-T15)', () => {
     return { group, composition }
   }
 
-  it('renders all 29 sentinels: a parsed composition with no `__OMO_` residue', async () => {
+  it('renders all 21 sentinels: a parsed composition with no `__OMO_` residue', async () => {
     const { composition, group } = await renderDefault()
     expect(composition).not.toContain('__OMO_')
-    expect(group).toHaveLength(12)
+    expect(group).toHaveLength(11)
   })
 
   it('binds every roster delegation entry to exactly one row, in roster order', async () => {
@@ -306,12 +303,18 @@ describe('concerto rendered composition — per-row contract (P2-T15)', () => {
     expect([...DELEGATION_TOOL_NAMES]).toEqual(DELEGATION_ORDER)
   })
 
-  it('gives every row provider spawn + backgroundMode continuable, and the roster maxDepth', async () => {
+  it('gives every row provider spawn + the roster maxDepth, and NO legacy row keys', async () => {
     const { group } = await renderDefault()
     for (const entry of DELEGATION_ENTRIES) {
       const row = toolRow(group, entry.id)
       expect(row.config.provider, entry.id).toBe('spawn')
-      expect(row.config.backgroundMode, entry.id).toBe('continuable')
+      // T12b single form: backgroundMode/persona/toolFilter are NOT restated
+      // on the row — rc.2 rejects persona/toolFilter, and the continuable
+      // mount rides the registered child preset, not the row.
+      expect(row.config.backgroundMode, entry.id).toBeUndefined()
+      expect(row.config.persona, entry.id).toBeUndefined()
+      expect(row.config.toolFilter, entry.id).toBeUndefined()
+      expect(row.config.agentPreset, entry.id).toBe(entry.presetId)
       // Roster-derived: dsh caps on the INVOKED row, so a uniform 2 on all ten
       // rows is what makes the chain cap 2 (D-2026-09-13-01; roster §1 修正块).
       expect(row.config.maxDepth, entry.id).toBe(entry.maxDepth)
@@ -336,20 +339,23 @@ describe('concerto rendered composition — per-row contract (P2-T15)', () => {
       .toEqual({ provider: 'deepseek-official', model: 'deepseek-flash' })
   })
 
-  it('renders each row\'s persona as that agent\'s block scalar', async () => {
+  it('renders each row\'s agentPreset as that agent\'s roster presetId (K: read-face consumption)', async () => {
     const { group } = await renderDefault()
     for (const entry of DELEGATION_ENTRIES) {
-      const persona = toolRow(group, entry.id).config.persona
-      expect(typeof persona, entry.id).toBe('string')
-      expect(persona, entry.id).toBe(buildAgentPersona(entry.id))
-      expect(persona, entry.id).toContain(PERSONA_HEADINGS[entry.id])
+      const row = toolRow(group, entry.id)
+      // The delegation row references the REGISTERED child preset by id —
+      // the same literal child-presets.ts registers under (single source).
+      expect(typeof row.config.agentPreset, entry.id).toBe('string')
+      expect(row.config.agentPreset, entry.id).toBe(entry.presetId)
+      expect(entry.presetId, entry.id).toBe(`omo-${entry.id}`)
     }
   })
 
-  it('mirrors the roster classes onto toolFilter: read-only and worker deny, atlas none, allowlist allow', async () => {
+  it('keeps the roster class split live on the ROSTER side while every row carries NO toolFilter', async () => {
     const { group } = await renderDefault()
-    const delegationNames = DELEGATION_ORDER
-    // The class split itself, restated independently (plan §4.4).
+    // The class split itself, restated independently (plan §4.4) — the roster
+    // stays the single source; only its RENDERED carrier moved from the row's
+    // toolFilter to the registered child preset's restriction metadata (T3-B2).
     expect(DELEGATION_ENTRIES.filter((entry) => entry.class === 'read-only').map((entry) => entry.id))
       .toEqual(READ_ONLY_IDS)
     expect(DELEGATION_ENTRIES.filter((entry) => entry.class === 'worker').map((entry) => entry.id))
@@ -359,79 +365,73 @@ describe('concerto rendered composition — per-row contract (P2-T15)', () => {
     expect(DELEGATION_ENTRIES.filter((entry) => entry.class === 'allowlist').map((entry) => entry.id))
       .toEqual(['multimodal-looker'])
 
+    // T12b: NO delegation row restates a filter — the key is ABSENT on every
+    // row, atlas and the read-only classes alike.
+    for (const entry of DELEGATION_ENTRIES) {
+      expect('toolFilter' in toolRow(group, entry.id).config, entry.id).toBe(false)
+    }
+    // The roster-side filters stay live (K): denyToolNamesFor still computes
+    // the class lists — the teeth did not leave with the rendered key.
     for (const id of READ_ONLY_IDS) {
-      expect(toolRow(group, id).config.toolFilter, id)
-        .toEqual({ deny: ['write', 'edit', ...delegationNames] })
+      expect(denyToolNamesFor(DELEGATION_ENTRIES.find((entry) => entry.id === id)!))
+        .toEqual(['write', 'edit', ...DELEGATION_ORDER])
     }
     for (const id of WORKER_IDS) {
-      expect(toolRow(group, id).config.toolFilter, id).toEqual({ deny: [...delegationNames] })
+      expect(denyToolNamesFor(DELEGATION_ENTRIES.find((entry) => entry.id === id)!))
+        .toEqual([...DELEGATION_ORDER])
     }
-    // atlas (orchestrator): the key is ABSENT — it keeps the delegation tools.
-    expect('toolFilter' in toolRow(group, 'atlas').config).toBe(false)
-    // multimodal-looker (allowlist): the static vision-safe list.
-    expect(toolRow(group, 'multimodal-looker').config.toolFilter).toEqual({ allow: ['read', 'read_image'] })
-
-    // The response above is the roster's own computation, per row.
-    for (const entry of DELEGATION_ENTRIES) {
-      const row = toolRow(group, entry.id)
-      const deny = denyToolNamesFor(entry)
-      const allow = allowToolNamesFor(entry)
-      if (deny !== undefined) expect(row.config.toolFilter, entry.id).toEqual({ deny })
-      else if (allow !== undefined) expect(row.config.toolFilter, entry.id).toEqual({ allow })
-      else expect('toolFilter' in row.config, entry.id).toBe(false)
-    }
+    expect(denyToolNamesFor(DELEGATION_ENTRIES.find((entry) => entry.id === 'atlas')!)).toBeUndefined()
+    expect(allowToolNamesFor(DELEGATION_ENTRIES.find((entry) => entry.id === 'multimodal-looker')!))
+      .toEqual(['read', 'read_image'])
   })
 
-  it('keeps the explore row unregressed except for its roster-computed deny', async () => {
+  it('keeps the explore row unregressed on its bind keys, banned keys absent', async () => {
     const { group } = await renderDefault()
     const explore = toolRow(group, 'explore')
     expect(explore.id).toBe('tool-subagent-explore')
     expect(explore.name).toBe('@deepseek-ai/dsh-tool-subagent')
     expect(explore.config.provider).toBe('spawn')
     expect(explore.config.toolName).toBe('explore')
-    expect(explore.config.backgroundMode).toBe('continuable')
     // Roster-derived (was the literal 1 before the D-2026-09-13-01 correction):
     // explore is a delegation target, and every target row caps at 2.
     expect(explore.config.maxDepth)
       .toBe(DELEGATION_ENTRIES.find((entry) => entry.id === 'explore')!.maxDepth)
-    expect(explore.config.persona).toContain('# Explore: Read-Only Retrieval Agent')
+    expect(explore.config.agentPreset).toBe('omo-explore')
     expect(explore.config.agentOptions).toEqual({ provider: 'deepseek', model: 'deepseek-flash' })
-    // The T12 + F1 guardrails, now the read-only class list (P2-T15): write/edit
-    // plus all ten delegation tools, so the child physically cannot delegate.
-    const deny = denyToolNamesFor(DELEGATION_ENTRIES.find((entry) => entry.id === 'explore')!)!
-    expect(explore.config.toolFilter).toEqual({ deny })
-    for (const name of ['write', 'edit', ...DELEGATION_ORDER]) {
-      expect(explore.config.toolFilter.deny, name).toContain(name)
-    }
-    expect(explore.config.toolFilter.deny).not.toEqual(['write', 'edit', 'explore'])
+    // T12b single form: the row binds, it does not restrict — the read-only
+    // class guard rides the registered child preset (T3-B2 restriction).
+    expect(explore.config.persona).toBeUndefined()
+    expect(explore.config.backgroundMode).toBeUndefined()
+    expect(explore.config.toolFilter).toBeUndefined()
   })
 
-  it('renders the explore persona block scalar at the row\'s 10-space content indent', async () => {
+  it('renders the conductor prefix block scalar and the ten two-key route blocks', async () => {
     const { composition } = await renderDefault()
-    expect(composition).toContain('        persona: |-\n')
-    expect(composition).toContain('          # Explore: Read-Only Retrieval Agent\n')
-    // Every one of the ten rows is a block scalar under its own persona key.
-    expect(composition.split('        persona: |-\n').length - 1).toBe(10)
+    expect(composition).toContain('    prefix: |-\n')
+    expect(composition).toContain('# Orchestrator Role')
+    // Every one of the ten rows renders its route as an agentOptions block —
+    // the only per-row sentinel families left in the single form.
+    expect(composition.split('        agentOptions:\n').length - 1).toBe(10)
+    expect(composition).not.toContain('persona: |-')
   })
 })
 
 describe('concerto sentinel renderers — injection and guard (P2-T15)', () => {
   const EXPLORE_MARKER = 'T11-EXPLORE-PERSONA-MARKER\nsecond line of the injected explore persona'
 
-  it('renders an injected persona at the row indent and an injected route JSON-quoted', () => {
+  it('renders an injected route JSON-quoted at the row indent (T12b: personas no longer inject)', () => {
     const target = join(makeSandbox(), '.agent-presets', 'concerto')
     expect(syncConcertoPreset(target, EXPECTED_TEMPLATE_DIR, 'SISYPHUS-STUB', {
-      personas: { explore: EXPLORE_MARKER },
       routes: { explore: { provider: 'deep"seek', model: 'x: y # z' } },
     })).toBe('materialized')
     const composition = readFileSync(join(target, 'agent.cordis.yml'), 'utf8')
-    expect(composition).not.toContain(EXPLORE_PERSONA_SENTINEL)
     expect(composition).not.toContain(EXPLORE_AGENT_OPTIONS_SENTINEL)
     expect(composition).not.toContain('__OMO_')
-    expect(composition).toContain('          T11-EXPLORE-PERSONA-MARKER\n')
-    expect(composition).toContain('          second line of the injected explore persona\n')
-    expect(composition).toContain(`          provider: ${JSON.stringify('deep"seek')}\n`)
-    expect(composition).toContain(`          model: ${JSON.stringify('x: y # z')}\n`)
+    expect(composition).toContain(`        provider: ${JSON.stringify('deep"seek')}\n`)
+    expect(composition).toContain(`        model: ${JSON.stringify('x: y # z')}\n`)
+    // The persona input map died with the legacy render: an injected persona
+    // marker must NEVER appear in the composition (the row keys are gone).
+    expect(composition).not.toContain(EXPLORE_MARKER)
   })
 
   it('renders deny names as a JSON-quoted YAML flow sequence', () => {
@@ -473,10 +473,10 @@ describe('concerto sentinel renderers — injection and guard (P2-T15)', () => {
 
   it('the rendered composition survives sync idempotence (second sync is a no-op)', () => {
     const target = join(makeSandbox(), '.agent-presets', 'concerto')
-    const inputs = { personas: { explore: EXPLORE_MARKER } }
+    const inputs = { routes: { explore: { provider: 'stub-p', model: 'stub-m' } } }
     expect(syncConcertoPreset(target, EXPECTED_TEMPLATE_DIR, 'SISYPHUS-STUB', inputs)).toBe('materialized')
     const first = readFileSync(join(target, 'agent.cordis.yml'), 'utf8')
-    expect(first).toContain('          T11-EXPLORE-PERSONA-MARKER\n')
+    expect(first).toContain('        provider: "stub-p"')
     expect(syncConcertoPreset(target, EXPECTED_TEMPLATE_DIR, 'SISYPHUS-STUB', inputs)).toBe('unchanged')
     expect(readFileSync(join(target, 'agent.cordis.yml'), 'utf8')).toBe(first)
   })
@@ -485,20 +485,19 @@ describe('concerto sentinel renderers — injection and guard (P2-T15)', () => {
     const target = join(makeSandbox(), '.agent-presets', 'concerto')
     expect(syncConcertoPreset(target)).toBe('materialized')
     const composition = readFileSync(join(target, 'agent.cordis.yml'), 'utf8')
-    // Real persona content from system-sections/explore-persona.md (T10 source).
-    expect(composition).toContain('          # Explore: Read-Only Retrieval Agent')
-    // Real route from src/model-routes.ts defaults (T14 source).
-    expect(composition).toContain('          provider: "deepseek"')
-    expect(composition).toContain('          model: "deepseek-flash"')
+    // Real route from src/model-routes.ts defaults (T14 source), rendered at
+    // the row's 8-space content indent (T12b single form).
+    expect(composition).toContain('        provider: "deepseek"')
+    expect(composition).toContain('        model: "deepseek-flash"')
     // Roster-derived (was the literal `maxDepth: 1` before the
     // D-2026-09-13-01 correction): the rendered row carries the roster value.
     const exploreMaxDepth = DELEGATION_ENTRIES.find((entry) => entry.id === 'explore')!.maxDepth
     expect(composition).toContain(`maxDepth: ${exploreMaxDepth}`)
-    // F1 fix (2026-09-04) generalized by P2-T15: the rendered deny is the
-    // roster-computed read-only class list, not the old inline triple.
-    expect(composition).toContain(
-      `deny: [${['write', 'edit', ...DELEGATION_ORDER].map((name) => JSON.stringify(name)).join(', ')}]`,
-    )
+    // T4-B1a (K): the row points at the registered child preset by id.
+    expect(composition).toContain('        agentPreset: "omo-explore"')
+    // T12b: the rendered row carries NO filter — the class deny rides the
+    // child preset's restriction metadata; a rendered deny would fork the face.
+    expect(composition).not.toContain('deny: [')
   })
 })
 
@@ -573,7 +572,7 @@ describe('renderConcertoComposition — the pure render outlet (P4.5-T5)', () =>
     // received and asserted it stayed empty — vacuous by construction. What
     // can actually be dirtied is the template dir the render READS, so its
     // listing and bytes are snapshotted before and compared after.
-    const templateFile = join(EXPECTED_TEMPLATE_DIR, 'agent.cordis.yml')
+    const templateFile = join(EXPECTED_TEMPLATE_DIR, CONCERTO_CHILD_PRESET_TEMPLATE_FILE)
     const listingBefore = readdirSync(EXPECTED_TEMPLATE_DIR).sort()
     const bytesBefore = readFileSync(templateFile, 'utf8')
     // DEFAULT conductor prompt — the section headings ARE the prompt content
@@ -585,8 +584,8 @@ describe('renderConcertoComposition — the pure render outlet (P4.5-T5)', () =>
     expect(composition).toContain('# Orchestrator Role')
     expect(composition).toContain('# Delegation Discipline')
     expect(composition).toContain('## Hard Blocks')
-    expect(composition).toContain('          # Explore: Read-Only Retrieval Agent')
-    expect(composition).toContain('          provider: "deepseek"')
+    expect(composition).toContain('        provider: "deepseek"')
+    expect(composition).toContain('        agentPreset: "omo-explore"')
     expect(composition).not.toContain('__OMO_')
     // The purity assertion with teeth: the read source is untouched, byte for
     // byte, and nothing appeared next to it.
@@ -740,13 +739,13 @@ describe('registerConcertoPreset — the 0.2.x registration outlet (P4.5-T5)', (
     const dir = makeSandbox()
     // Corrupt the template the way the silent failure actually happens: the
     // real tag quoted into a string (Q-2 §4.2 B-case).
-    for (const file of CONCERTO_PRESET_FILES) {
-      writeFileSync(join(dir, file), readFileSync(join(EXPECTED_TEMPLATE_DIR, file), 'utf8'), 'utf8')
-    }
-    const tampered = readFileSync(join(dir, 'agent.cordis.yml'), 'utf8')
+    writeFileSync(join(dir, 'preset.yml'), readFileSync(join(EXPECTED_TEMPLATE_DIR, 'preset.yml'), 'utf8'), 'utf8')
+    writeFileSync(join(dir, CONCERTO_CHILD_PRESET_TEMPLATE_FILE),
+      readFileSync(join(EXPECTED_TEMPLATE_DIR, CONCERTO_CHILD_PRESET_TEMPLATE_FILE), 'utf8'), 'utf8')
+    const tampered = readFileSync(join(dir, CONCERTO_CHILD_PRESET_TEMPLATE_FILE), 'utf8')
       .replace(`disabled: !!js process.platform === 'win32'`, `disabled: "!!js process.platform === 'win32'"`)
     expect(tampered).toContain(`disabled: "!!js process.platform === 'win32'"`)
-    writeFileSync(join(dir, 'agent.cordis.yml'), tampered, 'utf8')
+    writeFileSync(join(dir, CONCERTO_CHILD_PRESET_TEMPLATE_FILE), tampered, 'utf8')
 
     const svc = makeV2PresetService()
     const disposer = await registerConcertoPreset(svc, log, dir, 'T5-STUB')
@@ -925,20 +924,235 @@ describe('P4.5-T6 — roster vocabulary: broken-verdict, not trust (WP-2)', () =
     const group = delegationGroup(rows)
     for (const entry of DELEGATION_ENTRIES) {
       const row = toolRow(group, entry.id)
-      const wantDeny = denyToolNamesFor(entry)
-      const wantAllow = allowToolNamesFor(entry)
-      if (wantDeny !== undefined) {
-        expect(row.config?.toolFilter?.deny, `${entry.id} deny`).toEqual(wantDeny)
-      }
-      if (wantAllow !== undefined) {
-        expect(row.config?.toolFilter?.allow, `${entry.id} allow`).toEqual(wantAllow)
-      }
+      // T12b single form: no filter on the row — the class restriction lives
+      // in the registered child preset (T3-B2), referenced by agentPreset.
+      expect(row.config?.toolFilter, `${entry.id} toolFilter`).toBeUndefined()
+      expect(row.config?.agentPreset, `${entry.id} agentPreset`).toBe(entry.presetId)
       expect(row.config?.maxDepth, `${entry.id} maxDepth`).toBe(entry.maxDepth)
       expect(row.config?.toolName, `${entry.id} toolName`).toBe(entry.id)
     }
     // And the cosmetic difference the migration is about, recorded as fact:
-    // this face is flow-style and quoted, the read face is block-style and not.
-    expect(composition).toMatch(/deny: \[/)
+    // this face is quoted at the row content indent, the read face drops it.
+    expect(composition).toContain('        agentPreset: "omo-explore"')
     expect(composition).toContain('provider: "deepseek"')
+  })
+})
+
+// ── T12b — single-form render: the variable ban is the WHOLE gate ────────
+//
+// The T2a double-form suite (stripCwdSuffix switch, R3-M-4 legacy whitelist,
+// D1 planted-variable mutation) died with the legacy template: there is no
+// suffix line to keep or strip, and no whitelisted variable to gate. What
+// remains — and what this suite pins — is the single-form render: always
+// child-preset shape, always ZERO `{{` anywhere, still mountable.
+describe('T12b — single-form render: variable-free by construction', () => {
+  /** Copies the shipped child template into a sandbox fixture with one mutation. */
+  function makeTemplateFixture(mutate: (template: string) => string): string {
+    const dir = makeSandbox()
+    const template = readFileSync(join(EXPECTED_TEMPLATE_DIR, CONCERTO_CHILD_PRESET_TEMPLATE_FILE), 'utf8')
+    writeFileSync(join(dir, CONCERTO_CHILD_PRESET_TEMPLATE_FILE), mutate(template), 'utf8')
+    return dir
+  }
+
+  it('the default render holds ZERO double-brace and stays mountable', async () => {
+    const composition = renderConcertoComposition(EXPECTED_TEMPLATE_DIR)
+    expect(composition).not.toContain('{{cwd}}')
+    expect(composition).not.toContain('{{')
+    expect(composition).not.toContain('Your working directory is')
+    // Everything OUTSIDE the conductor block still renders (not a blank file):
+    expect(composition).toContain('prefix: |-')
+    expect(composition).toContain('# Orchestrator Role')
+    expect(composition).not.toContain('__OMO_')
+    // D6 — "brace-free" alone is a text property; the rendered text must also
+    // still be a MOUNTABLE composition (loader-dialect parse, non-empty rows,
+    // no bare-string disabled).
+    const rows = await parseCompositionInLoaderDialect(composition)
+    expect(Array.isArray(rows)).toBe(true)
+    expect((rows as unknown[]).length).toBeGreaterThan(0)
+    expect(compositionStringDisabledProblem(rows)).toBeUndefined()
+  })
+
+  it('a planted {{model}} in a row value is RED through the real render path', () => {
+    // The mutation the residue machinery must catch (the legacy whitelist gate
+    // R3-M-4 is gone; the zero-`{{` ban in renderConcertoComposition is the
+    // surviving gate): a fixture value carrying {{model}} never mounts.
+    const modelFixture = makeTemplateFixture((t) => t.replace('    maxBytes: 65536', '    maxBytes: {{model}}'))
+    expect(() => renderConcertoComposition(modelFixture)).toThrow(/variable-free; 1 "\{\{"/)
+  })
+
+  it('a doubled sentinel in a fixture copy is RED with the exactly-once message', () => {
+    const doubled = makeTemplateFixture((t) => t
+      + `\n    - id: tool-subagent-explore-clone\n      config:\n        agentPreset: ${agentSentinelName('explore', 'PRESET_ID')}\n`)
+    expect(() => renderConcertoComposition(doubled)).toThrow(/exactly once; found 2/)
+  })
+})
+
+// ── T4-B1a · the delegation-row DOUBLE FORM: shape 'child-preset' ─────────
+// (main-thread ruling 2026-01-31: dual template FILES, explicit `shape`
+// parameter, census recomputed per shape, F1 static guard with a red negative)
+describe('T12b — single-form render: the stated shape selector is inert identity', () => {
+  it('renderConcertoComposition() === the explicit child-preset render (only value the type admits)', () => {
+    const a = renderConcertoComposition()
+    expect(renderConcertoComposition(CONCERTO_TEMPLATE_DIR, buildSisyphusSystemPrompt(), {}, {})).toBe(a)
+    expect(renderConcertoComposition(CONCERTO_TEMPLATE_DIR, buildSisyphusSystemPrompt(), {}, { shape: 'child-preset' })).toBe(a)
+  })
+
+  it('CONCERTO_PRESET_FILES still materializes EXACTLY the pair (child template never lands on disk)', () => {
+    expect([...CONCERTO_PRESET_FILES]).toEqual(['preset.yml', 'agent.cordis.yml'])
+    const target = join(makeSandbox(), '.agent-presets', 'concerto')
+    expect(syncConcertoPreset(target)).toBe('materialized')
+    expect(readdirSync(target).sort()).toEqual(['agent.cordis.yml', 'preset.yml'])
+    // the explicit child-preset sync is the ONLY sync: the shape selector is
+    // inert identity — one render implementation, one output name.
+    const target2 = join(makeSandbox(), '.agent-presets', 'concerto')
+    expect(syncConcertoPreset(target2, CONCERTO_TEMPLATE_DIR, buildSisyphusSystemPrompt(), {}, { shape: 'child-preset' })).toBe('materialized')
+    expect(readdirSync(target2).sort()).toEqual(['agent.cordis.yml', 'preset.yml'])
+    expect(readFileSync(join(target2, 'agent.cordis.yml'), 'utf8'))
+      .toBe(renderConcertoComposition(CONCERTO_TEMPLATE_DIR, buildSisyphusSystemPrompt(), {}, { shape: 'child-preset' }))
+  })
+})
+
+describe('T4-B1a — the child-preset template: census 21, derived', () => {
+  const newTemplate = readFileSync(join(EXPECTED_TEMPLATE_DIR, CONCERTO_CHILD_PRESET_TEMPLATE_FILE), 'utf8')
+
+  it('carries exactly 1 conductor prefix + N agentOptions + N PRESET_ID sentinels, each once', () => {
+    const want = [
+      PERSONA_TEXT_SENTINEL,
+      ...DELEGATION_ENTRIES.map((entry) => agentSentinelName(entry.id, 'AGENT_OPTIONS')),
+      ...DELEGATION_ENTRIES.map((entry) => agentSentinelName(entry.id, 'PRESET_ID')),
+    ]
+    const found = newTemplate.match(/__OMO_[A-Z0-9_]+__/g) ?? []
+    expect(found).toHaveLength(want.length) // 1 + 10 + 10 = 21, DERIVED not hand-written
+    for (const sentinel of want) {
+      expect(newTemplate.split(sentinel).length - 1, sentinel).toBe(1)
+    }
+    // the persona and deny families are ABSENT on this shape
+    expect(newTemplate).not.toMatch(/__OMO_[A-Z0-9_]+_(PERSONA|DENY)__/)
+    // banned row keys never appear in a value position
+    expect(newTemplate).not.toMatch(/^\s*(persona|toolFilter|backgroundMode):/m)
+    // the legacy cwd suffix is absent → no double-brace anywhere
+    expect(newTemplate).not.toContain('{{')
+    // sentinel delimiters stay out of prose comments (same discipline as legacy)
+    const proseLines = newTemplate.split('\n').filter((line) => line.trimStart().startsWith('#'))
+    expect(proseLines.filter((line) => line.includes('__OMO_'))).toEqual([])
+  })
+
+  it('the legacy template is GONE — no second delegation-row template exists (T12b deletion pin)', () => {
+    expect(existsSync(join(EXPECTED_TEMPLATE_DIR, 'agent.cordis.yml'))).toBe(false)
+    // The census 29 + cwd suffix cannot be "kept untouched" by a file that
+    // does not exist: the SOLE template is the child-preset one above.
+    expect(readdirSync(EXPECTED_TEMPLATE_DIR).sort()).toEqual(['agent.cordis.child-preset.yml', 'preset.yml'])
+  })
+})
+
+describe('T4-B1a — the child-preset render: contract per row', () => {
+  function renderNew(inputs: Parameters<typeof renderConcertoComposition>[2] = {}): string {
+    return renderConcertoComposition(CONCERTO_TEMPLATE_DIR, buildSisyphusSystemPrompt(), inputs, { shape: 'child-preset' })
+  }
+
+  it('binds every delegation row to provider spawn + roster route + roster presetId, banned keys absent', async () => {
+    const composition = renderNew()
+    expect(composition).not.toContain('__OMO_')
+    expect(composition).not.toContain('{{')
+    const rows = await parseCompositionInLoaderDialect(composition)
+    const group = delegationGroup(rows)
+    // F-B2a-1 (T4-B2a): the NEW-shape delegation group is 1 control row +
+    // N roster seats = 1+10 = 11, DERIVED. The legacy template keeps its 12
+    // rows (`tool-subagent-list-agents` included, byte-unchanged until T12b);
+    // that row is UNMOUNTABLE on rc.2 (`…/list-agents` is not in the
+    // package's exports map — ISO-B/ISO-C), which is exactly why it left the
+    // new form. Pinned by name in tests/omo-agents/child-presets.test.ts.
+    expect(group.map((row) => row.id)).toEqual([
+      'tool-subagent-control',
+      ...DELEGATION_ORDER.map((id) => `tool-subagent-${id}`),
+    ])
+    expect(group.map((row) => row.id)).not.toContain('tool-subagent-list-agents')
+    expect(group).toHaveLength(1 + DELEGATION_ORDER.length)
+    const routes = resolveModelRoutes()
+    for (const entry of DELEGATION_ENTRIES) {
+      const row = toolRow(group, entry.id)
+      expect(row.name).toBe('@deepseek-ai/dsh-tool-subagent')
+      expect(row.config.provider, entry.id).toBe('spawn')
+      expect(row.config.agentOptions, entry.id).toEqual({
+        provider: routes[entry.id as AgentId].provider,
+        model: routes[entry.id as AgentId].model,
+      })
+      expect(row.config.agentPreset, entry.id).toBe(entry.presetId)
+      expect(row.config.maxDepth, entry.id).toBe(entry.maxDepth)
+      expect(row.config.persona, entry.id).toBeUndefined()
+      expect(row.config.toolFilter, entry.id).toBeUndefined()
+      expect(row.config.backgroundMode, entry.id).toBeUndefined()
+    }
+  })
+
+  it('the exactly-once guard covers the PRESET_ID family (zero or doubled is loud)', () => {
+    const sentinelLine = `agentPreset: ${agentSentinelName('explore', 'PRESET_ID')}`
+    expect(renderAgentPresetIntoComposition(`x\n${sentinelLine}\n`, 'explore', 'omo-explore'))
+      .toContain('agentPreset: "omo-explore"')
+    expect(() => renderAgentPresetIntoComposition('no sentinel here', 'explore', 'omo-explore')).toThrow(/exactly once; found 0/)
+    const doubled = `x\n${sentinelLine}\ny\n${sentinelLine}\n`
+    expect(() => renderAgentPresetIntoComposition(doubled, 'explore', 'omo-explore')).toThrow(/exactly once; found 2/)
+  })
+
+  it('registerConcertoPreset with shape child-preset registers the RENDERED new-shape composition', async () => {
+    const registered: any[] = []
+    const svc = {
+      register: async (definition: any) => { registered.push(definition); return async () => {} },
+      list: async () => registered.map((d) => ({ id: d.id })),
+    }
+    const lines: string[] = []
+    const disposer = await registerConcertoPreset(svc, (l) => lines.push(l), CONCERTO_TEMPLATE_DIR, buildSisyphusSystemPrompt(), {}, { shape: 'child-preset' })
+    expect(disposer).toBeTypeOf('function')
+    expect(lines).toContain(formatConcertoRegisteredLine())
+    expect(registered).toHaveLength(1)
+    const group = delegationGroup(registered[0].plugins)
+    const atlas = toolRow(group, 'atlas')
+    expect(atlas.config.agentPreset).toBe('omo-atlas')
+    expect(atlas.config.persona).toBeUndefined()
+  })
+})
+
+describe('T4-B1a — F1 static guard: child-preset rows MUST carry agentPreset', () => {
+  function rowsWith(overrides: Record<string, unknown> = {}): any[] {
+    return [{
+      id: 'delegation',
+      name: 'cordis:group',
+      group: true,
+      config: [{
+        id: 'tool-subagent-explore',
+        name: '@deepseek-ai/dsh-tool-subagent',
+        config: { provider: 'spawn', toolName: 'explore', agentOptions: { provider: 'p', model: 'm' }, agentPreset: 'omo-explore', maxDepth: 2, ...overrides },
+      }],
+    }]
+  }
+
+  it('a complete new-shape row is green; the SAME row minus agentPreset is RED and names the row', () => {
+    expect(newShapeAgentPresetProblems(rowsWith(), 'child-preset')).toEqual([])
+    const stripped = rowsWith()
+    delete stripped[0].config[0].config.agentPreset
+    const problems = newShapeAgentPresetProblems(stripped, 'child-preset')
+    expect(problems).toHaveLength(1)
+    expect(problems[0]).toContain('tool-subagent-explore')
+  })
+
+  it('a banned key back on a new-shape row is RED (F1 banned-family guard)', () => {
+    const problems = newShapeAgentPresetProblems(rowsWith({ backgroundMode: 'continuable' }), 'child-preset')
+    expect(problems.some((p: string) => p.includes('backgroundMode'))).toBe(true)
+  })
+
+  it('legacy-shaped input does NOT trigger the guard (0.2.0 status quo, no regression)', () => {
+    const legacyRow = rowsWith()
+    legacyRow[0].config[0].config = {
+      provider: 'spawn', toolName: 'explore', backgroundMode: 'continuable',
+      persona: '__OMO_EXPLORE_PERSONA__', agentOptions: '__OMO_EXPLORE_AGENT_OPTIONS__',
+      toolFilter: { deny: '__OMO_EXPLORE_DENY__' }, maxDepth: 2,
+    }
+    expect(newShapeAgentPresetProblems(legacyRow, 'legacy')).toEqual([])
+  })
+
+  it('the shipped child-preset composition passes the guard (positive arm, rendered face)', async () => {
+    const composition = renderConcertoComposition(CONCERTO_TEMPLATE_DIR, buildSisyphusSystemPrompt(), {}, { shape: 'child-preset' })
+    const rows = await parseCompositionInLoaderDialect(composition)
+    expect(newShapeAgentPresetProblems(rows, 'child-preset')).toEqual([])
   })
 })

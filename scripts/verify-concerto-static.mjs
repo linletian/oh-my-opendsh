@@ -32,18 +32,21 @@
 //       source-side dash SHAPE guard landed in FIX-C09-R2 (review B MAJOR-1 /
 //       its B11 + B12 legs); see D19-REVIEW §3 行 A 尾注 + §5c ⑤)
 //   c10 live path roster integrity (P2-T15; generalized into per-class
-//       assertion records by P2-T20 — the template under
-//       patches/omo-dsh/omo-agents/, still the build/e2e/cold-start load
-//       target, carries the FULL 12-row delegation roster derived from
-//       roster.ts). ONE record per DoD-c assertion class (c10.1 … c10.10):
-//       ①a no generic spawn/fork rows, ①b no product-provider rows,
-//       ② delegation group == 12-row census in roster order, ②/③ per-row
-//       binding to the roster entry, ③a read-only class filter shape,
-//       ③b worker class filter shape, ③c orchestrator (atlas) NO toolFilter
-//       key, ③d allowlist (multimodal-looker) allow == entry.allowTools,
-//       ③e per-class row census, ④ uniform roster maxDepth on every row
-//       (target-row semantics, D-2026-09-13-01). Every expectation is derived
-//       from roster.ts + the renderer's sentinel naming, never restated.)
+//       assertion records by P2-T20; T12b-B1d single-form retirement of the
+//       LEGACY trio legs — see the c10 block): the child-preset live template
+//       patches/omo-dsh/omo-agents/concerto/agent.cordis.child-preset.yml,
+//       still the build/e2e/cold-start load target. FIVE records remain
+//       (c10.1/.2/.7/.9/.10): ①a no generic spawn/fork rows, ①b no
+//       product-provider rows, ③c orchestrator (atlas) NO toolFilter key,
+//       ③e per-class row census over the roster-bound rows, ④ uniform roster
+//       maxDepth on every row (target-row semantics, D-2026-09-13-01).
+//       RETIRED at T12b (DP-1 (b), the block's own 'until T12b' banner):
+//       c10.3 the 12-row legacy group census, c10.4 the per-row
+//       backgroundMode/persona/agentOptions trio binding, c10.5/c10.6/c10.8
+//       the legacy per-class deny/deny/allow filter shapes — the child
+//       template carries no such trio, and the child composition face is
+//       audited by c30 + c31.1…c31.6 + c32. Every expectation still derived
+//       from roster.ts, never restated.)
 //   c11 root cordis.yml mounts EXACTLY the plugin insert rows (P3-T19; two at
 //       P3-T3 — omo-agents + omo-hooks; three since P4-T3 — plus omo-commands;
 //       four since P5-T3 — plus omo-team; five since P6-T4 — plus omo-lsp,
@@ -138,15 +141,23 @@
 // Exit: 1 iff any check FAILs (a check that could not run is also a FAIL,
 // with the reason — same honesty rule as doctor-lite).
 
-import { existsSync, readFileSync, readdirSync } from 'node:fs'
-import { execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync, chmodSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { join, relative, basename } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { REPO_ROOT, loadYamlDialect, resolveDshNodeModules } from './doctor-lite.mjs'
 // c11 复用 doctor-lite-core 自己的挂载序期望，而不是在本文件重抄插件清单
 // （理由见 c11 块：引用同一事实源，另加 doctor-lite 2b 未覆盖的顶层 insert 行数断言）。
 import { EXPECTED_INSERT_ROW_IDS, DSH_BUNDLED_INSERT_ROW_NAMES, collectInsertRowIds } from './doctor-lite-core.ts'
 import { collectModuleSpecifiers } from './ast-grep-module-specifiers.mjs'
+
+/** T4-B1b: EXPLICIT runtime shape for the static gates — default 'legacy'
+ * (the 0.2.0 behaviour, zero change). OMO_RUNTIME_SHAPE=child-preset makes
+ * the NEW-shape census the live one; until T12b both forms are accepted
+ * shape. T12b-B1c: single form — child-preset is the only shape; legacy is
+ * deleted, so RUNTIME_SHAPE is a constant, never probed from the environment. */
+const RUNTIME_SHAPE = 'child-preset'
 
 const PATCH_DIR = join(REPO_ROOT, 'patches', 'omo-dsh', 'omo-agents-current')
 const AGENT_YML = join(PATCH_DIR, 'preset', 'agent.cordis.yml')
@@ -369,6 +380,40 @@ function hasAll(haystack, needles) {
   return needles.map((n) => haystack.includes(n)).every(Boolean)
 }
 
+/**
+ * T5B2-O02 (假绿面 closed): the shape argument is a FAIL-LOUD dispatch, not a
+ * silent filter. The known labels are exactly {'legacy','child-preset'}; an
+ * OMITTED argument keeps the 0.2.0 default 'legacy' (RUNTIME_SHAPE's default
+ * too — T4-B1b: legacy is the untouched status quo, the guard is opt-in by
+ * explicit label). Any OTHER label — 'CHILD-PRESET', 'auto', a typo, '' , a
+ * number — used to fall through `shape !== 'child-preset' → []` and switch the
+ * F1 new-shape guard silently OFF (tester T5B2-O02: unknown shape → guard OFF,
+ * no tooth); it now THROWS, the same fail-loud style as this gate's other
+ * dispatches (unrecognised platform gate, ledger miss, unimported manifest).
+ */
+export function newShapeAgentPresetProblems(rows, shape = 'legacy') {
+  if (shape !== 'legacy' && shape !== 'child-preset') {
+    throw new Error(`newShapeAgentPresetProblems: unknown shape label ${JSON.stringify(shape)} — the known labels are 'legacy' and 'child-preset'; a mislabelled shape must not silently switch the new-shape F1 guard off`)
+  }
+  if (shape !== 'child-preset') return []
+  const problems = []
+  for (const row of flatten(rows)) {
+    if (!row || typeof row !== 'object' || Array.isArray(row)) continue
+    if (row.name !== '@deepseek-ai/dsh-tool-subagent') continue
+    const cfg = (row.config && typeof row.config === 'object' && !Array.isArray(row.config)) ? row.config : {}
+    const label = `row ${String(row.id ?? '(no id)')} (toolName=${String(cfg.toolName ?? '?')})`
+    if (typeof cfg.agentPreset !== 'string' || cfg.agentPreset.length === 0) {
+      problems.push(`${label}: agentPreset is ${cfg.agentPreset === undefined ? 'ABSENT' : JSON.stringify(cfg.agentPreset)} — a new-shape delegation row without agentPreset spawns unrestricted (F1 bypass)`)
+    }
+    for (const banned of ['persona', 'toolFilter', 'backgroundMode']) {
+      if (cfg[banned] !== undefined) {
+        problems.push(`${label}: carries the banned new-shape key ${banned}`)
+      }
+    }
+  }
+  return problems
+}
+
 /** Flattens a row list including nested rows inside cordis:group configs. */
 function flatten(rows) {
   const out = []
@@ -378,6 +423,413 @@ function flatten(rows) {
   }
   return out
 }
+
+// ── T5-B2 c31 — NEW-shape VISIBLE-TOOL-FACE derivation (plan §4.3 F1 加固) ──
+// The plan's words: 静态门读**组合后的 agent 树 + Host global 工具层 + restriction
+// 层**，断言 read-only/worker 子 agent 的真实可见工具名集合不含 10 个委派名、
+// atlas 含、multimodal-looker 只含 read/read_image（含 global working_directory
+// 在内也不得出现）——**不是读行配置的 toolFilter 自述**. The three inputs are
+// therefore separate and every assertion below is a SET computation over them:
+//   scoped   = the model-facing tool names a child preset's OWN rows mount
+//              (the composition tree from `buildChildPresetDefinitions()`),
+//   globals  = `HOST_GLOBAL_TOOL_NAMES` (registration below),
+//   closure  = `restrictionFor(entry)` — allow closes to the allow list, deny
+//              subtracts from scoped ∪ globals, orchestrator carries no layer.
+// NO per-class visible set is hand-written: expectations come from
+// `CLASS_TOOL_FS_CONFIG` (the class table), the roster row's own `allowTools`
+// and `DELEGATION_TOOL_NAMES`. An unledgerved row package is LOUD, not empty.
+
+/**
+ * REGISTERED FIXED LIST (mainline ruling T5-B2 §1). The Host-global tool layer
+ * is RUNTIME data: `dsh-base` mounts it at root, so omitting a child preset row
+ * never removes it (plan §4.3 H-3). The authoritative enumeration is a real-boot
+ * dump, which belongs to T5-B3 (零真实 boot in this batch, by ruling); this
+ * static face carries the measured, named list from T1-B4 / T4-B2a / T4-B2b:
+ *   working_directory   the only default root leak at rc.2 (N-T1)
+ *   send_message        tool-subagent-control
+ *   list_agents         tool-subagent-control
+ *   wait_agent         tool-subagent-control (rc.2 addition)
+ *   interrupt_agent   tool-subagent-control (base default-hidden)
+ *   apply_patch       tool-fs (rc.2 F-10)
+ * BOUNDARY, registered not hidden: a NEW upstream global tool, or a bundle
+ * (`subagent_codex`/`subagent_claude_code`) being enabled, is NOT caught here —
+ * the bundle-enabled pin test and the real-boot tool enumeration are the runtime
+ * authority (plan §4.3 bundle-enabled 钉测; T5-B3).
+ */
+export const HOST_GLOBAL_TOOL_NAMES = Object.freeze([
+  'working_directory',
+  'send_message',
+  'list_agents',
+  'wait_agent',
+  'interrupt_agent',
+  'apply_patch',
+])
+export const HOST_GLOBAL_TOOL_NAMES_NOTE = 'OPEN (R2B3-06): fixed static enumeration; the real-boot tool dump pin is NOT yet wired anywhere — runtime pin belongs to T7/T12a, not attained here (T5-B3)'
+
+/**
+ * Which package owns each global name — the SHADOW rule of plan §4.3 H-3
+ * ("子 preset 里挂同名插件才会 shadow"): a child that mounts the SAME package
+ * re-registers those tools itself, so the Host-global copy is replaced by the
+ * child's OWN knobs (`tool-fs: { applyPatch: false }` therefore removes
+ * `apply_patch` from that child, and the deny entry for it is defence in
+ * depth — plan §4.3 rc.2 bullet "第二道防线"). A name whose owner the child
+ * does NOT mount stays visible until the restriction layer closes it — that is
+ * exactly why the allowlist seat needs `allow`, not row absence.
+ */
+export const HOST_GLOBAL_SOURCE_PACKAGE = Object.freeze({
+  working_directory: '@deepseek-ai/dsh-tool-working-directory',
+  send_message: '@deepseek-ai/dsh-tool-subagent-control',
+  list_agents: '@deepseek-ai/dsh-tool-subagent-control',
+  wait_agent: '@deepseek-ai/dsh-tool-subagent-control',
+  interrupt_agent: '@deepseek-ai/dsh-tool-subagent-control',
+  apply_patch: '@deepseek-ai/dsh-tool-fs',
+})
+
+/** `tool-fs` config knob → the model-facing tool name that knob gates (rc.2 face). */
+export const FS_KNOB_TO_TOOL = Object.freeze({
+  read: 'read',
+  readImage: 'read_image',
+  write: 'write',
+  edit: 'edit',
+  applyPatch: 'apply_patch',
+})
+
+/**
+ * The 0.2.0 tool-fs face when a row carries NO knobs (the LEGACY template's
+ * `- id: tool-fs` with no config): read / read_image / write / edit are all on
+ * and `apply_patch` does not exist yet (rc.2 F-10 introduced it).
+ * HONEST SCOPE, stated as the code really behaves (T5-B3 R2-F-06 doc fix):
+ * `collectScopedToolNames` consults this list for EVERY omitted knob, on BOTH
+ * shapes (see the `cfg[knob] === undefined ? LEGACY_FS_DEFAULT_KNOBS…` line
+ * below) — a NEW-shape row that omits a knob DOES silently take this fallback
+ * in the name derivation. What makes the new-shape face safe is NOT the
+ * absence of the fallback: it is the explicit-knob PROBLEM emitted separately
+ * by the MUTATION-knob guard above (`… not explicit — the host default decides
+ * the mutation face`), which turns every omitted MUTATION knob into a loud
+ * FAIL even though the name derivation already fell back to this list. An
+ * omitted READ knob takes the fallback quietly on both shapes by design (a
+ * read tool is not the F1 boundary). Behaviour registered, not a defect; the
+ * previous wording ("a NEW-shape row that omits a knob does NOT get this
+ * fallback") overstated the guard and is corrected here.
+ */
+export const LEGACY_FS_DEFAULT_KNOBS = Object.freeze(['read', 'readImage', 'write', 'edit'])
+
+/**
+ * The MUTATION knobs (everything the class table exposes except the two read
+ * knobs) — derived from `FS_KNOB_TO_TOOL`, so adding a knob there adds it to
+ * the explicit-knob requirement here. These are the knobs whose absence would
+ * let a host default decide the F1 boundary, so the new-shape face requires
+ * every one of them to be written explicitly.
+ */
+export const MUTATION_FS_KNOBS = Object.freeze(
+  Object.entries(FS_KNOB_TO_TOOL).filter(([knob]) => knob !== 'read' && knob !== 'readImage'),
+)
+
+/**
+ * Row package → model-facing tool names; `fn(cfg)` when knobs decide the names.
+ * Name precedent: scripts/prove-explore-toolfilter.mjs CONCERTO_TOOLS plus the
+ * T4-B2a measured parent row (`list_agents`/`wait_agent`/`send_message`/
+ * `interrupt_agent`). A package neither listed here nor in
+ * `ROW_NO_TOOL_PROVIDER` is a ledger miss reported LOUD by
+ * `collectScopedToolNames` — never treated as mounting nothing.
+ */
+const ROW_TOOL_FACE = new Map([
+  ['@deepseek-ai/dsh-tool-fs', (cfg) => Object.entries(FS_KNOB_TO_TOOL)
+    .filter(([knob]) => cfg[knob] === true)
+    .map(([, name]) => name)],
+  ['@deepseek-ai/dsh-tool-fs-search', () => ['glob', 'grep']],
+  ['@deepseek-ai/dsh-tool-bash', () => ['bash']],
+  ['@deepseek-ai/dsh-tool-pwsh', () => ['pwsh']],
+  ['@deepseek-ai/dsh-tool-jobs', () => ['job_list', 'job_output', 'job_kill']],
+  ['@deepseek-ai/dsh-tool-skill', () => ['skill']],
+  ['@deepseek-ai/dsh-tool-goal', () => ['create_goal', 'get_goal', 'update_goal']],
+  ['@deepseek-ai/dsh-tool-ask-user', () => ['ask_user_question']],
+  ['@deepseek-ai/dsh-tool-todo', () => ['todo_write']],
+  ['@deepseek-ai/dsh-tool-web', (cfg) => (cfg.fetch === true ? ['web_search', 'web_fetch'] : ['web_search'])],
+  ['@deepseek-ai/dsh-tool-present', () => ['present']],
+  ['@deepseek-ai/dsh-tool-subagent-control', () => ['send_message', 'list_agents', 'wait_agent', 'interrupt_agent']],
+  // LEGACY-ONLY subpath row (`tool-subagent-list-agents`): 0.2.0 mounts it, the
+  // NEW shape dropped it (T4-B2a: rc.2 exports has no `./list-agents`, the
+  // parent row above already carries `list_agents` — zero functional loss).
+  ['@deepseek-ai/dsh-tool-subagent-control/list-agents', () => ['list_agents']],
+])
+
+/** Rows that register NO model-facing tool (commands / prompts / infrastructure). */
+const ROW_NO_TOOL_PROVIDER = new Set([
+  '@deepseek-ai/dsh-persona',
+  '@deepseek-ai/dsh-agent-instructions',
+  '@deepseek-ai/dsh-skill-filesystem',
+  '@deepseek-ai/dsh-command-goal',
+  '@deepseek-ai/dsh-command-compact',
+  '@deepseek-ai/dsh-compaction-basic',
+  '@deepseek-ai/dsh-compaction-tool-result-pruner',
+  'cordis:group',
+])
+
+/**
+ * R2-F-01 (T5-B3): INDEPENDENT NAME LEDGER — the anti-self-reference pin for
+ * `ROW_TOOL_FACE`. Every c31 assertion derives its expected names from the
+ * SAME ledger the derivation reads, so renaming a ledger value
+ * (ask_user_question → ask_user) moved BOTH sides of every comparison and the
+ * gate stayed green (measured: full suite green under the mis-map). This list
+ * breaks the circle: it is a hand-maintained copy of the model-facing name
+ * roster of tests/omo-agents/roster-toolfilter-mechanism.test.ts's
+ * `CONCERTO_TOOLS` (its :48-59 list, minus the delegation names — those are
+ * boundary names pinned by c31, not ledger names), and
+ * tests/omo-agents/concerto-static-child-preset.test.ts pins this copy
+ * against the test's list NAME BY NAME, so a mis-map must be made in two
+ * hand-maintained places to survive.
+ * OPEN (D2 / R2B3-06): the host-global fixed list has **no runtime comparison
+ * wired anywhere yet**. scripts/concerto-mode-probe.sh (FACE B, T5-B3) covers the
+ * LIVE CHILD document only — its :2607 is an open NOTE(I-9); the probe issues NO
+ * `definitions(agent)` dump comparison against THIS list. The real-machine pin of
+ * the host-global roster is **OPEN** and belongs to **T7** (Host-global/bundle
+ * assertions, phase6.5-tasks.md:268) and **T12a** (双形全链, :364-380) — NOT T9,
+ * and NOT closed by this static gate. The standalone
+ * .omo/evidence/p65t5/b3/raw/host-global-dump.json is independent evidence whose
+ * globalOracle=[] (restrict THREW without inject): it documents the open face, it
+ * is not a wired-in authority leg. Do not claim Host-global DoD closed.
+ * SANCTIONED_EXTRAS names ledger entries the snapshot predates; anything else
+ * appearing or disappearing is a ledger miss, reported LOUD.
+ */
+export const INDEPENDENT_MODEL_FACING_NAMES = Object.freeze([
+  'read', 'write', 'edit', 'read_image', // tool-fs
+  'glob', 'grep', // tool-fs-search
+  process.platform === 'win32' ? 'pwsh' : 'bash', // tool-bash / tool-pwsh (platform pair, same rule as the test's SHELL)
+  'job_list', 'job_output', 'job_kill', // tool-jobs
+  'skill', // tool-skill
+  'create_goal', 'get_goal', 'update_goal', // tool-goal
+  'ask_user_question', // tool-ask-user
+  'todo_write', // tool-todo
+  'web_search', // tool-web
+])
+/** Ledger names the roster-toolfilter snapshot predates — allowed extras, named. */
+export const SANCTIONED_LEDGER_EXTRAS = Object.freeze(['pwsh', 'web_fetch', 'present'])
+
+/** The two platform gates the composition authors actually use (exact match). */
+function platformDisabledExpr(expr) {
+  if (typeof expr === 'boolean') return expr
+  const src = (expr && typeof expr === 'object') ? expr.__jsExpr : undefined
+  if (src === "process.platform === 'win32'") return process.platform === 'win32'
+  if (src === "process.platform !== 'win32'") return process.platform !== 'win32'
+  return null // unknown gate: reported, never silently read as "enabled"
+}
+
+/**
+ * The scoped tool names a definition's OWN rows mount, with provenance
+ * (tool name → row ids) so a FAIL names the row that mounted the tool. Groups
+ * recurse. Pure: no registry, no filesystem, no runtime.
+ */
+export function collectScopedToolNames(rows, label = 'definition', explicitFsKnobs = false) {
+  const names = new Set()
+  const provenance = new Map()
+  const problems = []
+  for (const row of flatten(rows ?? [])) {
+    if (!row || typeof row !== 'object' || Array.isArray(row)) continue
+    const rowId = String(row.id ?? '(no id)')
+    const gate = platformDisabledExpr(row.disabled)
+    if (gate === true) continue
+    if (gate === null && row.disabled !== undefined) {
+      problems.push(`row ${rowId}: unrecognised platform gate ${JSON.stringify(row.disabled)} — counted as ENABLED, register it`)
+    }
+    const pkg = String(row.name ?? '')
+    if (pkg === '@deepseek-ai/dsh-tool-subagent') {
+      const toolName = row.config && row.config.toolName
+      if (typeof toolName === 'string' && toolName.length > 0) {
+        names.add(toolName)
+        provenance.set(toolName, [...(provenance.get(toolName) ?? []), rowId])
+      } else {
+        problems.push(`row ${rowId}: dsh-tool-subagent row carries no toolName`)
+      }
+      continue
+    }
+    const face = ROW_TOOL_FACE.get(pkg)
+    if (face === undefined) {
+      if (!ROW_NO_TOOL_PROVIDER.has(pkg)) {
+        problems.push(`row ${rowId}: package ${JSON.stringify(pkg)} is NOT in the gate's tool-name ledger — its model-facing tools may not be assumed empty`)
+      }
+      continue
+    }
+    const cfg = (row.config && typeof row.config === 'object' && !Array.isArray(row.config)) ? row.config : {}
+    if (pkg === '@deepseek-ai/dsh-tool-fs') {
+      // NEW-shape face (`explicitFsKnobs`): every MUTATION knob must be written
+      // — an omitted knob would let the host default decide the F1 boundary.
+      // T5B2-O01 wording fix (rc.2 实测事实, per T3-B1 裁定⑤ / plan F-10 DoD-d
+      // 更正): the pre-rc.2 guide's claim of a TRUE default for `applyPatch` is
+      // WRONG for rc.2 — measured there, the tool-fs SCHEMA default is
+      // `applyPatch:false` AND the base/standard preset writes it explicitly
+      // false (q16-delta-probe D-B4-1). OMO still WRITES the explicit
+      // `applyPatch:false` on every class (child-presets.ts class table), so
+      // this explicit-knob requirement is unchanged — corrected fact, same net.
+      // READ knobs may stay implicit
+      // (worker/orchestrator rows omit `readImage`; a read tool is not the F1
+      // boundary), so an absent knob there means the 0.2.0 default — where
+      // `apply_patch` does not exist yet.
+      if (explicitFsKnobs) {
+        const unset = MUTATION_FS_KNOBS
+          .filter(([knob]) => cfg[knob] !== false && cfg[knob] !== true)
+          .map(([knob]) => knob)
+        if (unset.length > 0) problems.push(`row ${rowId}: tool-fs knob(s) ${unset.join(', ')} not explicit — the host default decides the mutation face`)
+      }
+      for (const [knob, name] of Object.entries(FS_KNOB_TO_TOOL)) {
+        const on = cfg[knob] === undefined ? LEGACY_FS_DEFAULT_KNOBS.includes(knob) : cfg[knob] === true
+        if (!on) continue
+        names.add(name)
+        provenance.set(name, [...(provenance.get(name) ?? []), rowId])
+      }
+      continue
+    }
+    for (const name of face(cfg)) {
+      names.add(name)
+      provenance.set(name, [...(provenance.get(name) ?? []), rowId])
+    }
+  }
+  return { names, provenance, problems }
+}
+
+/**
+ * The REAL visible tool-name set of one child (plan §4.3 F1 加固 wording):
+ *   globalsInScope = Host-global names whose OWNING package the child does NOT
+ *                    mount itself (same-package row shadows the global copy)
+ *   allow → visible = allow ∩ (scoped ∪ globalsInScope)  (T1-B4: allow is the
+ *                     closure, it also covers late-registered globals)
+ *   deny  → visible = (scoped ∪ globalsInScope) − deny
+ *   none  → visible = scoped ∪ globalsInScope           (orchestrator keeps delegating)
+ */
+export function deriveVisibleToolFace(def, restriction, explicitFsKnobs = true) {
+  const scoped = collectScopedToolNames(def && def.plugins, `preset ${String((def && def.id) ?? '(no id)')}`, explicitFsKnobs)
+  const mountedPackages = new Set(flatten((def && def.plugins) ?? [])
+    .filter((r) => r && typeof r === 'object' && !Array.isArray(r))
+    .filter((r) => platformDisabledExpr(r.disabled) !== true)
+    .map((r) => String(r.name ?? '')))
+  const globalsInScope = HOST_GLOBAL_TOOL_NAMES.filter((n) => !mountedPackages.has(HOST_GLOBAL_SOURCE_PACKAGE[n]))
+  const visible = new Set([...scoped.names, ...globalsInScope])
+  const allow = (restriction && Array.isArray(restriction.allow)) ? restriction.allow : undefined
+  const deny = (restriction && Array.isArray(restriction.deny)) ? restriction.deny : undefined
+  if (allow !== undefined) {
+    for (const n of [...visible]) if (!allow.includes(n)) visible.delete(n)
+  } else if (deny !== undefined) {
+    for (const n of deny) visible.delete(n)
+  }
+  return {
+    visible: [...visible].sort(),
+    scoped: [...scoped.names].sort(),
+    globalsInScope,
+    provenance: scoped.provenance,
+    problems: scoped.problems,
+    restriction: restriction ?? null,
+  }
+}
+
+/**
+ * Per-seat assertions over the derived faces. Expectations are DERIVED, never
+ * literals: mutation names from `classTable[class]` false knobs, delegation names
+ * from `delegationNames`, the looker allow from the roster row's own
+ * `allowTools`; a deny name must be justified by one of those or by
+ * `rc2Deny`. Tampered input (delegation row re-added to a child, restriction
+ * layer dropped) makes this list non-empty — the DoD negative arms.
+ */
+export function childSeatFaceProblems(defs, entries, tables = {}) {
+  const classTable = tables.classTable ?? {}
+  const rc2Deny = tables.rc2Deny ?? []
+  const delegationNames = tables.delegationNames ?? []
+  const problems = []
+  for (const entry of entries ?? []) {
+    const def = (defs ?? []).find((d) => d && d.id === entry.presetId)
+    if (!def) { problems.push(`seat ${entry.id}: child preset definition ${entry.presetId} was not built`); continue }
+    const face = deriveVisibleToolFace(def, entry.restriction ?? null)
+    problems.push(...face.problems.map((p) => `seat ${entry.id}: ${p}`))
+    const label = `seat ${entry.id} (${entry.class} / ${entry.presetId})`
+    if (entry.class === 'orchestrator') {
+      const missing = delegationNames.filter((n) => !face.visible.includes(n))
+      if (missing.length > 0) problems.push(`${label}: the orchestrator is MISSING delegation tool(s) ${missing.join(', ')}`)
+      if (face.restriction !== null) problems.push(`${label}: the orchestrator carries a restriction layer ${JSON.stringify(face.restriction)} (plan §4.3: none)`)
+      continue
+    }
+    const leaked = delegationNames.filter((n) => face.visible.includes(n))
+    if (leaked.length > 0) {
+      problems.push(`${label}: delegation tool(s) VISIBLE ${leaked.join(', ')} `
+        + `(mounted by row(s) ${leaked.map((n) => (face.provenance.get(n) ?? ['<host-global>']).join('+')).join(', ')}; `
+        + `restriction=${JSON.stringify(face.restriction)}) — a child delegation row was re-added or the restriction layer was dropped`)
+    }
+    if (entry.class === 'read-only' || entry.class === 'worker') {
+      const fsCfg = classTable[entry.class] ?? {}
+      const offKnobNames = Object.entries(FS_KNOB_TO_TOOL).filter(([knob]) => fsCfg[knob] === false).map(([, n]) => n)
+      const mutated = offKnobNames.filter((n) => face.visible.includes(n))
+      if (mutated.length > 0) problems.push(`${label}: mutation tool(s) VISIBLE ${mutated.join(', ')} — the class table turns these knobs false`)
+      const deny = face.restriction?.deny ?? []
+      if (deny.length === 0) problems.push(`${label}: no restriction deny set — the Host global delegation layer is unrestricted`)
+      // COVERAGE, in both directions: the deny layer must NAME the whole
+      // delegation face (plan §4.3) and every rc.2 name (F-10); a name outside
+      // the union of those roster-derived sets is an addition the roster never
+      // authorised. (`write`/`edit` are legitimately absent here — the child's
+      // OWN tool-fs row knobs close them, checked above.)
+      const missingDelegation = delegationNames.filter((n) => !deny.includes(n))
+      if (missingDelegation.length > 0) problems.push(`${label}: deny omits delegation name(s) ${missingDelegation.join(', ')}`)
+      const missingRc2 = rc2Deny.filter((n) => !deny.includes(n))
+      if (missingRc2.length > 0) problems.push(`${label}: deny omits rc.2 name(s) ${missingRc2.join(', ')}`)
+      const outside = deny.filter((n) => !delegationNames.includes(n) && !rc2Deny.includes(n))
+      if (outside.length > 0) problems.push(`${label}: deny name(s) ${outside.join(', ')} are in neither the delegation list nor RC2_DENY_TOOL_NAMES`)
+    }
+    if (entry.class === 'allowlist') {
+      const want = [...(entry.allowTools ?? [])].sort()
+      const extra = face.visible.filter((n) => !want.includes(n))
+      const missing = want.filter((n) => !face.visible.includes(n))
+      if (extra.length > 0 || missing.length > 0) {
+        problems.push(`${label}: visible = [${face.visible.join(', ')}] (want exactly [${want.join(', ')}] = the roster row's own allowTools; `
+          + `host-global leak among the extras: ${extra.filter((n) => HOST_GLOBAL_TOOL_NAMES.includes(n)).join(', ') || 'none'})`)
+      }
+    }
+  }
+  return problems
+}
+
+/**
+ * Structural guard over the NEW-shape composition tree (the gate-6 side of the
+ * T5-B2 negatives): every child carries its OWN persona row and a tool-fs row
+ * that shadows the Host global one; delegation rows live ONLY on the orchestrator;
+ * every delegation row binds a declared preset id and none of the banned keys.
+ */
+export function newShapeCompositionProblems(defs, entries) {
+  const problems = []
+  const declared = new Set((defs ?? []).map((d) => String(d && d.id)))
+  for (const def of defs ?? []) {
+    const label = `preset ${String(def && def.id)}`
+    if (!def || !Array.isArray(def.plugins)) { problems.push(`${label}: no plugin rows`); continue }
+    if (!def.plugins.some((r) => r && r.name === '@deepseek-ai/dsh-persona')) {
+      problems.push(`${label}: no persona row — a child that inherits its persona is the F1 bypass`)
+    }
+    if (!def.plugins.some((r) => r && r.name === '@deepseek-ai/dsh-tool-fs')) {
+      problems.push(`${label}: no tool-fs row — the Host global tool-fs is not shadowed (plan §4.3 H-3)`)
+    }
+    const seat = (entries ?? []).find((e) => e.presetId === def.id)
+    for (const row of flatten(def.plugins)) {
+      if (!row || typeof row !== 'object' || Array.isArray(row)) continue
+      if (row.name !== '@deepseek-ai/dsh-tool-subagent') continue
+      const rowId = String(row.id ?? '(no id)')
+      if (seat && seat.class !== 'orchestrator') {
+        problems.push(`${label}: a ${seat.class} child mounts delegation row ${rowId} — the delegation tools come back (F1 bypass)`)
+      }
+      problems.push(...newShapeAgentPresetProblems([row], 'child-preset').map((p) => `${label} ${p}`))
+      const target = row.config && row.config.agentPreset
+      if (typeof target === 'string' && target.length > 0 && !target.startsWith('__OMO_') && !declared.has(target)) {
+        problems.push(`${label} row ${rowId}: agentPreset ${target} is not a declared child preset id`)
+      }
+    }
+  }
+  return problems
+}
+
+/** The six c31 records — one per assertion of the new-shape visible-face family. */
+export const C31_ASSERTIONS = [
+  ['c31.1', 'new-shape composition tree: every child carries its own persona + tool-fs shadow, delegation rows only on the orchestrator, every target declared'],
+  ['c31.2', 'derived read-only seats: no delegation tool, no mutation tool, the Host-global layer survives only through what the restriction deny does not name'],
+  ['c31.3', 'derived worker seats: write/edit visible per the class table, no delegation tool survives'],
+  ['c31.4', 'derived orchestrator (atlas): all delegation tools visible, no restriction layer applied'],
+  ['c31.5', 'derived allowlist (multimodal-looker): visible face is EXACTLY the roster allowTools; the global working_directory is absent'],
+  ['c31.6', 'the layers are live inputs: dropping the restriction layer or the Host-global layer flips the derived sets red (non-vacuous)'],
+]
+const C31_NAMES = new Map(C31_ASSERTIONS)
 
 // ── FIX-C09: c09 的逐字比对机构 ────────────────────────────────────────────────
 // 三条设计约束，都是为了让这道门**只会因真实漂移而红**：
@@ -592,25 +1044,30 @@ function comparePolicyBullets(want, got, site, blockIndex, blockTotal) {
 }
 
 /**
- * The ten c10 assertion records (P2-T20): ONE result per DoD-c assertion
- * class, so the gate's assertion count is enumerable and the pre-Phase-2
- * 4-class baseline (generic rows / single explore row / explore deny /
- * explore maxDepth, all lumped into one record) can be compared record by
- * record. Every record below is at least as strict as its baseline peer.
+ * The FIVE surviving c10 assertion records (P2-T20; T12b-B1d single-form
+ * retirement): ONE result per DoD-c assertion class that survives the legacy
+ * trio removal. RETIRED here as a batch, with the census re-pinned to prove
+ * the deletion intentional (the census FAILs if a retired id re-emits, and
+ * RE-T10-RETIRED below names each retired id at the census): c10.3 (12-row
+ * legacy group census — the child group is 11 rows by design, audited by
+ * c31.1), c10.4 (per-row backgroundMode=continuable / persona / agentOptions
+ * trio binding — no child row carries that trio; agentPreset binding is c30),
+ * c10.5 / c10.6 / c10.8 (legacy per-class deny/deny/allow filter shapes —
+ * the child restriction face is c31.2…c31.5). The block's own pre-T12b
+ * banner read 'until T12b'; T12b is now.
  */
-const C10_ASSERTIONS = [
+export const C10_ASSERTIONS = [
   ['c10.1', 'live roster ①a: no generic delegation rows'],
   ['c10.2', 'live roster ①b: no product-provider rows'],
-  ['c10.3', 'live roster ②: delegation group == 12-row census in roster order'],
-  ['c10.4', 'live roster ②/③: one roster-bound row per delegation entry'],
-  ['c10.5', 'live roster ③a: read-only class filter shape'],
-  ['c10.6', 'live roster ③b: worker class filter shape'],
   ['c10.7', 'live roster ③c: orchestrator row carries NO toolFilter key'],
-  ['c10.8', 'live roster ③d: allowlist row allow == entry.allowTools'],
   ['c10.9', 'live roster ③e: per-class row census matches the roster'],
   ['c10.10', 'live roster ④: uniform roster maxDepth on every delegation row'],
 ]
 const C10_NAMES = new Map(C10_ASSERTIONS)
+// T12b-B1d: ids retired with the legacy trio. The census below FAILs if any
+// of them re-appears in the emitted records — a half-revert cannot hide.
+// Exported so the census companion test pins the list by name.
+export const C10_RETIRED_IDS = Object.freeze(['c10.3', 'c10.4', 'c10.5', 'c10.6', 'c10.8'])
 
 async function run() {
   const results = []
@@ -840,71 +1297,217 @@ async function run() {
     && String(presetDoc.name).length > 0 && String(presetDoc.description).length > 0),
     presetDoc ? `name="${presetDoc.name}"` : 'preset.yml unavailable (see c01)'))
 
+  // ── c41/c42 — INSTALLER DP-1' EXACT-PIN GATE RENDER + NEGATIVE LEGS
+  // (P6.5-T11-B1 §4.7 rulings 1–7; truth table RE-MIRRORED by F4 to DP-1',
+  // ARB-4 D1-A owner ruling 2026-12-10). OFFLINE by construction:
+  // OMO_INSTALL_FROM_LOCAL=1 (no network), stub `dsh --version` on PATH,
+  // throwaway DSH_HOME under the system tmp, removed in the finally. Five arms,
+  // the DP-1' truth table mirrored:
+  //   exact-pin (0.2.2-rc.2, NO override): the ONLY default-path install —
+  //     child row FIRST, concerto second; delegation row = exactly the five new
+  //     keys; tool-fs applyPatch:false (F-10); MANAGED native-team overlay
+  //     disabled:true ×2; zero prompt-variable bytes; boundary clauses on
+  //     stdout (rulings 1/5); SILENT (no untested/override WARNING);
+  //   refuse arms (0.2.0-rc.2 / 0.2.1-rc.5 / 0.2.2-stable / 0.2.9-rc.1, no
+  //     override): named refusal — version + supported pin + the npm upgrade
+  //     command — zero file written (DP-1' 全拒臂: 0.2.0-rc.x installs used to
+  //     SUCCEED here; that was the ARB-4 R1-2 blocker);
+  //   override-ceiling refusal (0.2.3-rc.1 + OMO_ALLOW_UNTESTED_DSH=1): even
+  //     the override never passes TESTED_MAX — named refusal, zero writes;
+  //   override green arm lives in c41.1 (0.2.2-rc.1 + override: installs the
+  //     child shape LOUDLY, never legacy bytes).
+  // c42 then MUTATES the rendered exact-pin text IN MEMORY and proves the SAME
+  // checker goes red on every mutation — 负例腿必须能红, no installer byte moved.
+  {
+    const TMP = mkdtempSync(join(tmpdir(), 'p65t11-c41-'))
+    let newShapeText = ''
+    try {
+      const runInstaller = (ver, label, allowUntested) => {
+        const d = join(TMP, `stub-${label}`)
+        mkdirSync(d, { recursive: true })
+        writeFileSync(join(d, 'dsh'), '#!/bin/sh\necho "dsh ' + ver + '"\n')
+        chmodSync(join(d, 'dsh'), 0o755)
+        const home = join(TMP, `home-${label}`)
+        const env = { ...process.env, HOME: home, DSH_HOME: join(home, '.dsh'),
+          PATH: `${d}:${process.env.PATH}`, OMO_INSTALL_FROM_LOCAL: '1' }
+        if (allowUntested) env.OMO_ALLOW_UNTESTED_DSH = '1'
+        else delete env.OMO_ALLOW_UNTESTED_DSH
+        const r = spawnSync('sh', [INSTALL_SH], { env, encoding: 'utf8', timeout: 120_000 })
+        return { r, patchPath: join(home, '.dsh', 'profiles', 'web', 'cordis.patch.yml'),
+          out: `${r.stdout ?? ''}${r.stderr ?? ''}` }
+      }
+      // The single checker — c41 runs it on the real file, c42 on mutations.
+      const newShapeProblems = (text) => {
+        const problems = []
+        const iChild = text.indexOf('- id: preset-omo-explore')
+        const iConcerto = text.indexOf('- id: preset-concerto')
+        if (iChild < 0) problems.push('child preset row preset-omo-explore absent')
+        if (iConcerto < 0) problems.push('preset-concerto row absent')
+        if (iChild >= 0 && iConcerto >= 0 && iChild > iConcerto) problems.push('ROW ORDER: child preset must come BEFORE concerto')
+        if (text.includes('{{')) problems.push('prompt-variable bytes {{ survive the new shape')
+        if (/^[ \t]*toolFilter:/m.test(text)) problems.push('toolFilter key survives the new shape')
+        if (/^[ \t]*backgroundMode:/m.test(text)) problems.push('backgroundMode key survives the new shape')
+        if (/^[ \t]*suffix:/m.test(text)) problems.push('persona suffix key survives the new shape')
+        // ZERO `persona:` KEYS anywhere — the persona lives in the child preset's
+        // `prefix:` (its row is `id: persona`), and the delegation row must never
+        // carry one back (ruling 1 / T4-B2b registration red). A re-injection is
+        // named here at the static face.
+        const personaKeys = text.match(/^[ \t]*persona:[ \t]*/gm) || []
+        if (personaKeys.length !== 0) problems.push(`persona keys must number ZERO (persona rides the child preset's prefix), found ${personaKeys.length}`)
+        if (!/^[ \t]*agentPreset:[ \t]*omo-explore[ \t]*$/m.test(text)) problems.push('agentPreset: omo-explore missing')
+        if (!/^[ \t]*applyPatch:[ \t]*false[ \t]*$/m.test(text)) problems.push('tool-fs applyPatch:false missing (F-10)')
+        if (!/^- id: agent-team\n {2}name: '@deepseek-ai\/dsh-agent-team'\n {2}disabled: true/m.test(text)) problems.push('MANAGED overlay agent-team disabled:true missing')
+        if (!/^- id: tool-agent-team\n {2}name: '@deepseek-ai\/dsh-tool-agent-team'\n {2}disabled: true/m.test(text)) problems.push('MANAGED overlay tool-agent-team disabled:true missing')
+        if ((text.match(/# OMO-INSTALLER:MANAGED native-team-disable/g) || []).length !== 2) problems.push('MANAGED overlay markers must number exactly 2')
+        return problems
+      }
+      // Arm 1 — EXACT PIN, no override: the only default-path install (DP-1').
+      const aExact = runInstaller('0.2.2-rc.2', 'exact', false)
+      // Arms 2..4 — default-path named refusals (DP-1' 全拒臂): every non-pin
+      // version, former-in-range or beyond, refused BEFORE any write. The
+      // 0.2.0-rc.2 leg is the ARB-4 R1-2 version that used to INSTALL here.
+      const refuseArms = ['0.2.0-rc.2', '0.2.1-rc.5', '0.2.2', '0.2.9-rc.1'].map(
+        (v) => [v, runInstaller(v, `refuse-${v}`, false)])
+      // Arm 5 — override above the ceiling: refuses even with the override set.
+      const aOverRefuse = runInstaller('0.2.3-rc.1', 'override-above', true)
+      const armProblems = []
+      if (aExact.r.status !== 0) armProblems.push(`exact-pin arm exited ${aExact.r.status}: ${aExact.out.slice(-300)}`)
+      if (/OMO_ALLOW_UNTESTED_DSH=1|dev override|not the exact-tested pin/.test(aExact.out)) armProblems.push("exact-pin arm printed an untested/override WARNING — the tested combination installs SILENTLY under DP-1'")
+      for (const [v, a] of refuseArms) {
+        if (a.r.status === 0) armProblems.push(`${v}: default arm INSTALLS but DP-1' REFUSES every non-pin version`)
+        if (!a.out.includes(v)) armProblems.push(`${v}: refusal does not name the version`)
+        if (!/npm i -g @deepseek-ai\/dsh@0\.2\.2-rc\.2/.test(a.out)) armProblems.push(`${v}: refusal missing the upgrade command npm i -g @deepseek-ai/dsh@0.2.2-rc.2`)
+        if (!/nothing has been written/i.test(a.out)) armProblems.push(`${v}: refusal missing the zero-write sentence`)
+        if (existsSync(a.patchPath)) armProblems.push(`${v}: refusal wrote cordis.patch.yml — refusal must write nothing`)
+      }
+      if (aOverRefuse.r.status === 0) armProblems.push('override-above arm installs but 0.2.3-rc.1 is above TESTED_MAX — the ceiling is absolute')
+      if (!/above TESTED_MAX=0\.2\.2-rc\.2/.test(aOverRefuse.out)) armProblems.push('override-above: named refusal (above TESTED_MAX) not printed')
+      if (existsSync(aOverRefuse.patchPath)) armProblems.push('override-above wrote cordis.patch.yml — refusal must write nothing')
+      if (existsSync(aExact.patchPath)) {
+        newShapeText = readFileSync(aExact.patchPath, 'utf8')
+        armProblems.push(...newShapeProblems(newShapeText).map((p) => `exact-pin: ${p}`))
+        for (const clause of ['NO restriction owner', 'apply_patch ABSENT', 'agent-team / tool-agent-team NOT adopted', 'bundle OPEN = NOT SUPPORTED']) {
+          if (!aExact.out.includes(clause)) armProblems.push(`boundary clause missing from installer output: "${clause}"`)
+        }
+      } else armProblems.push('exact-pin arm produced no cordis.patch.yml')
+      results.push(check('c41', "installer DP-1' exact-pin render + named refusals + override ceiling", armProblems.length === 0,
+        armProblems.length === 0
+          ? 'arms green: exact-pin(0.2.2-rc.2, silent) child-before-concerto + applyPatch:false + overlay disabled ×2 + boundary clauses / default refuses 0.2.0-rc.2+0.2.1-rc.5+0.2.2-stable+0.2.9-rc.1 by name (version+pin+npm upgrade, zero writes) / override-above 0.2.3-rc.1 refused at ceiling TESTED_MAX=0.2.2-rc.2'
+          : armProblems.join('; ').slice(0, 800)))
+
+      // c41.1 — the OVERRIDE GREEN arm, REWRITTEN by F4 (登记: its DP-1-era
+      // mission "in-bound non-pin installs child + warning" retired with the
+      // in-range auto-allow at DP-1'; the leg survives re-pointed at what the
+      // override still owes: a non-pin dev-override AT/BELOW the ceiling installs
+      // the single CHILD-PRESET shape LOUDLY — never the deleted legacy bytes
+      // ({{cwd}} suffix ABSENT · preset-omo-explore PRESENT · MANAGED overlay
+      // rows = 2) — with the dev-experiment WARNING naming version+pin+ceiling.)
+      const aOverrideRc1 = runInstaller('0.2.2-rc.1', 'override-rc1', true)
+      const rc1Problems = []
+      if (aOverrideRc1.r.status !== 0) rc1Problems.push(`override-rc1 arm exited ${aOverrideRc1.r.status} but a non-pin version at/below the ceiling installs via the override: ${aOverrideRc1.out.slice(-300)}`)
+      if (/above TESTED_MAX/.test(aOverrideRc1.out)) rc1Problems.push('override-rc1 hit the TESTED_MAX ceiling refusal — 0.2.2-rc.1 is BELOW the override ceiling and must install')
+      if (!/OMO_ALLOW_UNTESTED_DSH=1/.test(aOverrideRc1.out)) rc1Problems.push('override-rc1: the dev-override WARNING is missing — the override installs LOUDLY')
+      if (!/child-preset shape WITHOUT an exact-pin test/.test(aOverrideRc1.out)) rc1Problems.push("override-rc1: the child-shape-not-tested-pin WARNING is missing — a non-exact-pin dev override installs the child-preset shape and must say it is untested on this version")
+      if (!/npm i -g @deepseek-ai\/dsh@0\.2\.2-rc\.2/.test(aOverrideRc1.out)) rc1Problems.push('override-rc1: the WARNING must carry the upgrade command to the supported pin')
+      if (existsSync(aOverrideRc1.patchPath)) {
+        const rc1Text = readFileSync(aOverrideRc1.patchPath, 'utf8')
+        if (/Your working directory is \{\{cwd\}\}\./.test(rc1Text)) rc1Problems.push('override-rc1 carried the deleted legacy {{cwd}} suffix')
+        if (!rc1Text.includes('preset-omo-explore')) rc1Problems.push('override-rc1 did NOT render the child-preset shape — child-preset is the only shipped form')
+        if (!/^- id: agent-team\b/m.test(rc1Text)) rc1Problems.push('override-rc1 missing the child-preset native-team overlay')
+        const rc1Managed = (rc1Text.match(/# OMO-INSTALLER:MANAGED native-team-disable/g) || []).length
+        if (rc1Managed !== 2) rc1Problems.push(`override-rc1 MANAGED overlay rows = ${rc1Managed}, must be 2 (child-preset overlay)`)
+      } else if (aOverrideRc1.r.status === 0) rc1Problems.push('override-rc1 installed (rc=0) but wrote no cordis.patch.yml')
+      results.push(check('c41.1', 'installer override arm renders child-preset + loud WARNING (single form)', rc1Problems.length === 0,
+        rc1Problems.length === 0
+          ? '0.2.2-rc.1 + OMO_ALLOW_UNTESTED_DSH=1 -> rc=0 + child-preset (legacy-suffix ABSENT, preset-omo-explore PRESENT, MANAGED overlay = 2) + dev-experiment WARNING named by version+pin+ceiling — the in-range auto-allow retired at DP-1\', this arm now guards only what the override still owes'
+          : rc1Problems.join('; ').slice(0, 800)))
+
+      // c42 — negative legs IN MEMORY (ruling 5). Each mutation must light the
+      // SAME checker red; a mutation the checker sleeps through = toothless = RED.
+      if (newShapeText === '') {
+        results.push(check('c42', 'installer new-shape negative legs', false, 'c41 produced no new-shape text to mutate — legs cannot self-prove'))
+      } else {
+        const mutations = [
+          ['persona re-injected into the delegation row',
+            (t) => t.replace(/([ \t]*)agentPreset: omo-explore/, '$1persona: x\n$1agentPreset: omo-explore')],
+          ['row order swapped (concerto child id renamed ahead)',
+            (t) => t.replace('- id: preset-omo-explore', '- id: preset-concerto-SWAPPED')],
+          ['applyPatch knob removed from child tool-fs',
+            (t) => t.replace(/^ {14}applyPatch: false\r?\n/m, '')],
+          ['overlay agent-team re-enabled',
+            (t) => t.replace("- id: agent-team\n  name: '@deepseek-ai/dsh-agent-team'\n  disabled: true", "- id: agent-team\n  name: '@deepseek-ai/dsh-agent-team'")],
+          ['prompt variable re-injected as a comment',
+            (t) => t.replace('- insert:', '# {{cwd}}\n- insert:')],
+        ]
+        const toothless = []
+        for (const [name, mut] of mutations) {
+          const t = mut(newShapeText)
+          if (t === newShapeText) { toothless.push(`${name}: mutation was a NO-OP (checker not exercised)`); continue }
+          if (newShapeProblems(t).length === 0) toothless.push(`${name}: checker stayed GREEN on a mutated block`)
+        }
+        results.push(check('c42', 'installer new-shape negative legs', toothless.length === 0,
+          toothless.length === 0 ? `${mutations.length} in-memory mutations all caught by the c41 checker` : toothless.join('; ')))
+      }
+    } catch (e) {
+      results.push(check('c41', 'installer dual-shape render', false, `c41 crashed: ${e.message ?? e}`))
+      results.push(check('c42', 'installer new-shape negative legs', false, 'c41 crashed — legs not exercised'))
+    } finally {
+      try { rmSync(TMP, { recursive: true, force: true }) } catch { /* tmp hygiene is best-effort */ }
+    }
+  }
+
   // c10 — LIVE path roster integrity (P2-T15; per-class records by P2-T20;
-  // origin: PR #1 review F1 hardening, 2026-09-04): the template under
-  // patches/omo-dsh/omo-agents/ (still the load target of build / e2e /
-  // cold-start / manual-testing) must carry the FULL roster-derived
-  // delegation group. All expectations below are DERIVED from roster.ts and
-  // from the renderer's own sentinel naming — never restated literals — so
-  // this check cannot drift from the single source. See C10_ASSERTIONS for
-  // the record-per-class mapping.
+  // origin: PR #1 review F1 hardening, 2026-09-04; T12b-B1d single-form
+  // retirement): the child-preset live template (still the load target of
+  // build / e2e / cold-start / manual-testing) is audited for the FIVE faces
+  // no other arm covers — ①a/①b generic + product row refusal, ③c atlas
+  // carries NO toolFilter, ③e per-class bound-row census, ④ uniform maxDepth.
+  // The LEGACY trio legs (c10.3 12-row group census / c10.4 per-row
+  // backgroundMode+persona+agentOptions binding / c10.5+c10.6+c10.8 per-class
+  // deny/deny/allow filter shapes) are RETIRED here at T12b, the deadline the
+  // block's own banner named ('until T12b'): the child template carries no
+  // such trio, and the child composition + restriction faces are audited by
+  // c30 (agentPreset binding) + c31.1…c31.6 (derived seat restriction sets)
+  // + c32 (independent ledger). The census below re-pins the record count and
+  // FAILs by name if a retired id re-emits — the deletion is intentional and
+  // a half-revert is red, not green-by-silence.
   try {
-    const {
-      DELEGATION_ENTRIES,
-      MUTATION_TOOL_NAMES,
-      DELEGATION_TOOL_NAMES,
-      denyToolNamesFor,
-      allowToolNamesFor,
-    } = await import(
+    const { DELEGATION_ENTRIES } = await import(
       pathToFileURL(join(REPO_ROOT, 'patches', 'omo-dsh', 'omo-agents', 'src', 'roster.ts')).href
-    )
-    const { agentSentinelName } = await import(
-      pathToFileURL(join(REPO_ROOT, 'patches', 'omo-dsh', 'omo-agents', 'src', 'concerto-preset.ts')).href
     )
     const c10 = (id, pass, detail) => results.push(check(id, C10_NAMES.get(id), pass, detail))
 
-    const legacyPath = join(REPO_ROOT, 'patches', 'omo-dsh', 'omo-agents', 'concerto', 'agent.cordis.yml')
-    const legacyRows = await loadYamlDialect(legacyPath)
-    const legacyFlat = flatten(legacyRows)
-    const delegation = legacyRows.find((r) => r && r.id === 'delegation')
-    const groupIds = delegation && Array.isArray(delegation.config)
-      ? delegation.config.map((r) => r && r.id)
-      : []
-    const wantGroupIds = [
-      'tool-subagent-control',
-      'tool-subagent-list-agents',
-      ...DELEGATION_ENTRIES.map((entry) => `tool-subagent-${entry.id}`),
-    ]
+    // T12b-B1c/B1d: single form — c10 audits the CHILD-PRESET live template
+    // (the legacy template file is deleted; the child group is 11 rows —
+    // control + the 10 roster agents — by design, pinned by c31.1).
+    const childTemplatePath = join(REPO_ROOT, 'patches', 'omo-dsh', 'omo-agents', 'concerto', 'agent.cordis.child-preset.yml')
+    const childRows = await loadYamlDialect(childTemplatePath)
+    const childFlat = flatten(childRows)
 
     // ①a — no generic spawn/fork delegation tools anywhere (F1 hardening).
-    const legacyToolNames = legacyFlat.map((r) => r && r.config && r.config.toolName).filter(Boolean)
-    const legacyBanned = legacyToolNames.filter((t) => t === 'subagent' || t === 'subagent_fork')
-    c10('c10.1', legacyBanned.length === 0,
-      legacyBanned.length === 0
-        ? 'no `subagent`/`subagent_fork` toolName anywhere in the live template'
-        : `generic delegation tools present: ${legacyBanned.join(', ')}`)
+    const childToolNames = childFlat.map((r) => r && r.config && r.config.toolName).filter(Boolean)
+    const childBanned = childToolNames.filter((t) => t === 'subagent' || t === 'subagent_fork')
+    c10('c10.1', childBanned.length === 0,
+      childBanned.length === 0
+        ? 'no `subagent`/`subagent_fork` toolName anywhere in the live child-preset template'
+        : `generic delegation tools present: ${childBanned.join(', ')}`)
 
     // ①b — no product-provider delegation rows (codex / claude-code).
-    const legacyProduct = legacyFlat
+    const childProduct = childFlat
       .map((r) => r && r.id)
       .filter((i) => i === 'tool-subagent-codex' || i === 'tool-subagent-claude-code')
-    c10('c10.2', legacyProduct.length === 0,
-      legacyProduct.length === 0
-        ? 'no tool-subagent-codex / tool-subagent-claude-code row in the live template'
-        : `product rows present: ${legacyProduct.join(', ')}`)
+    c10('c10.2', childProduct.length === 0,
+      childProduct.length === 0
+        ? 'no tool-subagent-codex / tool-subagent-claude-code row in the live child-preset template'
+        : `product rows present: ${childProduct.join(', ')}`)
 
-    // ② — the delegation group IS the 12-row roster, in roster order.
-    const censusOk = JSON.stringify(groupIds) === JSON.stringify(wantGroupIds)
-    c10('c10.3', censusOk,
-      censusOk
-        ? `delegation group = ${wantGroupIds.length} rows `
-          + `(control + list-agents + ${DELEGATION_ENTRIES.length} roster agents, roster order)`
-        : `delegation group rows=${JSON.stringify(groupIds)} `
-          + `(want ${wantGroupIds.join(', ')} — roster order, no generic/product rows)`)
-
-    // Per-row traversal shared by the ②/③/④ records below.
+    // Per-row traversal shared by the ③c/③e/④ records below. Binding here is
+    // what the child form actually carries: a @deepseek-ai/dsh-tool-subagent
+    // row per roster entry, its row id, provider=spawn and its maxDepth. The
+    // retired trio (backgroundMode/persona/agentOptions/toolFilter) is NOT
+    // re-audited here — that surface no longer exists in the live template.
     const rowsByTool = new Map(
-      legacyFlat
+      childFlat
         .filter((r) => r && r.name === '@deepseek-ai/dsh-tool-subagent' && r.config && r.config.toolName)
         .map((r) => [r.config.toolName, r]),
     )
@@ -932,56 +1535,11 @@ async function run() {
       if (row.id !== `tool-subagent-${entry.id}`) {
         bindingProblems.push(`${label}: row id=${JSON.stringify(row.id)} (want tool-subagent-${entry.id})`)
       }
-      if (row.name !== '@deepseek-ai/dsh-tool-subagent') {
-        bindingProblems.push(`${label}: row name=${JSON.stringify(row.name)} (want @deepseek-ai/dsh-tool-subagent)`)
-      }
       if (cfg.provider !== 'spawn') {
         bindingProblems.push(`${label}: provider=${JSON.stringify(cfg.provider)} (want spawn)`)
       }
-      if (cfg.backgroundMode !== 'continuable') {
-        bindingProblems.push(`${label}: backgroundMode=${JSON.stringify(cfg.backgroundMode)} (want continuable)`)
-      }
-      if (cfg.persona !== agentSentinelName(entry.id, 'PERSONA')) {
-        bindingProblems.push(
-          `${label}: persona sentinel=${JSON.stringify(cfg.persona)} (want ${agentSentinelName(entry.id, 'PERSONA')})`,
-        )
-      }
-      if (cfg.agentOptions !== agentSentinelName(entry.id, 'AGENT_OPTIONS')) {
-        bindingProblems.push(
-          `${label}: agentOptions sentinel=${JSON.stringify(cfg.agentOptions)} `
-          + `(want ${agentSentinelName(entry.id, 'AGENT_OPTIONS')})`,
-        )
-      }
-      // ③ per-class filter shape. The template value is the row's own DENY
-      // sentinel; the list the renderer substitutes for it is computed by the
-      // SAME roster function and must equal the DoD-c class shape built from
-      // roster.ts's own constants — so neither half can drift silently.
-      const deny = denyToolNamesFor(entry)
-      if (deny !== undefined) {
-        const wantSentinel = agentSentinelName(entry.id, 'DENY')
-        if (cfg.toolFilter === undefined || cfg.toolFilter.deny !== wantSentinel) {
-          classProblems.push(
-            `${label}: toolFilter=${JSON.stringify(cfg.toolFilter)} (want deny: ${wantSentinel} — class ${entry.class})`,
-          )
-        }
-        const wantDeny = entry.class === 'read-only'
-          ? [...MUTATION_TOOL_NAMES, ...DELEGATION_TOOL_NAMES]
-          : [...DELEGATION_TOOL_NAMES]
-        if (JSON.stringify(deny) !== JSON.stringify(wantDeny)) {
-          classProblems.push(
-            `${label}: denyToolNamesFor=${JSON.stringify(deny)} `
-            + `(want ${JSON.stringify(wantDeny)} — class ${entry.class})`,
-          )
-        }
-      } else if (entry.class === 'allowlist') {
-        const wantAllow = allowToolNamesFor(entry)
-        if (JSON.stringify(cfg.toolFilter) !== JSON.stringify({ allow: wantAllow })) {
-          classProblems.push(
-            `${label}: toolFilter=${JSON.stringify(cfg.toolFilter)} `
-            + `(want static allow ${JSON.stringify(wantAllow)})`,
-          )
-        }
-      } else if (cfg.toolFilter !== undefined) {
+      // ③c — an orchestrator row carries NO filter key of any shape.
+      if (entry.class === 'orchestrator' && cfg.toolFilter !== undefined) {
         classProblems.push(
           `${label}: toolFilter present (${JSON.stringify(cfg.toolFilter)}) — an orchestrator row carries NO filter key`,
         )
@@ -995,51 +1553,21 @@ async function run() {
       }
     }
 
-    // ②/③ — one roster-bound row per delegation entry.
-    c10('c10.4', DELEGATION_ENTRIES.length > 0 && bindingProblems.length === 0,
-      bindingProblems.length === 0
-        ? `each of the ${DELEGATION_ENTRIES.length} roster entries has exactly one dsh-tool-subagent row `
-          + '(id / name / provider=spawn / backgroundMode=continuable / persona + agentOptions sentinels)'
-        : bindingProblems.join('; '))
-
-    // ③a — read-only class: per-row deny sentinel + the class deny list.
-    const readOnly = classOf('read-only')
-    const readOnlyProblems = filterProblems.get('read-only') ?? []
-    const readOnlyShape = `${readOnly.length} rows: per-row deny sentinel; class deny list == `
-      + `[${[...MUTATION_TOOL_NAMES, ...DELEGATION_TOOL_NAMES].join(', ')}] `
-      + `(write/edit + all ${DELEGATION_TOOL_NAMES.length} roster delegation names)`
-    c10('c10.5', readOnly.length > 0 && readOnlyProblems.length === 0,
-      readOnlyProblems.length > 0 ? readOnlyProblems.join('; ') : readOnlyShape)
-
-    // ③b — worker class: per-row deny sentinel + the class deny list.
-    const worker = classOf('worker')
-    const workerProblems = filterProblems.get('worker') ?? []
-    const workerShape = `${worker.length} rows: per-row deny sentinel; class deny list == `
-      + `[${[...DELEGATION_TOOL_NAMES].join(', ')}] (all ${DELEGATION_TOOL_NAMES.length} roster delegation names)`
-    c10('c10.6', worker.length > 0 && workerProblems.length === 0,
-      workerProblems.length > 0 ? workerProblems.join('; ') : workerShape)
-
     // ③c — orchestrator: NO filter key at all.
     const orchestrator = classOf('orchestrator')
     const orchestratorProblems = filterProblems.get('orchestrator') ?? []
-    c10('c10.7', orchestrator.length > 0 && orchestratorProblems.length === 0,
+    c10('c10.7', orchestrator.length > 0 && orchestratorProblems.length === 0 && bindingProblems.length === 0,
       orchestratorProblems.length > 0
         ? orchestratorProblems.join('; ')
-        : `${orchestrator.map((entry) => entry.id).join(', ')} carr${orchestrator.length === 1 ? 'ies' : 'y'} `
-          + 'NO toolFilter key (delegation tools kept; maxDepth is the structural cap)')
-
-    // ③d — allowlist: the static allow list IS the roster entry's allowTools.
-    const allowlist = classOf('allowlist')
-    const allowlistProblems = filterProblems.get('allowlist') ?? []
-    c10('c10.8', allowlist.length > 0 && allowlistProblems.length === 0,
-      allowlistProblems.length > 0
-        ? allowlistProblems.join('; ')
-        : `${allowlist.map((entry) => `${entry.id} allow == ${JSON.stringify(entry.allowTools)}`).join(', ')}`)
+        : bindingProblems.length > 0
+          ? bindingProblems.join('; ')
+          : `${orchestrator.map((entry) => entry.id).join(', ')} carr${orchestrator.length === 1 ? 'ies' : 'y'} `
+            + 'NO toolFilter key (delegation tools kept; maxDepth is the structural cap)')
 
     // ③e — class census: every class the roster declares has exactly its own
-    // number of bound live rows (a silently dropped row, or a whole class, is
-    // loud here even before the per-class record above).
-    const censusProblems = []
+    // number of roster-bound live rows (a silently dropped row, or a whole
+    // class, is loud here; a mis-bound row is named by bindingProblems).
+    const censusProblems = [...bindingProblems]
     for (const [cls, entries] of entriesByClass) {
       const observed = liveRowsByClass.get(cls) ?? 0
       if (observed !== entries.length) {
@@ -1050,7 +1578,7 @@ async function run() {
       censusProblems.length > 0
         ? censusProblems.join('; ')
         : `${[...entriesByClass].map(([cls, entries]) => `${cls}=${entries.length}`).join(', ')} `
-          + `(all ${entriesByClass.size} roster classes present, each fully bound)`)
+          + `(all ${entriesByClass.size} roster classes present, each row bound id/name/provider=spawn to its roster entry)`)
 
     // ④ — uniform roster maxDepth on every delegation row. The uniform maxDepth=2 binding is DELIBERATE design (arbiter decision D-2026-09-13-01), not an accident a future edit should casually relax: the dsh depth gate reads the INVOKED row's config.maxDepth → request.maxDepth → resolveChildDepth (childDepth = parent.depth + 1 > maxDepth → SubagentDepthError), so a uniform 2 caps every delegation chain at 2 levels and makes depth-3 structurally impossible.
     const uniformDepths = [...new Set(DELEGATION_ENTRIES.map((entry) => entry.maxDepth))]
@@ -3047,6 +3575,9 @@ async function run() {
       c24Problems.push('no scenario declares `augmentMaterialized` — either the fixtures were removed (then c24 is stale) or the key was renamed (then the call site is dead)')
     }
     const c24DriveClean = stripJs(c24Drive)
+    // FIX-C24-D2: which fixtures answered ZERO behind a recognised shape gate —
+    // named in the PASS banner, because "green" must never hide how many zeros it
+    // accepted and on which face.
     for (const fixtureName of fixtureNames) {
       // stripJs FIRST: an apostrophe in a comment (`dsh's`) otherwise opens a
       // phantom string, the brace counter loses the function's real close, and
@@ -3088,6 +3619,9 @@ async function run() {
           out.push({
             at: k,
             falseGuard: /\b(?:if|while)\s*\(\s*(?:false|0|null|undefined|NaN)\s*\)\s*$/.test(prefix),
+            // T12b-B1e MONOMORPH: the FIX-C24-D2 shape gate is DELETED with the
+            // shape dispatch it served — there is no second face to answer ZERO on.
+            // The only recognised live return is the top-level editing triple.
           })
           k += 'return'.length - 1
         }
@@ -3095,6 +3629,26 @@ async function run() {
       }
       const topReturns = topReturnSitesOf(body)
       const liveReturns = topReturns.filter((r) => !r.falseGuard)
+      // T12b-B1e: every live top-level return MUST declare triples — the
+      // shape-gated ZERO split (FIX-C24-D2) is deleted with the shape.
+      // FIX-C24-D2 — split the live returns into SHAPE-GATED ZERO answers and the
+      // EDITING returns. A gated zero counts ONLY when (i) its expression is exactly
+      // `[]` (a non-empty array behind a "this face edits nothing" gate is a lie),
+      // (ii) the fixture STILL has an editing return, so the face that DOES edit
+      // declares (without this term the gate would be the fixture's only exit and the
+      // WP2 MAJOR-1 hole reopens on the other face), and (iii) EVERY write in the
+      // body sits AFTER the last gated zero, so a face that short-circuits here has
+      // written nothing by the time it returns (the attack this term closes: an
+      // unconditional `writeFileSync` above the gate, then `return []` under it —
+      // green on both faces, edit undeclared).
+      const zeroExpression = (r) => {
+        const tail = body.slice(r.at + 'return'.length).replace(/^[ \t]*/, '')
+        return /^\[\s*\](?=$|[;\n])/.test(tail) ? tail.slice(0, tail.indexOf(']') + 1) : null
+      }
+      const editingReturns = liveReturns
+      if (editingReturns.some((r) => zeroExpression(r) !== null)) {
+        c24Problems.push(`fixture \`${fixtureName}\` returns \`[]\` at the top level — T12b-B1e monomorph deleted the shape-gated zero: a fixture attached to a scenario MUST declare its \`[{ row, key, after }]\` triples`)
+      }
       if (liveReturns.length === 0) {
         if (topReturns.length > 0) {
           c24Problems.push(`fixture \`${fixtureName}\` returns its declared edits ONLY under a literal-false guard (\`if (false) return […]\`) — that statement never runs, so declaredSandboxEdits gets \`undefined\` and throws; gate 3 aborts`)
@@ -3105,7 +3659,8 @@ async function run() {
         }
         continue
       }
-      const returnAt = liveReturns[0].at
+      if (editingReturns.length === 0) continue
+      const returnAt = editingReturns[0].at
       const afterReturn = body.slice(returnAt + 'return'.length).replace(/^\s+/, '')
       if (!afterReturn.startsWith('[')) {
         c24Problems.push(`fixture \`${fixtureName}\` returns \`${afterReturn.slice(0, 24)}…\` instead of an array literal of \`{ row, key, after }\` triples`)
@@ -3173,6 +3728,21 @@ async function run() {
       for (const m of body.matchAll(/lines\[[^\]]*\]\s*=\s*'([^']*)'/g)) {
         const asgn = m[1].match(/^\s*([A-Za-z_][\w.]*):\s*(.*)$/)
         if (asgn) writes.push({ key: asgn[1], after: asgn[2].trim() })
+      }
+      // T12b-B1e CHILD-CARRIER LIFT shape (monomorph): the fixture rewires the
+      // `toolFsRow(entry.class)` call of the sandbox copy's child-presets.ts to
+      // `entry.id === 'prometheus' ? 'worker' : entry.class` — for prometheus the
+      // read-only deny set disappears (worker knobs write/edit=true). The write is
+      // the replace()+writeFileSync PAIR spelled exactly; it maps 1:1 onto the
+      // declared `prometheus.toolFilter.deny → null`. Nothing else counts.
+      if (/child-presets\.ts/.test(body)
+          && /writeFileSync\s*\(/.test(body)
+          && /toolFsRow\(entry\.class\)/.test(body)
+          && /entry\.id === 'prometheus' \? 'worker' : entry\.class/.test(body)) {
+        writes.push({ key: 'toolFilter.deny', after: null })
+      } else if (/child-presets\.ts/.test(body)
+          && (/writeFileSync\s*\(/.test(body) || /toolFsRow\(/.test(body))) {
+        c24Problems.push(`fixture \`${fixtureName}\` touches child-presets.ts / toolFsRow without the exact recognised worker-lift spelling — an unrecognized child-face write cannot be reconciled against a declaration`)
       }
       const leafWrites = writes.filter((w) => !writes.some((other) => other !== w && other.key.startsWith(`${w.key}.`)))
       if (leafWrites.length === 0) {
@@ -3269,7 +3839,7 @@ async function run() {
       c24Problems.length === 0,
       c24Problems.length > 0
         ? c24Problems.join('; ')
-        : `validator REQUIRES expectations.sandboxEdits over a parsed LEAF vocabulary [${(c24Vocab ?? []).join(', ')}] with no container key; drive captures \`def.augmentMaterialized(sandbox)\` and passes \`sandboxEdits: declaredEdits\`; ${fixtureNames.length} fixture(s) (${fixtureNames.join(', ')}) each parsed to a non-empty \`return [{ row, key, after }]\` AT THE TOP LEVEL of its body — no \`return\` under a literal-false guard, none nested in a block — whose keys sit inside that vocabulary AND whose \`after\` matches what the body writes, in both directions; the probe declares [] and of the ${touching.length} line(s) that touch the materialized face (aliases [${[...probeAlias].join(', ')}]) 0 match any write shape. RESIDUAL BOUNDARY, not claimed closed: c24 reads TEXT, it does not execute — a \`return\` guarded by a runtime condition that happens never to hold is not evaluated here (it fails closed at gate 3, where declaredSandboxEdits throws), and the write net is this fixed pattern set over the lines that name the face, so a write performed inside a helper the probe calls, or by a command whose name arrives through a variable, is not a shape matched here`))
+        : `validator REQUIRES expectations.sandboxEdits over a parsed LEAF vocabulary [${(c24Vocab ?? []).join(', ')}] with no container key; drive captures \`def.augmentMaterialized(sandbox)\` and passes \`sandboxEdits: declaredEdits\`; ${fixtureNames.length} fixture(s) (${fixtureNames.join(', ')}) each parsed to a non-empty \`return [{ row, key, after }]\` AT THE TOP LEVEL of its body — no \`return\` under a literal-false guard, none nested in a block — whose keys sit inside that vocabulary AND whose \`after\` matches what the body writes, in both directions; the probe declares [] and of the ${touching.length} line(s) that touch the materialized face (aliases [${[...probeAlias].join(', ')}]) 0 match any write shape. RESIDUAL BOUNDARY, not claimed closed: c24 reads TEXT, it does not execute — a \`return\` guarded by a runtime condition that happens never to hold is not evaluated here (it fails closed at gate 3, where declaredSandboxEdits throws), and the write net is this fixed pattern set over the lines that name the face, so a write performed inside a helper the probe calls, or by a command whose name arrives through a variable, is not a shape matched here. T12b-B1e MONOMORPH: the shape-gated ZERO (FIX-C24-D2) is DELETED — there is one face, and a fixture that edits declares triples or fails closed here.`))
   } catch (e) {
     results.push(check('c24', 'sandboxEdits declaration contract holds across validator, drive and probe', false,
       `the sandboxEdits contract check could not run: ${String(e.message ?? e)}`))
@@ -3821,7 +4391,318 @@ async function run() {
       `the NOTICES mirror could not run: ${String(e.message ?? e)}`))
   }
 
+  // c30 — T4-B1a F1 double-form guard (plan §4.3 / phase6.5-tasks.md T4 断言):
+  // the NEW-shape template (agent.cordis.child-preset.yml) must bind EVERY
+  // dsh-tool-subagent delegation row to an agentPreset — at TEMPLATE level
+  // (the PRESET_ID sentinel, name derived from roster + the renderer's own
+  // agentSentinelName, never restated) and at RENDERED level (render through
+  // the live outlet with the explicit shape parameter, parse in the loader
+  // dialect, run the exported guard). LEGACY input must not trigger the
+  // guard at all (0.2.0 status quo, no regression) — and to keep that arm
+  // non-vacuous, the SAME legacy rows run under 'child-preset' MUST be red
+  // (they carry no agentPreset; that is exactly what the guard is for).
+  // R2-F1 (LOW): the problem list is declared OUTSIDE the try so the catch
+  // branch can still name WHAT the guard had already collected when a later
+  // step (roster import / render / parse) threw — a throw used to swallow the
+  // whole table and leave "could not run" as the only clue. Fail-closed
+  // verdict and exit code are unchanged: this sharpens diagnosis only.
+  const c30Problems = []
+  try {
+    const { DELEGATION_ENTRIES } = await import(
+      pathToFileURL(join(REPO_ROOT, 'patches', 'omo-dsh', 'omo-agents', 'src', 'roster.ts')).href
+    )
+    const cp = await import(
+      pathToFileURL(join(REPO_ROOT, 'patches', 'omo-dsh', 'omo-agents', 'src', 'concerto-preset.ts')).href
+    )
+    const newPath = join(REPO_ROOT, 'patches', 'omo-dsh', 'omo-agents', 'concerto', cp.CONCERTO_CHILD_PRESET_TEMPLATE_FILE)
+    const newRows = await loadYamlDialect(newPath)
+    // ① template level: every delegation row carries its roster-derived sentinel.
+    const newGroup = newRows.find((r) => r && r.id === 'delegation')
+    const newGroupRows = newGroup && Array.isArray(newGroup.config) ? newGroup.config : []
+    const seatRows = newGroupRows.filter((r) => r && r.name === '@deepseek-ai/dsh-tool-subagent')
+    if (seatRows.length !== DELEGATION_ENTRIES.length) {
+      c30Problems.push(`new-shape delegation group has ${seatRows.length} tool-subagent rows, roster has ${DELEGATION_ENTRIES.length}`)
+    }
+    for (const entry of DELEGATION_ENTRIES) {
+      const row = seatRows.find((r) => r && r.config && r.config.toolName === entry.id)
+      if (!row) {
+        c30Problems.push(`no new-shape row for roster seat ${entry.id}`)
+        continue
+      }
+      const want = cp.agentSentinelName(entry.id, 'PRESET_ID')
+      if (row.config.agentPreset !== want) {
+        c30Problems.push(`row ${entry.id}: template agentPreset=${JSON.stringify(row.config.agentPreset)} (want sentinel ${want})`)
+      }
+      for (const banned of ['persona', 'toolFilter', 'backgroundMode']) {
+        if (row.config[banned] !== undefined) c30Problems.push(`row ${entry.id}: template carries banned new-shape key ${banned}`)
+      }
+    }
+    // ② rendered level: the live outlet, explicit shape, loader-dialect parse.
+    const renderedText = cp.renderConcertoComposition(
+      join(REPO_ROOT, 'patches', 'omo-dsh', 'omo-agents', 'concerto'),
+      undefined,
+      {},
+      { shape: 'child-preset' }, // c30 is the NEW-shape census — explicit, never probed (T4-B1b)
+    )
+    const tmp = mkdtempSync(join(tmpdir(), 'omo-c30-'))
+    let renderedRows
+    try {
+      writeFileSync(join(tmp, 'agent.cordis.yml'), renderedText, 'utf8')
+      renderedRows = await loadYamlDialect(join(tmp, 'agent.cordis.yml'))
+    } finally {
+      rmSync(tmp, { recursive: true, force: true })
+    }
+    c30Problems.push(...newShapeAgentPresetProblems(renderedRows, 'child-preset'))
+    for (const row of flatten(renderedRows)) {
+      if (!row || row.name !== '@deepseek-ai/dsh-tool-subagent') continue
+      const entry = DELEGATION_ENTRIES.find((e) => e.id === (row.config && row.config.toolName))
+      if (entry && row.config.agentPreset !== entry.presetId) {
+        c30Problems.push(`rendered row ${entry.id}: agentPreset=${JSON.stringify(row.config.agentPreset)} (want roster presetId ${entry.presetId})`)
+      }
+    }
+    // ③ legacy-shaped input (the shipped archive, trio-bearing, no agentPreset)
+    // must NOT trigger the guard — and the same rows under 'child-preset' MUST
+    // (anti-vacuous shape gate). T12b-B1c: the shipped archive is the legacy-
+    // bytes carrier now that the legacy template file is deleted.
+    const legacyPath2 = AGENT_YML
+    const legacyRowsForGuard = await loadYamlDialect(legacyPath2)
+    if (newShapeAgentPresetProblems(legacyRowsForGuard, 'legacy').length !== 0) {
+      c30Problems.push('the guard fired on LEGACY-shaped input — 0.2.0 status quo must stay untouched until T12b')
+    }
+    const legacyRedUnderNewShape = newShapeAgentPresetProblems(legacyRowsForGuard, 'child-preset').length
+    if (legacyRedUnderNewShape === 0) {
+      c30Problems.push('legacy rows ran green under child-preset shape — the shape gate is vacuous (legacy rows carry NO agentPreset; this must be RED)')
+    }
+    results.push(check('c30', 'every NEW-shape dsh-tool-subagent row carries agentPreset; legacy input never triggers the F1 guard',
+      c30Problems.length === 0,
+      c30Problems.length > 0
+        ? c30Problems.join('; ')
+        : `${seatRows.length} template rows bind roster-derived PRESET_ID sentinels; rendered face re-checked through the live outlet (shape 'child-preset'); legacy input green-by-shape, red-if-relabeled (${legacyRedUnderNewShape} problems named)`))
+  } catch (e) {
+    // R2-F1: keep the original "could not run" prefix + the thrown error, then
+    // append whatever the guard had already collected, so a throw mid-block
+    // still names the offending row instead of hiding it.
+    const collected = c30Problems.length > 0
+      ? ` — problems collected before the throw (${c30Problems.length}): ${c30Problems.join('; ')}`
+      : ''
+    results.push(check('c30', 'every NEW-shape dsh-tool-subagent row carries agentPreset; legacy input never triggers the F1 guard', false,
+      `the child-preset F1 guard could not run: ${String(e.message ?? e)}${collected}`))
+  }
+
+  // c31 — T5-B2 NEW-shape visible-tool-face family (plan §4.3 F1 加固; the
+  // c10 replacement for the child-preset form, mainline ruling T5-B2 §2: the
+  // c10 records above stay LEGACY-byte-unchanged until T12b, both forms are
+  // accepted). Input = the COMPOSITION TREE (`buildChildPresetDefinitions()`),
+  // the atlas delegation rows, `restrictionFor()` and the REGISTERED Host-global
+  // fixed list — never the row's own toolFilter self-description. Emitted only
+  // under OMO_RUNTIME_SHAPE=child-preset (zero new records on the legacy face,
+  // 39/39 stays byte-behaviour identical). 零真实 boot: the Host-global names are
+  // a registered fixed list here; the runtime authority is the T5-B3 boot dump.
+  if (RUNTIME_SHAPE === 'child-preset') {
+    const c31 = (id, pass, detail) => results.push(check(id, C31_NAMES.get(id), pass, detail))
+    try {
+      const roster = await import(
+        pathToFileURL(join(REPO_ROOT, 'patches', 'omo-dsh', 'omo-agents', 'src', 'roster.ts')).href
+      )
+      const childPresets = await import(
+        pathToFileURL(join(REPO_ROOT, 'patches', 'omo-dsh', 'omo-agents', 'src', 'child-presets.ts')).href
+      )
+      const defs = childPresets.buildChildPresetDefinitions({})
+      // Seats carry their OWN restriction metadata (roster is the single source).
+      const seats = roster.DELEGATION_ENTRIES.map((entry) => ({
+        ...entry,
+        restriction: roster.restrictionFor(entry) ?? null,
+      }))
+      const tables = {
+        classTable: childPresets.CLASS_TOOL_FS_CONFIG,
+        rc2Deny: roster.RC2_DENY_TOOL_NAMES,
+        delegationNames: roster.DELEGATION_TOOL_NAMES,
+      }
+      const faces = new Map(seats.map((seat) => [seat.id, deriveVisibleToolFace(
+        defs.find((d) => d.id === seat.presetId), seat.restriction)]))
+
+      // c31.1 — composition-tree structure + template/rendered delegation rows.
+      const compProblems = newShapeCompositionProblems(defs, seats)
+      const newTemplatePath = join(REPO_ROOT, 'patches', 'omo-dsh', 'omo-agents', 'concerto',
+        (await import(pathToFileURL(join(REPO_ROOT, 'patches', 'omo-dsh', 'omo-agents', 'src', 'concerto-preset.ts')).href)).CONCERTO_CHILD_PRESET_TEMPLATE_FILE)
+      compProblems.push(...newShapeAgentPresetProblems(await loadYamlDialect(newTemplatePath), 'child-preset'))
+      const declaredIds = defs.map((d) => d.id)
+      const unresolvedTargets = roster.DELEGATION_ENTRIES
+        .map((e) => e.presetId)
+        .filter((id) => !declaredIds.includes(id))
+      if (defs.length !== roster.DELEGATION_ENTRIES.length) {
+        compProblems.push(`${defs.length} child definition(s) built, roster declares ${roster.DELEGATION_ENTRIES.length} delegation seats`)
+      }
+      if (unresolvedTargets.length > 0) compProblems.push(`delegation target(s) not declared: ${unresolvedTargets.join(', ')}`)
+      c31('c31.1', compProblems.length === 0 && defs.length === roster.DELEGATION_ENTRIES.length,
+        compProblems.length > 0
+          ? compProblems.join('; ')
+          : `${defs.length} definitions from buildChildPresetDefinitions() (${declaredIds.join(', ')}); every seat mounts its own persona + tool-fs shadow; delegation rows only on the orchestrator; every agentPreset target declared`)
+
+      const classProblems = (cls) => childSeatFaceProblems(defs, seats.filter((s) => s.class === cls), tables)
+      const shapeText = (cls) => {
+        const list = seats.filter((s) => s.class === cls)
+        return list.map((s) => `${s.id}[${faces.get(s.id).visible.join(', ')}]`).join(' ')
+      }
+
+      // c31.2 / c31.3 — read-only / worker derived visible faces.
+      for (const [id, cls] of [['c31.2', 'read-only'], ['c31.3', 'worker']]) {
+        const list = seats.filter((s) => s.class === cls)
+        const p = classProblems(cls)
+        const controlNames = ROW_TOOL_FACE.get('@deepseek-ai/dsh-tool-subagent-control')({})
+        const survivingGlobals = [...new Set(list.flatMap((s) => faces.get(s.id).globalsInScope))]
+        const controlPlane = survivingGlobals.filter((n) => controlNames.includes(n))
+        c31(id, list.length > 0 && p.length === 0,
+          p.length > 0 ? p.join('; ')
+            : `${list.length} seats; no ${roster.DELEGATION_TOOL_NAMES.length} delegation name survives deny ${JSON.stringify(list[0].deny ?? list[0].restriction)} over scoped ∪ surviving host globals [${survivingGlobals.join(', ')}]; `
+              + `control-plane survivors [${controlPlane.join(', ')}] are SANCTIONED by plan §4.3 控制/列席工具 (legacy parity, registered not tightened); ${shapeText(cls)}`)
+      }
+
+      // c31.4 — the orchestrator keeps all ten delegation tools, unrestricted.
+      const atlasSeats = seats.filter((s) => s.class === 'orchestrator')
+      const atlasProblems = classProblems('orchestrator')
+      c31('c31.4', atlasSeats.length > 0 && atlasProblems.length === 0,
+        atlasProblems.length > 0 ? atlasProblems.join('; ')
+          : `${shapeText('orchestrator')} carries all ${roster.DELEGATION_TOOL_NAMES.length} delegation tools (composition tree rows, no restriction layer)`
+            + `; surviving host globals [${faces.get(atlasSeats[0].id).globalsInScope.join(', ')}] (same-package rows shadow the rest)`)
+
+      // c31.5 — the allowlist closes the whole face, global leak included.
+      const lookerSeats = seats.filter((s) => s.class === 'allowlist')
+      const lookerProblems = classProblems('allowlist')
+      const lookerLeak = HOST_GLOBAL_TOOL_NAMES.filter((n) => lookerSeats.some((s) => faces.get(s.id).visible.includes(n)))
+      c31('c31.5', lookerSeats.length > 0 && lookerProblems.length === 0 && lookerLeak.length === 0,
+        lookerProblems.length > 0 ? lookerProblems.join('; ')
+          : lookerLeak.length > 0 ? `host-global tool(s) survived the allow closure: ${lookerLeak.join(', ')}`
+            : `${lookerSeats.map((s) => `${s.id} visible = [${faces.get(s.id).visible.join(', ')}] == allowTools ${JSON.stringify(s.allowTools)}`
+              + `; NO host-global name survives (${HOST_GLOBAL_TOOL_NAMES.join(', ')} all absent, working_directory included)`).join('; ')}`)
+
+      // c31.6 — non-vacuity: BOTH extra layers must actually MOVE a set, and
+      // where one of them is redundant the gate SAYS so instead of pretending.
+      const vacuity = []
+      const atlas = seats.find((s) => s.class === 'orchestrator')
+      let globalOnlyNames = []
+      if (atlas && defs.some((d) => d.id === atlas.presetId)) {
+        const scopedOnly = collectScopedToolNames(defs.find((d) => d.id === atlas.presetId).plugins, 'atlas (host globals withheld)')
+        globalOnlyNames = faces.get(atlas.id).visible.filter((n) => !scopedOnly.names.has(n))
+        if (globalOnlyNames.length === 0) {
+          vacuity.push(`the Host-global layer is vacuous on ${atlas.id} — withholding it changes nothing, so the fixed list is not an input`)
+        }
+      } else {
+        vacuity.push('no orchestrator seat to test the Host-global layer against')
+      }
+      // The allowlist is where the restriction layer is the ONLY closure: the
+      // plan's own DoD wording (global `working_directory` must not appear) can
+      // only fail here, so withholding `allow` must resurrect a banned name.
+      const looker = seats.find((s) => s.class === 'allowlist')
+      let lookerResurrected = []
+      if (looker && defs.some((d) => d.id === looker.presetId)) {
+        const closed = new Set(faces.get(looker.id).visible)
+        const open = deriveVisibleToolFace(defs.find((d) => d.id === looker.presetId), null)
+        const banned = [
+          ...Object.entries(FS_KNOB_TO_TOOL).filter(([knob]) => childPresets.CLASS_TOOL_FS_CONFIG.allowlist[knob] === false).map(([, n]) => n),
+          ...roster.DELEGATION_TOOL_NAMES,
+          ...HOST_GLOBAL_TOOL_NAMES.filter((n) => !(looker.allowTools ?? []).includes(n)),
+        ]
+        lookerResurrected = open.visible.filter((n) => !closed.has(n) && banned.includes(n))
+        if (lookerResurrected.length === 0) {
+          vacuity.push(`withholding the allow closure on ${looker.id} resurrects no banned name — the restriction layer is not what closes the Host-global leak`)
+        }
+      } else {
+        vacuity.push('no allowlist seat to test the restriction closure against')
+      }
+      // DEFENCE IN DEPTH, registered not hidden (plan §4.3 rc.2 "第二道防线"):
+      // on read-only/worker every denied name is ALREADY absent — `apply_patch`
+      // because the child mounts its own tool-fs row with applyPatch:false (the
+      // same-package shadow), the seat names because no delegation row is mounted.
+      const defenceInDepth = []
+      for (const s of seats.filter((x) => x.class === 'read-only' || x.class === 'worker')) {
+        const face = faces.get(s.id)
+        const visibleWith = new Set(face.visible)
+        const open = deriveVisibleToolFace(defs.find((d) => d.id === s.presetId), null)
+        const resurrected = open.visible.filter((n) => !visibleWith.has(n))
+        defenceInDepth.push(`${s.id}: deny of [${(s.restriction?.deny ?? []).filter((n) => resurrected.includes(n)).join(', ') || '—'}] bites; `
+          + `[${(s.restriction?.deny ?? []).filter((n) => !resurrected.includes(n)).join(', ')}] is defence in depth (already absent by shadow/composition)`)
+      }
+      c31('c31.6', vacuity.length === 0,
+        vacuity.length > 0 ? vacuity.join('; ')
+          : `host globals are a live input (${atlas.id} gains ${globalOnlyNames.join(', ')} beyond its own rows); `
+            + `the allow closure is a live input (withholding it on ${looker.id} resurrects ${lookerResurrected.join(', ')}); `
+            + defenceInDepth.join('; '))
+    } catch (e) {
+      const reason = `could not evaluate the new-shape visible-tool-face assertions: ${String(e.message ?? e)}`
+      for (const [id] of C31_ASSERTIONS) results.push(check(id, C31_NAMES.get(id), false, reason))
+    }
+  }
+
+  // c32 — R2-F-01 (T5-B3): the ledger-vs-INDEPENDENT-list anti-self-reference
+  // pin. Derivation input = the SAME rows c31 consumes (legacy conductor rows
+  // + the child-preset composition tree); expectation = INDEPENDENT_MODEL_FACING
+  // _NAMES, a hand-maintained copy of roster-toolfilter-mechanism.test.ts's
+  // CONCERTO_TOOLS that does NOT read ROW_TOOL_FACE. A ledger mis-map drops a
+  // name from `derived` while the independent list still demands it → RED.
+  if (RUNTIME_SHAPE === 'child-preset') {
+    const c32 = (pass, detail) => results.push(check('c32', 'ROW_TOOL_FACE ledger re-pinned against the INDEPENDENT name roster (R2-F-01 anti-self-reference)', pass, detail))
+    try {
+      const roster = await import(
+        pathToFileURL(join(REPO_ROOT, 'patches', 'omo-dsh', 'omo-agents', 'src', 'roster.ts')).href
+      )
+      const childPresets = await import(
+        pathToFileURL(join(REPO_ROOT, 'patches', 'omo-dsh', 'omo-agents', 'src', 'child-presets.ts')).href
+      )
+      const legacyRows = await loadYamlDialect(join(REPO_ROOT, 'patches', 'omo-dsh', 'omo-agents', 'concerto', 'agent.cordis.child-preset.yml')) // conductor+delegation live template (single form)
+      const derived = collectScopedToolNames(
+        [...(Array.isArray(legacyRows) ? legacyRows : []), ...childPresets.buildChildPresetDefinitions({}).flatMap((d) => d.plugins)],
+        'c32 ledger face',
+      )
+      const missing = INDEPENDENT_MODEL_FACING_NAMES.filter((n) => !derived.names.has(n))
+      const extras = [...derived.names].filter((n) => !INDEPENDENT_MODEL_FACING_NAMES.includes(n)
+        && !roster.DELEGATION_TOOL_NAMES.includes(n)
+        && !HOST_GLOBAL_TOOL_NAMES.includes(n)
+        && !SANCTIONED_LEDGER_EXTRAS.includes(n))
+      const problems = [
+        ...missing.map((n) => `independent roster name ${JSON.stringify(n)} is NOT derivable from ROW_TOOL_FACE over the conductor+child rows — a ledger value was renamed or dropped`),
+        ...extras.map((n) => `ledger derives ${JSON.stringify(n)}, outside the independent roster and outside SANCTIONED_LEDGER_EXTRAS — register it in both lists or revert the ledger`),
+        ...derived.problems,
+      ]
+      c32(problems.length === 0, problems.length > 0 ? problems.join('; ')
+        : `${INDEPENDENT_MODEL_FACING_NAMES.length} independent names all derivable from the ledger over conductor+child rows; extras beyond the snapshot are exactly the sanctioned [${SANCTIONED_LEDGER_EXTRAS.join(', ')}] plus boundary names pinned by c31`)
+    } catch (e) {
+      c32(false, `could not run the independent-ledger pin: ${String(e.message ?? e)}`)
+    }
+  }
+
   // Report.
+  // R2-F-02 (T5-B2 review; pinned T5-B3): RECORD-COUNT + NAME CENSUS. Every
+  // assertion above emits its record, but nothing counted them — deleting a
+  // `results.push` (measured: dropping the c31.6 emit) shrank the tally and the
+  // gate printed n/n PASS anyway. The census is the count钉.
+  // T12b-B1d single-form re-pin: 44 = the pre-T12b 49 minus the five RETIRED
+  // legacy-trio legs of c10 (c10.3/c10.4/c10.5/c10.6/c10.8, DP-1 (b) — their
+  // faces live on in c30 + c31.1…c31.6 + c32, and c41/c41.1 stay as the
+  // child-only installer legs of rulings 2 / D-P65T11-B1-01). The retired ids
+  // are named at the census: if any re-emits, this FAILs HERE — the deletion
+  // was intentional and a half-revert cannot hide green.
+  // A missing record fails here BEFORE the report, exit 1, by name.
+  {
+    const census = []
+    const expectedTotal = 44
+    if (results.length !== expectedTotal) {
+      census.push(`emitted ${results.length} record(s), census pins ${expectedTotal} for the single child-preset form — a results.push was deleted or duplicated`)
+    }
+    const idCounts = new Map()
+    for (const r of results) idCounts.set(r.id, (idCounts.get(r.id) ?? 0) + 1)
+    for (const [id, n] of idCounts) if (n !== 1) census.push(`record id ${id} emitted ${n}× (must be exactly once)`)
+    for (const id of C10_RETIRED_IDS) {
+      if (idCounts.has(id)) census.push(`${id} RE-T10-RETIRED — the id was retired at T12b with the legacy trio (see the c10 block); it re-emitted — this census names the deletion so a half-revert is LOUD, not silently green`)
+    }
+    for (const [id] of C31_ASSERTIONS) {
+      if ((idCounts.get(id) ?? 0) !== 1) census.push(`${id} ${idCounts.has(id) ? `emitted ${idCounts.get(id)}×` : 'MISSING'} — the c31 family census names c31.1…c31.6, each exactly once`)
+    }
+    if (census.length > 0) {
+      console.error(`verify-concerto-static: CENSUS FAIL — ${census.join('; ')}`)
+      process.exit(1)
+    }
+  }
   const json = process.argv.includes('--json')
   if (json) {
     console.log(JSON.stringify(results, null, 2))
@@ -3835,4 +4716,19 @@ async function run() {
   process.exit(results.some((r) => !r.pass) ? 1 : 0)
 }
 
-await run()
+// T4-B1a: import-safe self-run guard. The gate RUNS when invoked as a
+// script (`node scripts/verify-concerto-static.mjs` — the CI gate-6 face,
+// byte-unchanged behaviour); importing the module for its exported F1 guard
+// (tests/omo-agents/concerto-preset.test.ts) must NOT run it and must not
+// call process.exit from an importer's turn. Identity is argv[1] realpath vs
+// this module's own URL — the exact comparison, not a basename guess.
+const invokedDirectly = (() => {
+  const entry = process.argv[1]
+  if (typeof entry !== 'string' || entry.length === 0) return false
+  try {
+    return realpathSync(entry) === fileURLToPath(import.meta.url)
+  } catch {
+    return false
+  }
+})()
+if (invokedDirectly) await run()

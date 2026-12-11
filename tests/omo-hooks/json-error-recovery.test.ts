@@ -25,7 +25,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { HOOK_MANIFEST, type HookManifestEntry } from '../../patches/omo-dsh/omo-hooks/src/manifest.ts'
 import type { HooksRegistrationContext } from '../../patches/omo-dsh/omo-hooks/src/index.ts'
-import { DELEGATION_TOOL_NAMES } from '../../patches/omo-dsh/omo-hooks/src/hooks/empty-task-response-detector.ts'
+import { DELEGATION_TOOL_NAMES } from '../../patches/omo-dsh/omo-hooks/src/hooks/json-error-recovery.ts'
 import {
   DSH_JSON_ERROR_PATTERNS,
   JSON_ERROR_EXCLUDED_TOOL_NAMES,

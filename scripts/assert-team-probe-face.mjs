@@ -49,9 +49,15 @@
 //    profile installs only the OTHER THREE plugins, so cordis.yml's fourth
 //    insert row cannot import) ──────────────────────────────────────────────────
 //   hostWarnsInactiveRow / hostNamesOmoTeam — the host's NAMED degradation
-//     pair, measured verbatim on the pinned dsh 0.2.0-rc.2:
-//       `dsh: warning: 1 entry did not activate`
-//       `omo-team (@oh-my-opendsh/omo-team): failed to import`
+//     pair:
+//       `dsh: warning: 1 entry did not activate`            (header, `$`-anchored)
+//       `omo-team (@oh-my-opendsh/omo-team): failed to import`  (+ optional tail)
+//     The header prints byte-identically on 0.2.0 and rc.2. The per-entry line
+//     grew on rc.2: `inactiveDiagnostic` appends `: <phase>: <error>` (T5-B3
+//     tester D-1; raw/neg-boot.log:56), so THIS pattern allows the tail
+//     `(?:: .*)?` while the line start, the NAME, and the loud PHRASE stay
+//     anchored — three states pinned by the self-test: no detail (0.2.0) GREEN,
+//     detail appended (rc.2) GREEN, line absent RED.
 //     Canary discipline: an absent plugin is LOUD and NAMES ITSELF — never a
 //     silent half-mount. If a future host drops the named warning, this leg
 //     goes red by name.
@@ -75,11 +81,13 @@
 //    FAILs on EXACTLY the ordered set of named checks it DECLARES — ONLY-own-
 //    check, drive.mjs:13631 discipline (review MINOR, mcode): a leg may not
 //    go green by riding a co-fired check it never declared, and a check that
-//    starts reddening the WRONG leg stops being invisible. SIXTEEN defect legs
+//    starts reddening the WRONG leg stops being invisible. EIGHTEEN defect legs
 //    — four declare TWO checks, because their fabrication reddens two by
-//    construction (measured, not arranged); the other twelve declare one. Plus
-//    the derived-shape leg = the 17 the PASS banner attests to (the count the
-//    probe's own banner repeats).
+//    construction (measured, not arranged); the other fourteen declare one. Plus
+//    TWO GOOD-form attestations of the tail-relaxed named-degradation check
+//    (T5-B3 STATE 1 = no detail / STATE 2 = rc.2 `: <detail>` tail; STATE 3 = the
+//    line absent, a defect leg above), plus the derived-shape leg = the 21 the
+//    PASS banner attests to.
 //    Run by the probe BEFORE any spawn, so the two live boots cannot go green
 //    on assertions that are lying.
 import { readFileSync } from 'node:fs'
@@ -114,9 +122,33 @@ async function deriveStateMachineAnswerRegex() {
 
 const TOOL_TRIO = ['team_create', 'team_send_message', 'team_status']
 
-// ── host-owned strings, measured verbatim on dsh 0.2.0-rc.2 (the pin) ───────
+// ── host-owned strings. The header line is measured verbatim on dsh 0.2.0 AND
+// rc.2 (rc.2 index.js:5182 `activationDiagnostic` prints it byte-identically, so
+// its `$` anchor stays shut). The per-entry line is NOT: rc.2's `inactiveDiagnostic`
+// (dsh-app-boot/lib/index.js:5189-5191 — D6/R2B3-08 correction: :5193-5195 is
+// `startupDiagnostic`, a DIFFERENT function, miscited here before) renders
+// `${entry.options.id} (${entry.options.name}): ${detail}`
+// NOTE (R2B3-08): the CURRENT live anchor is this file's :148; :119 was its
+// position BEFORE the b3e fix and may only be cited as pre-fix history.
+// where `detail = failureDetail(outcome)` = `${phase}: ${formatActivationError(error)}`,
+// i.e. the shipped line carries an EXTRA `: <error detail>` tail after the phrase —
+// measured verbatim at raw/neg-boot.log:56 (`…: failed to import: Error
+// [ERR_MODULE_NOT_FOUND]: Cannot find package '@oh-my-opendsh/omo-team' imported
+// from …`). The OLD `$` end-anchor therefore reddened a log that DID name the
+// degradation: T5-B3 tester D-1 (rc.2 grep 'did not activate'=7 / 'failed to
+// import'=5 hits) — root cause = this anchor, NOT host copy drift.
+// The relaxation is TAIL-ONLY and stays anchored: line start + the plugin's NAME +
+// the loud PHRASE `failed to import` are still required in place, and `$` still
+// ends the line, so a tail can only ever be `: …` on the SAME line. A bare
+// `includes('failed to import')` would read a DIFFERENT plugin's detail-bearing
+// line clean — the self-test leg `rc2-detail-tail-names-a-different-plugin` is
+// the falsifier that keeps that hole shut (canary discipline intact: an absent
+// plugin must still be LOUD and NAME ITSELF, or this leg goes red by name).
 const HOST_WARN_INACTIVE = /^dsh: warning: \d+ entr(?:y|ies) did not activate$/m
-const HOST_NAMES_OMO_TEAM = /^omo-team \(@oh-my-opendsh\/omo-team\): failed to import$/m
+const HOST_NAMES_OMO_TEAM = /^omo-team \(@oh-my-opendsh\/omo-team\): failed to import(?:: .*)?$/m
+// The rc.2 tail, transcribed from the kept measurement (neg-boot.log:56) — used by
+// the GOOD rc.2 fixture and by the anti-vacuity leg, never hand-waveled.
+const RC2_DETAIL_TAIL = ": Error [ERR_MODULE_NOT_FOUND]: Cannot find package '@oh-my-opendsh/omo-team' imported from /tmp/b3-neg-home/dsh/profiles/web/"
 
 /**
  * PRESENT face. Returns { problems, passed } — problems is the list of named
@@ -267,6 +299,24 @@ export async function runSelfTest() {
   if (!goodAbsentVerdict.passed) {
     problems.push(`fabricated GOOD absent log must PASS, failed on: ${goodAbsentVerdict.problems.join(', ')}`)
   }
+  attested.push('absent-good:STATE1-named-line-no-detail-0.2.0-form')
+  // T5-B3 定点修复 · STATE 2 of the tail-relaxed check: the SAME log with the
+  // rc.2 `: <failureDetail>` tail appended to the named line must ALSO pass —
+  // this is the shape the live noteam boot prints (neg-boot.log:56), and the OLD
+  // `$` anchor reddened it. Semantic teeth stay: STATE 3 below (line absent
+  // entirely) and the anti-vacuity leg still fire.
+  const goodAbsentRc2 = goodAbsent.replace(
+    'omo-team (@oh-my-opendsh/omo-team): failed to import',
+    `omo-team (@oh-my-opendsh/omo-team): failed to import${RC2_DETAIL_TAIL}`,
+  )
+  const goodAbsentRc2Verdict = assertAbsentFace(goodAbsentRc2)
+  if (!goodAbsentRc2Verdict.passed) {
+    problems.push(`fabricated GOOD absent log in the rc.2 detail-tail form must PASS, failed on: ${goodAbsentRc2Verdict.problems.join(', ')}`)
+  }
+  if (goodAbsentRc2 === goodAbsent) {
+    problems.push('the rc.2 detail-tail fixture is byte-identical to the 0.2.0 fixture — STATE 2 never exercised, the tail mutation does nothing')
+  }
+  attested.push('absent-good:STATE2-named-line-with-rc2-detail-tail')
   // Same ONLY-own-check contract as the present face, and the three named
   // LEAK legs are exactly where it bites: every one of them leaks a real
   // `[omo-team]` marker, so the catch-all reddens ON TOP of the named leg —
@@ -276,6 +326,19 @@ export async function runSelfTest() {
   const absentDefects = [
     ['host-did-not-name-the-inactive-row', (log) => log.replace('dsh: warning: 1 entry did not activate', '[dropped]'), ['hostWarnsInactiveRow']],
     ['host-did-not-name-omo-team', (log) => log.replace('omo-team (@oh-my-opendsh/omo-team): failed to import', 'some-other (@some/other): failed to import'), ['hostNamesOmoTeam']],
+    // STATE 3 of the tail-relaxed check (T5-B3): the named line dropped ENTIRELY,
+    // header warning intact — must redden `hostNamesOmoTeam` and NOTHING else.
+    // Without this leg a `(?:: .*)?` that degenerated into a vacuous pattern (e.g.
+    // dropping the phrase too) could keep the GOOD states green while the real
+    // absence went unobserved.
+    ['host-named-import-failure-line-dropped-entirely', (log) => log.replace('omo-team (@oh-my-opendsh/omo-team): failed to import', '[dropped]'), ['hostNamesOmoTeam']],
+    // ANTI-VACUITY falsifier for the tail relaxation (T5-B3): a DETAIL-BEARING
+    // line that names a DIFFERENT plugin — the detail text even mentions
+    // '@oh-my-opendsh/omo-team' inside the error message — must still redden BY
+    // NAME. This is the leg that separates the anchored prefix + optional tail
+    // from a bare `includes('failed to import')`, which reads this exact log
+    // clean; the NAME must sit in the diagnostic's own `id (name): phase:` slot.
+    ['rc2-detail-tail-names-a-different-plugin', (log) => log.replace('omo-team (@oh-my-opendsh/omo-team): failed to import', `some-other (@some/other): failed to import${RC2_DETAIL_TAIL}`), ['hostNamesOmoTeam']],
     ['loaded-marker-leaked-into-absent-boot', (log) => `${log}\n[omo-team] loaded: manifest 24 entries (pending=0, ported=22, recorded=2) — 22/24 team surfaces registered`, ['noLoadedMarker', 'noOmoTeamMarkerAtAll']],
     ['registered-line-leaked-into-absent-boot', (log) => `${log}\n[omo-team] team surface team_create registered`, ['noRegisteredLines', 'noOmoTeamMarkerAtAll']],
     ['state-machine-answer-leaked-into-absent-boot', (log) => `${log}\n[omo-team] boot resume: resumed=0, failed=0, orphaned=0, cleaned=0, errors=0`, ['noStateMachineBootAnswer', 'noOmoTeamMarkerAtAll']],
@@ -317,7 +380,7 @@ if (process.argv[2] === '--self-test') {
       for (const p of problems) console.error(`  - ${p}`)
       process.exit(1)
     }
-    console.log(`TEAM-FACE SELF-TEST PASS: ${attested.length} defect legs attested (${attested.join(', ')}) — every fabricated defect failed on EXACTLY the ordered check set it declares (ONLY-own-check, drive.mjs discipline: nothing extra reddened, nothing co-fired undeclared) and both GOOD logs passed; the state-machine answer shape is derived from the shipped formatTeamBootResumeLine, the host degradation pair is the dsh 0.2.0-rc.2 measurement`)
+    console.log(`TEAM-FACE SELF-TEST PASS: ${attested.length} named legs attested (${attested.join(', ')}) — the 18 fabricated defects each failed on EXACTLY the ordered check set they declare (ONLY-own-check, drive.mjs discipline: nothing extra reddened, nothing co-fired undeclared); the GOOD present log passed; and the absent face passed in BOTH host shapes — STATE 1 no-detail (0.2.0) and STATE 2 with the rc.2 \`: <failureDetail>\` tail (STATE 3, the named line absent, is the defect leg above) — so the tail relaxation keeps the loud-named degradation check falsifiable in both directions; the state-machine answer shape is derived from the shipped formatTeamBootResumeLine, the host degradation pair is the dsh 0.2.0-rc.2 measurement`)
   }).catch((err) => {
     console.error(`TEAM-FACE SELF-TEST CRASHED: ${err instanceof Error ? err.stack ?? err.message : String(err)}`)
     process.exit(1)

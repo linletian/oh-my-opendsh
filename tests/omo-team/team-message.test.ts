@@ -165,7 +165,15 @@ const CORRID_B = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
 
 // ── frame format ──────────────────────────────────────────────────────────────
 
-describe('P5-T6 frame format (native deliveryContent semantics, Q-8 B1)', async () => {
+// CI-TIMEOUT-MARGIN (CITO-1): these suites await REAL async dispatch (settle /
+// claim / release / cold-resume). On the CI runner the same test that runs in
+// hundreds of ms locally stalled past the 5000ms vitest default (push run
+// 48305942456 gate 2: 10 red, 5001-6478ms). The ceiling is raised to 20_000ms
+// = 4x the default on EVERY top-level suite here; ceilings only - no judgement,
+// no assertion, no test name is touched. vitest 4.1.11 propagates a suite
+// option to every test it collects (runner: inherit repeats, retry, timeout
+// from suite), so one option per top-level describe covers the whole file.
+describe('P5-T6 frame format (native deliveryContent semantics, Q-8 B1)', { timeout: 20_000 }, async () => {
   it('direct frame prefix is `Team message <id> from <name>:`', async () => {
     expect(buildTeamMessageFramePrefix('msg-7', TEAM_LEAD_SENTINEL, false)).toBe('Team message msg-7 from lead:')
     expect(buildTeamMessageFramePrefix('msg-7', 'analyst', false)).toBe('Team message msg-7 from analyst:')
@@ -188,7 +196,7 @@ describe('P5-T6 frame format (native deliveryContent semantics, Q-8 B1)', async 
 
 // ── lead→member / member→lead direct ─────────────────────────────────────────
 
-describe('P5-T6 direct delivery (adjacent native channel)', async () => {
+describe('P5-T6 direct delivery (adjacent native channel)', { timeout: 20_000 }, async () => {
   it('lead→member: sender is the live lead, target the member childId, frame verbatim', async () => {
     const fixture = await seedTeam(makeStore())
     const deps = await makeDeps(fixture)
@@ -256,7 +264,7 @@ describe('P5-T6 direct delivery (adjacent native channel)', async () => {
 
 // ── member→member lead relay ──────────────────────────────────────────────────
 
-describe('P5-T6 member↔member: no native sibling edge → lead relay', async () => {
+describe('P5-T6 member↔member: no native sibling edge → lead relay', { timeout: 20_000 }, async () => {
   it('relay delivery: sender is the LIVE LEAD, frame names from + relay', async () => {
     const fixture = await seedTeam(makeStore())
     const deps = await makeDeps(fixture)
@@ -303,7 +311,7 @@ describe('P5-T6 member↔member: no native sibling edge → lead relay', async (
 
 // ── broadcast (lead-only) ─────────────────────────────────────────────────────
 
-describe('P5-T6 broadcast: lead-only discipline, fan-out per member', async () => {
+describe('P5-T6 broadcast: lead-only discipline, fan-out per member', { timeout: 20_000 }, async () => {
   it('member broadcast is refused with the upstream verbatim text', async () => {
     const fixture = await seedTeam(makeStore())
     const deps = await makeDeps(fixture)
@@ -768,7 +776,7 @@ describe('P5-T6 broadcast: lead-only discipline, fan-out per member', async () =
 
 // ── R-6 dedup ─────────────────────────────────────────────────────────────────
 
-describe('P5-T6 R-6: same-id re-send dedup (DuplicateMessageIdError semantics)', async () => {
+describe('P5-T6 R-6: same-id re-send dedup (DuplicateMessageIdError semantics)', { timeout: 20_000 }, async () => {
   it('second send with the same correlationId: no channel call, dedup note', async () => {
     const fixture = await seedTeam(makeStore())
     const deps = await makeDeps(fixture)
@@ -845,7 +853,7 @@ describe('P5-T6 R-6: same-id re-send dedup (DuplicateMessageIdError semantics)',
 
 // ── named rejections (error families) ─────────────────────────────────────────
 
-describe('P5-T6 named error families (send.ts semantics, non-verbatim except where pinned)', async () => {
+describe('P5-T6 named error families (send.ts semantics, non-verbatim except where pinned)', { timeout: 20_000 }, async () => {
   it('unknown recipient: the upstream `unknown or inactive team recipient` text', async () => {
     const fixture = await seedTeam(makeStore())
     const deps = await makeDeps(fixture)
@@ -983,7 +991,7 @@ describe('P5-T6 named error families (send.ts semantics, non-verbatim except whe
 
 // ── surface dispatch (both faces, UNIVERSAL roster semantics) ─────────────────
 
-describe('P5-T6 registerTeamMessageSurface — lead AND member faces', async () => {
+describe('P5-T6 registerTeamMessageSurface — lead AND member faces', { timeout: 20_000 }, async () => {
   interface CapturedListener {
     listener: (payload: { agent: TeamAgent }) => unknown
   }
@@ -1070,7 +1078,7 @@ describe('P5-T6 registerTeamMessageSurface — lead AND member faces', async () 
 
 // ── definition shape (upstream zod mirror on the JSON-Schema face) ────────────
 
-describe('P5-T6 tool definition mirrors the upstream zod shape (Q1a §2.6)', async () => {
+describe('P5-T6 tool definition mirrors the upstream zod shape (Q1a §2.6)', { timeout: 20_000 }, async () => {
   it('parameters: teamRunId/to/body required; kind enum; correlationId documented verbatim', async () => {
     const fixture = await seedTeam(makeStore())
     const definition = createTeamSendMessageDefinition(makeDeps(fixture)) as {

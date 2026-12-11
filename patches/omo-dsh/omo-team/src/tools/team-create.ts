@@ -43,26 +43,61 @@
 //     走独立注入帧——两帧两源，审计面才能分开「用户意图」与「运行时纪律」
 //     （Q-8 §3 的分离命题；混装即无法证伪 briefing 是否泄漏进用户帧）。
 //
-// ── 执行链（任务书 P5-T5 钉死的五段序）────────────────────────────────────
+// ── 执行链（任务书 P5-T5 钉死的五段序；T10 第 5 段双形分派）────────────────
 // parse（T4 parseTeamSpec，object|JSON string 直吃）→ member-validator 逐
 // 成员资格（拒绝具名、reason 原文冒泡为工具错误文本）→ 嵌套闸（participant
 // 账查 team-state.ts，上游 hook.ts:102-108 文案）→ 状态机 creating → 逐成员
-// startContinuable（三件套 = roster-seats.ts 席位值）→ active。
-// 首败回滚：任一成员 startContinuable 拒绝 → 先翻 failed（嵌套闸即时松绑，
+// 启动（T12b-B1a 单形 = 扁平 startActivation {agentPreset, agentOptions}
+// +delivery+name；legacy startContinuable 三件套臂已删）→ active。首败回滚：任一成员启动拒绝 → 先翻 failed（嵌套闸即时松绑，
 // lead 可重试）→ 已建成员逐个 interrupt（authority 'ancestor' 携 lead 活
-// agent，dsh-subagent types.d.ts interrupt 的 lineage 校验语义）→
-// drainContinuableChildren 释放驻留句柄 → 工具错误文本点名失败成员与回滚
-// 计数。回滚自身 faults 不吞（并入错误文本，响亮优于静默）。
+// agent，dsh-subagent interrupt 的 lineage 校验语义）→ 逐成员 activation
+// .dispose() + 整树兜底 drainDescendants([lead]) 释放驻留句柄
+// → 工具错误文本点名失败成员与回滚计数。回滚自身 faults 不吞
+// （并入错误文本，响亮优于静默）。
 //
-// childId 预留：randomUUID() 在 create 前入 store 成员索引（ContinuableStart
-// .childId 的 caller-reserved 语义，types.d.ts:33-37「durable parent record
-// provisioning before child materialization」）——agent/created 事件到达时
-// participationOfMember 必已在场，按角色分发不竞态。startContinuable 返回的
-// childId 与预留值不符 = 宿主违约，响亮抛（回滚链接管）。
+// childId 预留：randomUUID() 在 create 前入 store 成员索引（caller-reserved
+// 语义，types.d.ts:33-37「durable parent record provisioning before child
+// materialization」）——agent/created 事件到达时 participationOfMember 必已
+// 在场，按角色分发不竞态。宿主 startActivation 返回的 activation.childId 与
+// 预留值不符 = 宿主违约，响亮抛（回滚链接管；plan §4.6）。
+//
+// ── P6.5-T12b-B1a · 单形通道（T10 双形通道只剩 activation 面）──────────────
+// 0.2.2-rc.2 扁平 startActivation：任务字段在顶层（prompt/parent/
+// agentOptions/agentPreset），**无 persona/toolFilter**（persona 文本由 T3
+// child preset 面承载：omo-agents child-presets.ts personaRow 内嵌
+// buildAgentPersona 字节；deny 列表由子 preset 工具面缺席替代——席位不再
+// 携带）+ delivery='parent' + 成员 leaf name + 逐成员精确 dispose +
+// 整树兜底 drainDescendants([lead])。T10 的 legacy 双形臂
+// （startContinuable/drainContinuableChildren/三件套 request）已于 T12b 删除。
+// 形态判据（F1 · ARB-4 C2 消费面退役）：T10-B1-① 的 runtimeShape reader 链
+// （row Config `runtimeShape` / `omoRuntimeShape` stash）已整体删除——单形世界
+// 无 shape 可判，准入 = 下方 3.5 段的宿主必选件在场检查（startActivation /
+// drainDescendants 缺席 = 组装说谎，具名抛）；主持有面健康由 producer
+// （omo-agents）注册编排负责（DP-2 宿主判别保留在 runtime-shape.ts 生产侧）。
+// 直调三前提（T1-B3a，Q-5 实测钉死）：prompt 必为 **content-block 数组**
+// （字符串不抛但被 withResultDeliveryGuidance 的 [...prompt] 静默字符化——
+// assertTeamActivationSpec 一律拒）、label+signal 必传；service 句柄
+// own={childId,dispose,messageId,name,result} **无 kind**（{kind:'activation'}
+// 是工具面包装，句柄面不采）。
+// delivery 裁定（钉死裁定 T10-B1-②）='parent'：与 T8 background-notification
+// subagent 分支退役裁定自洽（该分支退役的前提正是 parent 收原生 name 化
+// 完成通知，background-notification.ts:693-698/:777），团队不另建公告通道；
+// 「create 后恰 1 条 name 化完成通知」的契约由 B3 e2e 验证。'caller' 不采用。
+// name 策略（钉死裁定 T10-B1-③）：startActivation 传成员 leaf name
+// （memberName）；DUPLICATE_AGENT_NAME（catalog 永久占位，Q-5 实测）
+// fail-loud 给可行动错误；跨重启/重名冷恢复腿归 B3，本轮不造行为。
+// 拆除面接缝（B2）：句柄账的家在 team-state.ts——成功 start 臂 `store
+// .recordActivation` 记 name（sidecar 持久）+ handle（进程内），B2 经
+// `store.retainedActivationHandles` 取逐成员精确 dispose 清单、终态经
+// `store.forgetActivationHandles` 退账，另有通道的 drainDescendants 整树兜底
+// 臂；本任务不改 team-delete/shutdown/omo-hooks。
 
 import { randomUUID } from 'node:crypto'
 import { parseTeamSpec } from '../team/team-spec.ts'
-import { resolveTeamSeat, type TeamSeatTrio } from '../team/roster-seats.ts'
+import {
+  resolveTeamSeatActivation,
+  type TeamSeatActivationRow,
+} from '../team/roster-seats.ts'
 import {
   ACTIVE_TEAM_RUNTIME_STATUSES,
   TEAM_LEAD_SENTINEL,
@@ -86,34 +121,273 @@ export const TEAM_MEMBER_DEFAULT_INITIAL_PROMPT =
 /** 本文件的日志前缀（与 index.ts 的 `[omo-team]` 面区分：工具层事件独立前缀）。 */
 const LOG_PREFIX = '[omo-team team_create]'
 
+// ── F6b (Phase6.5-T12b) · 成员席位路由 override 消费点 ──────────────────────
+// WHY（测试层成本钩子，生产默认零变化——业主裁定 D25 / ARB-4 决策③；F6 真机
+// 16/28 的结构性定位，.omo/evidence/p65t12b/f6/INDEX.md §4）：boot resolver 的
+// env override 不含 team_create 成员 spawn 面——成员实骑 TEAM_ROSTER_SEAT_
+// ACTIVATIONS 静态表（原 :486），「9 席可 override」在本面不成立。本钩子=
+// **运行时消费覆盖，不改数据源**：默认=静态表逐字节（opt-in 门缺席，且不读
+// 裸 env ⇒ 生产回归铁律）；opt-in 在册 + env 在册 ⇒ 成员实走 override 路由
+// （D25 的成本降低由路由选择兑现）。
+// 一致性接口 = resolveModelRoutes 同款 env 对 `OMO_<SEAT>_{PROVIDER,MODEL}`
+// （l2-drive seatEnvNames/PROTECTED_SEATS 即此面，roster.ts routeEnvVars 同名
+// 事实源；读纪律同款：env>默认、trim、set-but-blank 具名抛）。omo-team 禁
+// import omo-agents（roster-seats.ts 头纪律）⇒ 本块是该读规则的**最小声明式
+// 复制**并在此登记；防漂移单测=tests/omo-team/team-create.test.ts 用 roster.ts
+// 的 MODEL_ROUTE_ENV_VARS 真值作 env 键做行为钉（ONE-WAY SYNC：roster.ts →
+// roster-seats.ts / 本消费点 env 语义 → 测试期望，漂移同 commit 修）。
+//
+// ── F6c (F6-R2 MAJOR-1) · 消费改显式 opt-in 门 ──────────────────────────────
+// F6b 的实现是「全局 env 存在性门」：`OMO_<SEAT>_{PROVIDER,MODEL}` 在场即
+// 消费/即拒。但那 11 对 env 名**不是测试层私有命名**——它们是生产既有、
+// README 明文记载的 override 面（README_zh-CN.md:98 sisyphus / :106
+// multimodal-looker、docs/manual-testing.md:20），由 omo-agents 的
+// model-routes.ts resolveModelRoutes 在 boot 期真实消费。后果（F6-R2 §5
+// 实锤）：用户按 README 设 OMO_SISYPHUS_PROVIDER=studio2207/Qwen3.8-27B-4bit
+// 去改**指挥席**路由，team_create 却在一个与之无关的成员面上硬抛——生产
+// 语义上 no-op 的设置（甚至等于自身默认值）也抛，生产用户新增一个无授权的
+// 生产硬失败。结构性放大：TEAM_ROSTER_SEAT_ACTIVATIONS 只有 hephaestus /
+// sisyphus-junior 两席 ⇒ 保护席永不是成员席 ⇒ 旧保护扫描的唯一活触发路径
+// 就是「一个与本队无关的已文档化生产 env 在场」，落点与意图错位。
+// 修法（F6-R2 选项①+②组合，登记取舍）：
+//  ① 显式 opt-in 门 `OMO_TEST_SEAT_ROUTE_OVERRIDE=1`：缺席 ⇒ 本面**完全不读**
+//     env 对（即使 OMO_SISYPHUS_* 等生产 env 在场）＝无条件静态表，生产 README
+//     语义回归原样，env-collision 三场景全部不再抛。测试层成本钩子不再在生产
+//     里默认上膛；l2-drive 仅在 override 腿经 spawnEnv 显式开启。
+//     具名选择登记：沿用 F6-R2 §5-① 建议名 OMO_TEST_SEAT_ROUTE_OVERRIDE——
+//     `OMO_TEST_` 前缀自证测试层作用域，且不与任何已文档化生产 env 名碰撞
+//     （仓内除本评审外零引用，grep 亲验）。值域：仅 "1" 武装；其它值含
+//     set-but-blank = 具名抛（测试面误配静默失效=假绿，比抛更坏）。
+//  ② 保护席判定收窄到**成员自身席**：成员席 ∈ 保护集 ⇒ 具名拒（现役成员
+//     hephaestus/sisyphus-junior 均非保护集 ⇒ 该臂是防 roster 未来扩席的
+//     防御性钉，非现存活路径）；非成员席的保护 env 在场**不再**是 team_create
+//     的事——那由 omo-agents resolver 在自己的面上处理。
+// 文案改正：旧文案 "its production route stays untouched" 为**假**（生产
+// resolver 确实消费该 env 对，F6-R2 §5 CASE 2 路由真被改）。新文案如实：
+// 该 env 对由 omo-agents resolver 在 boot 期消费于该席自身路由，本拒绝只
+// 圈定 team_create 成员面。
+// 新增生产行为登记（F6-R2 §5 附带登记）：opt-in 在册时 team_create 成员面
+// **新消费**全部 11 对 `OMO_<SEAT>_{PROVIDER,MODEL}`（含 9 个已文档化生产
+// env 对）——这与 omo-agents 面一致，但超出「env 缺席 = 零变化」的声明范围，
+// 已在 docs/decisions.md D26 登记。
+/** l2-drive PROTECTED_SEATS 的最小声明式复制（D25 保护名单，同 commit 对账）。 */
+const PROTECTED_SEAT_ROUTES = Object.freeze({
+  sisyphus: 'conductor — AC-5 distinct-pair contract (FR-5)',
+  'multimodal-looker': 'image capability fidelity — official/deepseek-flash',
+}) as Readonly<Record<string, string>>
+
+/** env 读取面（process.env 兼容；单测经 deps.routeEnv 注入，生产缺省=process.env）。 */
+export type TeamRouteEnv = Readonly<Record<string, string | undefined>>
+
+/** 席位 → 生产 env 对名（与 roster.ts routeEnvVars / l2-drive seatEnvNames 字节同构；测试钉死）。 */
+export function seatRouteEnvNames(seat: string): readonly [string, string] {
+  const stem = seat.toUpperCase().replace(/-/g, '_')
+  return [`OMO_${stem}_PROVIDER`, `OMO_${stem}_MODEL`]
+}
+
+/** resolveModelRoutes.readRouteField 同款读纪律：env>默认、trim、set-but-blank 具名抛。 */
+function readSeatRouteField(env: TeamRouteEnv, envVar: string, fallback: string): string {
+  const raw = env[envVar]
+  if (raw === undefined) return fallback
+  const trimmed = raw.trim()
+  if (trimmed.length === 0) {
+    throw new Error(
+      `team_create: ${envVar} is set but blank - unset it to use the production static-table `
+      + `route ("${fallback}") or give it a non-empty value`,
+    )
+  }
+  return trimmed
+}
+
+/**
+ * 成员席位路由 override 的**显式 opt-in 门**（F6c · F6-R2 MAJOR-1 修法①）。
+ * 缺席 ⇒ 未武装（本面完全不读 `OMO_<SEAT>_{PROVIDER,MODEL}`，生产 README 语义
+ * 原样）；仅 `"1"` ⇒ 武装；其它值（含 set-but-blank）⇒ 具名抛——测试层误配
+ * 若静默不武装，成员会带着生产路由跑完测试而全绿（假绿），比响亮失败更坏。
+ */
+export const TEAM_SEAT_ROUTE_OVERRIDE_OPT_IN_ENV = 'OMO_TEST_SEAT_ROUTE_OVERRIDE'
+
+export function resolveSeatRouteOverrideArmed(
+  env: TeamRouteEnv = process.env,
+): boolean {
+  const raw = env[TEAM_SEAT_ROUTE_OVERRIDE_OPT_IN_ENV]
+  if (raw === undefined) return false
+  if (raw.trim() === '1') return true
+  throw new Error(
+    `team_create: ${TEAM_SEAT_ROUTE_OVERRIDE_OPT_IN_ENV} is set to "${raw}" - the only accepted value is `
+    + `"1" (explicit test-layer opt-in that arms OMO_<SEAT>_{PROVIDER,MODEL} member-route overrides). `
+    + 'Unset it to keep the production static-table routes; a wrong value here fails loudly rather than '
+    + 'silently running members on production routes.',
+  )
+}
+
+/**
+ * 成员席位生效路由解析（F6c：显式 opt-in 门在前）。
+ * 未武装（默认/生产）⇒ **无条件静态表**：本函数不读任何 `OMO_<SEAT>_*`，
+ * 即使已文档化的生产 env 对（OMO_SISYPHUS_* / OMO_MULTIMODAL_LOOKER_*）在场
+ * 也不读不抛——那些由 omo-agents resolver 在自己的面上消费（F6-R2 MAJOR-1）。
+ * 武装 ⇒ 逐字段消费 override；成员席 ∈ 保护集 ⇒ 具名拒（防御臂：现役成员
+ * 均非保护席）；位置在 store.create 之前，零残账。
+ * `overrode` = 该席确已消费 override（日志/核对面）。
+ */
+export function resolveMemberSeatRoute(
+  seat: string,
+  fallback: { readonly provider: string; readonly model: string },
+  env: TeamRouteEnv = process.env,
+): { readonly provider: string; readonly model: string; readonly overrode: boolean } {
+  if (!resolveSeatRouteOverrideArmed(env)) {
+    return { provider: fallback.provider, model: fallback.model, overrode: false }
+  }
+  const protectedReason = PROTECTED_SEAT_ROUTES[seat]
+  if (protectedReason !== undefined) {
+    const [providerVar, modelVar] = seatRouteEnvNames(seat)
+    throw new Error(
+      `team_create: seat "${seat}" cannot be a team_create member seat while `
+      + `${TEAM_SEAT_ROUTE_OVERRIDE_OPT_IN_ENV}=1 - the seat is protected (${protectedReason}) `
+      + '(D25 - same refusal as the l2-drive precheck exit 2). Note: '
+      + `${providerVar}/${modelVar} is a documented production override pair that the omo-agents `
+      + 'boot resolver (model-routes.ts resolveModelRoutes) consumes for that seat\'s OWN route; '
+      + 'this refusal delimits the team_create member face only. Remove the seat from the roster to proceed.',
+    )
+  }
+  const [providerVar, modelVar] = seatRouteEnvNames(seat)
+  const provider = readSeatRouteField(env, providerVar, fallback.provider)
+  const model = readSeatRouteField(env, modelVar, fallback.model)
+  return {
+    provider,
+    model,
+    overrode: env[providerVar] !== undefined || env[modelVar] !== undefined,
+  }
+}
+
 // ── 宿主面的最小结构化声明（零 @deepseek-ai import，duck-typed ctx 纪律）────
 // 每个成员的形状都对照 dsh 安装件的真实类型收窄到本文件用得到的子集；
 // 真实类型：dsh-subagent/lib/types/types.d.ts（ContinuableStartSpec/
 // ContinuableStart/SubagentInterruptAuthority）与 dsh-agent/lib/types/
 // runtime-types.d.ts（Agent.inject / agent/created payload / Agent.ctx）。
 
-/** startContinuable.request 的结构化子集（SubagentStartRequest 去 label/signal/outputSchema）。 */
-export interface TeamMemberStartRequest {
+// ── F1 (ARB-4 C2) · 通道形态词汇退役 ──────────────────────────────────────────
+// `TeamRuntimeShape` / `TeamRuntimeShapeSource` / `ResolvedTeamRuntimeShape` 随
+// 消费面 shape 判定一并删除：单形世界执行面不再携带 shape 分派入参；
+// 'child-preset' 仅作为日志/回执的事实词保留（与 omo-agents runtime-shape.ts
+// producer 词汇交叉等值，tests/omo-team/team-create.test.ts 钉）。
+
+/**
+ * 新形（child-preset）扁平成员启动形——rc.2 `SubagentActivationSpec` 的
+ * team 消费子集（types.d.ts:23-39 逐字对照）：任务字段在**顶层**，
+ * 无 request 包裹、无 persona/toolFilter（新形删除，见文件头裁定）；
+ * `delivery` 钉死 'parent'（裁定 T10-B1-②）；`name` 为成员 leaf name
+ * （裁定 T10-B1-③，rc.2 约束：1–32 小写字母/数字/连字符、字母开头、
+ * 不得为 'lead'——同文件 assertTeamActivationSpec 预检，宿主 DUPLICATE
+ * _AGENT_NAME 冒泡另有可行动包装）。
+ */
+export interface TeamActivationSpec {
+  readonly provider: string
+  readonly label: string
+  readonly name: string
+  readonly childId?: string
   readonly prompt: readonly { type: 'text'; text: string }[]
   readonly parent: TeamAgent
   readonly agentOptions?: { provider: string; model: string }
-  readonly persona?: string
-  readonly toolFilter?: { deny?: readonly string[]; allow?: readonly string[] }
-  readonly maxDepth?: number
+  readonly agentPreset?: string
+  readonly delivery: 'parent'
+  readonly signal: AbortSignal
 }
 
-/** 成员建立通道的结构化面（ctx.subagents 的 T5 子集；index.ts 的 inject 面同名）。 */
-export interface TeamContinuableChannel {
-  startContinuable(spec: {
-    provider: string
-    label: string
-    childId?: string
-    request: TeamMemberStartRequest
-    signal: AbortSignal
-  }): Promise<{ childId: string; messageId: string }>
-  interrupt(targetSessionId: string, authority: { kind: 'ancestor'; agent: TeamAgent } | { kind: 'user'; parentSessionId: string }): unknown
-  drainContinuableChildren(parent: TeamAgent, childIds: readonly string[]): Promise<void>
+/**
+ * 新形成员 activation 句柄——rc.2 `SubagentActivation` 的自有面
+ * （types.d.ts:42-64：own = {childId, dispose, messageId, name, result}，
+ * **无 kind**——{kind:'activation',name} 是 dsh-tool-subagent 的工具面包装，
+ * 服务句柄面不采）。`dispose()` 只释放这一枚 activation（Q-6：精确、幂等、
+ * dispose≠durable 销毁）；B2 的 team-delete/stop-continuation-guard 经
+ * store.retainedActivationHandles 取回句柄后逐成员 interrupt+dispose。
+ */
+export interface TeamMemberActivation {
+  readonly childId: string
+  readonly name: string
+  readonly messageId?: string
+  readonly result: Promise<unknown>
+  dispose(): Promise<void>
 }
+
+/**
+ * 成员建立通道的结构化面（ctx.subagents 的 rc.2 子集；index.ts 的 inject
+ * 面同名）。T12b-B1a 单形化：legacy 臂（startContinuable +
+ * drainContinuableChildren + 三件套 request）已删，通道只剩 activation 面
+ * ——startActivation + drainDescendants 必选声明；臂缺席 = 通道组装说谎，
+ * executeTeamCreate 具名 fail-loud，不回落。
+ * interrupt 保留（rc.2 index.d.ts:196，authority 形不变）。
+ */
+export interface TeamContinuableChannel {
+  interrupt(targetSessionId: string, authority: { kind: 'ancestor'; agent: TeamAgent } | { kind: 'user'; parentSessionId: string }): unknown
+  /** activation 主臂（必为函数，缺席具名抛）。 */
+  startActivation(spec: TeamActivationSpec): Promise<TeamMemberActivation>
+  /** rc.2 整树兜底 drain（typert 签名 `drainDescendants(parents: readonly Agent[])`）。 */
+  drainDescendants(parents: readonly TeamAgent[]): Promise<void>
+}
+
+/**
+ * 新形直调断言核（T1-B3a 的执法点，纯函数、正/负例单测直钉）。断言对象是
+ * **交给宿主 startActivation 之前的扁平 spec**：
+ *   * prompt 必为 content-block 数组且逐块 {type:'text', text:string}——
+ *     字符串一律拒（Q-5：字符串不抛但被 [...prompt] 静默字符化，「parent
+ *     不抛」绝不等于安全）；
+ *   * label + signal 必传（Q-5 直调三前提之二三）；
+ *   * delivery === 'parent'（裁定 T10-B1-② 的执法面）；
+ *   * name 满足 rc.2 约束（^[a-z][a-z0-9-]{0,31}$ 且 ≠ 'lead'）——预检
+ *     让可行动错误在**发起前**具名冒出来，而不是等宿主的晦涩拒绝；
+ *   * 扁平形：request/persona/toolFilter 三键在场 = 旧形残影混进新形，拒。
+ */
+export function assertTeamActivationSpec(spec: unknown, memberName: string): asserts spec is TeamActivationSpec {
+  const fail = (problem: string): never => {
+    throw new Error(`team_create: activation spec for member '${memberName}' rejected — ${problem}`)
+  }
+  if (spec === null || typeof spec !== 'object' || Array.isArray(spec)) {
+    fail(`spec must be a plain object, got ${Array.isArray(spec) ? 'array' : typeof spec}`)
+  }
+  const s = spec as Record<string, unknown>
+  if (typeof s.provider !== 'string' || s.provider.length === 0) fail('provider must be a non-empty string (top level — the flat rc.2 shape has no request wrapper)')
+  if (typeof s.label !== 'string' || s.label.length === 0) fail('label is REQUIRED by the rc.2 direct-call contract (T1-B3a)')
+  if (!(s.signal instanceof AbortSignal)) fail('signal is REQUIRED by the rc.2 direct-call contract (T1-B3a)')
+  if (typeof s.prompt === 'string') {
+    fail(`prompt must be a content-block ARRAY, not a string — a string prompt is silently char-split by the host's [...prompt] spread (Q-5 / T1-B3a); build [{type:"text",text}] instead`)
+  }
+  if (!Array.isArray(s.prompt) || s.prompt.length === 0) {
+    fail(`prompt must be a non-empty content-block array, got ${Array.isArray(s.prompt) ? 'empty array' : typeof s.prompt}`)
+  }
+  for (const [i, block] of (s.prompt as unknown[]).entries()) {
+    if (block === null || typeof block !== 'object'
+      || (block as { type?: unknown }).type !== 'text'
+      || typeof (block as { text?: unknown }).text !== 'string') {
+      fail(`prompt block[${i}] must be {type:'text', text:string}, got ${JSON.stringify(block)}`)
+    }
+  }
+  if (s.delivery !== 'parent') fail(`delivery must be 'parent' (T10-B1 ruling ②), got ${JSON.stringify(s.delivery)}`)
+  if (typeof s.name !== 'string' || !/^[a-z][a-z0-9-]{0,31}$/.test(s.name)) {
+    fail(`activation name '${String(s.name)}' violates the rc.2 child-name constraint (1-32 lower-case letters/digits/hyphens, starting with a letter)`)
+  }
+  if (s.name === 'lead') fail("activation name 'lead' is reserved for the tree root — members cannot be named 'lead'")
+  for (const legacyKey of ['request', 'persona', 'toolFilter'] as const) {
+    if (legacyKey in s) fail(`'${legacyKey}' is a legacy-shape field and was deleted from the child-preset activation spec — the flat rc.2 shape carries neither`)
+  }
+  const parent = s.parent as { session?: { header?: { id?: unknown } } } | undefined
+  if (parent === null || typeof parent !== 'object' || typeof parent.session?.header?.id !== 'string') {
+    fail('parent must be the exact live lead Agent (session.header.id readable)')
+  }
+}
+
+// F1 (ARB-4 C2) · `resolveTeamCreateRuntimeShape` 判定核退役：单形世界无终态
+// shape 判定可要；准入判据收敛为执行链 3.5 段的宿主必选件在场检查。
+
+// ── T10 拆除面接缝（B2 消费）：句柄账的家在 team-state.ts ──────────────────
+// 句柄账（**进程内** name→handle + 持久 sidecar name）由 team-state.ts 的
+// T10-B1 承载：写点唯一 = 本文件的成功 start 臂 `store.recordActivation`；
+// 读面 = `store.retainedActivationHandles(teamRunId)`（B2 的 team_delete 逐
+// 成员 interrupt+精确 dispose 与 stop-continuation-guard 的唯一清单）；退账 =
+// `store.forgetActivationHandles(teamRunId)`（dispose 过后/run 终态）。句柄
+// 是 live 租约不持久化（Q-6：dispose 只指向本 epoch、send_message 可复活），
+// 持久的是 name+sessionId——两本账两个生命周期，team-state.ts 头注成文。
+// 本文件不再自设第二张表（单账纪律）；不改 team-delete/shutdown/omo-hooks。
 
 /** 工具执行处的 Agent 结构化面（session.header 身份 + ctx.tools 注册口 + inject）。 */
 export interface TeamAgent {
@@ -151,6 +425,14 @@ export interface TeamCreateDeps {
    * 就生效——本字段是 Config 从 apply 到 spec 校验的唯一通路。
    */
   readonly maxMembers?: number
+  /**
+   * F6b（D25 测试层成本钩子）：席位路由 override 的 env 读取面。**缺省=
+   * process.env**（生产 index.ts 不传——生产路径零装配变化）；单测注入静态
+   * 对象免污染进程环境。undefined/空对象 ⇒ 静态表逐字节（零行为变化）。
+   */
+  readonly routeEnv?: TeamRouteEnv
+  // F1 (ARB-4 C2)：`runtimeShape` reader 入参退役——单形世界的准入判据是
+  // executeTeamCreate 3.5 段的宿主必选件在场检查，不再是 shape 终态判定。
 }
 
 const describeError = (err: unknown): string =>
@@ -213,13 +495,34 @@ interface MemberSpawnPlan {
   readonly seat: string
   readonly category?: string
   readonly initialPrompt: string
-  readonly trio: TeamSeatTrio
+  /** 席位激活行（唯一形态 {agentPreset, agentOptions}；T12b 三件套已随旧形删）。 */
+  readonly activation: TeamSeatActivationRow
+  /** 生效路由 = 静态表 agentOptions ⊕ env override（F6b；env 缺席=静态表逐字节）。 */
+  readonly agentOptions: { readonly provider: string; readonly model: string }
   readonly childId: string
+}
+
+/** executeTeamCreate 的成员回执行（新形另携带宿主返回的 activationName）。 */
+interface TeamCreateMemberReceipt {
+  readonly name: string
+  readonly seat: string
+  readonly sessionId: string
+  /**
+   * 宿主 activation 句柄返回的模型面 name（裁定 T10-B1-③：传入 leaf name，
+   * 持久化/回执展示**返回值**——rc.2 可能是树路径形，逐字承载不重造）。
+   * 诊断/模型面词汇；内部寻址仍 sessionId。
+   */
+  readonly activationName?: string
 }
 
 /**
  * 执行链主体（导出供单测以结构化 mock 逐字段断言调用序与实参）。
  * 五段序与回滚语义见文件头「执行链」段；一切失败路径具名冒泡，不静默。
+ *
+ * T12b-B1a 起第 5 段是**单形执行**：扁平 startActivation
+ * （assertTeamActivationSpec 前置断言 + 句柄 retain + activationName 落账；
+ * 回滚 = 逐成员 interrupt + 句柄精确 dispose + drainDescendants([lead]) 兜底）。
+ * 通道必选件缺席 = 具名 fail-loud，不回落。
  */
 export async function executeTeamCreate(
   args: { inline_spec?: unknown },
@@ -229,7 +532,7 @@ export async function executeTeamCreate(
   teamRunId: string
   teamName: string
   status: 'active'
-  members: readonly { name: string; seat: string; sessionId: string }[]
+  members: readonly TeamCreateMemberReceipt[]
 }> {
   // 1) parse（T4 解析器直吃 object | JSON string；失败原因原文冒泡。
   //    P5-T14：成员上限随 row Config 走——deps.maxMembers 缺省时解析器回落
@@ -252,22 +555,53 @@ export async function executeTeamCreate(
     throw new Error(`team_create denied: session is already a participant of team ${participant.teamRunId}`)
   }
 
-  // 3) 逐成员资格 + 三件套解析（parse 层已定 seat；此处纵深再判，拒绝
+  // 3) 逐成员资格 + 席位解析（parse 层已定 seat；此处纵深再判，拒绝
   // 具名、reason 原文冒泡）。childId 预留先于任何通道调用（防竞态注见文件头）。
+  // T12b-B1a 单形：席位表只剩 activation 面（三件套表随旧形删）。
   const plans: MemberSpawnPlan[] = []
   for (const member of parsed.spec.members) {
-    const seat = resolveTeamSeat(member.seat)
-    if (!seat.ok) {
-      throw new Error(`team_create: member '${member.name}' rejected — ${seat.reason}`)
+    const activationSeat = resolveTeamSeatActivation(member.seat)
+    if (!activationSeat.ok) {
+      throw new Error(`team_create: member '${member.name}' rejected — ${activationSeat.reason}`)
+    }
+    // F6b/F6c 消费点（见文件头 override 段）：opt-in 门缺席⇒本面不读 env，
+    // fallback==静态表逐字节（生产 README 语义原样，F6-R2 MAJOR-1 已修）；
+    // opt-in 在册⇒逐字段 override 路由，成员席 ∈ 保护集⇒具名抛（防御臂）。
+    // 抛的位置在 store.create 之前，零残账（与 3.5 段在场检查同哲学）。
+    const route = resolveMemberSeatRoute(
+      member.seat,
+      activationSeat.activation.agentOptions,
+      deps.routeEnv ?? process.env,
+    )
+    if (route.overrode) {
+      console.log(`${LOG_PREFIX} seat '${member.seat}' route overridden by env -> ${route.provider}/${route.model} (test-layer override ACTIVE via ${TEAM_SEAT_ROUTE_OVERRIDE_OPT_IN_ENV}=1, D25)`)
     }
     plans.push({
       name: member.name,
       seat: member.seat,
       ...(member.category === undefined ? {} : { category: member.category }),
       initialPrompt: member.prompt ?? TEAM_MEMBER_DEFAULT_INITIAL_PROMPT,
-      trio: seat.trio,
+      activation: activationSeat.activation,
+      agentOptions: { provider: route.provider, model: route.model },
       childId: randomUUID(),
     })
+  }
+
+  // 3.5) 宿主必选件在场检查先于任何落账与通道调用（F1 · ARB-4 C2：
+  // shape 判定已退役，该在场检查即 team_create 的准入判据——ARB-4：该检查
+  // 已足够）——缺席 = 组装说谎，具名抛，不留下 failed run 的残账。
+  if (typeof deps.subagents.startActivation !== 'function') {
+    throw new Error(
+      'team_create: the channel carries no startActivation — the single-form channel is '
+      + 'misassembled (rc.2 face missing). Fix the mount (pin); '
+      + 'the deleted startContinuable arm is not a fallback.',
+    )
+  }
+  if (typeof deps.subagents.drainDescendants !== 'function') {
+    throw new Error(
+      'team_create: the channel carries no drainDescendants — '
+      + 'the whole-tree fallback drain of the rollback chain has no carrier on this face (rc.2 typert face).',
+    )
   }
 
   // 4) 状态机 creating（成员索引随 create 在场；bounds 执法在 team-spec 与
@@ -284,70 +618,154 @@ export async function executeTeamCreate(
   })
   console.log(`${LOG_PREFIX} creating team ${state.teamRunId} '${state.teamName}' with ${plans.length} member(s)`)
 
-  // 5) 逐成员 startContinuable：provider 'spawn'（内建 continuable 后端），
-  // 三件套 = 席位值逐格；briefing 不在这里（独立注入帧，见文件头机制段）。
+  // 5) 逐成员启动（T12b-B1a 单形；F1/ARB-4 C2：准入=3.5 段在场检查）：provider 'spawn'
+  // （rc.2 spawn-in-process 注册名 'spawn'，Config 默认值亲验）。briefing
+  // 不在这里（独立注入帧，见文件头机制段）。
   const startedChildIds: string[] = []
-  for (const plan of plans) {
-    try {
-      const started = await deps.subagents.startContinuable({
-        provider: 'spawn',
-        label: buildTeamMemberLabel(state.teamRunId, plan.name),
-        childId: plan.childId,
-        request: {
+  /** 回执：memberName → 宿主返回的 activationName（active 后随回执透出）。 */
+  const activationNames = new Map<string, string>()
+  {
+    // ── 单形 startActivation（0.2.2-rc.2）──────────────────────────────────
+    // 逐成员：assertTeamActivationSpec 前置（T1-B3a 三前提 + name/delivery
+    // 预检）→ startActivation（顶层任务字段 + delivery='parent' + leaf name）
+    // → childId 预留断言（同一契约文字）→ 句柄 retain（B2 拆除面）
+    // → activationName 落账（持久化+展示，诊断/模型面词汇）。
+    for (const plan of plans) {
+      try {
+        const spec: TeamActivationSpec = {
+          provider: 'spawn',
+          label: buildTeamMemberLabel(state.teamRunId, plan.name),
+          // 裁定 T10-B1-③：传成员 leaf name；撞名（DUPLICATE_AGENT_NAME =
+          // catalog 永久占位，Q-5 实测）由下方 catch 包成可行动错误。
+          name: plan.name,
+          childId: plan.childId,
+          // prompt 恒为 content-block 数组（断言在 assertTeamActivationSpec，
+          // 字符串在这里就没机会出现）。
           prompt: [{ type: 'text', text: plan.initialPrompt }],
           parent: lead,
-          agentOptions: { ...plan.trio.agentOptions },
-          persona: plan.trio.persona,
-          toolFilter: { deny: [...plan.trio.toolFilter.deny] },
-        },
-        signal: exec.signal,
-      })
-      if (started.childId !== plan.childId) {
-        throw new Error(
-          `host returned childId ${started.childId} for reserved ${plan.childId} — the reserved-identity contract is broken`,
-        )
-      }
-      startedChildIds.push(plan.childId)
-      await deps.store.setMemberPhase(state.teamRunId, plan.name, 'running')
-      console.log(`${LOG_PREFIX} member '${plan.name}' seated at '${plan.seat}' -> session ${started.childId}`)
-    } catch (err) {
-      // 首败回滚（先翻 failed 让嵌套闸即时松绑，再 interrupt/drain 已建成员；
-      // 语义对齐上游 spawn-members 的首败回滚 + 任务书 P5-T5 钉死序）。
-      await deps.store.transition(state.teamRunId, 'failed')
-      const faults: string[] = []
-      for (const childId of startedChildIds) {
-        try {
-          deps.subagents.interrupt(childId, { kind: 'ancestor', agent: lead })
-        } catch (rollbackErr) {
-          faults.push(`interrupt ${childId}: ${describeError(rollbackErr)}`)
+          // 生效路由：默认=TEAM_ROSTER_SEAT_ACTIVATIONS 静态表逐字（零变化），
+          // env override 对在册时=override（F6b 测试层成本钩子，见 override 段；
+          // agentPreset 恒静态表——override 只换路由不换 preset 引用）。
+          agentOptions: { ...plan.agentOptions },
+          // agentPreset 引用 T3/T4 已注册 child preset id（零 resolve：引用
+          // 来自 TEAM_ROSTER_SEAT_ACTIVATIONS 的现有 roster 数据，不新建）。
+          agentPreset: plan.activation.agentPreset,
+          // 裁定 T10-B1-②：'parent'——与 T8 background-notification subagent
+          // 分支退役裁定自洽；恰 1 条 name 化完成通知由 B3 e2e 断言。
+          delivery: 'parent',
+          signal: exec.signal,
         }
-      }
-      // 有已建成员才 drain：空清单不调通道（drain([]) 是通道上的无意义往返，
-      // 零成员回滚的真相是「什么都没发生」，不是「drain 了零个」）。
-      if (startedChildIds.length > 0) {
-        try {
-          await deps.subagents.drainContinuableChildren(lead, startedChildIds)
-        } catch (rollbackErr) {
-          faults.push(`drain: ${describeError(rollbackErr)}`)
+        assertTeamActivationSpec(spec, plan.name)
+        const activation = await deps.subagents.startActivation!(spec)
+        if (activation.childId !== plan.childId) {
+          throw new Error(
+            `host returned childId ${activation.childId} for reserved ${plan.childId} — the reserved-identity contract is broken`,
+          )
         }
+        // 句柄面诚实性（T10 直调警告落地）：rc.2 service 句柄无 kind 字段
+        // ——{kind:'activation'} 是工具面包装；采到即谎，响亮拆。
+        if ('kind' in activation) {
+          throw new Error(
+            `host activation handle for member '${plan.name}' carries a 'kind' field — the rc.2 service handle face has no kind (tool-face wrapper leaked into the service seam)`,
+          )
+        }
+        startedChildIds.push(plan.childId)
+        activationNames.set(plan.name, activation.name)
+        // 记 activation 账（team-state.ts T10-B1 双账：name 入 sidecar 持久、
+        // 句柄入进程内表——B2 的精确 dispose 清单由 store.retainedActivation
+        // -Handles 读出，本文件不再自设第二张表）。
+        await deps.store.recordActivation(state.teamRunId, plan.name, activation)
+        await deps.store.setMemberPhase(state.teamRunId, plan.name, 'running')
+        console.log(`${LOG_PREFIX} member '${plan.name}' seated at '${plan.seat}' -> session ${activation.childId} (child-preset, activation name '${activation.name}', delivery=parent)`)
+      } catch (err) {
+        const described = describeError(err)
+        const actionable = described.includes('DUPLICATE_AGENT_NAME')
+          ? `${described} — the activation name '${plan.name}' collides with an already-registered child name under this parent (the rc.2 catalog name stays occupied permanently, Q-5). ACTION: give this member a different kebab-case name (^[a-z][a-z0-9-]{0,31}$, not 'lead') and retry; do NOT reuse the occupied name.`
+          : described
+        throw await rollBackFirstFailure(state.teamRunId, plan.name, lead, actionable)
       }
-      throw new Error(
-        `team_create rolled back: member '${plan.name}' failed to start: ${describeError(err)} — `
-        + `${startedChildIds.length} already-created member(s) interrupted and drained; team ${state.teamRunId} is failed`
-        + `${faults.length > 0 ? ` (rollback faults: ${faults.join('; ')})` : ''}`,
-      )
     }
   }
 
+  // 首败回滚骨架（先翻 failed 让嵌套闸即时松绑，再 interrupt 已建成员——
+  // authority 'ancestor' 携 lead 活体，语义对齐上游 spawn-members 的首败
+  // 回滚 + 任务书 P5-T5 钉死序）：**句柄精确 dispose 为主**（F3/ARB-4 C3：
+  // 整树 drainDescendants([lead]) 不再是固定尾步，仅 ledger GAP 才兜底一次
+  // 并明示 DRAINING）。
+  async function rollBackFirstFailure(teamRunId: string, failedMember: string, lead: TeamAgent, err: unknown): Promise<Error> {
+    // `lead` 作参数收 narrow：外层 `let lead` 的判空 narrowing 不跨进嵌套函数（TS），
+    // 而两个调用点都已在同一函数体内判过 undefined——把活体 lead 交进来再也不会是 undefined。
+    await deps.store.transition(teamRunId, 'failed')
+    const faults: string[] = []
+    for (const childId of startedChildIds) {
+      try {
+        deps.subagents.interrupt(childId, { kind: 'ancestor', agent: lead })
+      } catch (rollbackErr) {
+        faults.push(`interrupt ${childId}: ${describeError(rollbackErr)}`)
+      }
+    }
+    // 新形逐成员精确 dispose（裁定 T10-B1-①：dispose 只释放该枚 activation，
+    // Q-6 幂等）。清单 = store 的 T10 账（唯一读面）；全部 dispose 成功才
+    // forgetActivationHandles 退账——有 fault 就把清单留在账上，让 B2 的
+    // team_delete 重试腿还能看见未收摊的 epoch（响亮优于静默丢）。
+    let disposeFaults = 0
+    const retained = deps.store.retainedActivationHandles(teamRunId)
+    for (const [memberName, activation] of retained) {
+      try {
+        await activation.dispose()
+      } catch (rollbackErr) {
+        disposeFaults += 1
+        faults.push(`dispose ${memberName}: ${describeError(rollbackErr)}`)
+      }
+    }
+    if (disposeFaults === 0) deps.store.forgetActivationHandles(teamRunId)
+    // F3 / ARB-4 C3——回滚同样以精确 dispose 为主，整树 drain 不再是固定尾步：
+    // rc.2 `drainDescendants([lead])` 把 lead 加进 closingRoots 后**永久关掉
+    // 该会话的一切后续委派**（manager.ts:289-298 + assertAdmitting :693-706），
+    // "回滚一次就把 lead 的委派永久闭死"正是 R2-M1 要拆的洞。兜底只属于
+    // **ledger GAP**：已建成员（startedChildIds 在场、activation 已入 durable
+    // 账）却在句柄账缺位（recordActivation 未竟/句柄漏记），精确面覆盖不到
+    // 才开火，且开火即在错误文本**明示** DRAINING；普通 dispose fault 走上方
+    // 留账纪律（epoch 留在账上等 B2 重试），不自动扩大成整树关停。
+    const gapNames = plans
+      .filter((plan) => startedChildIds.includes(plan.childId))
+      .map((plan) => plan.name)
+      .filter((name) => !retained.has(name))
+    let backstopFired = false
+    if (gapNames.length > 0) {
+      backstopFired = true
+      try {
+        await deps.subagents.drainDescendants([lead])
+      } catch (rollbackErr) {
+        faults.push(`drain: ${describeError(rollbackErr)}`)
+      }
+      console.log(
+        `${LOG_PREFIX} NOTE team ${teamRunId}: rollback activation ledger GAP — member(s) ${gapNames.join(', ')} started (durable activation on the roster) but have NO retained handle; precise dispose could not cover them, the whole-tree backstop drainDescendants([lead]) fired once — EXPLICIT: this lead session's delegation is now DRAINING/CLOSED, further delegation on this root throws DRAINING until the root session disposes, and non-team children of the same tree were drained too`,
+      )
+    }
+    return new Error(
+      `team_create rolled back: member '${failedMember}' failed to start: ${describeError(err)} — `
+      + `${startedChildIds.length} already-created member(s) interrupted and precisely disposed (precise-dispose-only, NO whole-tree drain; this session stays open for new delegation); team ${teamRunId} is failed`
+      + `${backstopFired ? ` — WARNING: activation ledger GAP (${gapNames.join(', ')}) forced the whole-tree backstop drainDescendants([lead]); this lead session's delegation is NOW DRAINING/CLOSED until the root session disposes (non-team children of the same tree drained too)` : ''}`
+      + `${faults.length > 0 ? ` (rollback faults: ${faults.join('; ')})` : ''}`,
+    )
+  }
+
   // 全员就位 → active。briefing 注入与成员工具面已在各自的 agent/created 里
-  // 完成（监听串行 await，startContinuable 解析前已发生——时序注见注册段）。
+  // 完成（监听串行 await，成员启动解析前已发生——时序注见注册段）。
   await deps.store.transition(state.teamRunId, 'active')
-  console.log(`${LOG_PREFIX} team ${state.teamRunId} active`)
+  console.log(`${LOG_PREFIX} team ${state.teamRunId} active (child-preset)`)
   return {
     teamRunId: state.teamRunId,
     teamName: state.teamName,
     status: 'active',
-    members: plans.map((plan) => ({ name: plan.name, seat: plan.seat, sessionId: plan.childId })),
+    members: plans.map((plan): TeamCreateMemberReceipt => ({
+      name: plan.name,
+      seat: plan.seat,
+      sessionId: plan.childId,
+      // 新形回执带宿主返回的 activation name（模型面/诊断；寻址仍 sessionId）。
+      ...(activationNames.get(plan.name) !== undefined ? { activationName: activationNames.get(plan.name)! } : {}),
+    })),
   }
 }
 
@@ -396,6 +814,9 @@ export function createTeamCreateDefinition(deps: TeamCreateDeps): unknown {
                 name: { type: 'string' },
                 seat: { type: 'string' },
                 sessionId: { type: 'string' },
+                // T10 新形：宿主 activation 句柄返回的模型面 name（诊断/展示；
+                // 内部寻址仍 sessionId，两路不混用——T1-B5a name 契约）。
+                activationName: { type: 'string' },
               },
             },
           },
@@ -461,7 +882,7 @@ export function registerTeamCreateSurface(
     // 状态闸：只给还活着的 run（creating/active/shutdown_requested，上游
     // ACTIVE_RUNTIME_STATUSES 同态集）装成员面——briefing 只属于进行中的编队，
     // failed/deleted/orphaned 的终态账是诊断面不是分发依据。组建期 agent/created
-    // 先于 startContinuable 解析、彼时状态恒 'creating'，闸不误伤正常时序。
+    // 先于 startActivation 解析、彼时状态恒 'creating'，闸不误伤正常时序。
     if (!ACTIVE_TEAM_RUNTIME_STATUSES.has(state.status)) return
     // member 面：结构上无 team_create（上面的「其他子女不装」是其退化形）；
     // team_send_message 已由 tools/team-message.ts 的 registerTeamMessageSurface

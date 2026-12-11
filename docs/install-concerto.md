@@ -62,9 +62,42 @@ The base experience needs only the preset: the conductor persona and the explore
 > installer this page describes. (PR #12 review; the alias content is hard-gated at release.sh
 > step 7b and watched weekly by the compat-probe sentinel.)
 
+> 🧪 **Phase 6.5 activation flip (2026-12-07); DP-1' exact-pin gate (2026-12-10, ARB-4 D1-A).** The compat
+> `tested` row — and now the installer's ONLY supported version — is **0.2.2-rc.2**. DP-1' replaced the old
+> tested-range gate: the installer installs **exactly `0.2.2-rc.2`** and NOTHING else by default; every other
+> version — `0.2.0-rc.1`, `0.2.0-rc.2`, `0.2.1-*`, `0.2.2-rc.1`, the stable `0.2.2`, anything beyond — is
+> **refused BY NAME before any download, directory, or write**, and the refusal prints the upgrade command
+> `npm i -g @deepseek-ai/dsh@0.2.2-rc.2`. Supporting in-range-but-incompatible hosts was the ARB-4 R1-2
+> blocker: on today's single-form child-preset HEAD those hosts cannot run what the old gate let through, and
+> 0.2.0-rc.x installs used to SUCCEED. npm **`next`** and **`latest`** — measured 2026-12-07, raw in
+> `.omo/evidence/p65t12b/flip-fix/` — are **`0.2.2-rc.5`** (`alpha` = `0.2.3-alpha.4`): above the pin, refused
+> by name even under the override. Dist-tag drift is registered weekly by the `check-compat-probes` sentinel.
+> The `v0.2` alias stays frozen (owner ruling F-8). The global dsh **is** `0.2.2-rc.2` since this flip
+> (`npm i -g @deepseek-ai/dsh@0.2.2-rc.2`, verified by `dsh --version`).
+> Isolated `DSH_HOME`, profile, and session store paths are still required for any dual-runtime testing work.
+>
+> **Version gate (DP-1').** The checkout installer carries `NEW_SHAPE_PIN_EXACT="0.2.2-rc.2"` (the support
+> pin; it moves only together with the compat `tested` row) and `TESTED_MAX="0.2.2-rc.2"` — the latter's
+> former tested-upper-bound gate role is RETIRED, it now serves as the **ceiling of the dev override**.
+> The truth table, pinned by T33 (`tests/omo-agents/installer-declaration-face.test.ts`) and mirrored by
+> c41/c41.1 (`scripts/verify-concerto-static.mjs`):
+> - `0.2.2-rc.2` (exact string match, banner-tolerant) → installs the child-preset shape, **silently**.
+> - any other version, no override → **refused by name** (version + supported pin + upgrade command), zero writes.
+> - `OMO_ALLOW_UNTESTED_DSH=1` + a version **at/below `TESTED_MAX`** → installs the child-preset shape with a
+>   **loud WARNING** (development experiment; the combination is covered by NO compat `tested` row and the
+>   support declaration stays `0.2.2-rc.2` only). The old 界内/越界 distinction is retired — the override is
+>   ONE dev arm with ONE ceiling question.
+> - `OMO_ALLOW_UNTESTED_DSH=1` + a version **above `TESTED_MAX`** → **refused by name** — the ceiling is
+>   absolute; even the override never carries a version past `0.2.2-rc.2`.
+> - `dsh < 0.2` / unreadable version → the lower gate's job, unchanged (see below).
+> There is no **legacy** shape any more: the legacy form was proven broken on the rc.2 family (T4-B2b) and
+> was deleted at T12b, so child-preset is the only form the installer renders — the override never picks a
+> shape other than it.
+
 All three options run the same `scripts/install-concerto.sh`, and the script branches on your dsh
-version (`dsh --version`) before it installs anything: **dsh ≥ 0.2** gets the preset rendered as a
-single **declaration row** in `${DSH_HOME:-$HOME/.dsh}/profiles/web/cordis.patch.yml`;
+version (`dsh --version`) before it installs anything: **exactly dsh `0.2.2-rc.2`** gets the preset
+rendered as a single **declaration row** in `${DSH_HOME:-$HOME/.dsh}/profiles/web/cordis.patch.yml`;
+every other version is refused by name (DP-1' above).
 ~~**dsh 0.1.x** installs the two YAML files into `.agent-presets/concerto/` the classic way.~~
 **dsh < 0.2 is REFUSED by name** — `error: unsupported dsh version '<ver>' — dsh < 0.2 is NOT
 supported: 0.1.x compatibility was dropped by ruling D17 …`, exit 1, nothing written

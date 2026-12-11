@@ -224,7 +224,8 @@ import {
   WORK_INTENT_MARKERS,
 } from './ulw-execute/constants.ts'
 import { parseUserRequest, hasUserRequestTag, EMPTY_REQUEST, type ParsedUserRequest } from './ulw-execute/parse-request.ts'
-import { readDescriptorIdentity, isAtlasPersona, type SessionLike } from './ulw-execute/identity.ts'
+import { readDescriptorIdentity, readAtlasIdentity, isAtlasIdentity, isAtlasPersona, isAtlasChildPreset, ULW_KNOWN_CHILD_PRESET_IDS, type SessionLike } from './ulw-execute/identity.ts'
+import { narrowPresetProjections, type PresetProjectionsLike } from '../child-identity.ts'
 import {
   EMPTY_BOULDER_VIEW,
   buildStaticTextBlocks,
@@ -348,8 +349,17 @@ export type ActivationDecision =
 
 /** {@link decideUlwExecuteActivation} 的输入：全部已是读出来的叶子值。 */
 export interface ActivationInput {
-  /** 子会话 descriptor.persona（本模块读出的锚点源）。 */
+  /**
+   * legacy 身份面：子会话 descriptor.persona 的锚点文本。**T6-B2 起它不再是唯一
+   * 身份门**——rc.2 的 activation descriptor 不带 persona（Q-4 §a/F-5），新形走
+   * `presetId`。保留此字段是为了 legacy 形（0.2.0 旧 child）继续正判。
+   */
   readonly persona: string | undefined
+  /**
+   * T6-B2 新形身份面：effective preset ∈ roster 派生集时的 child preset id
+   * （`'omo-atlas'`＝atlas 席位）。缺席＝不是新形 atlas。
+   */
+  readonly presetId?: string
   /** 该会话本趟收到的任务文本（已从 messages 里抽出并 join）。 */
   readonly taskText: string
   /** 该会话是否已经注入过一次（registrar 的会话内 `WeakMap` 或会话内 marker 审计，任一命中）。 */
@@ -438,8 +448,15 @@ export function hasCommandTemplateMarker(text: string): boolean {
  * 命令模板文本而二次注入，反之亦然。
  */
 export function decideUlwExecuteActivation(input: ActivationInput): ActivationDecision {
-  const { persona, taskText, alreadyInjected, contextText } = input
-  if (!isAtlasPersona(persona)) {
+  const { persona, presetId, taskText, alreadyInjected, contextText } = input
+  // T6-B2 身份门：两形并联，**preset 优先**。preset 命中即正判，不再看 persona
+  // ——这是 plan §4.4 判定序（effective preset 在 legacy persona 之前）在本模块的
+  // 落点，也意味着「preset=omo-atlas + persona 是别家席位」这种伪造组合按
+  // rc.2 的权威面（preset）判正，legacy persona 不再是否决位。
+  // rc.2 的 activation descriptor **不带 persona**（Q-4 §a/F-5），所以旧的
+  // `isAtlasPersona(persona)` 单腿对新形恒假——保留它是为了让 0.2.0 旧 child
+  // 继续正判（legacy 回退），删掉它就是 T6 要修的漏判。
+  if (!isAtlasChildPreset(presetId) && !isAtlasPersona(persona)) {
     return { kind: 'skip', reason: 'not-atlas' }
   }
   if (alreadyInjected) {
@@ -546,6 +563,99 @@ export function readSessionCwd(session: unknown): string | undefined {
   if (!isObject(header)) return undefined
   const cwd = (header as SessionHeaderLike).cwd
   return typeof cwd === 'string' && cwd.length > 0 ? cwd : undefined
+}
+
+// ── T2a：有效工作目录（rc.2 `workingDirectory.ensure`；0.2.0-rc.2 回退）────────
+//
+// 为什么要换（plan §4.2 WP-1 + Q-9 钉测 `.omo/evidence/p65t1/q9-workingdir-probe.md`
+// §(a)/(d)）：`session.header.cwd` 是会话的**原始项目身份**；`working_directory({cd})`
+// 移动的是 rc.2 `workingDirectory` 服务的投影。读 header 的消费点在 `cd` 之后仍拿旧
+// 根去发现计划＝陈旧读。Q-9 同时钉死了取法：**首次 ensure 不发 change 事件**（新建
+// 会话投影已非 null，服务源码 :122），所以消费点必须取 **ensure 的返回值**，绝不等事件。
+//
+// 特征探测而非硬依赖：当前 pin 的 0.2.0-rc.2 **没有** `workingDirectory` 服务
+// （`dsh-subagent` 只 inject `agents`/`sessionProjections`；T2a-B2 在该安装树实测：
+// `ctx.inject(['workingDirectory'], cb)` 既不抛也不回调，`ctx.get` 返回 undefined）。
+// 因此：服务在场 → ensure；缺席 / agent 句柄不可得 / ensure 以**非 abort** 错误抛出 →
+// 回退 header.cwd（纪律②：目录读取绝不让一步失败）。**abort 类抛错是例外（R1-M2
+// 收口）**：`AbortError` / signal 已 abort 时的抛出＝fiber teardown 瞬间，回退
+// header.cwd 会用陈旧根做决策，故返回 undefined 走「cwd 不可得」短路。回退各打
+// 一行 NOTE，风格对齐 JOBS_MISSING_NOTE。
+
+/** 本 hook 消费的 `workingDirectory` 服务面（结构式收窄，只有 ensure）。 */
+export interface WorkingDirectorySurface {
+  ensure(agent: unknown, signal: AbortSignal): unknown
+}
+
+/** 把 `ctx.get` / inject 到的值收窄为 {@link WorkingDirectorySurface}。 */
+export function readWorkingDirectorySurface(candidate: unknown): WorkingDirectorySurface | undefined {
+  if (!isObject(candidate)) return undefined
+  return typeof (candidate as { readonly ensure?: unknown }).ensure === 'function'
+    ? (candidate as unknown as WorkingDirectorySurface)
+    : undefined
+}
+
+/** 结构式读 AbortSignal；载荷没带就返回 undefined（不是抛错的理由）。 */
+function readAbortSignal(candidate: unknown): AbortSignal | undefined {
+  if (!isObject(candidate)) return undefined
+  return typeof (candidate as { readonly aborted?: unknown }).aborted === 'boolean'
+    ? (candidate as unknown as AbortSignal)
+    : undefined
+}
+
+/** R1-M2：abort 类失败的识别——`AbortError` 名字，或使用的 signal 已 abort。 */
+function isAbortLikeError(error: unknown, signal: AbortSignal | undefined): boolean {
+  if (signal !== undefined && signal.aborted === true) return true
+  return typeof error === 'object' && error !== null
+    && (error as { readonly name?: unknown }).name === 'AbortError'
+}
+
+/**
+ * 一次 pre-step 的**有效工作目录**：服务在场且 `agent.session` 可达 → `ensure(agent,
+ * signal)` 的返回值；否则 `session.header.cwd`。
+ *
+ * signal 来源（任务书钉的纪律）：`agent/pre-step` 载荷在 rc.2 上**自带** `signal`
+ * （dsh-agent-loop/lib/index.js:698-703 的 waterfall 载荷含 `signal`），优先用它；
+ * 载荷没带（0.2.0 形态 / 单测夹具）才用注册期 AbortController 的 signal——它经
+ * `ctx.effect` 随本插件 fiber 中止，不会常驻泄漏。`ensure` 自身对 undefined signal
+ * 也宽容（服务源码 :188 回退 lifecycle signal），但本移植不裸传 undefined。
+ *
+ * 失败路径分两类（R1-M2 收口）：**非 abort** 的 `ensure` 抛错按纪律②回退
+ * `header.cwd`；**abort 类**抛错（`AbortError` 名字，或使用的 signal 已 abort
+ * 时的任何抛出）意味着 fiber 正在 teardown——此刻回退 `header.cwd` 等于拿陈旧
+ * 根做决策，所以返回 `undefined`，走调用方现成的「cwd 不可得」短路
+ * （`buildContextTextFor` 的 `cwd === undefined` 分支），与既有语义一致。
+ */
+export async function resolveEffectiveCwd(
+  payload: unknown,
+  agent: PreStepAgentLike | undefined,
+  session: unknown,
+  deps: Pick<UlwExecuteDeps, 'readWorkingDirectory' | 'fallbackSignal'>,
+  note: (line: string) => void,
+): Promise<string | undefined> {
+  const surface = readWorkingDirectorySurface(deps.readWorkingDirectory?.())
+  if (surface !== undefined && isObject(agent) && isObject((agent as { readonly session?: unknown }).session)) {
+    // 载荷 signal 优先；没有就用注册期的 fallbackSignal；两者都没有（纯夹具 /
+    // 极简 host）才当场铸一个——契约要求**永不裸传 undefined**，铸一个的成本是
+    // 一次 `ensure` 的生命周期，随 promise 结束即回收。
+    const signal = readAbortSignal(isObject(payload) ? payload.signal : undefined)
+      ?? deps.fallbackSignal
+      ?? new AbortController().signal
+    try {
+      const cwd = await surface.ensure(agent, signal)
+      if (typeof cwd === 'string' && cwd.length > 0) return cwd
+      note(formatUlwExecuteLine('NOTE: workingDirectory.ensure returned no cwd; falling back to session.header.cwd'))
+    } catch (err) {
+      // R1-M2：abort 类失败不回退陈旧根——返回 undefined 走「cwd 不可得」短路；
+      // 其余错误保持纪律②的 header.cwd 回退。
+      if (isAbortLikeError(err, signal)) {
+        note(formatUlwExecuteLine(`NOTE: workingDirectory.ensure aborted (${describeError(err)}); effective cwd unavailable, no header.cwd fallback`))
+        return undefined
+      }
+      note(formatUlwExecuteLine(`NOTE: workingDirectory.ensure failed (${describeError(err)}); falling back to session.header.cwd`))
+    }
+  }
+  return readSessionCwd(session)
 }
 
 /**
@@ -773,6 +883,23 @@ export interface UlwExecuteDeps {
   readonly readJobs: () => JobsSurface | undefined
   /** 诊断口（registrar 传 console.warn；单测传收集器）。 */
   readonly log: (line: string) => void
+  /**
+   * T2a：延迟获取的 `workingDirectory` 服务（**提供者**而不是值——服务可能与本
+   * 插件同批创建，注册时 `get` 还是 undefined）。缺席＝回退 `header.cwd`；单测
+   * 夹具不提供它也保持合法。
+   */
+  readonly readWorkingDirectory?: () => WorkingDirectorySurface | undefined
+  /**
+   * T6-B2：延迟获取的 **effective-preset 读面**（提供者而不是值——`agentPresets`
+   * registry 可能与本插件同批创建，注册期 `ctx.get` 还是 undefined；晚到的 inject
+   * 回调必须能让消费点看见，否则新形 child 会被永久判成 legacy 而漏判）。
+   * 缺席＝只走 legacy persona 回退＝T6 之前的行为（fail-open，见 identity.ts）。
+   */
+  readonly readIdentityProjections?: () => PresetProjectionsLike | undefined
+  /** 载荷没有自带 `signal` 时给 `ensure` 用的注册期取消（见 {@link resolveEffectiveCwd}）。 */
+  readonly fallbackSignal?: AbortSignal
+  /** 本会话用过的 effective cwd 记账（T2a 缓存键失效的唯一来源；缺席＝不记账）。 */
+  readonly rememberCwd?: (session: unknown, cwd: string) => void
   /** 时钟（单测可注入固定值；生产用 `new Date().toISOString()`）。 */
   readonly now: () => string
 }
@@ -876,6 +1003,14 @@ function logSafely(deps: UlwExecuteDeps, line: string): void {
  */
 export function createUlwExecuteListener(deps: UlwExecuteDeps): PreStepListener {
   const injected = new WeakMap<object, true>()
+  // T2a：回退 NOTE 每个 listener 实例最多一行——「服务缺席」是部署事实，不是每步
+  // 都要重复的事件；ensure 抛错同样只响一次，之后安静走 header.cwd。
+  let noted = false
+  const noteOnce = (line: string): void => {
+    if (noted) return
+    noted = true
+    logSafely(deps, line)
+  }
   return async (payload, next) => {
     const delegate = next as PreStepNextLike
     // The `next()` calls are deliberately OUTSIDE the try (discipline ②, the
@@ -888,7 +1023,7 @@ export function createUlwExecuteListener(deps: UlwExecuteDeps): PreStepListener 
     // mutually exclusive delegates below (catch = fail open, fall-through =
     // success) make `next()` run exactly once per invocation.
     try {
-      await runUlwExecuteStep(deps, payload, injected)
+      await runUlwExecuteStep(deps, payload, injected, noteOnce)
     } catch (err) {
       // FAIL OPEN（纪律②）：pre-step 抛错会让整步失败；不注入是安全方向。
       logSafely(deps, formatUlwExecuteFailureLine('listener failed', err))
@@ -913,25 +1048,49 @@ async function runUlwExecuteStep(
   deps: UlwExecuteDeps,
   payload: unknown,
   injected: WeakMap<object, true>,
+  noteOnce: (line: string) => void,
 ): Promise<void> {
   const agent = readPreStepAgent(payload)
   if (agent === undefined || typeof agent.inject !== 'function') return
   const session = readAgentSession(agent)
-  const identity = readDescriptorIdentity(session)
+  // T6-B2：身份判定改接 B1 的唯一数据层（经 `readAtlasIdentity` 包装，它顺手取
+  // label）。旧的 `readDescriptorIdentity` 单腿在 rc.2 上对新形恒不可判（activation
+  // descriptor 无 persona，Q-4 §a/F-5）；新源先判 child 再看 effective preset，
+  // legacy persona 只在 preset 不在已知子 preset 集内时回退。
+  const identity = readAtlasIdentity(session, {
+    knownChildPresetIds: ULW_KNOWN_CHILD_PRESET_IDS,
+    projections: deps.readIdentityProjections?.(),
+  })
   if (!identity.found) {
-    // 非委派子会话（没有 descriptor）：本 hook 不适用（上游的对应形态是
-    // 「没有命令 marker」）。不记日志——这是绝大多数 pre-step 的常态。
+    // 身份不可判定：绝大多数是**主会话**（`header.origin` 缺席 ⇒ `child:false`），
+    // 本 hook 不适用（上游的对应形态是「没有命令 marker」）。不记日志——这是绝大多数
+    // pre-step 的常态。
+    //
+    // ⚠️ 剩下的静默形态是 `undecidable` child（child 但投影面读不到 preset、descriptor
+    // 又不带 persona）——**这是 fail-open（纪律②），不是正确判定**：它降级为「不触发」，
+    // 绝不「对所有人触发」。已在 identity.ts 头部登记。
     return
   }
   const workLabel = identity.label
   const alreadyInjected = (isObject(session) && injected.has(session))
     || hasContextMarkerInSession(session)
   const taskText = readDelegationTaskText(payload)
-  const built = alreadyInjected || !isAtlasPersona(identity.persona)
-    ? { text: '', selection: undefined, directory: '' }
-    : buildContextTextFor(deps, session, taskText)
+  // 两形并联（preset 形 + legacy persona 形），见 `isAtlasIdentity`。
+  const needsContext = !alreadyInjected && isAtlasIdentity(identity)
+  // T2a：目录解析提到构建上下文**之前**，解析结果作参传给 `buildContextTextFor`
+  // （那个函数因此保持纯函数：它不再读 `session.header.cwd`，只接收目录）。
+  // 只在真的需要构建上下文时才 ensure——非 atlas / 已注入的绝大多数 pre-step
+  // 不该为一份用不上的目录多打一次服务调用。
+  const effectiveCwd = needsContext
+    ? await resolveEffectiveCwd(payload, agent, session, deps, noteOnce)
+    : undefined
+  if (needsContext && effectiveCwd !== undefined) deps.rememberCwd?.(session, effectiveCwd)
+  const built = needsContext
+    ? buildContextTextFor(deps, session, taskText, effectiveCwd)
+    : { text: '', selection: undefined, directory: '' }
   const decision = decideUlwExecuteActivation({
     persona: identity.persona,
+    presetId: identity.presetId,
     taskText,
     alreadyInjected,
     contextText: built.text,
@@ -972,13 +1131,16 @@ function buildContextTextFor(
   deps: UlwExecuteDeps,
   session: unknown,
   taskText: string,
+  cwd: string | undefined,
 ): {
   readonly text: string
   readonly selection: PlanSelection | undefined
   readonly directory: string
   readonly branch?: string
 } {
-  const cwd = readSessionCwd(session)
+  // T2a：`cwd` 是**入参**（调用方在 pre-step 里解析出的 effective cwd：rc.2 =
+  // `workingDirectory.ensure` 的返回值，0.2.0-rc.2 = `header.cwd` 回退）。本函数
+  // 因此仍是纯函数——它不再自己碰会话身份。
   if (cwd === undefined) {
     // 没有工作区根 → 计划发现无输入 → 空文档（判定树会返回 no-plans 文案，
     // 但空 cwd 连 `.omo/plans` 都拼不出来，直接短路比伪造一个路径诚实）。
@@ -1121,6 +1283,35 @@ export function readJobsService(ctx: HooksRegistrationContext): JobsSurface | un
  * 本文件不写第二个事件字面量（纪律④）。`session/disposed` 是生命周期事件，
  * 不是本 hook 的替代主事件（与 prometheus-md-only.ts:749 的形态一致）。
  */
+/**
+ * workingDirectory 注册末尾**不可观测**的 NOTE 行（D-T2aB2-T1 + R2-I-3 文案收口；
+ * 与 JOBS_MISSING_NOTE 同形态、注册测试逐字钉死）。注册末尾句柄仍为 undefined
+ * （含 0.2.0-rc.2 实测的 never-fires 形态，raw
+ * `.omo/evidence/p65t2a/b2/inject-absence-probe.out.txt`）时经 `console.warn`
+ * 恰好一次——**语义是"not observable at registration"，不是缺席终判**：若后续
+ * inject 回调观测到服务在场，消费点切到 ensure 读数并打 service observed 行，
+ * 本 NOTE 不追发、也不回收；不是每次读取（apply 期的 console.log 流被
+ * registration.test.ts 逐字钉死，故走 warn 通道）。
+ */
+export const WORKING_DIRECTORY_MISSING_NOTE =
+  `[omo-hooks] ${ULW_EXECUTE_ID} NOTE: workingDirectory service not observable at registration; `
+  + 'effective cwd falls back to session.header.cwd unless a later inject callback observes it (this note is not re-emitted)'
+
+/**
+ * T6-B2：注册末尾 **effective-preset 读面仍不可观测** 的 NOTE 行（与
+ * `WORKING_DIRECTORY_MISSING_NOTE` / `JOBS_MISSING_NOTE` 同形态：一次注册恰好一行，
+ * `console.warn` 通道，永不 per-read）。语义同样是 **"not observable at registration"，
+ * 不是缺席终判**——晚到的 inject 回调若观测到 `agentPresets`/`sessionProjections`，
+ * 消费点切到 preset 腿并打 `effective-preset face observed` 行，本 NOTE 不追发也不回收。
+ *
+ * 为什么这条 NOTE 必须存在：面缺席时 atlas 判定只剩 legacy persona 回退，而 rc.2 的
+ * activation descriptor **不带 persona**（Q-4 §a/F-5）⇒ 新形 atlas child **漏判且静默**。
+ * 没有这行，那个降级就完全没有可观测痕迹（fail-open 必须 loud，纪律②）。
+ */
+export const IDENTITY_PRESET_PROJECTIONS_MISSING_NOTE =
+  `[omo-hooks] ${ULW_EXECUTE_ID} NOTE: effective-preset face (agentPresets/sessionProjections) not observable at registration; `
+  + 'atlas child detection degrades to the legacy descriptor-persona fallback and cannot see rc.2 children unless a later inject callback observes it (this note is not re-emitted)'
+
 export const registerUlwExecute: HookRegistrar = (
   ctx: HooksRegistrationContext,
   entry: HookManifestEntry,
@@ -1135,6 +1326,59 @@ export const registerUlwExecute: HookRegistrar = (
     ))
   })
   const blocks = buildStaticTextBlocks()
+
+  // T2a：**缓存键＝解析出的 effective cwd**（不是 `header.cwd`）。`cd` 之后的第一
+  // 次激活因此以新目录为键、读到新目录的清单；旧目录的记忆仍然各归其键，不会把
+  // 上一处的清单当成这一处的。
+  //
+  // 失效＝per-session WeakMap（会话对象 → 本会话用过的 effective cwd 集合），
+  // `session/disposed` 时逐键 invalidate：语义仍是「按工作区根丢弃记忆」，只是
+  // 比旧实现精确——旧实现只记得 `header.cwd` 这一个键，`cd` 过的会话 dispose 后
+  // 它在别处生成的键就永久留在 Map 里（陈旧清单能活得比会话久）。
+  const usedCwds = new WeakMap<object, Set<string>>()
+
+  // T2a：`workingDirectory` 延迟获取，与下面的 `jobs` 完全同形（同一 loader 竞争，
+  // 见 background-notification 的 WHY 段）。**必须是提供者闭包而不是值**：注入回调
+  // 晚于这里构建 deps。缺席＝回退 `header.cwd`——当前 pin 的 0.2.0-rc.2 就没有这个
+  // 服务（实测 `inject` 不抛不回调、`get` 为 undefined），required 会让整行注册失败。
+  let workingDirectory = readWorkingDirectorySurface(
+    typeof ctx.get === 'function' ? ctx.get('workingDirectory') : undefined,
+  )
+  // D-T2aB2-T1：注册期**一次性**旗标，覆盖三种缺席形态（get 未命中 /
+  // inject 回调触发但无服务 / never-fires）。声明在 inject 武装之前，
+  // 两个发射点共享同一旗标，保证任何形态下都恰好一行。
+  let wdMissingNoted = false
+  const noteWorkingDirectoryMissing = (): void => {
+    if (wdMissingNoted || workingDirectory !== undefined) return
+    wdMissingNoted = true
+    try {
+      console.warn(WORKING_DIRECTORY_MISSING_NOTE)
+    } catch {
+      // 诊断绝不让注册失败（纪律②）。
+    }
+  }
+  if (workingDirectory === undefined && typeof ctx.inject === 'function') {
+    try {
+      ctx.inject(['workingDirectory'], (injected) => {
+        const discovered = readWorkingDirectorySurface(injected.workingDirectory)
+          ?? readWorkingDirectorySurface(typeof injected.get === 'function' ? injected.get('workingDirectory') : undefined)
+        if (discovered !== undefined) {
+          workingDirectory = discovered
+          console.log(formatUlwExecuteLine('workingDirectory service observed; effective cwd read from ensure()'))
+          return
+        }
+        noteWorkingDirectoryMissing()
+      })
+    } catch (err) {
+      console.warn(formatUlwExecuteFailureLine('ctx.inject("workingDirectory") failed', err))
+    }
+  }
+
+  // 注册期取消：pre-step 载荷在 rc.2 上自带 signal（dsh-agent-loop :698-703），
+  // 这里只兜住载荷没带的情形；`ctx.effect` 让它随本插件 fiber 中止（纪律①：
+  // 注册的东西随 fiber 回收，不常驻）。
+  const disposal = new AbortController()
+  if (typeof ctx.effect === 'function') ctx.effect(() => () => disposal.abort())
 
   let jobs = readJobsService(ctx)
   if (jobs === undefined && typeof ctx.inject === 'function') {
@@ -1157,10 +1401,69 @@ export const registerUlwExecute: HookRegistrar = (
     console.log(JOBS_MISSING_NOTE)
   }
 
+  // ── T6-B2：effective-preset 读面的延迟获取（与上面 `jobs`/`workingDirectory` 同形）──
+  // 为什么必须延迟而不是注册期一次性 `ctx.get`：rc.2 的 `agentPresets` registry 可能
+  // 与本插件同批创建，注册期严格读为 undefined（cordis `get` 对未 ACTIVE 的 fiber 返回
+  // undefined）。一次性获面 ⇒ 整个进程生命周期只走 legacy persona 回退 ⇒ 而 rc.2 的
+  // activation descriptor **不带 persona**（Q-4 §a/F-5）⇒ **新形 atlas child 永久漏判**
+  // （静默 fail-open，正是 T6 要修的 P1）。晚到的 inject 回调刷新这个变量，消费点经
+  // 提供者闭包现读，于是「晚可见」不再等于「永不可见」。
+  let identityProjections = narrowPresetProjections(
+    typeof ctx.get === 'function' ? ctx.get('agentPresets') : undefined,
+  ) ?? narrowPresetProjections(
+    typeof ctx.get === 'function' ? ctx.get('sessionProjections') : undefined,
+  )
+  let identityFaceNoted = false
+  const noteIdentityFaceMissing = (): void => {
+    if (identityFaceNoted || identityProjections !== undefined) return
+    identityFaceNoted = true
+    try {
+      console.warn(IDENTITY_PRESET_PROJECTIONS_MISSING_NOTE)
+    } catch {
+      // 诊断绝不让注册失败（纪律②）。
+    }
+  }
+  if (identityProjections === undefined && typeof ctx.inject === 'function') {
+    // 两个面各自一条臂：rc.2 只有 `agentPresets`、0.2.0 只有 `sessionProjections`，
+    // 合成一条 inject 会在两版本上都永不触发（inject 要求列出的依赖全部在场）。
+    for (const name of ['agentPresets', 'sessionProjections'] as const) {
+      try {
+        ctx.inject([name], (injected) => {
+          const discovered = narrowPresetProjections(injected[name])
+            ?? narrowPresetProjections(typeof injected.get === 'function' ? injected.get(name) : undefined)
+          if (discovered === undefined) {
+            noteIdentityFaceMissing()
+            return
+          }
+          // **registry 面优先**（child-identity.ts 固定的分派序）：`sessionProjections`
+          // 先到时不被 registry 之外的面覆盖，registry 晚到则翻案接管。
+          if (name === 'agentPresets' || identityProjections === undefined) {
+            identityProjections = discovered
+          }
+          console.log(formatUlwExecuteLine(`effective-preset face observed via "${name}"; atlas identity reads the preset lane`))
+        })
+      } catch (err) {
+        console.warn(formatUlwExecuteFailureLine(`ctx.inject("${name}") failed`, err))
+      }
+    }
+  }
+  // 注册末尾：两个面都不可观测 ⇒ 恰好一行具名 NOTE（晚到的 inject 回调不追发也不
+  // 回收）。缺这行，「新形 atlas 判不出」就没有任何可观测痕迹（纪律②）。
+  noteIdentityFaceMissing()
+
   const listener = createUlwExecuteListener({
     blocks,
     inventoryFor: inventory.inventoryFor,
     readJobs: () => jobs,
+    readWorkingDirectory: () => workingDirectory,
+    readIdentityProjections: () => identityProjections,
+    fallbackSignal: disposal.signal,
+    rememberCwd: (session, cwd) => {
+      if (typeof session !== 'object' || session === null) return
+      const used = usedCwds.get(session) ?? new Set<string>()
+      used.add(cwd)
+      usedCwds.set(session, used)
+    },
     log: (line) => console.warn(line),
     now: () => new Date().toISOString(),
   })
@@ -1170,19 +1473,44 @@ export const registerUlwExecute: HookRegistrar = (
   // 幂等守卫的 WeakMap 是 listener 闭包内的；这条注册是**兜底**：将来若守卫
   // 改成强引用，会话回收的清理点已经就位（纪律⑤）。
   //
-  // PR #9 评审 F3：它同时是**计划清单缓存的失效边界**。键是 cwd（会跨会话复用），
-  // 所以按被回收会话的 `header.cwd` 丢掉那一条记忆；下一次同一工作区根的激活重新
+  // PR #9 评审 F3：它同时是**计划清单缓存的失效边界**。T2a 之后键是**effective
+  // cwd**（rc.2 = `ensure` 返回值），所以失效不再是「猜一个 `header.cwd`」，而是
+  // 逐键丢掉**本会话真的用过**的那些目录（`usedCwds`）；下一次同一目录的激活重新
   // 触盘，长命进程里新建/改写的计划因此可见。payload 是 `session/disposed(session)`
   // （dsh-session/lib/types/index.d.ts:50），畸形载荷只是少失效一次，绝不上抛。
   //
-  // 仲裁注记（评审质疑①，PR #9 第二轮）：同一个 cwd 上若有**多个活会话**，其中一个
-  // dispose 会连带丢掉这条 cwd 的记忆，于是其余活会话在**下一次 pre-step** 多读一次盘
-  // （一次 `readPlanInventory`）。这是**有意选择**，不是遗漏：失效按 cwd 而不是按
-  // session，是因为缓存的键就是 cwd；代价是每个幸存会话一次多余的读盘，方向与上游
-  // 「每次激活重读清单」同向（多读不多用），既无害也不改变任何判定——缓存失效只影响
-  // 「何时再读」，不影响读到什么。这里明说，而不是让读者从「cwd 会跨会话复用」自行推出。
+  // 仲裁注记（评审质疑①，PR #9 第二轮，按 T2a 新现实改写）：键是目录、会跨会话
+  // 复用，所以一个会话 dispose 掉某个键时，**同一目录上的其他活会话**下一次
+  // pre-step 会多读一次盘（一次 `readPlanInventory`）。这是**有意选择**，不是遗漏：
+  // 失效按目录而不是按 session，是因为缓存的键就是目录；代价是每个幸存会话一次多余
+  // 的读盘，方向与上游「每次激活重读清单」同向（多读不多用），不改变任何判定——
+  // 失效只影响「何时再读」，不影响读到什么。
+  //
+  // **为什么本轮不需要订阅 `working-directory/change`**（任务书要求的显式分析）：
+  //   ① 初值取不到——Q-9 钉死首次 `ensure` **不发** change 事件（新建会话投影已非
+  //      null），靠事件建 cwd 会让消费端首帧死等，所以读值一律走 `ensure` 返回值；
+  //   ② 变更基本不需要——**未注入会话**的 pre-step 每次都重新 `ensure` 取当前值，
+  //      `cd` 之后的下一步自然落在新键上、读到新清单；不存在「事件未到而读到旧值」
+  //      的窗口。**R1-M1 收窄的准确范围**：该「每次 pre-step 重新 ensure」只对
+  //      **未注入会话**成立——`runUlwExecuteStep` 里 `needsContext = !alreadyInjected
+  //      && isAtlasPersona(…)`，**已注入会话**经 needsContext 短路，ensure 根本不跑，
+  //      同会话 `cd` 之后不产生新缓存键、不重读清单。这是注入幂等守卫的既有行为
+  //      （同一会话不再二次注入；目录只在真要注入时才读），本注记如实登记该边界，
+  //      不发明新行为；若 T2b/T8 要求「同会话重注入 / cd 后同会话跟进新键」，
+  //      须先改守卫语义，另行裁决（测试钉住的是登记语义，不是新行为）。
+  //   ③ 失效已经闭合——会话存活期间不同 cwd 各自独立键、各读各的，会话结束时
+  //      `usedCwds` 逐键 invalidate（比旧实现多清掉的正是 `cd` 出来的键）。
+  // 事件负载 `{cwd}` 也只带新值、不带会话身份（Q-9 §(b)），拿它做失效反而需要再反查
+  // 会话，信息量不如现成的 `session/disposed`。⇒ 加订阅只会多一条状态同步路径，
+  // 修不了任何真实缺陷；若将来缓存改成跨会话共享的长命快照，再回来补这一路。
   ctx.on('session/disposed', (session) => {
-    const cwd = readSessionCwd(session)
-    if (cwd !== undefined) inventory.invalidate(cwd)
+    if (typeof session !== 'object' || session === null) return
+    const used = usedCwds.get(session)
+    if (used === undefined) return
+    for (const cwd of used) inventory.invalidate(cwd)
+    usedCwds.delete(session)
   })
+  // D-T2aB2-T1：注册末尾。get 未命中 / never-fires → 恰好这一行 NOTE；
+  // 服务已经拿到（get 命中或 inject 回调已跑过并赋值）时是 no-op。
+  noteWorkingDirectoryMissing()
 }

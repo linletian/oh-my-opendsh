@@ -283,6 +283,20 @@ export interface ReadmeInjectorDeps {
   readonly readRemainingTokens?: RemainingTokenReader
   /** Upstream's `log(...)` sink for a skipped README. */
   readonly logFailure: (message: string, detail: ReadmeFailureDetail) => void
+  /**
+   * T2a: the rc.2 `workingDirectory` service (its `ensure` is the walk-boundary
+   * source). OPTIONAL by design — the pinned 0.2.0-rc.2 does not provide it, and
+   * every unit fake stays legal; absence means "read `header.cwd`".
+   */
+  readonly readWorkingDirectory?: () => WorkingDirectorySurface | undefined
+  /** Cancellation for `ensure` when the payload carries no `signal` of its own. */
+  readonly fallbackSignal?: AbortSignal
+  /**
+   * NOTE sink for the cwd-resolution fallback (T2a). The registrar passes
+   * `console.warn`; a fake may collect. Absent ⇒ silent, matching the pre-T2a
+   * behaviour of every existing fake.
+   */
+  readonly logNote?: (line: string) => void
 }
 
 /** The injector's fiber-scoped face (one instance per registration). */
@@ -389,6 +403,80 @@ export function readSessionCwd(session: unknown): string | undefined {
   return readStringField((session as { readonly header?: unknown }).header, 'cwd')
 }
 
+/** The one face of rc.2's `workingDirectory` service this hook consumes. */
+export interface WorkingDirectorySurface {
+  ensure(agent: unknown, signal: AbortSignal): unknown
+}
+
+/** Narrow a `ctx.get` / injected value to {@link WorkingDirectorySurface}. */
+export function readWorkingDirectorySurface(candidate: unknown): WorkingDirectorySurface | undefined {
+  if (!isObject(candidate)) return undefined
+  return typeof (candidate as { readonly ensure?: unknown }).ensure === 'function'
+    ? (candidate as WorkingDirectorySurface)
+    : undefined
+}
+
+/** An `AbortSignal`, structurally; anything else means "no payload signal". */
+function readAbortSignal(candidate: unknown): AbortSignal | undefined {
+  if (!isObject(candidate)) return undefined
+  return typeof (candidate as { readonly aborted?: unknown }).aborted === 'boolean'
+    ? (candidate as AbortSignal)
+    : undefined
+}
+
+/** R1-M2: abort-shaped failure recognition — `AbortError`, or any throw on an already-aborted signal. */
+function isAbortLikeError(error: unknown, signal: AbortSignal): boolean {
+  if (signal.aborted === true) return true
+  return typeof error === 'object' && error !== null
+    && (error as { readonly name?: unknown }).name === 'AbortError'
+}
+
+/**
+ * T2a (plan §4.2 / Q-9 §(a)(d)): the WALK BOUNDARY is the session's EFFECTIVE
+ * working directory, not its original project root. On rc.2 that lives in the
+ * `workingDirectory` projection, which `working_directory({cd})` moves; the
+ * consumer must read the value `ensure` RETURNS (a first-touch `ensure` emits no
+ * `working-directory/change` event, so waiting for one would hang the boundary).
+ * Service absent, agent handle unreachable, or `ensure` throwing with a NON-abort
+ * error ⇒ `header.cwd` (legacy path, fail-open discipline ② — an unreadable
+ * boundary means "skip this injection", never a failed read). R1-M2 carve-out: an
+ * abort-shaped throw (`AbortError`, or any throw on an already-aborted signal)
+ * means fiber teardown — `header.cwd` there would be a STALE boundary, so the
+ * resolver returns `undefined` and the caller takes its existing "no boundary ⇒
+ * skip" short-circuit. The absent/failed fallback logs once per injector
+ * instance: it is a deployment fact, not a per-read event.
+ */
+export async function resolveEffectiveCwd(
+  exec: unknown,
+  session: unknown,
+  deps: Pick<ReadmeInjectorDeps, 'readWorkingDirectory' | 'fallbackSignal'>,
+  note: (line: string) => void,
+): Promise<string | undefined> {
+  const agent = isObject(exec) ? (exec as { readonly agent?: unknown }).agent : undefined
+  const surface = readWorkingDirectorySurface(deps.readWorkingDirectory?.())
+  if (surface !== undefined && isObject(agent) && isObject((agent as { readonly session?: unknown }).session)) {
+    // 载荷 signal 优先，其次注册期 fallbackSignal；两者都没有（纯夹具 / 极简 host）
+    // 才当场铸一个——契约要求**永不裸传 undefined**。
+    const signal = readAbortSignal((exec as { readonly signal?: unknown }).signal)
+      ?? deps.fallbackSignal
+      ?? new AbortController().signal
+    try {
+      const cwd = await surface.ensure(agent, signal)
+      if (typeof cwd === 'string' && cwd.length > 0) return cwd
+      note('[directory-readme-injector] NOTE: workingDirectory.ensure returned no cwd; falling back to session.header.cwd')
+    } catch (error) {
+      // R1-M2：abort 类失败不回退陈旧 header.cwd（teardown 瞬间的边界＝陈旧根）——
+      // 返回 undefined，走调用方现成的 rootDir===undefined「跳过注入」短路。
+      if (isAbortLikeError(error, signal)) {
+        note(`[directory-readme-injector] NOTE: workingDirectory.ensure aborted (${describeError(error)}); walk boundary unavailable, no header.cwd fallback`)
+        return undefined
+      }
+      note(`[directory-readme-injector] NOTE: workingDirectory.ensure failed (${describeError(error)}); falling back to session.header.cwd`)
+    }
+  }
+  return readSessionCwd(session)
+}
+
 /** The session id, used ONLY for the failure detail (upstream logged it). */
 function readSessionId(session: unknown): string | undefined {
   if (!isObject(session)) return undefined
@@ -438,6 +526,17 @@ function describeError(error: unknown): string {
 export function createDirectoryReadmeInjector(deps: ReadmeInjectorDeps): DirectoryReadmeInjector {
   const sessionDirectoryCaches = new WeakMap<object, Set<string>>()
 
+  let noted = false
+  const noteOnce = (line: string): void => {
+    if (noted) return
+    noted = true
+    try {
+      deps.logNote?.(line)
+    } catch {
+      // Diagnostics never fail a read (discipline ②).
+    }
+  }
+
   function cacheFor(session: object): Set<string> {
     const existing = sessionDirectoryCaches.get(session)
     if (existing !== undefined) return existing
@@ -455,7 +554,10 @@ export function createDirectoryReadmeInjector(deps: ReadmeInjectorDeps): Directo
 
     const session = readExecutionSession(exec)
     if (!isObject(session)) return undefined
-    const rootDir = readSessionCwd(session)
+    // T2a: the boundary is the EFFECTIVE cwd (`workingDirectory.ensure` on rc.2,
+    // `header.cwd` on the pinned 0.2.0-rc.2), resolved once per read; the note is
+    // logged at most once per injector because the fallback is a deployment fact.
+    const rootDir = await resolveEffectiveCwd(exec, session, deps, noteOnce)
     // 前置① point 2: a session without a cwd has no walk boundary — skip.
     if (rootDir === undefined) return undefined
 
@@ -491,9 +593,15 @@ export function createDirectoryReadmeInjector(deps: ReadmeInjectorDeps): Directo
     }
 
     if (injected === '') return undefined
+    // T8-B3 (b-1): OUR content face only — the text the read tool produced goes
+    // through the activation table; the README block appended below stays verbatim
+    // (a project file is not a vendor skill, and this gate does not own it).
     return {
       kind: 'accept',
-      content: [{ type: 'text', text: `${readRenderedText(result)}${injected}` }],
+      content: [{
+        type: 'text',
+        text: `${rewriteVendorReadTextForShape(readReadPath(exec), readRenderedText(result))}${injected}`,
+      }],
     }
   }
 
@@ -545,7 +653,27 @@ async function handleDirectoryReadmeInjection(
   } catch {
     return delegate()
   }
-  if (decision === undefined) return delegate()
+  if (decision === undefined) {
+    // T8-B3 (b-1): chain order untouched — delegate FIRST, then look at what the
+    // downstream chain returned. A vendor `read` whose text the chain accepted gets
+    // the same table; anything unrecognised is handed back byte-for-byte, because
+    // this gate rewrites its OWN copy face only.
+    // T8-B4 (D3, tester overstatement closed): `decide()` returns `undefined` for
+    // TWO different reasons — "not a `read`" (`isReadExecution`, :553) and "a
+    // `read` this gate has nothing to say about". This arm only ever claimed the
+    // second, so the tool name is re-checked HERE before any rewrite: a non-`read`
+    // execution (a `bash` stdout, a `grep` hit) is handed back untouched instead of
+    // being scanned for vendor-copy phrases. Narrowing only — every `read` that
+    // reached this line before still does, and the `next()`-first order is intact
+    // (`grep` still delegates exactly once, `directory-readme-injector.test.ts` ⑮).
+    if (!isReadExecution(exec)) return delegate()
+    const downstream = await delegate()
+    const text = acceptDecisionText(downstream)
+    if (text === undefined) return downstream
+    const rewritten = rewriteVendorReadTextForShape(readReadPath(exec), text)
+    if (rewritten === text) return downstream
+    return { kind: 'accept', content: [{ type: 'text', text: rewritten }] }
+  }
   return decision
 }
 
@@ -556,16 +684,78 @@ async function handleDirectoryReadmeInjection(
  * life-cycle events are this module's own constants (a row has ONE primary event
  * — index.ts discipline ④).
  */
+/**
+ * D-T2aB2-T1 (observability): the registration-time NOTE when the
+ * `workingDirectory` service handle is still `undefined` at the END of
+ * registration — including the NEVER-FIRES shape measured on the pinned
+ * 0.2.0-rc.2 install (`ctx.inject(['workingDirectory'], cb)` neither throws
+ * nor fires; raw: `.omo/evidence/p65t2a/b2/inject-absence-probe.out.txt`).
+ * Without this line the walk boundary silently stays `header.cwd`. R2-I-3
+ * wording: the NOTE records "not observable at registration" — NOT a final
+ * absence verdict; if a later inject callback observes the service, the
+ * boundary switches to `ensure()` reads and this note is not re-emitted. One
+ * grep-stable constant, `console.warn` (never `console.log` — the apply-time
+ * stream is pinned verbatim by registration.test.ts), ONCE per registration,
+ * never per read.
+ */
+export const WORKING_DIRECTORY_MISSING_NOTE = '[directory-readme-injector] NOTE: workingDirectory service not observable at registration; walk boundary falls back to session.header.cwd unless a later inject callback observes it (this note is not re-emitted)'
+
 export const registerDirectoryReadmeInjector: HookRegistrar = (
   ctx: HooksRegistrationContext,
   entry: HookManifestEntry,
 ) => {
+  // T2a: `workingDirectory` is acquired lazily (the same loader-batch race as
+  // ulw-execute's `jobs`) and stays OPTIONAL: the pinned 0.2.0-rc.2 publishes no
+  // such service, where a required dependency would take this row's registration
+  // down with it (verified on that install tree — injecting the absent name
+  // neither throws nor fires, and `ctx.get` returns `undefined`). The
+  // registration-scoped AbortController covers a payload that carries no `signal`
+  // of its own; `ctx.effect` ties its abort to this plugin fiber so the
+  // controller cannot outlive the hook.
+  let workingDirectory = readWorkingDirectorySurface(
+    typeof ctx.get === 'function' ? ctx.get('workingDirectory') : undefined,
+  )
+  // D-T2aB2-T1: ONE registration-scoped one-shot for the absent-service shapes
+  // (get-miss + inject-fires-but-absent + never-fires). Declared before the
+  // inject arm so both emission points share the flag.
+  let wdMissingNoted = false
+  const noteWorkingDirectoryMissing = (): void => {
+    if (wdMissingNoted || workingDirectory !== undefined) return
+    wdMissingNoted = true
+    try {
+      console.warn(WORKING_DIRECTORY_MISSING_NOTE)
+    } catch {
+      // Diagnostics never fail a registration (discipline ②).
+    }
+  }
+  if (workingDirectory === undefined && typeof ctx.inject === 'function') {
+    try {
+      ctx.inject(['workingDirectory'], (injected) => {
+        const discovered = readWorkingDirectorySurface(injected.workingDirectory)
+          ?? readWorkingDirectorySurface(typeof injected.get === 'function' ? injected.get('workingDirectory') : undefined)
+        if (discovered !== undefined) {
+          workingDirectory = discovered
+          console.log('[directory-readme-injector] NOTE: workingDirectory service observed; walk boundary read from ensure()')
+          return
+        }
+        noteWorkingDirectoryMissing()
+      })
+    } catch (err) {
+      console.warn(`[directory-readme-injector] NOTE: ctx.inject("workingDirectory") failed (${describeError(err)}); walk boundary falls back to session.header.cwd`)
+    }
+  }
+  const disposal = new AbortController()
+  if (typeof ctx.effect === 'function') ctx.effect(() => () => disposal.abort())
+
   const injector = createDirectoryReadmeInjector({
     fs: {
       access: (path) => fsAccess(path),
       readFile: (path) => fsReadFile(path, 'utf-8'),
     },
     readRemainingTokens: buildRemainingTokenReader(ctx),
+    readWorkingDirectory: () => workingDirectory,
+    fallbackSignal: disposal.signal,
+    logNote: (line) => console.warn(line),
     logFailure: (message, detail) => {
       console.warn(message, detail)
     },
@@ -577,4 +767,235 @@ export const registerDirectoryReadmeInjector: HookRegistrar = (
   ctx.on(DIRECTORY_README_INJECTOR_DISPOSED_EVENT, (session) => {
     injector.onSessionDisposed(session)
   })
+  // D-T2aB2-T1: end of registration. `get`-miss / never-fires → this fires the
+  // single NOTE (a service already reachable via `ctx.get` or an inject callback
+  // that ran makes it a no-op); the flag keeps every shape at exactly one line.
+  noteWorkingDirectoryMissing()
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// T8-B3 (路径 b / b-1 叠加) — vendor skills·references 读取结果的 activation 形改写。
+//
+// 主线程裁定：b-2（并行新增一条闸 `read` 的 post-execute 行）**禁用**；本改写
+// **叠加**在既有 `directory-readme-injector` 的 read 闸内，链序原样保持：
+//   · 本闸**有 decision 时依旧 `return decision`、不 `next()`**（原 :535-549 语义
+//     一字不动），只在重建 content 时把**属于自己读到的那段正文**过一遍表；
+//   · 本闸**无 decision 时依旧先 `await next()`**（链序不变），再只看下游返回的
+//     accept decision 里那段文本；形态不认识（`value` 替换 / 非纯文本 / 多块）就
+//     **原样交回**——本闸不重铸别人的内容面。
+// 路径闸：只有落在 vendor skills / prompts-team 前缀下的读取才被改写；README 注入块
+// 是项目自有文件，本表不碰（负例套件逐条钉）。
+// ─────────────────────────────────────────────────────────────────────────────
+// --- T8-B3 文案面：activation 形改写（已知旧 API 短语 → rc.2 新契约等价句）------
+// R2-M-5: ONLY the enumerated phrases below; no generic rewriting; vendor bytes
+// untouched (this runs on the text the model is about to see).
+// Shape (F1 · ARB-4 C2 single form): the copy has ONE form — always rewrite.
+// The shape reader and its legacy/unresolved identity arms retired with the
+// consumer-side shape verdict; on a host without the activation face the
+// producer registers nothing at all (DP-2), so this path never serves a
+// contract the host lacks.
+// Fence: inside a ``` block the knob is DELETED (rc.2 `subagent` has no background
+// parameter, dsh-tool-subagent/lib/index.js:355-396 — inventing one is worse).
+
+/** The single copy form's name (F1 · ARB-4 C2: fact marker, no verdict). */
+export const ACTIVATION_COPY_SHAPE = 'child-preset'
+
+/** One known old-API phrase and what replaces it, per face (code vs prose). */
+export interface ActivationCopyRule {
+  readonly id: string
+  readonly pattern: RegExp
+  readonly inCode: string
+  readonly inProse: string
+  readonly why: string
+}
+
+/** ORDER IS LOAD-BEARING: specific phrases before the generic residue rules. */
+export const ACTIVATION_COPY_RULES: readonly ActivationCopyRule[] = Object.freeze([
+  {
+    id: 'sync-handoff',
+    pattern: /runs \*\*synchronously\*\* \(`run_in_background: false`\)/g,
+    inCode: 'runs as an **activation you wait on**',
+    inProse: 'runs as an **activation you wait on** (rc.2 has no background knob; the completion notice IS the handoff)',
+    why: 'hyperplan/SKILL.md:459',
+  },
+  {
+    id: 'foreground-handoff-phrase',
+    pattern: /as a foreground task \(you wait for the plan\)/g,
+    inCode: 'as an activation you wait on',
+    inProse: 'as an activation you wait on (its completion notice carries the plan)',
+    why: 'hyperplan/SKILL.md:392',
+  },
+  {
+    id: 'collect-background-results',
+    pattern: /collect background results/gi,
+    inCode: 'collect completion notices',
+    inProse: 'collect completion notices',
+    why: 'refactor/SKILL.md:187',
+  },
+  {
+    id: 'background-task-id-list',
+    pattern: /for each background task ID \(`bg_\.\.\.`\)/g,
+    inCode: 'for each activated child (by its name)',
+    inProse: 'for each activated child (by its name)',
+    why: 'init-deep/SKILL.md:137; rc.2 addresses children by name (T1 Q-17)',
+  },
+  {
+    id: 'poll-whole-line',
+    pattern: /^[ \t]*background_output[ \t]*\([^)\n]*\)[ \t]*$/gm,
+    inCode: "// rc.2: each child's result arrives automatically as its completion notice, addressed by name — nothing to poll",
+    inProse: "each child's result arrives automatically as its completion notice, addressed by name",
+    why: 'refactor:189-190, remove-ai-slops:172 — `background_output` is no tool on rc.2',
+  },
+  {
+    id: 'poll-call',
+    pattern: /background_output[ \t]*\(([^)\n]*)\)/g,
+    inCode: 'the completion notice (arrives automatically)',
+    inProse: 'the child\'s completion notice',
+    why: 'table rows + mid-line calls (ulw-research:17, review-work:16, ulw-execute:18, init-deep:137); inCode NEVER echoes a capture group — the captured args ARE the retired face (`task_id="bg_..."`) and must not reach the model (T8 micro-fix R2 F-1)',
+  },
+  {
+    id: 'background-knob-line',
+    pattern: /^[ \t]*run_in_background[ \t]*[:=][ \t]*(?:true|false)[ \t]*,?[ \t]*\r?\n/gm,
+    inCode: '',
+    inProse: '',
+    why: 'visual-qa:116/165/270, review-work:131-455, refactor:111-143, hyperplan:398, debugging refs',
+  },
+  {
+    id: 'background-knob-inline',
+    pattern: /[ \t]*run_in_background[ \t]*[:=][ \t]*(?:true|false)[ \t]*,?/g,
+    inCode: '',
+    inProse: 'activation (rc.2 has no background knob)',
+    why: 'init-deep:52-85, ulw-research:188/204/252/328, remove-ai-slops:170, hyperplan:27, insane-search:44',
+  },
+  {
+    id: 'to-the-background',
+    pattern: /to the background/g,
+    inCode: 'as activations',
+    inProse: 'as activations',
+    why: 'atlas-persona:72 + vendor prose parity',
+  },
+  {
+    id: 'in-the-background',
+    pattern: /in the background/g,
+    inCode: 'as an activation',
+    inProse: 'as an activation',
+    why: 'roster triggers + vendor prose',
+  },
+  {
+    id: 'bare-foreground-korean',
+    pattern: /foreground에서/g,
+    inCode: '이어서 (완료 알림을 받는다)',
+    inProse: '이어서 (완료 알림을 받는다)',
+    why: 'insane-search/README.md:45 — Korean prose; an English substitution mid-sentence would mangle it',
+  },
+  {
+    id: 'bare-foreground',
+    pattern: /\bforeground\b/g,
+    inCode: 'activation you wait on',
+    inProse: 'activation you wait on',
+    why: 'hyperplan:392 residue, insane-search:45',
+  },
+  {
+    id: 'bare-run-in-background',
+    pattern: /`run_in_background`/g,
+    inCode: '`activation` (rc.2 has no background knob)',
+    inProse: '`activation` (rc.2 has no background knob)',
+    why: 'backticked mention with no value',
+  },
+  {
+    id: 'bare-background-output',
+    pattern: /background_output/g,
+    inCode: 'the completion notice',
+    inProse: 'the completion notice',
+    why: 'residue in tables and headings',
+  },
+  {
+    id: 'agent-id-param',
+    pattern: /\bagent_id\b/g,
+    inCode: 'agent',
+    inProse: 'agent',
+    why: 'rc.2 renamed the control parameter (dsh-tool-subagent-control/lib/index.js:257 `args.agent`; T1 Q-17 THREW on the old name)',
+  },
+])
+
+/** One slice of a document: inside or outside a ``` fence. */
+export interface CopySegment {
+  readonly code: boolean
+  readonly text: string
+}
+
+/**
+ * Split a document into fenced / unfenced slices. An UNCLOSED fence runs to the
+ * end of the text (fail-towards-code: deletion only removes a parameter, so a
+ * bogus sentence can never reach the model).
+ */
+export function splitFencedSegments(text: string): readonly CopySegment[] {
+  const segments: CopySegment[] = []
+  const fence = /^[ \t]*```[^\n]*\r?\n?/gm
+  let cursor = 0
+  let inCode = false
+  let m: RegExpExecArray | null
+  while ((m = fence.exec(text)) !== null) {
+    segments.push({ code: inCode, text: text.slice(cursor, m.index) })
+    segments.push({ code: true, text: m[0] })
+    cursor = m.index + m[0].length
+    inCode = !inCode
+  }
+  segments.push({ code: inCode, text: text.slice(cursor) })
+  return segments.filter((s) => s.text.length > 0)
+}
+
+/** One slice through the table, with the face chosen ONCE for the whole slice. */
+function rewriteSegment(segment: CopySegment): string {
+  let out = segment.text
+  for (const rule of ACTIVATION_COPY_RULES) {
+    out = out.replace(rule.pattern, segment.code ? rule.inCode : rule.inProse)
+  }
+  return out
+}
+
+/**
+ * The activation copy (F1 · ARB-4 C2 single form): the table runs slice by
+ * slice on EVERY text — no shape verdict, no legacy identity arm.
+ */
+export function rewriteActivationCopy(text: string): string {
+  return splitFencedSegments(text).map(rewriteSegment).join('')
+}
+/** The vendor prefixes whose READ copies this gate owns (T8-B3 path b). */
+export const VENDOR_READ_COPY_PREFIXES: readonly string[] = Object.freeze([
+  'vendor/shared-skills/skills/',
+  'vendor/prompts-team/',
+])
+
+/**
+ * Whether one read path points into the vendor skill/reference corpus. Total and
+ * conservative: a missing or non-string path is NOT ours; backslashes fold so a
+ * Windows-style read still matches.
+ */
+export function isVendorSkillOrReferencePath(readPath: string | undefined): boolean {
+  if (typeof readPath !== 'string' || readPath.length === 0) return false
+  const p = readPath.replace(/\\/g, '/')
+  return VENDOR_READ_COPY_PREFIXES.some((prefix) => p.includes(prefix))
+}
+
+/** The single text block of an accept decision, when that is what it is. */
+function acceptDecisionText(decision: unknown): string | undefined {
+  if (!isObject(decision)) return undefined
+  const content = (decision as { readonly content?: unknown }).content
+  if (!Array.isArray(content) || content.length !== 1) return undefined
+  const block = content[0]
+  if (!isObject(block)) return undefined
+  const b = block as { readonly type?: unknown; readonly text?: unknown }
+  if (b.type !== 'text' || typeof b.text !== 'string') return undefined
+  return b.text
+}
+
+/**
+ * Path b entry: the text a `read` is about to show the model, rewritten to the
+ * single activation copy form (F1 · ARB-4 C2). BOTH gates live in here (path +
+ * single-form copy) so no caller can forget one.
+ */
+export function rewriteVendorReadTextForShape(readPath: string | undefined, text: string): string {
+  if (!isVendorSkillOrReferencePath(readPath)) return text
+  return rewriteActivationCopy(text)
 }

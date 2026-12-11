@@ -35,7 +35,7 @@
 // (baseline anchor commit b072d279110bdda2c6ac2525d0d24dc54d16148a; PRE-1).
 // `*.test.ts` files go to `upstreamTestFiles` — they are the R-3 unit-test
 // seeds — and `AGENTS.md` is excluded from both lists (N-03: that file
-// disagrees with the code in several places). Among the port group's 16 rows
+// disagrees with the code in several places). Among the port group's 15 rows (16 between P6-T6 and the T8-B1 retirement of H-23)
 // (16 'ported' + 0 'pending' since P6-T7 flipped the last open row — the authority paragraph on MANIFEST_ROWS' count
 // lineage), TWO upstream directories ship an `AGENTS.md` — H-03's
 // `todo-continuation-enforcer/` (34 ls-tree entries = 17 实现 + 16 测试 +
@@ -73,7 +73,7 @@
 //
 // ONE-WAY SYNC DISCIPLINE. phase3-hooks.md §1 is the human-readable coverage
 // baseline and this file is the machine-readable one; they carry the SAME
-// facts. The 14 Phase-3 rows (16 rows now: all 16 'ported') are 1:1
+// facts. The 14 Phase-3 rows (15 rows now: all 'ported'; H-23 left the roster at T8-B1) are 1:1
 // with the coverage baseline's H-02…H-32 port group
 // (each row's comment names its baseline line), and the consistency test
 // (P3-T20, phase3-plan.md §4.7 L1(③)) asserts the two agree. When a port
@@ -228,21 +228,59 @@ export interface HookManifestEntry {
  * concerto-mode-probe.sh **不在网内**——它 readdir src/hooks 派生全部计数与
  * registered 行（:493-527），派生自动跟随，手写数字反而是事故（R-11 在册）。
  */
-export const EXPECTED_HOOK_COUNT = 16
+export const EXPECTED_HOOK_COUNT = 14
+
+// P6.5-T6-B3 (gate-6 fix round), CLOSED by the T6 micro-fix round — what this 16
+// deliberately does NOT count, and why it cannot: `src/child-identity.ts` is the
+// shared child-identity data layer
+// consumed by `prometheus-md-only`, `ulw-execute` and `keyword-detector`. It registers
+// no event, so it takes NO row here (validateManifest demands a non-empty
+// `upstreamFiles` and a registration `event` on every row — this module has neither,
+// and inventing either to satisfy a file-set census would be a false statement in the
+// machine-readable roster). The precedent for a non-listener is placement, not a row:
+// `src/dsh-runtime-shape.ts` lives at `src/` root and its header says the c12
+// signature-header contract is "a rule about PORTED listeners, and this is not one";
+// `src/services/stop-continuation-guard.ts` is recorded in THIRD_PARTY_NOTICES.md as
+// 「无 manifest 条目 … 不入 c13 文件集核对」. `child-identity.ts` had been landed INSIDE
+// `src/hooks/`, which is why c13's backward arm reported it as `extra` and gate 6 sat
+// at 38/39; the T6 micro-fix round performed the terminal fix named by
+// `.omo/evidence/p65t6/b3/gate-fix.md` §5 — relocation to `src/child-identity.ts`
+// (this file's own directory, outside the arms of c12/c13/c21) + the 5 consumer
+// specifiers + the test specifiers + the `strip-only.test.ts` census line. The only
+// remaining leg of that fix — the NOTICES row and the two c21 count anchors returning
+// to `16 / 27` — is OUTSIDE this round's write allowlist (THIRD_PARTY_NOTICES.md is
+// not in it) and is handed to the main thread's same commit. No count in THIS file
+// moves: the 16 ids never included it.
 
 /**
- * The 16-row port roster, in ROADMAP priority order (P0 文件护栏 → P1 todo/goal
+ * The 15-row port roster, in ROADMAP priority order (P0 文件护栏 → P1 todo/goal
  * 执行器 → P3 会话通知 → P4 其余 → P5 ulw-execute → **P4 keyword-detector** →
  * **P6 ast-grep-sg-provision**) — the same order as
  * phase3-hooks.md §1, so the T3 boot-marker log is deterministic and the
  * coverage-list diff is a line-by-line read.
  *
- * 16, and the count has a history worth keeping (A-MINOR-T6-1: this line said
+ * 15, and the count has a history worth keeping (A-MINOR-T6-1: this line said
  * "15-row" while EXPECTED_HOOK_COUNT above said 16 — a stale hand-count, the same
  * failure NOTICES' counts had): 14 through Phase 3 → 15 at P4-T12
  * (`keyword-detector`) → 16 at P6-T6 (`ast-grep-sg-provision`, opened as
- * 'pending' with its e2e scenario promised to P6-T7). All 16 rows are 'ported'
- * since P6-T7 delivered that scenario and flipped this row in the same commit.
+ * 'pending' with its e2e scenario promised to P6-T7) → **back to 15 at T8-B1**,
+ * where `task-resume-info` (H-23) was RETIRED: the row, the listener file, the
+ * unit suite, the `task-resume-info-appended` e2e scenario and the §1 status cell
+ * all moved in ONE commit (Q-7 §d; the coverage baseline keeps H-23 as a
+ * non-ported row so the audit trail survives, and c13's two-way file↔id arm is
+ * what forces the file to leave with the row — a stub would be an `extra`) →
+ * **down to 14 at T12b-F7**, where `empty-task-response-detector` (H-07) was
+ * RETIRED on the SAME precedent (ARB-4 R2-三.2a/C4.1 VALID): rc.2's
+ * `dsh-tool-subagent` activation receipt is `{kind:'activation', name}` rendered
+ * `started subagent <name>` — non-empty by construction — and the detector's own
+ * ACTIVATION ARM skipped exactly that frame, so NO triggerable positive existed on
+ * the ONE runtime this repo ships. The row, the listener file, the unit suite and
+ * the `empty-task-response-corrected` e2e scenario moved out in ONE commit; the
+ * upstream-side fact of H-07 stays in the coverage baseline and in the F7 evidence
+ * ledger (.omo/evidence/p65t12b/f7/) as the recorded upstream-behaviour
+ * difference — a retired behaviour must never become a silently vanished row. The
+ * phase3-hooks.md §1 H-07 status cell is ledger prose the MAIN thread owns
+ * (docs/plans/* is outside F7's write set). All 14 remaining rows are 'ported'.
  * **This paragraph is the authority**: every other count comment in this file
  * (header line 1, the AGENTS.md audit, the H-01 removal note, the one-way-sync
  * note, the status note, validateManifest's step 5) belongs to the same lineage
@@ -348,38 +386,20 @@ const MANIFEST_ROWS = [
     // consistency test's premise).
     status: 'ported',
   },
-  // H-07 — phase3-hooks.md §1 P1 行（原 P0 草案的 task_* 族模块已 §2 S-32 跳过，
-  // 本行是与 todo 执行器同批的 D 模式模块）。上游单文件、无测试文件。
-  // U-7 实测（P3-T7，前置**通过** → 按原计划实施，不改判跳过）：
-  //   * `dsh-subagent` 的 `AssistantOutputFold.collect()` 在子代理既无非空
-  //     assistant 消息、也无累积流文本时返回 `undefined`；
-  //   * `dsh-tool-subagent` 对前台结果 render 为
-  //     `outputValueText(value.output)`（lib/index.js:484-487），空 output 渲染出
-  //     **空文本**——无警告、无注释、无诊断。
-  //   ⇒ DSH 无原生等价纠正。收窄两点（记入 listener 头部）：非 `completed` 停止
-  //     原因已由 `stopReasonError`（lib/index.js:286-296）物化为 isError（故本
-  //     listener 跳过 isError 结果）；末句 "not waiting" 在 DSH 同样成立，改为
-  //     可执行指令。
-  // 委派工具名集合 = roster.ts `DELEGATION_TOOL_NAMES` 的 10 个（手抄 + 漂移
-  // 守测，因计划书 §4.1 禁止 omo-agents ↔ omo-hooks 互相 import）外加**钉死
-  // 基础组合**实际挂载的 `subagent`/`subagent_fork`（dsh-base/cordis.patch.yml
-  // :349-365）——后者是登记在案的超集，见 listener 头部与报告。
-  {
-    id: 'empty-task-response-detector',
-    upstreamFiles: ['packages/omo-opencode/src/hooks/empty-task-response-detector.ts'],
-    upstreamTestFiles: [],
-    event: 'tools/post-execute',
-    mode: 'D',
-    summary:
-      '空任务响应检测 → 纠正性工具结果（上游原地改写 output.output；DSH 走 accept{content} 替换渲染内容）；U-7 实测无原生覆盖，前置通过',
-    e2eScenario: 'empty-task-response-corrected',
-    // P3-T14: flipped 'pending' → 'ported' on the arbitration decision that
-    // moved H-07's e2e into this task (P3-T9's task book named only the todo
-    // scenario; the coverage gap was recorded there and closed here). Listener
-    // (P3-T7) + unit test + the `empty-task-response-corrected` scenario in
-    // tests/e2e/drive.mjs have all landed, which is the row-flip condition.
-    status: 'ported',
-  },
+  // H-07 `empty-task-response-detector` — RETIRED at T12b-F7 (the row left the
+  // roster in the SAME commit as src/hooks/empty-task-response-detector.ts, its
+  // unit suite and the `empty-task-response-corrected` e2e scenario — the exact
+  // task-resume-info shape above). 裁决理由（ARB-4 R2-三.2a/C4.1，VALID）：rc.2 的
+  // `dsh-tool-subagent` 回执恒为 `{kind:'activation', name}` 并渲染 `started
+  // subagent <name>`（dsh-tool-subagent/src/index.ts:261-270/:326-334），非空由
+  // 构造保证；本仓 listener 的 ACTIVATION ARM（原 :288-307）又对该帧显式跳过——
+  // 唯一运行时无可触发正例 ⇒ 沿 task-resume-info 先例退役，文件删除而非留死码。
+  // G-B2 缺口台账：本行曾断言的 correction 行为在 rc.2 上游缺失（空回执面已被
+  // name-ified 启动回执取代），场景退役后该行为失去被测对象——上游行为差异已记录
+  // （本节 + p65t12b/f7/INDEX.md + p65t8/b1 的 activation lane），未来若要处理空
+  // parent notice 须另立真实通知面需求与正例，不得用 fabricated activation frame
+  // 冒充。委派工具名集合的手抄转由 json-error-recovery.ts 承接（唯一生产消费者，
+  // 漂移守测同址迁移）；上游 OMO 侧仍是 ported 事实，记在覆盖基线，不是静默删除。
   // H-10 — phase3-hooks.md §1 P3 行。这是**文件族**而非目录模块：上游把这 16 个
   // 实现文件平铺在 hooks/ 顶层（ls-tree 实测 21 文件 = 16 实现 + 5 测试），故
   // upstreamFiles 用 `session-notification*.ts` 前缀枚举，而非某个目录。
@@ -664,32 +684,16 @@ const MANIFEST_ROWS = [
     //    测试钉死）；磁盘半未移植（记降级）。
     status: 'ported',
   },
-  // H-23 — phase3-hooks.md §1 P4 行（批 B）。前置（实施期答）：是否依赖 OMO
-  // task 工具族语义，若是则按 DoD-d 改判跳过并记录（覆盖基线 H-23）。
-  {
-    id: 'task-resume-info',
-    upstreamFiles: [
-      'packages/omo-opencode/src/hooks/task-resume-info/hook.ts',
-      'packages/omo-opencode/src/hooks/task-resume-info/index.ts',
-    ],
-    upstreamTestFiles: ['packages/omo-opencode/src/hooks/task-resume-info/index.test.ts'],
-    event: 'tools/post-execute',
-    mode: 'D',
-    summary:
-      '工具结果追加任务恢复信息；前置：是否依赖 OMO task 工具族语义，若是则改判跳过（DoD-d）',
-    e2eScenario: 'task-resume-info-appended',
-    // P3-T15 前置**已闭合，结论：独立成立 → 移植**（不改判跳过）。逐字证据记在
-    // listener 头部：上游 3 文件全部依赖面 = hook.ts:1 的唯一 import
-    // `extractTaskLink`（纯解析器，task-metadata-contract.ts:115-143，不调用任何
-    // task 工具/存储）+ hook.ts:3 的工具**名**列表 + hook.ts:19-21 的提示串。
-    // 即依赖的是「(a) 返回可续作子会话的工具名 + (b) 如何续作」，DSH 两者皆有：
-    // subagent 值 `{kind:'continuable', subagentId}`（dsh-tool-subagent:440-486）
-    // → `send_message(agent_id=…, message=…)`（dsh-tool-subagent-control:23）。
-    // 另证：上游 `link.backgroundTaskId` 解析后**从未使用**（hook.ts:16
-    // `taskId ?? sessionId`），故 background/foreground 两种 kind 不产提示 = 上游
-    // 自身判断的等价物，非静默收窄。
-    status: 'ported',
-  },
+  // H-23 `task-resume-info` — RETIRED at T8-B1 (the row left the roster in the
+  // SAME commit as src/hooks/task-resume-info.ts, its unit suite, its e2e scenario
+  // and phase3-hooks.md §1's H-23 status cell). 裁决理由（Q-7 §d + R2-M-3 登记）：
+  // rc.2 上 parent 侧续聊指引已被**两处原生覆盖**——委派工具 description
+  // （`Use \`send_message\` to steer it … or continue its conversation after it
+  // finishes.`，dsh-tool-subagent/lib/index.js:208-216 逐字）与自动投递完成通知
+  // （`… unless you send it more.`，Q-7 §a.1 live 实测恰 1 条 name 化）——本 hook
+  // 只剩第三条**且参数名在 rc.2 已失效**（本模块产 `send_message(agent_id=…)`，
+  // rc.2 以 name 指子）。零增益 + 错 API ⇒ 退役；上游 OMO 侧仍是 ported 事实，
+  // 记在覆盖基线的第 4 格与 p65t8/b1 证据里，不是静默删除。
   // H-24 — phase3-hooks.md §1 P4 行（批 C）。**B + D 组合行**：event/mode 记主
   // 决策面（B 落 tools/pre-execute，deny reason 携带最终 URL 指引），D 段
   // （结果改写）在 summary 点名——两段共享 pre/post 配对，用 exec 对象（原生携带
@@ -715,8 +719,12 @@ const MANIFEST_ROWS = [
   //    本移植的残余价值。**SSRF 处置（PR #9 评审 F1）**：早前登记的「预解析请求
   //    绕过 DSH public-address 策略 = upstream parity」已被独立评审推翻并修复——
   //    每一跳请求前先做 `resolvePublicAddresses` 镜像校验（DNS → 逐个地址判定非公网
-  //    → 终止链路）+ 原生同源约束；非公网目标绝不预解析，B 段 fail open，拒绝文案
-  //    仍由原生 provider 给出。回归：单测「私网目标零 fetch」+ e2e
+  //    → 终止链路）+ 原生同源约束；非公网目标绝不预解析。**F2（ARB-4 C1）退役本段
+  //    的 fail open**：门裁定的拒绝（非公网目标/跨源跳/非法 URL）转为 pre-execute
+  //    具名 DENY（reason 点名被拒 URL + 非公网事实），先于原生 dispatch——构造上
+  //    零原生 dispatch、零请求；仍 fail open 的只剩 post-gate 传输噪声臂。原生
+  //    二次解析（public→private rebinding）残面登记于 guard header RESIDUALS (ii)。
+  //    回归：单测「私网目标零 fetch」+ e2e
   //    `webfetch-private-target-unprobed`（loopback fixture 观测到 0 次请求）。
   {
     id: 'webfetch-redirect-guard',
@@ -739,7 +747,10 @@ const MANIFEST_ROWS = [
     // `webfetch-redirect-denied` by PR #9 review F1: a hermetic loopback fixture
     // can no longer exercise the live deny (a private destination must not be
     // probed at all), so the scenario now asserts the SSRF boundary — the fixture
-    // observes zero requests and the native provider owns the refusal.
+    // observes zero requests and the PLUGIN guard owns the refusal: F2 (ARB-4 C1)
+    // denies every gate verdict pre-execute by name, BEFORE native dispatch (the
+    // old fail-open that handed refusals to rc.2's unguarded provider is retired);
+    // the rebinding residual is registered on the guard header's RESIDUALS (ii).
     status: 'ported',
   },
   // H-26 — phase3-hooks.md §1 P4 行（批 C）。**B + D 组合行**（同 H-24 记录纪律）：
@@ -750,8 +761,12 @@ const MANIFEST_ROWS = [
   //    id/options/session/inbox/status/ctx（id 在基接口 dsh-agent types:11-13，
   //    其余五员在 runtime-types:139-149 的 declaration merge），
   //    session.header 只到 cwd/parentSession/origin/delegationDepth/agentPreset
-  //    （dsh-session types:58-95），且子会话 agentPreset 与父相同
-  //    （dsh-subagent:502-513 childSessionMeta）；委派工具名（座位名）不落任何持久面，
+  //    （dsh-session types:58-95）；T16 当时 legacy 子会话 agentPreset 与父相同
+  //    （dsh-subagent:502-513 childSessionMeta）。⚠️ T6-B1 迁移注记（说明性元数据，
+  //    判定逻辑在 listener/child-identity.ts）：「与父相同」只是 legacy（0.2.0）形态；
+  //    rc.2 新形子会话该字段盖 CHILD preset id（Q-4 实测），本行身份面现为
+  //    `readChildIdentity` 双读序 = effective preset → legacy descriptor.persona；
+  //    委派工具名（座位名）不落任何持久面，
   //    descriptor 唯一的自由字段 label 是模型自填的 description。能力探针也不判别
   //    （prometheus 属 read-only 类，deny 与其他 5 个 read-only 行完全相同，
   //    roster.ts:361 denyToolNamesFor）。
@@ -796,7 +811,7 @@ const MANIFEST_ROWS = [
     event: 'tools/pre-execute',
     mode: 'B',
     summary:
-      'prometheus 仅可写 .omo/*.md：B 段 deny 非 .md 写（hook.ts:40-62 可 1:1，身份面 = 子会话 descriptor.persona 的 omo-prometheus 锚点）+ D 段劝导落 post-execute 追加（含 D）',
+      'prometheus 仅可写 .omo/*.md：B 段 deny 非 .md 写（hook.ts:40-62 可 1:1，身份面 = readChildIdentity 双读序：effective preset ∈ roster 派生集 ⇒ presetId 新形正判，缺席 ⇒ legacy descriptor.persona 的 omo-prometheus 锚点回退——T6-B1，Q-4 实测）+ D 段劝导落 post-execute 追加（含 D）',
     e2eScenario: 'prometheus-md-only-denied',
     // P3-T16: flipped 'pending' → 'ported' (listener + unit test + the
     // `prometheus-md-only-denied` scenario all landed).
@@ -849,8 +864,11 @@ const MANIFEST_ROWS = [
     //    marker（`<session-context>` + "You are starting an Atlas work session."），
     //    两个 marker 都是 Phase 4 模板产物；Phase 3 于是定义为「指挥显式委派
     //    atlas + 任务含工作计划意图」的 pre-step 检测。身份面 = 子会话
-    //    descriptor.persona 的 `omo-atlas` 锚点（T16 先例；⚠️ 同 H-26 的实测边界：
-    //    只有 `run_in_background: true`（continuable）的委派会持久 persona，
+    //    身份面（T6-B2 迁移后，说明性元数据）= `readChildIdentity` 双读序：effective
+    //    preset ∈ roster 派生集 ⇒ 新形正判（`omo-atlas` presetId；rc.2 activation
+    //    descriptor 不带 persona，Q-4 §a/F-5），preset 不在集内 ⇒ legacy 回退扫
+    //    descriptor.persona 的 `omo-atlas` 锚点（T16 先例；⚠️ T16 实测边界仍在 legacy
+    //    腿上成立：只有 `run_in_background: true`（continuable）的委派会持久 persona，
     //    前台 one-shot 委派不可识别、静默）；意图面 = WORK_INTENT_MARKERS 表
     //    （含 Phase 4 模板 marker 语义 + 上游模板措辞 + `ultrawork|ulw`）。
     // ② **R-10 常量同步**：TEMPLATE_HEADER_MARKER / TEMPLATE_SESSION_CONTEXT_OPEN
@@ -1110,7 +1128,7 @@ const MANIFEST_ROWS = [
 ] as const satisfies readonly HookManifestEntry[]
 
 /**
- * The 16-row port roster as `readonly HookManifestEntry[]`, in priority order
+ * The 15-row port roster as `readonly HookManifestEntry[]`, in priority order
  * (16 = 14 through Phase 3 + `keyword-detector` at P4-T12 + `ast-grep-sg-provision`
  * at P6-T6; the count's full history is on MANIFEST_ROWS above).
  * Widened for the same reason roster.ts widens ROSTER: `as const` is kept on
@@ -1143,7 +1161,7 @@ export const HOOK_IDS: readonly string[] = MANIFEST_ROWS.map((entry) => entry.id
  *      `upstreamTestFiles`, which is the R-3 seed column) and none named
  *      `AGENTS.md` (N-03: not a hook source);
  *   4. `id` unique across the roster;
- *   5. the row count equals EXPECTED_HOOK_COUNT — the "16 rows really exist"
+ *   5. the row count equals EXPECTED_HOOK_COUNT — the "15 rows really exist"
  *      assertion; without it a silently truncated table would validate.
  *
  * The AGENTS.md check matches on the path BASENAME, not a suffix substring, so

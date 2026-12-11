@@ -43,12 +43,29 @@
 //   node scripts/prove-guardrail-modes.mjs <dsh-node_modules>
 // Exit 0 = PASS, exit 1 = FAIL (with every failed assertion printed).
 
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 const [nm] = process.argv.slice(2)
 if (!nm) {
   console.error('usage: prove-guardrail-modes.mjs <dsh-node_modules>')
   process.exit(1)
+}
+
+// ── T9-B2 shape note ───────────────────────────────────────────────────────────
+// This leg proves LISTENER-PATTERN mechanisms (`tools/post-execute` advisory
+// ferries, `agent/turn-stopping` → `agent.steer`) whose C/E halves are the same
+// code path on 0.2.2-rc.2, so run-proofs pins it to the INSTALLED dsh (registered
+// as a shape-neutral leg, NOT an activation arm). The banner below names that pin
+// so a run can never mistake this proof for activation-face evidence; the rc.2
+// C/E evidence belongs to the real-boot probe (T9-B3).
+const SHAPE = 'child-preset'
+const ACTIVATION_TREE = typeof (await import(pathToFileURL(`${nm}/@deepseek-ai/dsh-subagent/lib/index.js`).href).then((m) => m.default.prototype.startActivation)) === 'function'
+console.log(`P3T19-PROOF shape=${SHAPE} leg=guardrail-modes PINNED to the installed listener-pattern stack (shape-neutral; activation-face C/E evidence = T9-B3 real boot) activation-tree=${ACTIVATION_TREE}`)
+if (SHAPE === 'child-preset' && !ACTIVATION_TREE) {
+  // Not a failure of the proof's assertions: the pin is deliberate. But say it.
+  console.log('P3T19-PROOF NOTE: shape=child-preset while this leg mounts a non-activation face — deliberate pin, see the banner above; do not count this log as rc.2 C/E evidence')
 }
 
 const problems = []
@@ -87,6 +104,23 @@ const manifestRow = (id) => {
 const ctx = new Context()
 await ctx.plugin(SystemPrompt, {})
 await ctx.plugin(ToolRuntime)
+// rc.2 dispatches every `ctx.tools.execute` through a SELECTED EXECUTOR
+// (`selectExecutor` → ToolExecutorUnavailableError without one,
+// dsh-tools/lib/index.js:624-633), so on the rc.2 tree this leg mounts the
+// REAL native executor the base composition mounts — the exact move of the
+// gate-8 precedent scripts/prove-explore-toolfilter.mjs:215-218. The pin
+// this leg stands for is unchanged and still shape-neutral: SystemPrompt,
+// ToolRuntime, the guarded hooks and the post-execute waterfall are all
+// mounted from THIS same installed tree; the executor only closes rc.2's
+// dispatch layer (the B2 g8 run died at exactly that selection). Guarded by
+// existsSync: a mounted tree that carries no native-executor face never needed
+// one, so the guard leaves such a tree's bytes untouched rather than crashing.
+const EXECUTOR_NATIVE = '@deepseek-ai/dsh-tool-executor-native/lib/index.js'
+const EXECUTOR_MOUNTED = existsSync(join(nm, EXECUTOR_NATIVE))
+if (EXECUTOR_MOUNTED) {
+  await ctx.plugin(await imp(EXECUTOR_NATIVE))
+  note(`executor: REAL dsh-tool-executor-native mounted (${nm} — rc.2 dispatch face, T12 precedent); listener-pattern pin unchanged`)
+}
 
 const bodyCalls = new Map()
 const stubTool = (name) => ({
@@ -108,8 +142,31 @@ await ctx.plugin(Object.assign(
 for (const name of ['read', 'bash']) parentScope.ctx.tools.register(stubTool(name))
 
 async function execAsChild(name, args) {
+  const signal = new AbortController().signal
+  if (EXECUTOR_MOUNTED) {
+    // rc.2 batch face (measured, T12 precedent prove-explore-toolfilter.mjs:
+    // 278-291): input carries `calls:[{type:'tool-call',id,name,arguments}]`,
+    // the answer is { results: [{ callId, result }], additionalContexts }.
+    // The advisory container MOVED from the flat result to the batch answer —
+    // the assertion below still demands the SAME fact (exactly ONE advisory,
+    // byte-equal WARNING_MESSAGE, source omo-hooks/notice), it just reads the
+    // carrier the waterfall actually ferries it in on this face.
+    const batch = await ctx.tools.execute({
+      signal,
+      calls: [{ type: 'tool-call', id: `p3t19-modes-${name}-${Math.random().toString(36).slice(2)}`, name, arguments: args }],
+      agent: parentKey,
+    })
+    const entry = (batch.results ?? [])[0]
+    const res = entry?.result ?? entry
+    const first = res?.content?.[0]
+    return {
+      text: first?.type === 'text' ? first.text : JSON.stringify(res?.content ?? res),
+      isError: res?.isError === true,
+      contexts: batch.additionalContexts ?? res?.additionalContexts,
+    }
+  }
   const result = await ctx.tools.execute({
-    signal: new AbortController().signal,
+    signal,
     callId: CallIdCtor(`p3t19-modes-${name}-${Math.random().toString(36).slice(2)}`),
     name,
     arguments: args,

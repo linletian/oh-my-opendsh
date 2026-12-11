@@ -21,7 +21,10 @@
 //
 // The `.ts` extension in the import paths is load-bearing (Node 24
 // type-stripping does no specifier resolution; see the plugin's index.ts).
-import { describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import {
   TEAM_MANIFEST,
   TEAM_MANIFEST_STATUSES,
@@ -172,14 +175,15 @@ function ctx(overrides: Partial<TeamRegistrationContext> = {}): TeamRegistration
   return {
     on: (_event, _listener) => () => {},
     subagents: {
-      startContinuable: async () => {
-        throw new Error('ctx-stub: startContinuable must not be called by a registration-loop test')
-      },
+      // T12b-B1a 单形：startContinuable/drainContinuableChildren 已随通道收窄删除。
       interrupt: () => {
         throw new Error('ctx-stub: interrupt must not be called by a registration-loop test')
       },
-      drainContinuableChildren: async () => {
-        throw new Error('ctx-stub: drainContinuableChildren must not be called by a registration-loop test')
+      startActivation: async () => {
+        throw new Error('ctx-stub: startActivation must not be called by a registration-loop test')
+      },
+      drainDescendants: async () => {
+        throw new Error('ctx-stub: drainDescendants must not be called by a registration-loop test')
       },
       sendMessage: async () => {
         throw new Error('ctx-stub: sendMessage must not be called by a registration-loop test')
@@ -201,7 +205,15 @@ function ctx(overrides: Partial<TeamRegistrationContext> = {}): TeamRegistration
   }
 }
 
-describe('P5-T3 formatLoadedSummaryLine — the ONE summary line a boot logs', async () => {
+// CI-TIMEOUT-MARGIN (CITO-1): these suites await REAL async dispatch (settle /
+// claim / release / cold-resume). On the CI runner the same test that runs in
+// hundreds of ms locally stalled past the 5000ms vitest default (push run
+// 48305942456 gate 2: 10 red, 5001-6478ms). The ceiling is raised to 20_000ms
+// = 4x the default on EVERY top-level suite here; ceilings only - no judgement,
+// no assertion, no test name is touched. vitest 4.1.11 propagates a suite
+// option to every test it collects (runner: inherit repeats, retry, timeout
+// from suite), so one option per top-level describe covers the whole file.
+describe('P5-T3 formatLoadedSummaryLine — the ONE summary line a boot logs', { timeout: 20_000 }, async () => {
   it('renders the REAL manifest as the hard-coded line above', async () => {
     // The single most load-bearing assertion in this file: it pins what
     // cold-start.sh and the probe will look for.
@@ -275,7 +287,7 @@ describe('P5-T3 formatLoadedSummaryLine — the ONE summary line a boot logs', a
   })
 })
 
-describe('P5-T3 per-surface and failure lines', async () => {
+describe('P5-T3 per-surface and failure lines', { timeout: 20_000 }, async () => {
   it('renders one registered line per team surface id', async () => {
     expect(formatTeamSurfaceRegisteredLine('team_create')).toBe('[omo-team] team surface team_create registered')
     expect(formatTeamSurfaceRegisteredLine('team_send_message')).toBe('[omo-team] team surface team_send_message registered')
@@ -316,7 +328,7 @@ describe('P5-T3 per-surface and failure lines', async () => {
   })
 })
 
-describe('P5-T3 runTeamRegistrations — the loop skeleton, loud-but-non-fatal', async () => {
+describe('P5-T3 runTeamRegistrations — the loop skeleton, loud-but-non-fatal', { timeout: 20_000 }, async () => {
   it('P5-T15: the real manifest + the real registry log the registered lines THEN the summary', async () => {
     // The mount-state proof cold-start.sh and the probe grep for: at P5-T3 the
     // registry was empty and the summary stood alone; with `team_create` landed
@@ -536,7 +548,7 @@ describe('P5-T3 runTeamRegistrations — the loop skeleton, loud-but-non-fatal',
 // exactly once per boot, ONLY after rebuildIndexes() + the vendored resume()
 // resolve (the loud throw path is `boot resume FAILED` instead — the pair is
 // what makes the probe's presence/absence faces honest).
-describe('P5-T10 formatTeamBootResumeLine — the state-machine boot answer', () => {
+describe('P5-T10 formatTeamBootResumeLine — the state-machine boot answer', { timeout: 20_000 }, () => {
   it('renders the hand-transcribed five-counter line, in order', () => {
     expect(formatTeamBootResumeLine({
       resumed: 0,
@@ -571,5 +583,105 @@ describe('P5-T10 formatTeamBootResumeLine — the state-machine boot answer', ()
     const line = formatTeamBootResumeLine({ resumed: 0, marked_failed: 0, marked_orphaned: 0, cleaned: 0, errors: [] })
     expect(line).toMatch(/^\[omo-team\] boot resume: /)
     expect(line).not.toContain('FAILED')
+  })
+})
+
+// ── F1 (ARB-4 C2) · 消费面 shape 读取退役（原 T10-B6 优先级链的替代面）──────
+// WHY THIS BLOCK EXISTS: the old block pinned the reader chain
+// `explicit row Config > consumedRuntimeShape stash > undefined`. ARB-4 proved
+// the chain was a lie under the default path (apply-time snapshot of a pending
+// holder → degraded forever after the probe settled; `default-path-team-run2`),
+// and the C2 ruling retired the consumer-side shape judgment entirely. These
+// legs pin the RETIREMENT instead, through the real `apply()` on a fresh module
+// graph (zero production test hooks):
+//   ① the retired faces are ABSENT from the module (no stash, no reader);
+//   ② apply() on a host that injects a terminal `omoRuntimeShape` reads it
+//     ZERO times — no success marker, no degraded line, no NOTE — while every
+//     surface still registers (the default path is fully functional with no
+//     knob and no service read);
+//   ③ a row config that still declares `runtimeShape` is rejected at the write
+//     point (single form has nothing to declare).
+describe('F1 (ARB-4 C2) single-form consumers — the shape service is read ZERO times', { timeout: 20_000 }, () => {
+  const dirs: string[] = []
+  const savedBaseDir = process.env.OMO_TEAM_BASE_DIR
+
+  /** Fresh plugin graph: default row config, temp base_dir. */
+  async function freshPlugin() {
+    const dir = mkdtempSync(join(tmpdir(), 'omo-team-single-form-'))
+    dirs.push(dir)
+    process.env.OMO_TEAM_BASE_DIR = dir
+    vi.resetModules()
+    const index = await import('../../patches/omo-dsh/omo-team/src/index.ts')
+    const rowConfig = await import('../../patches/omo-dsh/omo-team/src/team/team-row-config.ts')
+    return {
+      index,
+      rowConfig,
+      lines,
+      // apply 的宿主脸：`inject` 同步回调（q15 的实测形）。退役后 omo-team
+      // 对这张脸只字不读——注入什么 shape 都不该产生 shape 话术。
+      applyWith: (shape: string | undefined, config: unknown = {}) => {
+        const from = lines.length
+        // 退役后的 `inject` 不再是 TeamRegistrationContext 的声明面——宿主
+        // 偏超构造（as never），回调在场即证明 apply 不读它也不派生 shape 话术。
+        const host: Record<string, unknown> = { ...ctx() }
+        host.inject = (_deps: readonly string[], cb: (v: unknown) => unknown) => {
+          injectCount += 1
+          return cb({ omoRuntimeShape: shape === undefined ? undefined : { shape, source: 'probe' } })
+        }
+        index.apply(host as never, config)
+        return lines.slice(from)
+      },
+      dispose: () => {
+        if (savedBaseDir === undefined) delete process.env.OMO_TEAM_BASE_DIR
+        else process.env.OMO_TEAM_BASE_DIR = savedBaseDir
+      },
+    }
+  }
+
+  let injectCount = 0
+
+  // apply() 的 boot resume pass 是 fire-and-forget：日志要在整块跑完之后再交还
+  // console，否则 marker 在 spy 之后落喷，往全量日志里喷六行噪声。
+  const lines: string[] = []
+  beforeAll(() => {
+    vi.spyOn(console, 'log').mockImplementation((...a: unknown[]) => { lines.push(a.map(String).join(' ')) })
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+  })
+  afterAll(() => {
+    vi.restoreAllMocks()
+    for (const d of dirs) rmSync(d, { recursive: true, force: true })
+    dirs.length = 0
+  })
+
+  it('① the retired faces are absent from the plugin module', async () => {
+    const p = await freshPlugin()
+    try {
+      expect('consumedRuntimeShape' in p.index).toBe(false)
+      expect('readTeamCreateRuntimeShape' in p.index).toBe(false)
+      expect('runtimeShape' in p.rowConfig.currentTeamRowConfig()).toBe(false)
+    } finally { p.dispose() }
+  })
+
+  it('② apply reads the injected shape service ZERO times — no marker, no NOTE, every row still registers', async () => {
+    const p = await freshPlugin()
+    try {
+      injectCount = 0
+      const boot = p.applyWith('child-preset')
+      // apply 对已退役的通道零调用：回调从未被 invoke。
+      expect(injectCount).toBe(0)
+      expect(boot.filter((l) => l.startsWith('[omo-team] runtime shape'))).toEqual([])
+      expect(boot.filter((l) => l.includes('omoRuntimeShape'))).toEqual([])
+      expect(boot.filter((l) => l.includes('degraded'))).toEqual([])
+      // 退役不等于失能：注册循环照跑，summary 在场（默认路径全功能）。
+      expect(boot.some((l) => /\d+\/\d+.*registered|loaded/.test(l))).toBe(true)
+    } finally { p.dispose() }
+  })
+
+  it('③ a row config that still declares runtimeShape is rejected at the write point', async () => {
+    const p = await freshPlugin()
+    try {
+      expect(() => p.rowConfig.setTeamRowConfig({ runtimeShape: 'child-preset' })).toThrow(TypeError)
+      expect(() => p.rowConfig.setTeamRowConfig({ runtimeShape: 'legacy' })).toThrow(TypeError)
+    } finally { p.dispose() }
   })
 })

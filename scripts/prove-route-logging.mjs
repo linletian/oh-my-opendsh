@@ -86,9 +86,9 @@
 //   node scripts/prove-route-logging.mjs <dsh-node_modules> [--expect logged|unlogged]
 // Exit 0 = PASS (mode-dependent), exit 1 = FAIL.
 
-import { mkdtempSync, readFileSync, readdirSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 const [nm, ...flags] = process.argv.slice(2)
@@ -101,6 +101,14 @@ if (!['logged', 'unlogged'].includes(expectMode)) {
   console.error(`T15-PROOF FAIL: --expect must be logged|unlogged, got "${expectMode}"`)
   process.exit(1)
 }
+// ── T9-B2 / T12b-B1c (single form): the ACTIVATION face ───────────────────────
+// The 0.2.0 legacy face (`ctx.subagents.startContinuable`) is deleted — there is
+// no OMO_RUNTIME_SHAPE knob any more. child-preset drives the 0.2.2-rc.2 FLAT
+// activation face (`ctx.subagents.startActivation`). The shape is still VERIFIED
+// against the mounted runtime below (a mounted lib that does not implement
+// `startActivation` is LOUD RED — never a silent fallback; run-proofs.sh selects
+// the mounted tree so this arm imports the rc.2 install tree).
+const SHAPE = 'child-preset'
 
 // The verdict decision procedure — pure, shared by the real run and the
 // fabricated-log QA. childEvents are one subagent child's session events,
@@ -185,7 +193,13 @@ const { SessionId } = await imp('@deepseek-ai/dsh-session/lib/index.js')
 const SystemPrompt = (await imp('@deepseek-ai/dsh-system-prompt/lib/index.js')).default
 const ToolRuntime = (await imp('@deepseek-ai/dsh-tools/lib/index.js')).default
 const AgentRegistry = (await imp('@deepseek-ai/dsh-agent/lib/index.js')).default
-const JsonlSessionPersistence = (await imp('@deepseek-ai/dsh-session-persistence-jsonl/lib/index.js')).default
+// 0.2.2-rc.2 ships persistence-jsonl as an `{ name, Config, apply }` MODULE
+// plugin (measured: `export { Config, JsonlCompressionSchema, apply, name }`,
+// NO default), where 0.2.0 ships a default-exported Service class. A
+// `.default`-only read threw `invalid plugin … received undefined` on the
+// rc.2 arm, so take whichever face the mounted tree offers.
+const PersistenceMod = await imp('@deepseek-ai/dsh-session-persistence-jsonl/lib/index.js')
+const JsonlSessionPersistence = PersistenceMod.default ?? PersistenceMod
 const AgentLoop = (await imp('@deepseek-ai/dsh-agent-loop/lib/index.js')).default
 // dsh 0.1.5-rc.1 added `sessionProjections` to agent-loop's `inject` (rc.6 did
 // not have it — packages/core/agent-loop/src/index.ts:297 vs the installed
@@ -248,6 +262,19 @@ function textResponse(text) {
     { type: 'finish', reason: { kind: 'stop' } },
   ]
 }
+// A scripted TURN is now `{ chunks, holdMs }`: `holdMs` keeps the turn OPEN on
+// the wire (T9-B3 F-01 — a cleanup probe child must still be LIVE when the
+// cleanup asserts on it, and the survival face only answers `running` while its
+// Session is entered; measured: a settled activation is already `inactive`).
+// `holdOpen` returns early when the caller cancels, so a dispose never waits on
+// the hold.
+function scriptedTurn(text, holdMs = 0) {
+  return { chunks: textResponse(text), holdMs }
+}
+const holdOpen = (ms, signal) => new Promise((resolve) => {
+  const timer = setTimeout(resolve, ms)
+  signal?.addEventListener('abort', () => { clearTimeout(timer); resolve() }, { once: true })
+})
 class MockAdapter extends LlmAdapter {
   constructor(script) {
     super()
@@ -261,24 +288,59 @@ class MockAdapter extends LlmAdapter {
     this.requests.push(options)
     const entry = this.script.shift()
     if (entry === undefined) throw new Error('MockAdapter: script exhausted')
-    for (const chunk of entry) {
+    if (entry.holdMs > 0) await holdOpen(entry.holdMs, options.signal)
+    for (const chunk of entry.chunks) {
       if (options.signal?.aborted) throw new Error('aborted')
       yield chunk
     }
   }
 }
+// ── T9-B3 F-01: the two CLEANUP-PROBE children (child-preset only) ───────────
+// Why they exist: at natural settlement the manager ALREADY disposes a local
+// activation (rc.2 dsh-subagent/lib/index.js watchLocalSettlement:2064 →
+// close → finishDisposal:2117-2165, which disposes the handle, deletes the
+// `resident` row and resolves `result`). So the roster children are inactive by
+// the time the cleanup block runs, and a residue check over them cannot fail —
+// it would be the same假绿 R2 reported, one layer up. Two extra children are
+// therefore started AFTER the roster settles, each held open on the wire:
+//   * `cleanup-exact`    — rides the exact-dispose loop; deleting THAT loop
+//     (mutation M-1b) leaves it running and the residue assertion goes red.
+//   * `cleanup-backstop` — its handle is NEVER disposed; only
+//     `drainDescendants([lead])` may clear it, so deleting THAT call
+//     (mutation M-1) leaves it running and the residue assertion goes red.
+// They ride explore's resolved route, so the dispatch plan below counts them.
+// The hold is released by the CANCEL signal (dispose / drain → `agent.cancel`
+// → the turn's AbortSignal), with `PROBE_HOLD_MS` only as a hard cap so a
+// broken cancel shows up as a named red instead of a hang.
+const PROBE_HOLD_MS = 5_000
+const cleanupProbes = SHAPE === 'child-preset'
+  ? [{ id: 'cleanup-exact', disposed: true }, { id: 'cleanup-backstop', disposed: false }]
+  : []
 // ONE adapter per provider, scripted with exactly as many turns as that
 // provider serves: the conductor's own turn plus every roster child whose
 // resolved route rides the same provider (P2-T20 generalized the original
-// fixed 1-turn parent/child pair). Dispatching more or fewer turns than
-// planned is itself an assertion failure below.
+// fixed 1-turn parent/child pair), plus the held cleanup probes above.
+// Dispatching more or fewer turns than planned is itself an assertion failure
+// below.
 const dispatchPlan = new Map()
 for (const pair of [routes.sisyphus, ...children.map((child) => child.route)]) {
   dispatchPlan.set(pair.provider, (dispatchPlan.get(pair.provider) ?? 0) + 1)
 }
+const probeTurns = new Map()
+for (const _probe of cleanupProbes) {
+  probeTurns.set(routes.explore.provider, (probeTurns.get(routes.explore.provider) ?? 0) + 1)
+  // The probes are REAL dispatched turns: they join the plan, they do not
+  // replace a planned one (a negative `turns - held` once silently dropped the
+  // explore child's scripted turn — measured in this round's own debug run).
+  dispatchPlan.set(routes.explore.provider, (dispatchPlan.get(routes.explore.provider) ?? 0) + 1)
+}
 const adapters = new Map()
 for (const [provider, turns] of dispatchPlan) {
-  adapters.set(provider, new MockAdapter(Array.from({ length: turns }, () => textResponse(`${provider} turn`))))
+  const held = probeTurns.get(provider) ?? 0
+  adapters.set(provider, new MockAdapter([
+    ...Array.from({ length: turns - held }, () => scriptedTurn(`${provider} turn`)),
+    ...Array.from({ length: held }, () => scriptedTurn(`${provider} cleanup probe turn`, PROBE_HOLD_MS)),
+  ]))
 }
 
 // The full real stack, in dsh's own test-mount order (continuation.spec.ts
@@ -297,7 +359,95 @@ const persistenceFiber = await ctx.plugin(JsonlSessionPersistence, { root, compr
 await ctx.plugin(AgentLoop, { agents: [] })
 await ctx.plugin(SubagentRuntime)
 await ctx.plugin(SpawnProvider, { providerName: 'spawn' })
+// ── T9-B1 (plan §4.5 H-6): the workingDirectory service, mounted BY SHAPE ────
+// 0.2.2-rc.2 LOCAL subagents REQUIRE the workingDirectory service (dsh-subagent
+// there does `inject: ['workingDirectory', 'sessionProjections']`; Q-9 钉测
+// `.omo/evidence/p65t1/q9-workingdir-probe.md`: base 默认挂载, face=
+// get/ensure/set/…, ensure returns header.cwd). Without it a future rc.2 run
+// of THIS proof parks the subagent row in `waiting`. The mount is therefore
+// feature-detected on the install tree, and each shape mounts its own form:
+//   * rc.2 form — the REAL @deepseek-ai/dsh-working-directory Service, plus
+//     its own static inject dependency `fs` (dsh-fs-local, q9 probe §c: the
+//     service's static inject is fs/sessionProjections/systemPrompt). This arm
+//     only becomes live when the pin flips (activation arm, T9-B2's run
+//     evidence); it fails LOUD (no catch) if the real mount breaks.
+//   * 0.2.0 form — measured (2026-11-19, this tree): `dsh-working-directory`
+//     does not exist in the 0.2.0 install tree and 0.2.0 dsh-subagent injects
+//     only `agents`/`sessionProjections` (lib/index.js:2837-2854), so the
+//     proof supplies a fixture exposing ONLY the faces consumers narrow to
+//     (prometheus-md-only T2a: `ensure(agent, signal)` → cwd; `get(session)`),
+//     header.cwd-backed — the same service-absent→header.cwd shape the T2a
+//     fallback chain documents; consumers feature-detect and switch.
+const wdReal = existsSync(join(nm, '@deepseek-ai/dsh-working-directory/lib/index.js'))
+if (wdReal) {
+  const FsLocal = (await imp('@deepseek-ai/dsh-fs-local/lib/index.js')).default
+  await ctx.plugin(FsLocal, {})
+  const WorkingDirectoryService = (await imp('@deepseek-ai/dsh-working-directory/lib/index.js')).default
+  await ctx.plugin(WorkingDirectoryService, { defaultDirectory: process.cwd() })
+  console.log('T15-PROOF workingDirectory: REAL dsh-working-directory + dsh-fs-local mounted (rc.2 form — activation arm live)')
+} else {
+  ctx.provide('workingDirectory', {
+    ensure: (agent) => Promise.resolve(agent?.session?.header?.cwd ?? process.cwd()),
+    get: (session) => session?.header?.cwd ?? process.cwd(),
+  })
+  console.log('T15-PROOF workingDirectory: proof fixture mounted (0.2.0 form — no dsh-working-directory in the install tree, measured; header.cwd-backed)')
+}
 for (const [provider, adapter] of adapters) ctx.llm.registerAdapter([provider], adapter)
+// ── T9-B2: the TOOL EXECUTOR (rc.2 face). 0.2.2-rc.2 `dsh-tools` selects an
+// executor AT DISPATCH (`selectExecutor` → `ToolExecutorUnavailableError`
+// "The selected tool executor is unavailable", dsh-tools/lib/index.js:624-633;
+// measured 2026-11-19 in /tmp/dsh-0.2.2-rc.2: WITHOUT an executor every turn
+// ends `stopReason:"error"` and NO `request/header` lands — i.e. the executed
+// route this proof asserts would silently disappear. 0.2.0 has no executor
+// concept (its stack dispatched without one, measured). Mount the REAL
+// `dsh-tool-executor-native` when the mounted tree ships it — the same plugin
+// the rc.2 base composition loads — and pin that the selection now answers.
+if (existsSync(join(nm, '@deepseek-ai/dsh-tool-executor-native/lib/index.js'))) {
+  await ctx.plugin(await imp('@deepseek-ai/dsh-tool-executor-native/lib/index.js'))
+  console.log('T15-PROOF toolExecutor: REAL dsh-tool-executor-native mounted (rc.2 face)')
+}
+// ── T9-B3 F-01 (R2-F-01): the SURVIVAL FACE for the cleanup assertion ───────
+// The pre-T9-B3 residue check read `ctx.agents.get(childId)` — EMPTY BY
+// CONSTRUCTION here: an rc.2 activation child is not in the root Agent registry
+// (R2 measured `registryAgentIds=t15-parent` BEFORE dispose, raw/r2-inspect.log);
+// it is resident in the subagent manager's own table (rc.2
+// dsh-subagent/lib/index.js:1345 "Child session id → its live Activation",
+// set at :1996, deleted at :2165) and published only into its own agent scope
+// (dsh-agent-loop/lib/index.js:1588/1595 `sessions.enter` / `agents.enter`).
+// The filter was therefore vacuous and the PASS banner printed unconditionally —
+// deleting `drainDescendants` (M-1) or the exact `dispose()` (M-1b) stayed green.
+// The residue is now read off the RUNTIME'S OWN survival face:
+// `ctx.subagents.listDescendants(rootSessionId, signal)` (rc.2
+// dsh-subagent/lib/index.js:3152 → listDescendants:2471) walks the parent's
+// durable `subagent/catalog` and stamps every row
+// `activity: sessions.get(entry.id) === void 0 ? "inactive" : "running"` (:2530)
+// — a child is 活 exactly while the SessionStore still answers for it (the same
+// liveness the manager itself checks before minting a duplicate id, :1802;
+// `store.delete` on detach, dsh-session/lib/index.js:1977). That read REQUIRES
+// the `sessionQuery` service (listChildren:2444-2447), so the REAL
+// dsh-session-query mounts here — LOUD red when the mounted tree lacks it,
+// never a silent downgrade back to the vacuous registry filter.
+if (SHAPE === 'child-preset') {
+  if (!existsSync(join(nm, '@deepseek-ai/dsh-session-query/lib/index.js'))) {
+    console.error(`T15-PROOF FAIL [F-01]: shape=child-preset needs @deepseek-ai/dsh-session-query in the mounted tree (${nm}) — without it listDescendants has no survival face and the residue assertion cannot run`)
+    process.exit(1)
+  }
+  const SessionQueryEngine = (await imp('@deepseek-ai/dsh-session-query/lib/index.js')).default
+  await ctx.plugin(SessionQueryEngine)
+  if (typeof ctx.subagents?.listDescendants !== 'function' || ctx.get('sessionQuery') === undefined) {
+    console.error(`T15-PROOF FAIL [F-01]: the survival face is not observable (listDescendants=${typeof ctx.subagents?.listDescendants}, sessionQuery=${ctx.get('sessionQuery') === undefined ? 'absent' : 'present'})`)
+    process.exit(1)
+  }
+  console.log('T15-PROOF F-01 survival face: REAL dsh-session-query mounted · ctx.subagents.listDescendants live (activity comes from the SessionStore, not the root Agent registry)')
+}
+// Claimed shape vs mounted face — the dispatch below is chosen by the RUNTIME,
+// and the CLAIM must agree; a mismatch is red, not a fallback.
+const activationFace = typeof ctx.subagents?.startActivation === 'function'
+if (SHAPE === 'child-preset' && !activationFace) {
+  console.error('T15-PROOF FAIL: the mounted dsh-subagent has no startActivation (not a 0.2.2-rc.2 activation tree)')
+  process.exit(1)
+}
+console.log(`T15-PROOF shape=${SHAPE} startActivation=${activationFace} drainDescendants=${typeof ctx.subagents?.drainDescendants}`)
 
 const problems = []
 
@@ -314,6 +464,21 @@ const parent = await ctx.agentLoop.create(SessionId('t15-parent'), {
 parent.followup(createUserMessage({ content: [{ type: 'text', text: 't15 parent route probe' }], source: { kind: 'user' } }))
 await parent.whenIdle()
 
+// H-6 pin (T9-B1): whatever form was mounted above, the workingDirectory
+// service must be OBSERVABLE in this stack and its `ensure` must answer with
+// an absolute cwd for the live parent agent — the gap this round closes.
+const wdService = ctx.get('workingDirectory')
+if (wdService === undefined) {
+  console.error('T15-PROOF FAIL: H-6 — workingDirectory service not observable after mount')
+  process.exit(1)
+}
+const wdCwd = await wdService.ensure(parent, new AbortController().signal)
+if (typeof wdCwd !== 'string' || !isAbsolute(wdCwd)) {
+  console.error(`T15-PROOF FAIL: H-6 — workingDirectory.ensure(parent) returned ${JSON.stringify(wdCwd)} (want an absolute cwd)`)
+  process.exit(1)
+}
+console.log(`T15-PROOF H-6: workingDirectory service observable · ensure(parent) = ${wdCwd}`)
+
 // Park the parent afterwards (dsh's parkParent pattern): every child
 // settlement wakes its parent, and the parked pre-step rejection keeps that
 // wake from spending adapter script entries or masking the assertions.
@@ -322,35 +487,155 @@ ctx.on('agent/pre-step', async ({ agent: subject }, next) => {
   return { kind: 'reject' }
 })
 
+// ── T9-B3 F-01: the survival-face readers (child-preset only) ─────────────────
+// `runningIds()` is the ONLY residue measure this proof trusts: rows the runtime
+// itself stamps `activity:"running"` (rc.2 dsh-subagent/lib/index.js:2530,
+// backed by `sessions.get`). It is read BEFORE and AFTER the cleanup so every
+// "0 running" claim is a difference the cleanup produced, never an empty filter.
+const runningIds = async () => {
+  const rows = await ctx.subagents.listDescendants(parent.id, new AbortController().signal)
+  return rows.filter((row) => row.kind === 'child' && row.activity === 'running').map((row) => String(row.id)).sort()
+}
+
 // The REAL delegation calls our roster rows make: continuable starts on the
 // spawn provider with each row's agentOptions override (T11's binding). P2-T20
 // drives BOTH roster children — explore (T15) and the second named row — so the
 // descriptor + request/header route record is proven for a non-explore child
 // too, not just the explore special case.
 const startedChildren = []
+const activations = []
 for (const child of children) {
-  const started = await ctx.subagents.startContinuable({
-    provider: 'spawn',
-    label: child.label,
-    request: {
+  if (SHAPE === 'child-preset') {
+    // T1 Q-5 three premises, honoured: `prompt` is a CONTENT-BLOCK ARRAY (a
+    // bare string is silently spread into single-char blocks by
+    // withResultDeliveryGuidance), `label` is supplied, `signal` is supplied.
+    // `delivery:'caller'` = the proof awaits `activation.result` itself (no
+    // parent notice), the mode the plan §4.5 names for this proof.
+    const activation = await ctx.subagents.startActivation({
+      provider: 'spawn',
+      label: child.label,
       prompt: [{ type: 'text', text: child.text }],
       parent,
       agentOptions: { provider: child.route.provider, model: child.route.model },
-    },
-    signal: new AbortController().signal,
-  })
-  console.log(`T15-PROOF continuable child started: ${child.id} childId=${started.childId}`)
-  startedChildren.push({ ...child, childId: started.childId })
-
-  // Wait for the child's initial turn to settle and its Activation to release
-  // (dsh's waitNoActivation pattern) — all local, mock streams instantly.
-  const deadline = Date.now() + 10_000
-  while (ctx.agents.get(started.childId) !== undefined) {
-    if (Date.now() > deadline) {
-      console.error(`T15-PROOF FAIL: ${child.id} child activation did not release within 10s`)
-      process.exit(1)
+      delivery: 'caller',
+      signal: new AbortController().signal,
+    })
+    // T1-B3a: the SERVICE handle owns {childId, dispose, messageId, name,
+    // result} and has NO `kind` field (`{kind:'activation',name}` is the TOOL
+    // face). Pin that here so a handle-shape drift fails loudly.
+    const handleKeys = Object.keys(activation).sort().join(',')
+    if ('kind' in activation) problems.push(`activation handle carries a \`kind\` field (${handleKeys}) — T1-B3a: the service face has none`)
+    for (const key of ['childId', 'name', 'result', 'dispose']) {
+      if (!(key in activation)) problems.push(`activation handle missing ${key} (keys=${handleKeys})`)
     }
-    await new Promise((resolve) => setTimeout(resolve, 10))
+    if (typeof activation.name !== 'string' || activation.name.length === 0) {
+      problems.push(`${child.id} activation.name = ${JSON.stringify(activation.name)} (want a non-empty model-facing name, T1 Q-17)`)
+    }
+    if (typeof activation.dispose !== 'function') problems.push(`${child.id} activation.dispose is not a function`)
+    console.log(`T15-PROOF activation child started: ${child.id} childId=${activation.childId} name=${JSON.stringify(activation.name)} handleKeys=${handleKeys}`)
+    startedChildren.push({ ...child, childId: activation.childId, name: activation.name })
+    activations.push(activation)
+    // F-01 LIVE PIN (before `await activation.result`): the survival face must
+    // see THIS child running WHILE it executes. Without this pin the post-cleanup
+    // "0 running" could just mean the face never saw anything live.
+    const liveAtStart = await runningIds()
+    if (!liveAtStart.includes(String(activation.childId))) {
+      problems.push(`F-01 survival face does not list ${child.id} (${activation.childId}) as a running child while it is mid-turn (running=[${liveAtStart.join(', ')}]) — the face is not observing live children, so the cleanup residue assertion would be vacuous`)
+    } else {
+      console.log(`T15-PROOF F-01 survival face (live, ${child.id}): running=[${liveAtStart.join(', ')}]`)
+    }
+    // caller delivery: the proof awaits the child's own settled result.
+    const settled = await activation.result
+    if (settled?.stopReason !== 'completed') {
+      problems.push(`${child.id} activation.result.stopReason = ${JSON.stringify(settled?.stopReason)} (want "completed" — an executor-less rc.2 turn ends in error)`)
+    }
+    console.log(`T15-PROOF activation child settled: ${child.id} stopReason=${settled?.stopReason}`)
+    continue
+  }
+  // Single form: the child-preset branch above always `continue`s; the legacy
+  // `startContinuable` dispatch is deleted (T12b) and unreachable by structure.
+}
+
+// ── T9-B3 F-01: start the two held cleanup probes (child-preset only) ────────
+// Started AFTER the roster settles so every AC-5 record above stays exactly as
+// proven. Their turns are HELD OPEN on the wire (`PROBE_HOLD_MS`), so both are
+// still live when the cleanup below reads the survival face.
+const probes = []
+if (SHAPE === 'child-preset') {
+  for (const probe of cleanupProbes) {
+    const activation = await ctx.subagents.startActivation({
+      provider: 'spawn',
+      label: `t9 cleanup probe ${probe.id}`,
+      prompt: [{ type: 'text', text: `t9 cleanup probe ${probe.id}` }],
+      parent,
+      agentOptions: { provider: routes.explore.provider, model: routes.explore.model },
+      delivery: 'caller',
+      signal: new AbortController().signal,
+    })
+    probes.push({ ...probe, childId: String(activation.childId), activation })
+    // ONLY the `cleanup-exact` probe joins the exact-dispose loop. The backstop
+    // probe's handle is deliberately dropped — drainDescendants([lead]) is the
+    // only thing in this proof allowed to clear it.
+    if (probe.disposed) activations.push(activation)
+    const live = await runningIds()
+    if (!live.includes(String(activation.childId))) {
+      problems.push(`F-01 ${probe.id} probe is not running on the survival face right after start (running=[${live.join(', ')}]) — the cleanup assertion below would have nothing to clear`)
+    } else {
+      console.log(`T15-PROOF F-01 ${probe.id} probe live: childId=${activation.childId} running=[${live.join(', ')}]`)
+    }
+  }
+}
+
+// ── T9-B2 activation cleanup (new shape only): EXACT dispose, then the whole
+// tree as the backstop. `activation.dispose()` releases ONE child; the plan
+// §4.5/WP-5 face names `drainDescendants([lead])` as the tree backstop (rc.2
+// dsh-subagent/lib/index.js:3131-3135 → manager.drainDescendants:1460-1469,
+// which admits only live roots — `rootOf(root) === root`).
+// T9-B3 F-01 (R2-F-01): both steps are asserted on the runtime's OWN survival
+// face (see `runningIds` above) and the PASS banner is GENERATED from those
+// assertions — the pre-T9-B3 `ctx.agents.get(childId)` filter was empty by
+// construction (activation children are resident in the manager's own table,
+// R2 raw/r2-inspect.log), so the old assertion AND its banner were
+// unconditional. Step-by-step, every claim is a difference the call produced:
+//   ① before: the face lists EXACTLY the two live probes,
+//   ② after the exact-dispose loop: the exact probe left, the backstop probe is
+//      STILL running (deleting the loop → ② red on the exact probe),
+//   ③ after drainDescendants([lead]): 0 running children remain (deleting the
+//      drain → ③ red on the backstop probe).
+if (SHAPE === 'child-preset') {
+  const exactProbe = probes.find((probe) => probe.disposed)
+  const backstopProbe = probes.find((probe) => !probe.disposed)
+  const wantBefore = probes.map((probe) => probe.childId).sort().join(',')
+  const beforeRunning = await runningIds()
+  let pinsOk = true
+  if (beforeRunning.join(',') !== wantBefore) {
+    pinsOk = false
+    problems.push(`F-01 ① survival face before cleanup: running=[${beforeRunning.join(',')}] (want exactly [${wantBefore}] — the ${probes.length} held cleanup probes)`)
+  } else {
+    console.log(`T15-PROOF F-01 ① before cleanup: ${beforeRunning.length} running children on the survival face [${beforeRunning.join(',')}] (roster children already settled → inactive rows)`)
+  }
+  for (const activation of activations) {
+    await activation.dispose()
+    console.log(`T15-PROOF activation disposed: childId=${activation.childId} name=${JSON.stringify(activation.name)}`)
+  }
+  const afterDispose = await runningIds()
+  const wantAfterDispose = backstopProbe === undefined ? '' : backstopProbe.childId
+  if (afterDispose.join(',') !== wantAfterDispose) {
+    pinsOk = false
+    problems.push(`F-01 ② survival face after the exact dispose(): running=[${afterDispose.join(',')}] (want [${wantAfterDispose}] — ${exactProbe?.childId ?? 'the exact probe'} must leave by its own dispose(), ${backstopProbe?.childId ?? 'the backstop probe'} must NOT)`)
+  } else {
+    console.log(`T15-PROOF F-01 ② after exact dispose(): ${exactProbe?.childId} left the survival face, the never-disposed backstop probe is STILL running [${afterDispose.join(',')}]`)
+  }
+  await ctx.subagents.drainDescendants([parent])
+  const residual = await runningIds()
+  if (residual.length > 0) {
+    pinsOk = false
+    problems.push(`activation children still live after dispose()+drainDescendants([lead]) on the survival face: ${residual.join(', ')}`)
+  }
+  // The banner is GENERATED by the three pins above — it cannot print when any
+  // of them is red (the pre-T9-B3 banner printed off an empty filter).
+  if (pinsOk) {
+    console.log(`T15-PROOF activation cleanup (F-01): ${beforeRunning.length} running children at ① → the exact dispose() loop removed ${beforeRunning.length - afterDispose.length} of them (leaving only the never-disposed backstop probe [${afterDispose.join(',')}]) → drainDescendants([lead]) removed the last ${afterDispose.length} → ${residual.length} running children remain on listDescendants`)
   }
 }
 
@@ -462,9 +747,10 @@ if (problems.length === 0) {
 
   // Adapter boundary: the loop dispatched each planned turn on the resolved
   // route — one conductor turn plus one turn per roster child, counted per
-  // provider route (P2-T20 replaced the fixed "parent adapter saw exactly 1").
+  // provider route (P2-T20 replaced the fixed "parent adapter saw exactly 1"),
+  // plus the held cleanup probes this shape started (F-01).
   const expectedCounts = new Map()
-  for (const pair of [routes.sisyphus, ...children.map((child) => child.route)]) {
+  for (const pair of [routes.sisyphus, ...children.map((child) => child.route), ...cleanupProbes.map(() => routes.explore)]) {
     const key = `${pair.provider}/${pair.model}`
     expectedCounts.set(key, (expectedCounts.get(key) ?? 0) + 1)
   }
@@ -502,8 +788,8 @@ if (problems.length > 0) {
   console.error(`T15-PROOF FAIL: ${problems.join('; ')}`)
   process.exit(1)
 }
-console.log(`P-7 verdict: ${verdict.verdict}`)
-console.log(`T15-PROOF PASS: the installed dsh session JSONL records BOTH agents' RESOLVED routes — the continuable child's declared route in \`subagent/descriptor\` (data.agentProvider/data.agentModel, resolved request-wins over parent at continuation.ts:413-414 ≡ lib/index.js:779-780) AND each agent's executed route in \`request/header\` (data.header.config.provider/model, agent-loop/src/agent.ts:466 ≡ dsh-agent-loop/lib/index.js:710-716); parent and child observed on two DIFFERENT routes (AC-5), and the dispatch reached the adapter boundary on those exact routes — no listener code needed`)
+console.log(`P-7 verdict: ${verdict.verdict} (shape=${SHAPE})`)
+console.log(`T15-PROOF PASS [shape=${SHAPE}]: the installed dsh session JSONL records BOTH agents' RESOLVED routes — the activation child's declared route in \`subagent/descriptor\` (data.agentProvider/data.agentModel, resolved request-wins over parent at continuation.ts:413-414 ≡ lib/index.js:779-780) AND each agent's executed route in \`request/header\` (data.header.config.provider/model, agent-loop/src/agent.ts:466 ≡ dsh-agent-loop/lib/index.js:710-716); parent and child observed on two DIFFERENT routes (AC-5), and the dispatch reached the adapter boundary on those exact routes — no listener code needed`)
 
 // P2-T20 — the generalization record, one line per roster child driven.
 console.log(`T20-PROOF PASS: route logging holds for the non-explore roster child '${secondEntry.id}' too — descriptor ${children[1].route.provider}/${children[1].route.model} + its own request/header, plus the adapter-boundary dispatch count per resolved route (${children.length} roster children driven: ${children.map((child) => child.id).join(', ')})`)

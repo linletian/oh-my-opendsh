@@ -50,7 +50,9 @@ No key needed. Re-run any time. These touch neither the real `~/.dsh` nor real k
 scripts/ci-local.sh
 ```
 
-Expected: `PASS — all 8 gates green` (typecheck, 976 unit tests — 543 of them in the omo-hooks suite, mock-LLM e2e 22 scenarios, doctor-lite, licenses, concerto static, docs consistency, session-free proofs; the proofs stage now includes `scripts/bump-dsh.sh --self-test`).
+Expected (verbatim, `scripts/ci-local.sh:191`): `ci-local: DONE — all 8 gates green (same chain as .github/workflows/ci.yml)` (gates: typecheck, unit tests, mock-LLM e2e, doctor-lite, license compliance, concerto static, docs consistency, session-free proofs; the proofs stage includes `scripts/bump-dsh.sh --self-test`).
+
+> All-green wording (T12b-F8, owner ruling 2026-12-10): the gate 3 known-red waiver is **RETIRED** — its red set emptied itself (G-B1 fixed plugin-side, G-B2 retired WITH its scenario and its hook, G-B3 re-drawn green onto rc.2's real absent-tool face, G-B4 green with the honest fixture lane), so gate 3 is an ordinary first-failure gate again and the closing line makes the plain eight-greens claim. The gate 3 verification step stays, now as an independent machine check of FULL GREEN: it parses gate 3's own verdict log and requires 47 PASS / 0 SKIPPED / 0 RED of 47 with an **empty** red set (`OMO_G_FAMILY_ROSTER` is kept as an empty array, a retired name-list held as a drift pin — re-populating it takes an owner ruling, never a code edit); any red, any skip, any other tally, or a log whose verdict tail cannot be parsed exits non-zero there and stops the chain before gate 4. The scenario tally of record is that verdict block, not a number restated on this page.
 
 ```bash
 scripts/cold-start.sh

@@ -32,6 +32,7 @@ import {
   registerRouteProviderCheck,
   reportRouteProviderRegistration,
 } from '../../patches/omo-dsh/omo-agents/src/boot-markers'
+import { RUNTIME_SHAPE_LEGACY_REJECTED_LINE } from '../../patches/omo-dsh/omo-agents/src/runtime-shape'
 import {
   DELEGATION_ENTRIES,
   ROSTER,
@@ -458,6 +459,12 @@ interface FakeCtxOptions {
     list(): Promise<unknown[]>
     register?(definition: unknown): Promise<() => Promise<void>>
   }
+  /**
+   * T12b-B1a (DP-2): add the provide/get service faces to the fake host.
+   * With them present the orchestrator can probe/resolve; without them the
+   * host is born FAILED (zero registration) — the legacy fallback is deleted.
+   */
+  faces?: boolean
 }
 
 function makeCtx(options: FakeCtxOptions = {}) {
@@ -470,6 +477,12 @@ function makeCtx(options: FakeCtxOptions = {}) {
   const agentPresetsResults: unknown[] = []
   const ctx = {
     on: () => () => true,
+    ...(options.faces === true
+      ? {
+          provide: (_name: string, _service: unknown) => () => {},
+          get: (_name: string): unknown => undefined,
+        }
+      : {}),
     inject: (deps: readonly string[], cb: (injected: any) => unknown): void => {
       injectCalls.push([...deps])
       if (deps[0] === 'agentPresets') {
@@ -652,7 +665,10 @@ describe('P4.5-T5 apply() wiring — registration outlet', () => {
     rmSync(sandbox, { recursive: true, force: true })
   })
 
-  it('0.2.x shape: outlet registers inside the inject callback and returns the disposer', async () => {
+  it('T12b-B1a child-preset outlet: 11 ordered registers inside the inject callback, disposer released', async () => {
+    // 单形世界：outlet 只剩编排形。OMO_RUNTIME_SHAPE=child-preset 显式定形，
+    // provide/get faces 在场（DP-2：无 faces 的宿主 born-FAILED，见下条腿）。
+    vi.stubEnv('OMO_RUNTIME_SHAPE', 'child-preset')
     const definitions: any[] = []
     let released = 0
     const service = {
@@ -668,65 +684,89 @@ describe('P4.5-T5 apply() wiring — registration outlet', () => {
         return unregister
       },
     }
-    const { ctx, injectCalls, agentPresetsResults } = makeCtx({ agentPresets: service })
+    const { ctx, injectCalls, agentPresetsResults } = makeCtx({ agentPresets: service, faces: true })
     expect(() => apply(ctx)).not.toThrow()
-    // The callback is registered under exactly ['agentPresets'] (the ONLY
-    // sanctioned call site — not a synchronous ctx.get in apply()).
     expect(injectCalls).toContainEqual(['agentPresets'])
-    // The outlet ran to success inside the callback: register saw concerto…
+    // The outlet ran the orchestration inside the callback: 10 leaf → atlas
+    // → concerto, 11 registers (the legacy single-concerto byte path is GONE).
+    // The callback itself returns the ONE carrier: the ordered disposer.
     await expect(Promise.all(agentPresetsResults)).resolves.toHaveLength(1)
-    expect(definitions.map((d) => d.id)).toContain('concerto')
-    // …and the READBACK marker — the success evidence, whole-line.
+    expect(definitions).toHaveLength(11)
+    expect(definitions.map((d) => d.id)).toEqual([
+      'omo-explore', 'omo-hephaestus', 'omo-oracle', 'omo-librarian', 'omo-plan-consultant',
+      'omo-plan-reviewer', 'omo-multimodal-looker', 'omo-sisyphus-junior', 'omo-prometheus',
+      'omo-atlas', 'concerto',
+    ])
     expect(logs).toContain('[omo-agents] concerto preset registered: id=concerto broken=absent')
-    expect(logs.some((line) => line.includes('register FAILED'))).toBe(false)
-    // The callback RETURNED the disposer (the carrier the plan's slot wording
-    // was replaced by).
+    expect(logs.some((line) => line.includes('child preset'))).toBe(true)
+    expect(logs.filter((line) => line.includes('legacy'))).toHaveLength(0)
     const returned = await (agentPresetsResults[0] as Promise<unknown>)
     expect(typeof returned).toBe('function')
     await (returned as () => Promise<void>)()
-    expect(released).toBe(1)
+    expect(released).toBe(11)
     expect(definitions).toHaveLength(0)
   })
 
-  it('0.1.5 shape: face absent → face-absent marker, no register, roster line unchanged', async () => {
+  it('explicit deleted-legacy statement: named REJECT + SKIPPED outlet, zero registrations (DP-2)', async () => {
+    // 0.1.5/legacy host 从此不再有 mountable 形：显式 legacy 被具名拒，
+    // outlet 走 SKIPPED 单臂，register 零次，roster 旧行不再打印。
+    vi.stubEnv('OMO_RUNTIME_SHAPE', 'legacy')
     const service = {
       async list() {
-        return [{ id: 'standard', trust: 'system' }, { id: 'concerto', trust: 'user' }]
+        return [{ id: 'standard' }, { id: 'concerto' }]
+      },
+      async register(definition: unknown) {
+        throw new Error(`register must never run for ${String((definition as any)?.id)}`)
       },
     }
     const { ctx, agentPresetsResults } = makeCtx({ agentPresets: service })
     expect(() => apply(ctx)).not.toThrow()
     const returned = await (agentPresetsResults[0] as Promise<unknown>)
     expect(returned).toBeUndefined()
-    expect(logs).toContain('[omo-agents] concerto preset register face absent, materialized path only')
+    expect(logs).toContain(RUNTIME_SHAPE_LEGACY_REJECTED_LINE)
+    expect(logs.some((line) => line.includes('concerto preset register SKIPPED: runtime shape unresolved')))
+      .toBe(true)
     expect(logs.some((line) => line.includes('registered: id=concerto'))).toBe(false)
     expect(logs.some((line) => line.includes('register FAILED'))).toBe(false)
-    // P4.5-T6: the roster print no longer consumes `trust`. The mock keeps
-    // the 0.1.5 ROW shape (trust present, no `broken` key — that IS what
-    // 0.1.5 hands back), and the assertion checks the printed vocabulary:
-    // every row prints `id:broken=<verdict>`, and on 0.1.5 that verdict can
-    // only ever be `absent` because the row carries no `broken` field at all.
-    // The pre-T6 line was `standard:system,concerto:user`; a `trust` token
-    // reaching the boot log again is a vocabulary regression, asserted dead.
-    expect(logs).toContain('[omo-agents] concerto roster: standard:broken=absent,concerto:broken=absent')
-    expect(logs.some((line) => /:system|:user|:\?/.test(line))).toBe(false)
+    expect(logs.some((line) => line.includes('runtime shape=legacy'))).toBe(false)
   })
 
-  it('a broken readback surfaces the FAILED marker through the real apply() wiring', async () => {
+  it('a broken concerto register surfaces the FAILED marker + F5 atomic rollback through the real apply() wiring', async () => {
+    vi.stubEnv('OMO_RUNTIME_SHAPE', 'child-preset')
+    // The registry-shaped fake: `list()` reflects the LIVE rows (every child
+    // that registered reads back healthy), the conductor's register throws.
+    // F5/ARB-4 D2 then rolls the 10 healthy children back in reverse order —
+    // asserted HERE at the wiring layer so the atomic arm is proven through
+    // the real apply(), not only the unit harness.
+    const rows: Array<{ id: string; broken?: string }> = []
+    let released = 0
     const service = {
       async list() {
-        return [{ id: 'concerto', broken: 'q3-does-not-exist-package: never started' }]
+        return rows.map((r) => ({ ...r }))
       },
       async register(definition: any) {
-        void definition
-        return async (): Promise<void> => {}
+        if (definition?.id === 'concerto') throw new Error('registry exploded at concerto')
+        rows.push({ id: definition.id })
+        return async (): Promise<void> => {
+          released += 1
+          const i = rows.findIndex((r) => r.id === definition.id)
+          if (i !== -1) rows.splice(i, 1)
+        }
       },
     }
-    const { ctx, agentPresetsResults } = makeCtx({ agentPresets: service })
+    const { ctx, agentPresetsResults } = makeCtx({ agentPresets: service, faces: true })
     expect(() => apply(ctx)).not.toThrow()
     const returned = await (agentPresetsResults[0] as Promise<unknown>)
     expect(typeof returned).toBe('function')
     expect(logs.some((line) => line.startsWith('[omo-agents] concerto preset register FAILED: '))).toBe(true)
     expect(logs).not.toContain('[omo-agents] concerto preset registered: id=concerto broken=absent')
+    // the atomic verdict: 10 children released, zero exposure through the
+    // real wiring — the fiber carrier after it is an idempotent no-op
+    expect(logs.some((line) => line.startsWith('[omo-agents] child composition rollback: seat=concerto'))).toBe(true)
+    expect(released).toBe(10)
+    expect(await service.list()).toEqual([])
+    await (returned as () => Promise<void>)()
+    expect(released).toBe(10)
   })
+
 })

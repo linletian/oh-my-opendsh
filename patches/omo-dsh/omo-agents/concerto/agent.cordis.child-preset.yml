@@ -116,21 +116,23 @@
 # is a SENTINEL — never mounted as-is: syncConcertoPreset substitutes the
 # assembled omo-sisyphus system prompt (a |- block scalar) when it authors
 # the preset into $DSH_HOME/.agent-presets/concerto/ (design (a), T8; see
-# src/system-prompt.ts). `{{model}}` / `{{cwd}}` are intentionally absent:
-# the assembled markdown is variable-free (the builder rejects `{{`
-# sequences, which dsh renderPrompt would fail on), and dsh-persona's
-# includeRuntimeContext default already appends the runtime snapshot.
+# src/system-prompt.ts). Double-brace variables (model, date, …) are
+# intentionally absent: the assembled markdown is variable-free (the builder
+# rejects double-brace sequences, which dsh renderPrompt would fail on), and
+# dsh-persona's includeRuntimeContext default already appends the runtime
+# snapshot.
 - id: persona
   name: '@deepseek-ai/dsh-persona'
   config:
     prefix: __OMO_SISYPHUS_SYSTEM_PROMPT__
-    # Upstream parity (0.1.5-rc.1 standard). A preset persona row shadows the
-    # deployment SUFFIX as well as the prefix
-    # (dsh-persona/src/index.ts:53-58 registers both sections), so omitting
-    # this drops the cwd line the deployment would otherwise supply. Safe here:
-    # the `{{` ban in system-prompt.ts guards the ASSEMBLED markdown, not this
-    # separate config value.
-    suffix: Your working directory is {{cwd}}.
+    # T4-B1a DOUBLE-FORM TEMPLATE (plan §4.3): this is the NEW shape
+    # ('child-preset') template — the legacy cwd-suffix line is ABSENT by
+    # design (0.2.1+ carries the cwd fact in
+    # the required WORKING_DIRECTORY runtime context), so this composition
+    # carries NO double-brace variable; renderConcertoComposition asserts a
+    # zero-brace render for this shape. The legacy template `agent.cordis.yml`
+    # keeps the suffix line verbatim until T12b (R2-M-6) together with its
+    # assertLegacyPersonaVariablesWhitelisted gate.
 
 - id: agent-instructions
   name: '@deepseek-ai/dsh-agent-instructions'
@@ -217,8 +219,21 @@
     - id: tool-subagent-control
       name: '@deepseek-ai/dsh-tool-subagent-control'
 
-    - id: tool-subagent-list-agents
-      name: '@deepseek-ai/dsh-tool-subagent-control/list-agents'
+    # F-B2a-1 (T4-B2a REAL BOOT, HIGH) — the subpath row
+    # `tool-subagent-list-agents / …/list-agents` is REMOVED from THIS form.
+    # rc.2 measured: that package's exports map is
+    # `[ ".", "./src/*", "./package.json", "./locale/*.json" ]` — there is no
+    # `./list-agents` (ISO-B) and the `./src/*` spelling never starts either
+    # (ISO-C); every child preset carrying the row registered
+    # `broken=tool-subagent-list-agents … never started`, i.e. 9 of 10 leaf
+    # presets plus concerto went broken at real boot. The parent row above
+    # registers `list_agents` / `wait_agent` / `interrupt_agent` /
+    # `send_message` itself (ISO-A healthy), so the capability survives with
+    # ZERO loss.
+    # LEGACY-ONLY DIFF (sanctioned until T12b): the row STAYS in
+    # `agent.cordis.yml`, byte-unchanged — on 0.2.0 that face still answers.
+    # Pinned BY NAME in tests/omo-agents/child-presets.test.ts (F block);
+    # this template's delegation group is therefore 1 + N rows, derived.
 
     # HARDENING (PR #1 review F1 fix, 2026-09-04 — P-19 sync with the
     # current-DSH path): the generic `tool-subagent` / `tool-subagent-fork`
@@ -237,23 +252,17 @@
     # here: it is the main-session persona row above and holds no delegation
     # tool of its own (roster.ts expresses that as `delegation: false`).
     #
-    # SINGLE-SOURCE discipline — no prompt text, no route literal and no deny
-    # list is pasted into this file. THREE sentinel families are rendered by
-    # syncConcertoPreset (src/concerto-preset.ts `renderAgentSentinels`) from
-    # the single sources at apply() time — same mechanism as the T8 persona
-    # sentinel. Each one is spelled `agentSentinelName(id, kind)`: the row id
-    # upper-cased with hyphens folded to underscores (the roster.ts env-name
-    # convention), framed by the plugin's sentinel delimiters; the delimiter
-    # literal itself is deliberately never written in this file, so "the
-    # template still carries a sentinel" stays a grep-able, unambiguous
-    # statement about the rendered artifact.
-    #   persona       sentinel                 ← buildAgentPersona(id)
-    #                (src/persona-prompts.ts, reading system-sections/
-    #                <id>-persona.md; the T11 explore instance used the T10
-    #                explore-prompt.ts wrapper, which is now a thin alias of
-    #                the same builder). The spawn provider declares the
-    #                `persona` capability, so the text shadows the child's
-    #                deployment persona (tool-subagent/src/index.ts:92,384).
+    # SINGLE-SOURCE discipline — no prompt text, no route literal and no
+    # preset id is pasted into this file. TWO sentinel families are rendered
+    # by renderConcertoComposition / renderAgentSentinels (shape
+    # 'child-preset', src/concerto-preset.ts) from the single sources at
+    # apply() time — same exactly-once mechanism as the legacy template.
+    # Each one is spelled `agentSentinelName(id, kind)`: the row id
+    # upper-cased with hyphens folded to underscores, framed by the
+    # plugin's sentinel delimiters; the delimiter literal itself is
+    # deliberately never written in this file, so "the template still
+    # carries a sentinel" stays a grep-able, unambiguous statement about
+    # the rendered artifact.
     #   agentOptions  sentinel                 ← resolveModelRoutes()[id]
     #                (src/model-routes.ts ← roster.ts defaults + the
     #                OMO_<AGENT>_{PROVIDER,MODEL} env pair, T14/P2-T3).
@@ -261,53 +270,30 @@
     #                time — a static literal would fork the single source of
     #                truth. Rendered as JSON-quoted YAML scalars
     #                (injection-safe).
-    #   deny          sentinel                 ← denyToolNamesFor(roster row)
-    #                (src/roster.ts), rendered as a YAML flow sequence of
-    #                JSON-quoted names. PER-ROW UNIQUE (the id is part of the
-    #                sentinel) because the exactly-once guard applies to each
-    #                row independently; one shared sentinel string across rows
-    #                would collide with that guard, and a static list would
-    #                make adding an agent an eleven-line YAML edit.
-    # Sentinel census: 1 conductor `prefix` (T8) + 10 persona + 10 agentOptions
-    # + 8 deny = 29. syncConcertoPreset renders all of them and then rejects any
-    # surviving sentinel residue, so a missed or doubled sentinel is a loud
-    # apply-time failure (R-7 discipline).
+    #   agentPreset   sentinel                 ← DELEGATION_ENTRIES presetId
+    #                (src/roster.ts `entry.presetId`, the T3-B1 production
+    #                id source — the SAME literal child-presets.ts registers
+    #                the child preset under, so a delegation row can never
+    #                name a preset that was not built). Rendered JSON-quoted.
+    #   The `persona` / `toolFilter` / `backgroundMode` keys are ABSENT by
+    #                design (plan §4.3): 0.2.2-rc.2 rejects persona and
+    #                toolFilter; the persona text lives in the registered
+    #                child preset's own persona row (T3-B1) and the class
+    #                filter in its restriction metadata (T3-B2); the
+    #                continuable backgroundMode is not restated on the row.
+    # Sentinel census (NEW shape, derived 1 + 10 + 10 = 21): 1 conductor
+    # `prefix` (T8) + DELEGATION_ENTRIES agentOptions + DELEGATION_ENTRIES
+    # PRESET_ID. renderConcertoComposition renders all of them and then
+    # rejects any surviving sentinel residue, so a missed or doubled
+    # sentinel is a loud apply-time failure (R-7 discipline). The legacy
+    # template keeps its own 29-sentinel census until T12b deletes it.
     #
-    # toolFilter BY CLASS (plan §4.4 mirror table: OMO `permission` semantics →
-    # the DSH `toolFilter` of each instance; per-row Config validity is checked
-    # by doctor-lite against the installed schema, the class shape is pinned
-    # statically by c10):
-    #   read-only (explore, oracle, librarian, plan-consultant, plan-reviewer,
-    #                prometheus — 6 rows): deny the mutation tools (write, edit
-    #                — dsh-tool-fs is never platform-gated, so both names
-    #                always exist for the child's restrict()) PLUS all ten
-    #                delegation tool names. OMO parity: its read-only agents
-    #                deny write/edit/apply_patch/task/call_omo_agent —
-    #                apply_patch does not exist in dsh and task/call_omo_agent
-    #                map onto the ten named tools. F1 generalization (PR #1
-    #                review, 2026-09-04): a read-only child must not even SEE
-    #                another agent's delegation tool (physical absence beats
-    #                refusal), so nested delegation is impossible by
-    #                construction — stronger than the depth cap alone, which
-    #                stays as defense-in-depth (AC-6b parity with the
-    #                current-DSH path).
-    #   worker (hephaestus, sisyphus-junior — 2 rows): deny all ten delegation
-    #                names; write/edit stay, because both are write-capable
-    #                executors (phase2-roster.md §2.2/§2.9).
-    #   orchestrator (atlas): NO `toolFilter` key at all. atlas is the ONE
-    #                sub-agent that keeps the delegation tools and may delegate
-    #                again (plan §4.5); its cap is the structural `maxDepth: 2`
-    #                below (conductor depth 0 → atlas 1 → worker 2).
-    #   allowlist (multimodal-looker): the STATIC `allow: [read, read_image]`
-    #                on its row below — short list, no sentinel. `read` alone
-    #                would hide `read_image` (conditionally registered by
-    #                dsh-tool-fs while `attachments` is mounted) and close the
-    #                vision entry point (plan §4.4 H-1); name-drift risk: R-9.
-    #   `bash` is deliberately NOT denied on any row (T12 verdict a): it is
-    #   platform-gated (absent on win32 — a deny would throw "unknown global
-    #   tool" at the child's restrict() there) and OMO's read-only agents keep
-    #   shell access; write-capable commands are governed by each persona's
-    #   read-only declarations plus the T16 hard-blocks injection.
+    # CONCERTO_PRESET_FILES SEMANTICS (T4-B1a, registered): syncConcertoPreset
+    # materializes ONLY ['preset.yml', 'agent.cordis.yml'] (the legacy 0.2.0
+    # write set, byte-unchanged). THIS file is NEVER written to disk by the
+    # sync path — it is parsed only by the registration path
+    # (registerConcertoPreset with opts.shape 'child-preset'), the static
+    # gate c30, and the double-form parity tests.
     #
     # maxDepth: a FLAT `maxDepth` field (tool-subagent/src/index.ts:98,
     # z.natural()|'provider-managed', default 3) — there is NO `policy`
@@ -348,152 +334,144 @@
     # `description:` key would be dead config, not an error — recorded as a
     # P-4/P-5 delta; the probe pins the real generated wording instead.
 
-    # explore — read-only code retrieval (phase2-roster.md §2.1). The T11 row,
-    # changed ONLY in its deny value: the inline [write, edit, explore] literal
-    # became the roster-computed sentinel (P2-T15), whose rendered list is the
-    # full six-row read-only class list.
+    # explore — read-only class (phase2-roster.md §2.1). The persona text
+    # and the class tool restriction live in the registered child preset
+    # (its id is injected at render time from roster.ts `entry.presetId`,
+    # child-presets.ts + T3-B2); the row below only binds the tool name,
+    # the env-overridable route and the agentPreset target (§4.3, T4-B1a).
     - id: tool-subagent-explore
       name: '@deepseek-ai/dsh-tool-subagent'
       config:
         provider: spawn
         toolName: explore
-        backgroundMode: continuable
-        persona: __OMO_EXPLORE_PERSONA__
         agentOptions: __OMO_EXPLORE_AGENT_OPTIONS__
-        toolFilter:
-          deny: __OMO_EXPLORE_DENY__
+        agentPreset: __OMO_EXPLORE_PRESET_ID__
         maxDepth: 2
 
-    # hephaestus — worker class: autonomous deep worker ("a goal, not a
-    # recipe"), write-capable, no delegation (phase2-roster.md §2.2).
+    # hephaestus — worker class (phase2-roster.md §2.2). The persona text
+    # and the class tool restriction live in the registered child preset
+    # (its id is injected at render time from roster.ts `entry.presetId`,
+    # child-presets.ts + T3-B2); the row below only binds the tool name,
+    # the env-overridable route and the agentPreset target (§4.3, T4-B1a).
     - id: tool-subagent-hephaestus
       name: '@deepseek-ai/dsh-tool-subagent'
       config:
         provider: spawn
         toolName: hephaestus
-        backgroundMode: continuable
-        persona: __OMO_HEPHAESTUS_PERSONA__
         agentOptions: __OMO_HEPHAESTUS_AGENT_OPTIONS__
-        toolFilter:
-          deny: __OMO_HEPHAESTUS_DENY__
+        agentPreset: __OMO_HEPHAESTUS_PRESET_ID__
         maxDepth: 2
 
-    # oracle — read-only class: high-IQ architecture/debug advisor with a
-    # binding structured output contract (phase2-roster.md §2.3).
+    # oracle — read-only class (phase2-roster.md §2.3). The persona text
+    # and the class tool restriction live in the registered child preset
+    # (its id is injected at render time from roster.ts `entry.presetId`,
+    # child-presets.ts + T3-B2); the row below only binds the tool name,
+    # the env-overridable route and the agentPreset target (§4.3, T4-B1a).
     - id: tool-subagent-oracle
       name: '@deepseek-ai/dsh-tool-subagent'
       config:
         provider: spawn
         toolName: oracle
-        backgroundMode: continuable
-        persona: __OMO_ORACLE_PERSONA__
         agentOptions: __OMO_ORACLE_AGENT_OPTIONS__
-        toolFilter:
-          deny: __OMO_ORACLE_DENY__
+        agentPreset: __OMO_ORACLE_PRESET_ID__
         maxDepth: 2
 
-    # librarian — read-only class: documentation / OSS source search; inherits
-    # the web tools from this composition (phase2-roster.md §2.4).
+    # librarian — read-only class (phase2-roster.md §2.4). The persona text
+    # and the class tool restriction live in the registered child preset
+    # (its id is injected at render time from roster.ts `entry.presetId`,
+    # child-presets.ts + T3-B2); the row below only binds the tool name,
+    # the env-overridable route and the agentPreset target (§4.3, T4-B1a).
     - id: tool-subagent-librarian
       name: '@deepseek-ai/dsh-tool-subagent'
       config:
         provider: spawn
         toolName: librarian
-        backgroundMode: continuable
-        persona: __OMO_LIBRARIAN_PERSONA__
         agentOptions: __OMO_LIBRARIAN_AGENT_OPTIONS__
-        toolFilter:
-          deny: __OMO_LIBRARIAN_DENY__
+        agentPreset: __OMO_LIBRARIAN_PRESET_ID__
         maxDepth: 2
 
-    # plan-consultant — read-only class: pre-plan gap analysis (OMO v4 name
-    # metis; v5 naming anchor, phase2-roster.md §2.5).
+    # plan-consultant — read-only class (phase2-roster.md §2.5). The persona text
+    # and the class tool restriction live in the registered child preset
+    # (its id is injected at render time from roster.ts `entry.presetId`,
+    # child-presets.ts + T3-B2); the row below only binds the tool name,
+    # the env-overridable route and the agentPreset target (§4.3, T4-B1a).
     - id: tool-subagent-plan-consultant
       name: '@deepseek-ai/dsh-tool-subagent'
       config:
         provider: spawn
         toolName: plan-consultant
-        backgroundMode: continuable
-        persona: __OMO_PLAN_CONSULTANT_PERSONA__
         agentOptions: __OMO_PLAN_CONSULTANT_AGENT_OPTIONS__
-        toolFilter:
-          deny: __OMO_PLAN_CONSULTANT_DENY__
+        agentPreset: __OMO_PLAN_CONSULTANT_PRESET_ID__
         maxDepth: 2
 
-    # plan-reviewer — read-only class: adversarial plan review (OMO v4 name
-    # momus; v5 naming anchor, phase2-roster.md §2.6). Hyphenated tool names
-    # are legal under the OpenAI-compatible tool-name pattern (R-1).
+    # plan-reviewer — read-only class (phase2-roster.md §2.6). The persona text
+    # and the class tool restriction live in the registered child preset
+    # (its id is injected at render time from roster.ts `entry.presetId`,
+    # child-presets.ts + T3-B2); the row below only binds the tool name,
+    # the env-overridable route and the agentPreset target (§4.3, T4-B1a).
     - id: tool-subagent-plan-reviewer
       name: '@deepseek-ai/dsh-tool-subagent'
       config:
         provider: spawn
         toolName: plan-reviewer
-        backgroundMode: continuable
-        persona: __OMO_PLAN_REVIEWER_PERSONA__
         agentOptions: __OMO_PLAN_REVIEWER_AGENT_OPTIONS__
-        toolFilter:
-          deny: __OMO_PLAN_REVIEWER_DENY__
+        agentPreset: __OMO_PLAN_REVIEWER_PRESET_ID__
         maxDepth: 2
 
-    # atlas — orchestrator class: the ONE sub-agent that keeps the delegation
-    # tools, hence deliberately NO toolFilter key; maxDepth 2 is its structural
-    # cap (conductor 0 → atlas 1 → worker 2, plan §4.5; phase2-roster.md §2.7).
-    # Every other row also carries 2 (target-row semantics, D-2026-09-13-01) —
-    # exactly what makes atlas(1)'s call to a worker land at depth 2 instead of
-    # being rejected by the invoked row's own cap.
+    # atlas — orchestrator class (phase2-roster.md §2.7). The persona text
+    # and the class tool restriction live in the registered child preset
+    # (its id is injected at render time from roster.ts `entry.presetId`,
+    # child-presets.ts + T3-B2); the row below only binds the tool name,
+    # the env-overridable route and the agentPreset target (§4.3, T4-B1a).
     - id: tool-subagent-atlas
       name: '@deepseek-ai/dsh-tool-subagent'
       config:
         provider: spawn
         toolName: atlas
-        backgroundMode: continuable
-        persona: __OMO_ATLAS_PERSONA__
         agentOptions: __OMO_ATLAS_AGENT_OPTIONS__
+        agentPreset: __OMO_ATLAS_PRESET_ID__
         maxDepth: 2
 
-    # multimodal-looker — allowlist class: the vision entry point. The filter is
-    # a STATIC short list (no sentinel): `read` alone would hide `read_image`,
-    # which dsh-tool-fs registers conditionally while `attachments` is mounted
-    # (plan §4.4 H-1; phase2-roster.md §2.8). Name-drift risk: R-9.
+    # multimodal-looker — allowlist class (phase2-roster.md §2.8). The persona text
+    # and the class tool restriction live in the registered child preset
+    # (its id is injected at render time from roster.ts `entry.presetId`,
+    # child-presets.ts + T3-B2); the row below only binds the tool name,
+    # the env-overridable route and the agentPreset target (§4.3, T4-B1a).
     - id: tool-subagent-multimodal-looker
       name: '@deepseek-ai/dsh-tool-subagent'
       config:
         provider: spawn
         toolName: multimodal-looker
-        backgroundMode: continuable
-        persona: __OMO_MULTIMODAL_LOOKER_PERSONA__
         agentOptions: __OMO_MULTIMODAL_LOOKER_AGENT_OPTIONS__
-        toolFilter:
-          allow: [read, read_image]
+        agentPreset: __OMO_MULTIMODAL_LOOKER_PRESET_ID__
         maxDepth: 2
 
-    # sisyphus-junior — worker class: focused, write-capable executor without
-    # delegation rights (phase2-roster.md §2.9).
+    # sisyphus-junior — worker class (phase2-roster.md §2.9). The persona text
+    # and the class tool restriction live in the registered child preset
+    # (its id is injected at render time from roster.ts `entry.presetId`,
+    # child-presets.ts + T3-B2); the row below only binds the tool name,
+    # the env-overridable route and the agentPreset target (§4.3, T4-B1a).
     - id: tool-subagent-sisyphus-junior
       name: '@deepseek-ai/dsh-tool-subagent'
       config:
         provider: spawn
         toolName: sisyphus-junior
-        backgroundMode: continuable
-        persona: __OMO_SISYPHUS_JUNIOR_PERSONA__
         agentOptions: __OMO_SISYPHUS_JUNIOR_AGENT_OPTIONS__
-        toolFilter:
-          deny: __OMO_SISYPHUS_JUNIOR_DENY__
+        agentPreset: __OMO_SISYPHUS_JUNIOR_PRESET_ID__
         maxDepth: 2
 
-    # prometheus — read-only class: interview-style strategic planning; as a
-    # delegation target its interviewer is the conductor, not the user
-    # (phase2-roster.md §2.10).
+    # prometheus — read-only class (phase2-roster.md §2.10). The persona text
+    # and the class tool restriction live in the registered child preset
+    # (its id is injected at render time from roster.ts `entry.presetId`,
+    # child-presets.ts + T3-B2); the row below only binds the tool name,
+    # the env-overridable route and the agentPreset target (§4.3, T4-B1a).
     - id: tool-subagent-prometheus
       name: '@deepseek-ai/dsh-tool-subagent'
       config:
         provider: spawn
         toolName: prometheus
-        backgroundMode: continuable
-        persona: __OMO_PROMETHEUS_PERSONA__
         agentOptions: __OMO_PROMETHEUS_AGENT_OPTIONS__
-        toolFilter:
-          deny: __OMO_PROMETHEUS_DENY__
+        agentPreset: __OMO_PROMETHEUS_PRESET_ID__
         maxDepth: 2
 
 # ── remaining model-facing rows ─────────────────────────────────────────────

@@ -40,7 +40,6 @@ import {
 const EXPECTED_IDS: readonly string[] = [
   'bash-file-read-guard',
   'todo-continuation-enforcer',
-  'empty-task-response-detector',
   'session-notification',
   'background-notification',
   'edit-error-recovery',
@@ -48,7 +47,6 @@ const EXPECTED_IDS: readonly string[] = [
   'tool-output-truncator',
   'directory-readme-injector',
   'agent-usage-reminder',
-  'task-resume-info',
   'webfetch-redirect-guard',
   'prometheus-md-only',
   'ulw-execute',
@@ -124,13 +122,13 @@ describe('P3-T2 HOOK_MANIFEST — shape and content', () => {
     expect(() => validateManifest(HOOK_MANIFEST)).not.toThrow()
   })
 
-  it('⑥ declares exactly 16 entries — 14 Phase 3 rows plus P4-T12\'s H-33 plus P6-T6\'s row', () => {
+  it('⑥ declares exactly 14 entries — 14 Phase 3 rows minus T8-B1\'s H-23 retirement and T12b-F7\'s H-07 retirement, plus P4-T12\'s H-33 plus P6-T6\'s row', () => {
     // Pins phase3-hooks.md §5 (14 after the WP-2 arbitration removed H-01) plus
     // phase4-commands.md §1.2 H-33 (P4-T12) plus the Phase 6 fork-G (G-A) row
     // `ast-grep-sg-provision` (P6-T6, FORKS.md §2.7 — H-37 预分号在册、代码不写号).
     // Without the non-empty assertion a
     // dropped collection (suite never ran) would look like a green.
-    expect(HOOK_MANIFEST.length).toBe(16)
+    expect(HOOK_MANIFEST.length).toBe(14)
     expect(HOOK_MANIFEST.length).toBe(EXPECTED_HOOK_COUNT)
   })
 
@@ -203,15 +201,13 @@ describe('P3-T2 HOOK_MANIFEST — shape and content', () => {
     expect(hooksByStatus(HOOK_MANIFEST, 'ported').map((row) => row.id)).toEqual([
       'bash-file-read-guard',
       'todo-continuation-enforcer',
-      'empty-task-response-detector',
-      'session-notification',
+          'session-notification',
       'background-notification',
       'edit-error-recovery',
       'json-error-recovery',
       'tool-output-truncator',
       'directory-readme-injector',
       'agent-usage-reminder',
-      'task-resume-info',
       'webfetch-redirect-guard',
       'prometheus-md-only',
       'ulw-execute',
@@ -429,7 +425,7 @@ describe('P3-T2 validateManifest — rejection branches', () => {
   it('⑤ throws when the roster is short (a dropped row is not a valid roster)', () => {
     const rows = legalRows(EXPECTED_HOOK_COUNT)
     rows.pop()
-    expect(rejectionMessage(rows)).toContain('expected 16 hook entries, got 15')
+    expect(rejectionMessage(rows)).toContain('expected 14 hook entries, got 13')
   })
 })
 
@@ -466,13 +462,11 @@ describe('P3-T2 derived helpers', () => {
     ])
     expect(grouped.get('tools/post-execute')?.map((row) => row.id)).toEqual([
       'bash-file-read-guard',
-      'empty-task-response-detector',
-      'edit-error-recovery',
+          'edit-error-recovery',
       'json-error-recovery',
       'tool-output-truncator',
       'directory-readme-injector',
       'agent-usage-reminder',
-      'task-resume-info',
     ])
     expect(grouped.get('agent/turn-stopping')?.map((row) => row.id)).toEqual([
       'todo-continuation-enforcer',
@@ -494,15 +488,13 @@ describe('P3-T2 derived helpers', () => {
     const ported = new Set([
       'bash-file-read-guard',
       'todo-continuation-enforcer',
-      'empty-task-response-detector',
-      'session-notification',
+          'session-notification',
       'background-notification',
       'edit-error-recovery',
       'json-error-recovery',
       'tool-output-truncator',
       'directory-readme-injector',
       'agent-usage-reminder',
-      'task-resume-info',
       'webfetch-redirect-guard',
       'prometheus-md-only',
       'ulw-execute',
@@ -528,15 +520,13 @@ describe('P3-T2 derived helpers', () => {
     expect(hooksByStatus(HOOK_MANIFEST, 'ported').map((row) => row.id)).toEqual([
       'bash-file-read-guard',
       'todo-continuation-enforcer',
-      'empty-task-response-detector',
-      'session-notification',
+          'session-notification',
       'background-notification',
       'edit-error-recovery',
       'json-error-recovery',
       'tool-output-truncator',
       'directory-readme-injector',
       'agent-usage-reminder',
-      'task-resume-info',
       'webfetch-redirect-guard',
       'prometheus-md-only',
       'ulw-execute',

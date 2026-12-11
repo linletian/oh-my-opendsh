@@ -28,6 +28,20 @@
 //       the remote-alias content assertion lives in release.sh step 7
 //       (post-push) — anywhere pre-tag it deadlocks the release that would
 //       move the alias (round-2 review).
+//   d11 the tested-upper-bound SENTENCE in BOTH READMEs names the installer's
+//       TESTED_MAX value (FLIP-R2 D1: the T12b flip moved TESTED_MAX to
+//       0.2.2-rc.2 while both READMEs kept telling the public the bound
+//       "remains 0.2.0-rc.2" — a stale install instruction, not stale history).
+//       Sentence-anchored, so dated historical prose stays out of scope;
+//       fail-closed: a README that lost the sentence goes RED, not green.
+//   d12 the CURRENT CI-pin SENTENCE in BOTH READMEs equals the workflow's
+//       DSH_VERSION (ARB-4 R2-四.2/C5: READMEs' Current Status still named
+//       0.2.0-rc.2 as the CI pin while .github/workflows/ci.yml had already
+//       moved to 0.2.2-rc.2 — a stale current fact on the first page users
+//       read). Anchored on the CURRENT-tense pattern only ("**CI pin** is
+//       **X**" / "**CI pin** 现为 **X**"), so historical flip prose
+//       ("flipped 0.1.5-rc.1 -> 0.2.0-rc.2") never enters scope — C5's 历史
+//       段落不改写 rule; fail-closed: a README that lost the sentence goes RED.
 //
 // Usage: node scripts/check-docs-consistency.mjs [--json]
 // Exit: 1 iff any check FAILs.
@@ -209,6 +223,102 @@ async function run() {
     hasDeclaration && !servesDeadFace
       ? 'DECL_PATCH present, no .agent-presets write target'
       : `DECL_PATCH ${hasDeclaration ? 'present' : 'MISSING'}; dead-face write target DEST=$D/.agent-presets ${servesDeadFace ? 'PRESENT' : 'absent'} (the remote-alias content gate lives in release.sh step 7 — post-push, the only non-deadlocking point)`))
+
+  // d11 — the TESTED-UPPER-BOUND SENTENCE in both READMEs equals the installer's
+  // TESTED_MAX (FLIP-R2 D1 anti-rot gate).
+  //
+  // The flip moved ONE token — TESTED_MAX in scripts/install-concerto.sh — and
+  // the README install guidance is the public's instruction for the same bound.
+  // It drifted: the guides were corrected to 0.2.2-rc.2 while both READMEs still
+  // said the bound "remains 0.2.0-rc.2", i.e. the page a newcomer reads first
+  // taught an install that the guard refuses. d01–d08 compare VERSIONS the docs
+  // echo (package.json / alias / raw URLs); none of them reads this sentence.
+  //
+  // ANCHORED ON THE SENTENCE, not on the file or on version tokens at large:
+  // dated historical prose (matrix rows, review records, this gate's own detail
+  // strings) legitimately names older versions and must never be rewritten to
+  // match today — the same scoping rule as d08. FAIL-CLOSED both ways: a README
+  // that lost the anchor entirely (reworded away) is a FAIL, not a silent pass,
+  // because then nothing pins the instruction any more.
+  const testedMax = (installer.match(/^TESTED_MAX="([^"]+)"/m) || [])[1] ?? null
+  // Blockquote wrappers and hard line wraps are layout, not semantics: strip the
+  // '> ' markers and flatten whitespace so the anchor spans line breaks.
+  const flatten = (text) => text.split('\n').map((l) => l.replace(/^\s*>+\s*/, '').replace(/\s+/g, ' ')).join(' ')
+  const BOUND_SENTENCE_RES = [
+    // EN: "the compat `tested` dsh upper bound is now **X**" / "... is **X**" / "... remains **X**"
+    /tested`? dsh upper bound (?:is now|is|remains) \*\*(\d+\.\d+\.\d+(?:-[0-9A-Za-z][0-9A-Za-z.]*)?)\*\*/g,
+    // ZH: "已测试上界现为 **X**" / "已测试上界仍为 **X**" / "已测试上界为 **X**"
+    /已测试上界(?:现为|仍为|为)\s*\*\*(\d+\.\d+\.\d+(?:-[0-9A-Za-z][0-9A-Za-z.]*)?)\*\*/g,
+  ]
+  const boundDocFiles = ['README.md', 'README_zh-CN.md']
+  const boundReadings = []
+  let boundOk = testedMax !== null
+  for (const file of boundDocFiles) {
+    let text = ''
+    try { text = readFileSync(join(REPO_ROOT, file), 'utf8') } catch { /* missing → fail below */ }
+    const flat = flatten(text)
+    const found = []
+    for (const re of BOUND_SENTENCE_RES) {
+      for (const m of flat.matchAll(re)) found.push(m[1])
+    }
+    if (testedMax === null) boundOk = false
+    else if (found.length === 0) boundOk = false
+    else if (!found.every((v) => v === testedMax)) boundOk = false
+    boundReadings.push(`${file}: ${found.length === 0 ? 'NO ANCHOR SENTENCE' : found.join('/')}`)
+  }
+  const boundDetail = testedMax === null
+    ? `installer TESTED_MAX not found in scripts/install-concerto.sh — nothing to compare against; ${boundReadings.join(', ')}`
+    : boundOk
+      ? `TESTED_MAX=${testedMax}; ${boundReadings.join(', ')} — all name it`
+      : `TESTED_MAX=${testedMax}; ${boundReadings.join(', ')} — every README tested-upper-bound sentence must name ${testedMax} (anchor missing = the instruction lost its pin)`
+  results.push(check('d11', 'READMEs tested-upper-bound sentence == installer TESTED_MAX', boundOk, boundDetail))
+
+  // d12 — the CURRENT CI-PIN SENTENCE in both READMEs equals the workflow's
+  // DSH_VERSION (ARB-4 R2-四.2/C5 anti-rot gate, added by F4; gate count
+  // 11 -> 12 联动登记: ci-local.sh/release-check.sh run this script whole,
+  // 计数控钉 only in this file's summary line).
+  //
+  // The fact that rotted: both READMEs' Current Status named `0.2.0-rc.2` as
+  // the CI pin while ci.yml's DSH_VERSION had moved to `0.2.2-rc.2` at the
+  // T12b activation flip. d11 pins the TESTED_MAX sentence; nothing pinned
+  // the CI-pin sentence. Same method as d11: anchor on the CURRENT-tense
+  // sentence ONLY — historical prose (the D17 flip "from 0.1.5-rc.1 to
+  // 0.2.0-rc.2", review records, the Key Facts 历史 pin list) never matches
+  // this pattern and must never be rewritten to match today.
+  // Fail-closed both ways: no anchor = no pin = FAIL; a wrong value = FAIL.
+  let ciPin = null
+  let ciText = ''
+  try { ciText = readFileSync(join(REPO_ROOT, '.github', 'workflows', 'ci.yml'), 'utf8') } catch { /* missing → fail below */ }
+  const ciM = ciText.match(/^([ \t]*)DSH_VERSION:[ \t]*([0-9][^\s#]*)/m)
+  if (ciM) ciPin = ciM[2]
+  const CIPIN_SENTENCE_RES = [
+    // EN: "the **CI pin** ... is **X**" (the modifier between **CI pin** and
+    // ' is ' may not contain '*', so past-tense 'was' and prose lists stay out)
+    /\*\*CI pin\*\*[^*.]{0,80} is \*\*(\d+\.\d+\.\d+(?:-[0-9A-Za-z][0-9A-Za-z.]*)?)\*\*/g,
+    // ZH: "**CI pin** 现为 **X**" / "**CI pin** 为 **X**"
+    /\*\*CI pin\*\*[^*。]{0,40}(?:现为|当前为|为)\s*\*\*(\d+\.\d+\.\d+(?:-[0-9A-Za-z][0-9A-Za-z.]*)?)\*\*/g,
+  ]
+  const ciPinReadings = []
+  let ciPinOk = ciPin !== null
+  for (const file of boundDocFiles) {
+    let text = ''
+    try { text = readFileSync(join(REPO_ROOT, file), 'utf8') } catch { /* missing → fail below */ }
+    const flat = flatten(text)
+    const found = []
+    for (const re of CIPIN_SENTENCE_RES) {
+      for (const m of flat.matchAll(re)) found.push(m[1])
+    }
+    if (ciPin === null) ciPinOk = false
+    else if (found.length === 0) ciPinOk = false
+    else if (!found.every((v) => v === ciPin)) ciPinOk = false
+    ciPinReadings.push(`${file}: ${found.length === 0 ? 'NO CURRENT CI-PIN ANCHOR SENTENCE' : found.join('/')}`)
+  }
+  const ciPinDetail = ciPin === null
+    ? 'DSH_VERSION not found in .github/workflows/ci.yml — nothing to compare against; ' + ciPinReadings.join(', ')
+    : ciPinOk
+      ? `ci.yml DSH_VERSION=${ciPin}; ${ciPinReadings.join(', ')} — all current CI-pin sentences name it`
+      : `ci.yml DSH_VERSION=${ciPin}; ${ciPinReadings.join(', ')} — every README current CI-pin sentence must name ${ciPin} (missing = the fact lost its pin; a stale value = the fact is wrong)`
+  results.push(check('d12', 'READMEs current CI-pin sentence == workflow DSH_VERSION', ciPinOk, ciPinDetail))
 
   const json = process.argv.includes('--json')
   if (json) {

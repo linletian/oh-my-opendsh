@@ -50,7 +50,9 @@
 scripts/ci-local.sh
 ```
 
-预期输出：`PASS — all 8 gates green`（typecheck、976 个单元测试（omo-hooks 套件 543 个）、mock-LLM e2e 22 个场景、doctor-lite、许可证、concerto static、docs consistency、session-free proofs；proofs 阶段现已包含 `scripts/bump-dsh.sh --self-test`）。
+预期输出（逐字，`scripts/ci-local.sh:191`，脚本本身打印英文）：`ci-local: DONE — all 8 gates green (same chain as .github/workflows/ci.yml)`（八道门：typecheck、unit tests、mock-LLM e2e、doctor-lite、license compliance、concerto static、docs consistency、session-free proofs；proofs 阶段包含 `scripts/bump-dsh.sh --self-test`）。
+
+> 全绿口径（T12b-F8，业主裁定 2026-12-10）：门 3 的 known-red 豁免已**退役**——红集自行清空（G-B1 插件侧修复、G-B2 连场景带 hook 一起退役、G-B3 重划到 rc.2 真实缺工具面上转绿、G-B4 随诚实 fixture lane 转绿），所以门 3 回到普通的首错即停语义，收尾语也如实作「八连绿」的宣称。门 3 校验步保留，身份从「豁免未豁免的那一半」改为全绿契约的独立机器校验：解析门 3 自己的 verdict 日志，要求 47 个场景里 47 PASS / 0 SKIPPED / 0 RED，且红集合为**空**（`OMO_G_FAMILY_ROSTER` 保留为空数组，是退役花名册留下的漂移钉——重新填名要业主裁定，不是改代码）；任何红、任何 skip、任何其他计数，或 verdict 尾部无法解析的日志，都在校验步非零退出并在门 4 之前停链。逐场景计数的权威出处是那段 verdict 块，而不是本页复述的数字。
 
 ```bash
 scripts/cold-start.sh

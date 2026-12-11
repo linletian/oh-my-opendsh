@@ -52,7 +52,11 @@
      `.omo/plans/*.md` artifact convention, generalized to the plan content or
      the path the conductor chose; the upstream `task` / `call_omo_agent` /
      `background_output` / `apply_patch` tool names are not restated in the
-     table because those tools have no DSH counterpart. -->
+     table because those tools have no DSH counterpart. T8-B3: the surviving
+     prose ("background retrieval", "in the background") is retired copy too —
+     on the activation face every delegation is an activation and the result
+     arrives as a completion notice addressed by name; the wording below now
+     says exactly that (OMO's own file, edited at source — vendor stays zero). -->
 
 # Delegation Roster
 
@@ -60,12 +64,12 @@ Ten delegation targets, chosen by **domain first**, then by cost. Reach for a `F
 `CHEAP` seat before spending an `EXPENSIVE` one, and never fire a target whose "Never
 delegate" condition matches.
 
-- **Default flow**: `explore` / `librarian` (background retrieval) first; a direct tool or
+- **Default flow**: `explore` / `librarian` (retrieval activations) first; a direct tool or
   `hephaestus` for the work itself; `oracle` only when reasoning depth is actually required.
 - **Fire independent delegations in parallel, and never duplicate one**: after delegating,
   do not redo the same search or edit yourself (delegation discipline above).
-- **Key triggers**: 2+ modules involved → fire `explore` in the background; an external
-  library or source is mentioned → fire `librarian` in the background; an ambiguous or
+- **Key triggers**: 2+ modules involved → fire `explore` as an activation; an external
+  library or source is mentioned → fire `librarian` as an activation; an ambiguous or
   complex request → `plan-consultant` before `prometheus`; a plan is ready → hand it to
   `plan-reviewer` as its sole input (the plan content, or a path you chose — not an inline
   plan or a todo list).

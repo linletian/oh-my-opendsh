@@ -89,23 +89,75 @@ echo "run-proofs: dsh $(dsh --version) · node_modules $NM"
 # shares the single source of truth the plugin uses at apply() time.
 RENDERED="$(mktemp -d /tmp/omo-run-proofs.XXXXXX)"
 trap 'rm -rf "$RENDERED"' EXIT
+# T12b-B1c: SINGLE-FORM render. legacy is deleted — the only composition is the
+# child-preset form. There is no OMO_RUNTIME_SHAPE knob any more; the `shape`
+# switch stays on the render's opts as the stated-form discipline (the plugin's
+# `concerto-preset.ts` type admits 'child-preset' as its only value).
 node --experimental-strip-types -e "
   import('./patches/omo-dsh/omo-agents/src/concerto-preset.ts')
-    .then((m) => { m.syncConcertoPreset(process.argv[1]) })
+    .then((m) => { m.syncConcertoPreset(process.argv[1], undefined, undefined, {}, { shape: 'child-preset' }) })
 " "$RENDERED" || { echo "run-proofs: FAIL — could not render the concerto template" >&2; exit 2; }
 
+# T4-B1b (tester D-1) / T12b-B1c (single form): the render above must ACT, never
+# swallow. syncConcertoPreset is FIVE-parameter — (targetDir, templateDir,
+# personaPrompt, inputs: ConcertoRenderInputs, opts: ConcertoRenderOptions),
+# concerto-preset.ts — and `shape` lives ONLY on the 5th (opts). A `{shape}` in
+# the 4th slot lands in `inputs`, which has no shape key, so the request was
+# dropped silently and every row proof read stale bytes behind a green banner.
+# This gate reads the RENDERED bytes, so the single form is verified where it is
+# claimed: the child-preset render must show 10 `agentPreset` rows and ZERO
+# banned trio rows. Any mismatch is rc=2, not a silent fallback.
+AGENT_PRESET_ROWS="$(grep -Ec '^[[:space:]]*agentPreset:' "$RENDERED/agent.cordis.yml" || true)"
+BANNED_ROWS="$(grep -Ec '^[[:space:]]*(persona|toolFilter|backgroundMode):' "$RENDERED/agent.cordis.yml" || true)"
+if [[ "$AGENT_PRESET_ROWS" != "10" || "$BANNED_ROWS" != "0" ]]; then
+  echo "run-proofs: FAIL — the child-preset render did not render the new form (agentPreset rows=$AGENT_PRESET_ROWS want 10; banned trio rows=$BANNED_ROWS want 0)" >&2
+  exit 2
+fi
+echo "run-proofs: child-preset render verified — agentPreset rows=$AGENT_PRESET_ROWS banned trio rows=$BANNED_ROWS"
+
+# ── T9-B2 / T12b-B1c: the PROOF LEGS mount the activation tree (single form) ──
+# The render above is child-preset, so the LEGS follow the same single token: the
+# four migrated proofs (T12 toolFilter / T13 maxDepth / T15 route logging /
+# P3-T19 deny path) run against the 0.2.2-rc.2 activation install tree. That tree
+# is located via OMO_RC2_NODE_MODULES (ci names it explicitly; a local run falls
+# back to the installed dsh's own node_modules resolved above — NEVER a guessed
+# /tmp path, BUMP-R2 F-1). REQUIRED — LOUD exit 2 when it is missing, never a
+# silent fallback to stale bytes behind an activation banner.
+# The remaining legs (guardrail C/E mechanisms, bump-dsh pin contract, command
+# registry, team runtime) mount the SAME resolved tree through the one
+# placeholder below, so no leg can drift back to an unbuilt shape behind a green
+# banner ("两臂并存到 T12b" is retired — plan §4.5 / tasks T9 完成判定).
+# NM_ACTIVE is the tree every @NM_ROOT@ leg mounts.
+NM_ACTIVE=""
+NM_RC2="${OMO_RC2_NODE_MODULES:-$NM}"
+if [[ ! -f "$NM_RC2/@deepseek-ai/dsh-subagent/lib/index.js" ]]; then
+  echo "run-proofs: FAIL — the single child-preset shape needs the 0.2.2-rc.2 install tree at OMO_RC2_NODE_MODULES (checked: $NM_RC2)" >&2
+  exit 2
+fi
+if ! grep -q "startActivation" "$NM_RC2/@deepseek-ai/dsh-subagent/lib/index.js"; then
+  echo "run-proofs: FAIL — $NM_RC2 has no startActivation; that is not a 0.2.2-rc.2 activation tree" >&2
+  exit 2
+fi
+NM_ACTIVE="$NM_RC2"
+echo "run-proofs: child-preset — activation legs mount $NM_RC2"
 # One argv per entry, in PROOF_NAMES order. Unquoted on purpose when expanded
 # below: the entries are AUTHORED here (never user input) and must word-split
 # into argv, which is exactly what a quoted "$cmd" would prevent. No `eval` —
 # that would turn this registry into a shell-injection surface.
+# Every leg names its mounted tree through ONE placeholder token (`@NM_ROOT@`),
+# expanded to the resolved activation tree below. An in-command `$NM` expansion at
+# the END of a command cannot be swapped by a `${LEG/ $NM / …}` pattern (no
+# trailing space to match), which is how the T15 leg once ran stale bytes behind
+# an activation banner — the placeholder has no such positional dependency, and in
+# the single form every leg mounts the SAME activation tree.
 PROOF_COMMANDS=(
-  "node scripts/prove-explore-toolfilter.mjs $NM $RENDERED/agent.cordis.yml --expect denied"
-  "node scripts/prove-explore-maxdepth.mjs $NM $RENDERED/agent.cordis.yml --expect capped"
-  "node scripts/prove-route-logging.mjs $NM"
-  "node scripts/prove-guardrail-deny-path.mjs $NM $RENDERED/agent.cordis.yml"
-  "node scripts/prove-guardrail-modes.mjs $NM"
+  "node scripts/prove-explore-toolfilter.mjs @NM_ROOT@ $RENDERED/agent.cordis.yml --expect denied"
+  "node scripts/prove-explore-maxdepth.mjs @NM_ROOT@ $RENDERED/agent.cordis.yml --expect capped"
+  "node scripts/prove-route-logging.mjs @NM_ROOT@"
+  "node scripts/prove-guardrail-deny-path.mjs @NM_ROOT@ $RENDERED/agent.cordis.yml"
+  "node scripts/prove-guardrail-modes.mjs @NM_ROOT@"
   "bash scripts/bump-dsh.sh --self-test"
-  "node scripts/prove-command-registry.mjs $NM"
+  "node scripts/prove-command-registry.mjs @NM_ROOT@"
   "node scripts/prove-team-runtime.mjs"
 )
 TOTAL_PROOFS=${#PROOF_NAMES[@]}
@@ -173,7 +225,15 @@ run_proof() {
 # was the only thing that noticed. That guard is load-bearing and stays; deriving
 # the loop means the failure cannot be reached in the first place.
 for ((i = 0; i < TOTAL_PROOFS; i++)); do
-  run_proof "${PROOF_NAMES[$i]}" ${PROOF_COMMANDS[$i]}
+  LEG="${PROOF_COMMANDS[$i]}"
+  # Expand the placeholder to the resolved activation tree; nothing else changes.
+  LEG="${LEG//@NM_ROOT@/$NM_ACTIVE}"
+  if [[ "$LEG" == *"@NM_ROOT@"* ]]; then
+    echo "run-proofs: FAIL — leg $((i + 1)) still carries an unexpanded @NM_ROOT@ placeholder" >&2
+    exit 2
+  fi
+  # shellcheck disable=SC2086  # authored argv, word-split intended (see above)
+  run_proof "${PROOF_NAMES[$i]}" $LEG
 done
 
 if [[ "$STAGE" != "$TOTAL_PROOFS" ]]; then

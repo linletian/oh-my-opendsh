@@ -438,7 +438,7 @@ describe('P3-T20 vocabulary — manifest status ⟺ coverage-baseline 状态', (
     // below keeps it from passing on an empty roster.
     //
     // WHICH SHAPE TODAY (pinned by the it-blocks below, not here): one `pending`
-    // row (`ast-grep-sg-provision`, P6-T6) and fifteen `ported` rows; the
+    // row (`ast-grep-sg-provision`, P6-T6) and fourteen `ported` rows; the
     // pending/ported partition and the phase6 anchor pairing are the load-bearing
     // assertions, so a roster that had merely LOST rows would not pass. The
     // double-sided flip itself is c14's contract for the union rows and the

@@ -28,16 +28,14 @@
 // 11-agent roster. ONE roster-driven pipeline (`renderAgentSentinels`) walks
 // `DELEGATION_ENTRIES` (roster.ts is the single source, in roster order) and
 // renders three sentinel families per row:
-//   persona      __OMO_<ID>_PERSONA__        ← buildAgentPersona(id)
 //   agentOptions __OMO_<ID>_AGENT_OPTIONS__  ← resolveModelRoutes()[id]
-//   deny         __OMO_<ID>_DENY__           ← denyToolNamesFor(roster row)
-// The deny family exists only for the class rows that own a filter: the six
-// read-only rows and the two worker rows (8 sentinels); atlas (orchestrator)
-// deliberately carries NO toolFilter key, and multimodal-looker's
-// `allow: [read, read_image]` is a short static YAML list with no sentinel
-// (plan §4.4). The T8 conductor sentinel is still rendered by system-prompt.ts
-// — it is a `prefix:` value, not a delegation-row key. Sentinel census: 1 + 10
-// + 10 + 8 = 29.
+//   presetId     __OMO_<ID>_PRESET_ID__      ← roster row's presetId
+// T12b-B1a: the PERSONA and DENY families LEFT with the legacy template —
+// delegation-row personas live in the registered child presets
+// (child-presets.ts) and per-row restrictions ride the child restriction
+// layer (child-restriction.ts). The T8 conductor sentinel is still rendered
+// by system-prompt.ts — it is a `prefix:` value, not a delegation-row key.
+// Sentinel census: 1 + 10 + 10 = 21.
 //
 // WHY A SENTINEL PER ROW RATHER THAN ONE SHARED STRING (plan §4.4 "deny 列表的
 // 哨兵渲染"): `replaceSentinelOnce` refuses a sentinel that occurs zero or
@@ -108,8 +106,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { describeError } from './boot-markers.ts'
 import { buildSisyphusSystemPrompt, renderPersonaIntoComposition } from './system-prompt.ts'
-import { buildAgentPersona } from './persona-prompts.ts'
-import { DELEGATION_ENTRIES, denyToolNamesFor } from './roster.ts'
+import { DELEGATION_ENTRIES } from './roster.ts'
 import type { AgentId } from './roster.ts'
 import { resolveModelRoutes, type ModelRoute, type ModelRoutes } from './model-routes.ts'
 
@@ -155,8 +152,11 @@ export type ConcertoSyncOutcome =
   | 'refreshed' // target content diverged (rewritten) or stale extra entries were removed
   | 'unchanged' // target content already matches the template; no write
 
-/** The three sentinel families a roster delegation row can carry. */
-export type AgentSentinelKind = 'PERSONA' | 'AGENT_OPTIONS' | 'DENY'
+/** The three sentinel families a roster delegation row can carry.
+ *  T4-B1a adds `PRESET_ID`: the child-preset-shape row's `agentPreset`
+ *  value sentinel — the family that REPLACES the legacy PERSONA+DENY pair
+ *  on the new shape (its census therefore counts it, plan §4.3). */
+export type AgentSentinelKind = 'PERSONA' | 'AGENT_OPTIONS' | 'DENY' | 'PRESET_ID'
 
 /**
  * The sentinel name for one (`id`, family) pair, e.g.
@@ -187,6 +187,47 @@ const AGENT_ROW_CONTENT_INDENT = '          '
 
 /** Any surviving sentinel after a full render (the sync residue check). */
 const SENTINEL_PATTERN = /__OMO_[A-Z0-9_]+__/g
+
+/**
+ * T12b-B1a — the SINGLE delegation-row form. The 0.2.0 `legacy` form
+ * (inline persona/toolFilter/backgroundMode rows + the `{{cwd}}` suffix) was
+ * DELETED here: `child-preset` = 0.2.2-rc.2's `agentPreset`-referencing rows
+ * are the only composition the renderer can produce. Adding a second form is
+ * a plan event, not a type edit to be made casually.
+ */
+export type ConcertoCompositionShape = 'child-preset'
+
+/**
+ * T4-B1a double-form switch, single-formed by T12b-B1a (plan §4.3 硬约束:
+ * 形态由显式参数贯穿，不得靠全局状态或各自探测). The legacy cwd-suffix
+ * strip (`stripCwdSuffix`) died with the legacy template: the render is
+ * always the child-preset shape, always variable-free.
+ */
+export interface ConcertoRenderOptions {
+  /**
+   * The delegation-row FORM selector, an EXPLICIT parameter only: `shape` is
+   * NEVER probed or inferred inside this module or inside any inject
+   * callback. Since T12b-B1a the only expressible value is
+   * `'child-preset'`: renders from the template
+   * `agent.cordis.child-preset.yml` — the same shared rows byte-for-byte,
+   * the ten delegation rows carrying `agentPreset: <roster presetId>` and
+   * NO cwd suffix.
+   */
+  readonly shape?: ConcertoCompositionShape
+}
+
+/**
+ * THE delegation-row template's file name (T12b-B1a: after the 0.2.0 legacy
+ * template `agent.cordis.yml` was deleted, this is the ONLY template). NOT a
+ * member of CONCERTO_PRESET_FILES: the materialized write set stays the
+ * pair `preset.yml` + the RENDERED `agent.cordis.yml`; this file is read by
+ * the render outlet, the static gate c30 and the tests — it NEVER lands on
+ * disk in a user root under its own name (registered fact, 主线程裁定 ①).
+ */
+export const CONCERTO_CHILD_PRESET_TEMPLATE_FILE = 'agent.cordis.child-preset.yml'
+
+
+
 
 /**
  * The guard shared by every sentinel replacement: the template must carry the
@@ -275,6 +316,27 @@ export function renderAgentDenyIntoComposition(
   )
 }
 
+/**
+ * T4-B1a — renders one roster agent's PRESET_ID sentinel into the new
+ * shape's `agentPreset:` key. The value is the row's OWN roster
+ * `entry.presetId` (the T3-B1 production id source, identical to what
+ * child-presets.ts registers the child preset under — single source, so a
+ * rendered row can never name a preset that was not built). JSON-quoted for
+ * the same injection-safety reason as every other substituted value; a JSON
+ * string is a valid YAML double-quoted scalar in the loader's dialect.
+ */
+export function renderAgentPresetIntoComposition(
+  template: string,
+  id: string,
+  presetId: string,
+): string {
+  return replaceSentinelOnce(
+    template,
+    `agentPreset: ${agentSentinelName(id, 'PRESET_ID')}`,
+    `agentPreset: ${JSON.stringify(presetId)}`,
+  )
+}
+
 /** Thin explore-named wrappers over the roster-driven renderers (T11 API). */
 export function renderExplorePersonaIntoComposition(template: string, persona: string): string {
   return renderAgentPersonaIntoComposition(template, 'explore', persona)
@@ -285,23 +347,28 @@ export function renderExploreAgentOptionsIntoComposition(template: string, route
 }
 
 /**
- * Test-injection surface of the roster pipeline. Both maps are optional and
- * PARTIAL: an unset id falls back to the single source (buildAgentPersona(id),
- * resolveModelRoutes()[id]), so a hermetic test can stub one row while the
- * others still render from reality.
+ * Test-injection surface of the roster pipeline. PARTIAL: an unset id falls
+ * back to the single source (resolveModelRoutes()[id]), so a hermetic test
+ * can stub one row while the others still render from reality.
+ * T12b-B1a deleted the `personas` map: delegation-row personas are no
+ * longer rendered into the composition — they live in the registered child
+ * presets (child-presets.ts is their carrier).
  */
 export interface AgentSentinelInputs {
-  readonly personas?: Partial<Record<string, string>>
   readonly routes?: Partial<Record<string, ModelRoute>>
 }
 
 /**
  * The ONE roster-driven pipeline: for every delegation entry, in roster order,
- * replaces the row's persona, agentOptions and (when the class owns a filter)
- * deny sentinels. Ids come from roster.ts, so the template, the roster and the
- * rendered composition cannot drift apart silently: a template row missing a
- * sentinel fails the exactly-once guard, and an extra sentinel survives to the
- * sync's residue check.
+ * replaces the row's agentOptions and PRESET_ID sentinels. Ids come from
+ * roster.ts, so the template, the roster and the rendered composition cannot
+ * drift apart silently: a template row missing a sentinel fails the
+ * exactly-once guard, and an extra sentinel survives to the sync's residue
+ * check.
+ *
+ * T12b-B1a — single-form pipeline: the persona/deny arms LEFT with the
+ * legacy template; delegation-row content lives in the registered child
+ * presets (T3-B1/T3-B2), referenced per row via `agentPreset:`.
  */
 export function renderAgentSentinels(
   template: string,
@@ -310,20 +377,13 @@ export function renderAgentSentinels(
   let resolvedRoutes: ModelRoutes | undefined
   let rendered = template
   for (const entry of DELEGATION_ENTRIES) {
-    const persona = inputs.personas?.[entry.id] ?? buildAgentPersona(entry.id)
-    rendered = renderAgentPersonaIntoComposition(rendered, entry.id, persona)
-
     const route = inputs.routes?.[entry.id]
       // `RosterEntry.id` widens to string; every DELEGATION_ENTRIES row is a
       // roster id, so the index is a localized assertion (roster.ts owns the
       // union — cf. its DELEGATION_TOOL_NAMES derivation).
       ?? (resolvedRoutes ??= resolveModelRoutes())[entry.id as AgentId]
     rendered = renderAgentOptionsIntoComposition(rendered, entry.id, route)
-
-    const denyNames = denyToolNamesFor(entry)
-    if (denyNames !== undefined) {
-      rendered = renderAgentDenyIntoComposition(rendered, entry.id, denyNames)
-    }
+    rendered = renderAgentPresetIntoComposition(rendered, entry.id, entry.presetId)
   }
   return rendered
 }
@@ -371,20 +431,34 @@ export type ConcertoRenderInputs = AgentSentinelInputs
  * (`prefix: |-`, `persona: |-`), row/indent anchors and `!!js` lines hold on
  * both faces.
  *
+ * T12b-B1a single form (plan §4.2/§4.3): the legacy cwd-suffix double form
+ * (stripCwdSuffix / the R3-M-4 legacy whitelist gate) is DELETED; the render
+ * is always the child-preset shape and always variable-free (ZERO `{{`).
+ *
  * @param personaPrompt rendered into the conductor persona sentinel (T8).
- * @param inputs the P2-T15 per-agent overrides; defaults build from the same
+ * @param inputs the per-agent route overrides; defaults build from the same
  *   single sources the rest of the plugin uses.
+ * @param opts the stated-form switch; `'child-preset'` is the only value.
  * @throws {Error} a sentinel did not occur exactly once, a deny list resolved
- *   empty, or any `__OMO_*__` marker survived the render (residue check).
+ *   empty, any `__OMO_*__` marker survived the render (residue check), or a
+ *   `{{` survived the render.
  */
 export function renderConcertoComposition(
   templateDir: string = CONCERTO_TEMPLATE_DIR,
   personaPrompt: string = buildSisyphusSystemPrompt(),
   inputs: ConcertoRenderInputs = {},
+  opts: ConcertoRenderOptions = {},
 ): string {
-  const template = readFileSync(join(templateDir, 'agent.cordis.yml'), 'utf8')
+  // T12b-B1a: SINGLE-FORM render. The explicit `shape` selector remains as
+  // the stated-form discipline, but `'child-preset'` is the only value the
+  // type admits — the template is always `agent.cordis.child-preset.yml`
+  // (never materialized as a file of its own name), its census is
+  // 1 prefix + N agentOptions + N PRESET_ID = 21, recomputed by the same
+  // residue machinery — no hand-written constant.
+  void opts.shape // stated form — 'child-preset' is the only value the type admits.
+  const rawTemplate = readFileSync(join(templateDir, CONCERTO_CHILD_PRESET_TEMPLATE_FILE), 'utf8')
   const rendered = renderAgentSentinels(
-    renderPersonaIntoComposition(template, personaPrompt),
+    renderPersonaIntoComposition(rawTemplate, personaPrompt),
     inputs,
   )
   const residue = rendered.match(SENTINEL_PATTERN)
@@ -394,6 +468,17 @@ export function renderConcertoComposition(
       + `${[...new Set(residue)].join(', ')} — every __OMO_*__ marker must be `
       + 'consumed by the roster pipeline (a template row without a roster entry, '
       + 'or a roster row without a template sentinel)',
+    )
+  }
+  // Single-form guard (inherits the new-shape zero-`{{` rule; the legacy
+  // whitelist gate R3-M-4 died with the legacy template at T12b-B1a): the
+  // rendered composition must hold ZERO `{{` sequences.
+  const braces = rendered.split('{{').length - 1
+  if (braces !== 0) {
+    throw new Error(
+      `concerto render must be variable-free; ${braces} "{{" `
+      + 'sequence(s) survived — the composition may carry no prompt '
+      + 'variable (dsh renderPrompt would throw on the unknown variable at mount)',
     )
   }
   return rendered
@@ -428,6 +513,12 @@ export function renderConcertoComposition(
  * (§4.3: mutually exclusive with gate 4); deleting it would ENOENT the gates
  * while changing nothing the pinned runtime does.
  *
+ * T12b-B1a shape semantics (registered): single-form. The write set stays
+ * EXACTLY CONCERTO_PRESET_FILES; `agent.cordis.yml` materializes the
+ * CHILD-PRESET render (the legacy template file was deleted at T12b-B1a;
+ * the child-preset template file is never materialized under its own
+ * name).
+ *
  * @throws {Error} a sentinel did not occur exactly once, a deny list resolved
  *   empty, or any `__OMO_*__` marker survived the full render (residue check).
  */
@@ -436,6 +527,7 @@ export function syncConcertoPreset(
   templateDir: string = CONCERTO_TEMPLATE_DIR,
   personaPrompt: string = buildSisyphusSystemPrompt(),
   inputs: ConcertoRenderInputs = {},
+  opts: ConcertoRenderOptions = {},
 ): ConcertoSyncOutcome {
   const expected = new Map<string, string>()
   for (const file of CONCERTO_PRESET_FILES) {
@@ -446,7 +538,9 @@ export function syncConcertoPreset(
     // P4.5-T5: the SAME pure outlet the registration path uses — one render
     // implementation, two carriers. Comparison/write/chmod/stale semantics
     // below are unchanged (gate 4's `syncConcertoPreset(temp)` write contract).
-    expected.set(file, renderConcertoComposition(templateDir, personaPrompt, inputs))
+    // T12b-B1a: single form — both carriers render the child-preset shape,
+    // never two different compositions.
+    expected.set(file, renderConcertoComposition(templateDir, personaPrompt, inputs, opts))
   }
   const existed = existsSync(targetDir)
   let identical = existed
@@ -743,9 +837,16 @@ export function formatConcertoRegisteredLine(): string {
   return `[omo-agents] concerto preset registered: id=${CONCERTO_PRESET_ID} broken=absent`
 }
 
+/** The failed-marker prefix — the ONE string the formatter builds on and the
+ * registration orchestration (runtime-shape.ts, F5/ARB-4 D2 atomic rollback)
+ * greps back out of the outlet's own verdict stream to name the conductor's
+ * failure cause. Exported so the two spelling sites stay ONE source. */
+export const CONCERTO_REGISTER_FAILED_PREFIX
+  = '[omo-agents] concerto preset register FAILED: '
+
 /** Marker: loud-but-non-fatal registration failure (probe :939 negative grep). */
 export function formatConcertoRegisterFailedLine(reason: string): string {
-  return `[omo-agents] concerto preset register FAILED: ${reason}`
+  return `${CONCERTO_REGISTER_FAILED_PREFIX}${reason}`
 }
 
 /**
@@ -883,6 +984,7 @@ export async function registerConcertoPreset(
   templateDir: string = CONCERTO_TEMPLATE_DIR,
   personaPrompt: string = buildSisyphusSystemPrompt(),
   inputs: ConcertoRenderInputs = {},
+  opts: ConcertoRenderOptions = {},
 ): Promise<PresetDisposer | undefined> {
   if (!hasAgentPresetsRegisterFace(agentPresets)) {
     log(CONCERTO_REGISTER_FACE_ABSENT_LINE)
@@ -891,7 +993,11 @@ export async function registerConcertoPreset(
   const svc = agentPresets as AgentPresetsRegisterLike
   let disposer: PresetDisposer | undefined
   try {
-    const composition = renderConcertoComposition(templateDir, personaPrompt, inputs)
+    // T12b-B1a: single form — this outlet registers the child-preset
+    // delegation rows rendered from the child-preset template (the only
+    // template that exists). No shape is ever probed here: the caller states
+    // it (主线程裁定 ②, the one-time resolution point is runtime-shape.ts).
+    const composition = renderConcertoComposition(templateDir, personaPrompt, inputs, opts)
     const rows = await parseCompositionInLoaderDialect(composition)
     if (!Array.isArray(rows) || rows.length === 0) {
       throw new Error('parsed composition is not a non-empty top-level row list')

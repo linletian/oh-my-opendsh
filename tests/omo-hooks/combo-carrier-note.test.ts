@@ -49,6 +49,7 @@ import {
   ULTRAWORK_CARRIER_NOTE,
   buildHyperplanUltraworkMessage,
   buildUltraworkMessage,
+  keywordActivationCopy,
   loadInstructionTexts,
 } from '../../patches/omo-dsh/omo-hooks/src/hooks/keyword-detector/messages.ts'
 import { resolveConfig } from '../../patches/omo-dsh/omo-hooks/src/hooks/keyword-detector/detector.ts'
@@ -85,6 +86,11 @@ function mainFacts(text: string): KeywordStepFacts {
 }
 
 const combo = (agentName = 'sisyphus'): string => buildHyperplanUltraworkMessage({ texts: TEXTS, agentName })
+
+// F1 (ARB-4 C2) 单形：body anchor = 注入面实际交付的 activation 正文
+// （`keywordActivationCopy(vendor)`），不是盘上 vendor 原文——表恒执行，
+// 原文与正文在退役 token 处必然分叉；vendor 原文由 t8-b3 的 churn 腿钉。
+const ULTRA_BODY = keywordActivationCopy(TEXTS.ultrawork)
 
 describe('A-4 the combo body carries the ultrawork carrier note, in position', () => {
   it('① PRESENT — the note is in the combo body at all', () => {
@@ -127,20 +133,20 @@ describe('A-4 the combo body carries the ultrawork carrier note, in position', (
     // follow verbatim reads as a footnote and loses to the block above it, so
     // this asserts the note is strictly before the body, not merely present.
     expect(message.indexOf(ULTRAWORK_CARRIER_NOTE))
-      .toBeLessThan(message.indexOf(TEXTS.ultrawork))
+      .toBeLessThan(message.indexOf(ULTRA_BODY))
     // The three segments are contiguous — no interleaved fragment between them.
     // `stripFrontmatter` is not needed here: the note is a literal constant, so
     // a strict equality on the joined prefix is a stronger statement than a
     // "contains" chain would be.
-    expect(message.startsWith(`${COMBO_BANNER_PREFIX}\n\n${ULTRAWORK_CARRIER_NOTE}\n\n${TEXTS.ultrawork}`))
+    expect(message.startsWith(`${COMBO_BANNER_PREFIX}\n\n${ULTRAWORK_CARRIER_NOTE}\n\n${ULTRA_BODY}`))
       .toBe(true)
   })
 
-  it('③ NON-REGRESSING — the vendor body stays verbatim with the only tag pair', () => {
+  it('③ NON-REGRESSING — the delivered body keeps the only tag pair (F1 single form)', () => {
     const message = combo()
-    // Delivered verbatim (the port's standing rule: the vendor body is not
-    // rewritten, the carrier differences are declared outside it).
-    expect(message).toContain(TEXTS.ultrawork)
+    // Delivered as the single activation copy (F1 · ARB-4 C2: 表恒执行，
+    // anchor 随之是 rewrite 后的正文；carrier 差异仍声明在正文之外)。
+    expect(message).toContain(ULTRA_BODY)
     // The note carries no tag, so fronting it cannot nest a second pair — and
     // the pair is still unique to the vendor body. These are the assertions
     // that go red if someone "helpfully" wraps the combo body in
@@ -155,7 +161,7 @@ describe('A-4 the combo body carries the ultrawork carrier note, in position', (
     // front of the standalone body, or it would appear twice there).
     const standalone = buildUltraworkMessage({ texts: TEXTS, agentName: 'sisyphus' })
     expect(standalone.split(ULTRAWORK_CARRIER_NOTE)).toHaveLength(2)
-    expect(standalone.startsWith(`${ULTRAWORK_CARRIER_NOTE}\n\n${TEXTS.ultrawork}`)).toBe(true)
+    expect(standalone.startsWith(`${ULTRAWORK_CARRIER_NOTE}\n\n${ULTRA_BODY}`)).toBe(true)
   })
 
   it('the injected text keeps the note between the banner and the body', () => {
@@ -175,12 +181,12 @@ describe('A-4 the combo body carries the ultrawork carrier note, in position', (
     // text is still the tail before the separator.
     expect(decision.text.match(/<ultrawork-mode>/g)).toHaveLength(1)
     expect(decision.text).not.toContain('<hyperplan-mode>')
-    expect(decision.text).toContain(TEXTS.ultrawork)
+    expect(decision.text).toContain(ULTRA_BODY)
     expect(decision.text.endsWith(`</ultrawork-mode>\n\n${ROSTER_TAIL_NOTE}\n\n---\n`)).toBe(true)
     // The note does not escape its segment: it appears once in the injected text,
     // between the banner and the body.
     expect(decision.text.split(ULTRAWORK_CARRIER_NOTE)).toHaveLength(2)
     expect(decision.text.indexOf(ULTRAWORK_CARRIER_NOTE))
-      .toBeLessThan(decision.text.indexOf(TEXTS.ultrawork))
+      .toBeLessThan(decision.text.indexOf(ULTRA_BODY))
   })
 })

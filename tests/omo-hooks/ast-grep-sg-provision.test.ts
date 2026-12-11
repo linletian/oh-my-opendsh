@@ -63,7 +63,15 @@ function createDeps(events: string[], overrides: Partial<AstGrepSgProvisionDeps>
   }
 }
 
-describe('createAstGrepSgProvisionHook', () => {
+// CI-TIMEOUT-MARGIN (CITO-1): these suites await REAL async dispatch (settle /
+// claim / release / cold-resume). On the CI runner the same test that runs in
+// hundreds of ms locally stalled past the 5000ms vitest default (push run
+// 48305942456 gate 2: 10 red, 5001-6478ms). The ceiling is raised to 20_000ms
+// = 4x the default on EVERY top-level suite here; ceilings only - no judgement,
+// no assertion, no test name is touched. vitest 4.1.11 propagates a suite
+// option to every test it collects (runner: inherit repeats, retry, timeout
+// from suite), so one option per top-level describe covers the whole file.
+describe('createAstGrepSgProvisionHook', { timeout: 20_000 }, () => {
   afterEach(() => {
     clearAstGrepSgProvisionTargetsForTesting()
   })
@@ -242,7 +250,7 @@ describe('createAstGrepSgProvisionHook', () => {
 // happily report the four keys it does not have. Each symbol is therefore named
 // and its typeof pinned, exactly as the gate's runtime arm pins them — two
 // independent readers of one seam, gate 6 and gate 2.
-describe('the provisioning barrel is live at runtime, not just on disk', () => {
+describe('the provisioning barrel is live at runtime, not just on disk', { timeout: 20_000 }, () => {
   it('the four symbols the hook consumes through the barrel exist with the right typeof', async () => {
     const barrel = await import('../../patches/omo-dsh/omo-hooks/src/ast-grep/index.ts')
     // Named one by one: a missing symbol must fail HERE, by name, not silently

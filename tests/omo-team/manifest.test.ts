@@ -329,7 +329,7 @@ describe('P5-T2 TEAM_MANIFEST — shape and content', async () => {
 })
 
 describe('P5-T2 TEAM_MANIFEST — spot checks (hard-coded against phase5-team.md / FORK.md)', async () => {
-  it('④ team_create is the first §1 row: 2 sources incl. hooks/ gating, startContinuable face', async () => {
+  it('④ team_create is the first §1 row: 2 sources incl. hooks/ gating, startActivation face (T12b-B1a 单形)', async () => {
     const entry = TEAM_MANIFEST.find((row) => row.id === 'team_create')
     expect(entry).toBeDefined()
     // gating 源实测住在 packages/omo-opencode/src/hooks/team-tool-gating/（不在
@@ -338,7 +338,7 @@ describe('P5-T2 TEAM_MANIFEST — spot checks (hard-coded against phase5-team.md
       'packages/omo-opencode/src/features/team-mode/tools/lifecycle-create-tool.ts',
       'packages/omo-opencode/src/hooks/team-tool-gating/hook.ts',
     ])
-    expect(entry?.nativeFace).toContain('startContinuable')
+    expect(entry?.nativeFace).toContain('startActivation')
     expect(entry?.disposition).toBe('ported')
     expect(entry?.e2eScenario).toBe('team-create-and-message')
     // P5-T5 翻行：status 'pending'→'ported'（交付面见 manifest.ts 行注与

@@ -14,7 +14,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { CONCERTO_TEMPLATE_DIR } from '../../patches/omo-dsh/omo-agents/src/concerto-preset'
+import { CONCERTO_CHILD_PRESET_TEMPLATE_FILE, CONCERTO_TEMPLATE_DIR } from '../../patches/omo-dsh/omo-agents/src/concerto-preset'
 import { loadSystemSections, type SystemSections } from '../../patches/omo-dsh/omo-agents/src/system-sections'
 import {
   PERSONA_TEXT_SENTINEL,
@@ -129,6 +129,21 @@ describe('omo-sisyphus system prompt builder (T8)', () => {
     }
   })
 
+  it('T2a negative: a {{cwd}} smuggled back into ANY section still throws the unknown-prompt-variable guard', () => {
+    const base: SystemSections = {
+      role: 'role',
+      delegationDiscipline: 'delegate',
+      delegationRoster: 'roster',
+      hardBlocks: 'blocks',
+      antiPatterns: 'patterns',
+    }
+    // T2a keeps the only whitelisted cwd variable in the yml persona
+    // `suffix:` CONFIG VALUE (the 0.2.0-era suffix config, R2-M-6) — out of the assembler's
+    // reach. Putting it back into any assembled section fires the last gate:
+    expect(() => buildSisyphusSystemPrompt({ ...base, role: 'conductor at {{cwd}}' }))
+      .toThrow(/unknown prompt variable/)
+  })
+
   it('AC-3: matches the checked-in snapshot and asserts all required markers (5 sections)', () => {
     const prompt = buildSisyphusSystemPrompt()
     expect(prompt).toContain(SECTION_MARKERS.role) // orchestrator role content
@@ -139,16 +154,20 @@ describe('omo-sisyphus system prompt builder (T8)', () => {
   })
 })
 
-describe('renderPersonaIntoComposition (T8, design a: sync-time rendering)', () => {
+describe('renderPersonaIntoComposition (T8, design a: sync-time rendering; T12b-B1a 单形=child 模板)', () => {
+  // T12b-B1a：legacy 模板 agent.cordis.yml 已删——哨兵载体只剩 child-preset
+  // 模板，三条模板腿同读 CONCERTO_CHILD_PRESET_TEMPLATE_FILE（同一事实源常量）。
+  const childTemplate = () => readFileSync(join(CONCERTO_TEMPLATE_DIR, CONCERTO_CHILD_PRESET_TEMPLATE_FILE), 'utf8')
+
   it('the shipped concerto template keeps the sentinel as its persona text, exactly once', () => {
-    const template = readFileSync(join(CONCERTO_TEMPLATE_DIR, 'agent.cordis.yml'), 'utf8')
+    const template = childTemplate()
     const occurrences = template.split(`prefix: ${PERSONA_TEXT_SENTINEL}`).length - 1
     expect(occurrences).toBe(1)
     expect(template).not.toContain('# Orchestrator Role')
   })
 
   it('renders the sentinel into a |- block scalar carrying the assembled prompt', () => {
-    const template = readFileSync(join(CONCERTO_TEMPLATE_DIR, 'agent.cordis.yml'), 'utf8')
+    const template = childTemplate()
     const rendered = renderPersonaIntoComposition(template)
     expect(rendered).not.toContain(PERSONA_TEXT_SENTINEL)
     expect(rendered).toContain('prefix: |-')
@@ -161,7 +180,7 @@ describe('renderPersonaIntoComposition (T8, design a: sync-time rendering)', () 
   })
 
   it('round-trips: stripping the 6-space indent recovers buildSisyphusSystemPrompt() byte-for-byte', () => {
-    const template = readFileSync(join(CONCERTO_TEMPLATE_DIR, 'agent.cordis.yml'), 'utf8')
+    const template = childTemplate()
     const rendered = renderPersonaIntoComposition(template)
     expect(personaBlockLines(rendered).join('\n')).toBe(buildSisyphusSystemPrompt())
   })
