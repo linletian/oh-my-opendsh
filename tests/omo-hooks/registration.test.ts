@@ -59,8 +59,8 @@ import {
  * string is transcribed to pin them.
  */
 const EXPECTED_SUMMARY_LINE =
-  '[omo-hooks] loaded: manifest 15 entries (pre-step=2, pre-execute=2, '
-  + 'post-execute=7, turn-stopping=1, session/event=2, status=0, session-created=1)'
+  '[omo-hooks] loaded: manifest 14 entries (pre-step=2, pre-execute=2, '
+  + 'post-execute=6, turn-stopping=1, session/event=2, status=0, session-created=1)'
 
 /** One recorded `ctx.on` call — the loop-wiring observable. */
 interface OnCall {
@@ -319,7 +319,7 @@ describe('P3-T3 registration loop — loud-but-non-fatal', () => {
     })
     expect(lines).toHaveLength(1)
     expect(lines[0]).toContain('[omo-hooks] manifest validation FAILED: ')
-    expect(lines[0]).toContain('expected 15 hook entries, got 1')
+    expect(lines[0]).toContain('expected 14 hook entries, got 1')
     // No summary line: a count from an untrusted roster must not read as a mount.
     expect(lines.some((line) => line.startsWith('[omo-hooks] loaded'))).toBe(false)
     expect(onCalls).toEqual([])
@@ -331,14 +331,14 @@ describe('P3-T3 apply() — wiring to the real manifest and registry', () => {
     vi.restoreAllMocks()
   })
 
-  it('① mounts with the real registry: summary + the fifteen registered listeners', () => {
+  it('① mounts with the real registry: summary + the fourteen registered listeners', () => {
     // P3-T12 filled the registry with the F-mode notification pair, P3-T14 with
     // the 批 A D-mode trio, P3-T15 with the 批 B trio, P3-T16 with the 批 C
     // B+D pair, P3-T17 with H-32 `ulw-execute`, P4-T12 with the FIRST Phase
     // 4 row (H-33 `keyword-detector`, the roster's second A-mode pre-step
     // listener), and P6-T6 with the FIRST Phase 6 row (`ast-grep-sg-provision`,
     // the roster's first `session/created` F-mode row), so a real boot logs the
-    // summary line AND **fifteen**
+    // summary line AND **fourteen**
     // `registered` lines, and wires the listeners in roster order — every
     // manifest row now has an implementation.
     // 'session-notification' registers TWO surfaces (its primary manifest event
@@ -359,7 +359,6 @@ describe('P3-T3 apply() — wiring to the real manifest and registry', () => {
       EXPECTED_SUMMARY_LINE,
       '[omo-hooks] hook bash-file-read-guard registered on tools/post-execute',
       '[omo-hooks] hook todo-continuation-enforcer registered on agent/turn-stopping',
-      '[omo-hooks] hook empty-task-response-detector registered on tools/post-execute',
       '[omo-hooks] hook session-notification registered on session/event',
       '[omo-hooks] background-notification NOTE: jobs service never appeared; no push subscription (degraded pull path only)',
       '[omo-hooks] hook background-notification registered on session/event',
@@ -390,7 +389,6 @@ describe('P3-T3 apply() — wiring to the real manifest and registry', () => {
     expect(onCalls.map((call) => call.event)).toEqual([
       'tools/post-execute',
       'agent/turn-stopping',
-      'tools/post-execute',
       'session/event',
       'agent/status',
       'session/event',
@@ -439,15 +437,16 @@ describe('P3-T3 apply() — wiring to the real manifest and registry', () => {
     // apply() has no injection seam on purpose (it is the one-argument cordis
     // entry point), so this test saves/restores a real registry entry around the
     // call instead of leaking a permanent fake into sibling tests. The other
-    // fifteen real entries stay in place, so the expected log carries all
-    // fifteen registered lines in roster order (bash-file-read-guard is row 1,
-    // todo-continuation-enforcer row 2, empty-task-response-detector row 3,
-    // session-notification row 4, background-notification row 5,
-    // edit-error-recovery row 6, json-error-recovery row 7,
-    // tool-output-truncator row 8, directory-readme-injector row 9,
-    // agent-usage-reminder row 10; H-23 'task-resume-info' (was row 11) retired at T8-B1,
-    // webfetch-redirect-guard row 12, prometheus-md-only row 13,
-    // ulw-execute row 14, keyword-detector row 15, ast-grep-sg-provision row 16).
+    // fourteen real entries stay in place, so the expected log carries all
+    // fourteen registered lines in roster order (bash-file-read-guard is row 1,
+    // todo-continuation-enforcer row 2, session-notification row 3,
+    // background-notification row 4, edit-error-recovery row 5,
+    // json-error-recovery row 6, tool-output-truncator row 7,
+    // directory-readme-injector row 8, agent-usage-reminder row 9,
+    // webfetch-redirect-guard row 10, prometheus-md-only row 11,
+    // ulw-execute row 12, keyword-detector row 13, ast-grep-sg-provision row 14;
+    // retired rows: 'task-resume-info' at T8-B1, 'empty-task-response-detector'
+    // at T12b-F7 — neither emits a registered line any more).
     const id = 'todo-continuation-enforcer'
     expect(HOOK_IDS).toContain(id)
     const previous = HOOK_REGISTRARS[id]
@@ -465,7 +464,6 @@ describe('P3-T3 apply() — wiring to the real manifest and registry', () => {
     expect(onCalls.map((call) => call.event)).toEqual([
       'tools/post-execute',
       'agent/turn-stopping',
-      'tools/post-execute',
       'session/event',
       'agent/status',
       'session/event',
@@ -498,7 +496,6 @@ describe('P3-T3 apply() — wiring to the real manifest and registry', () => {
       EXPECTED_SUMMARY_LINE,
       '[omo-hooks] hook bash-file-read-guard registered on tools/post-execute',
       '[omo-hooks] hook todo-continuation-enforcer registered on agent/turn-stopping',
-      '[omo-hooks] hook empty-task-response-detector registered on tools/post-execute',
       '[omo-hooks] hook session-notification registered on session/event',
       // P3-T13: the same degraded-capability NOTE as test ① (this fake context
       // has no jobs service and no `ctx.inject`).

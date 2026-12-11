@@ -50,9 +50,9 @@
 scripts/ci-local.sh
 ```
 
-预期输出（逐字，`scripts/ci-local.sh:184`，脚本本身打印英文）：`ci-local: DONE — 8 gates run; gate 3 sits under the registered G-family known-red waiver (45/48 machine-checked against the 3-name roster), gates 1-2 and 4-8 green (same chain as .github/workflows/ci.yml)`（八道门：typecheck、unit tests、mock-LLM e2e、doctor-lite、license compliance、concerto static、docs consistency、session-free proofs；proofs 阶段包含 `scripts/bump-dsh.sh --self-test`）。
+预期输出（逐字，`scripts/ci-local.sh:194`，脚本本身打印英文）：`ci-local: DONE — 8 gates run; gate 3 sits under the registered G-family known-red waiver (46/47 machine-checked against the 1-name roster), gates 1-2 and 4-8 green (same chain as .github/workflows/ci.yml)`（八道门：typecheck、unit tests、mock-LLM e2e、doctor-lite、license compliance、concerto static、docs consistency、session-free proofs；proofs 阶段包含 `scripts/bump-dsh.sh --self-test`）。
 
-> 豁免口径：收尾语**故意不作**「八连绿」的**宣称**——门 3（mock-LLM e2e）在已登记的 known-red 豁免下**按设计**非零退出，诚实的链就如实这么说，而不是声称所有门都绿。豁免是窄口径且机器校验的，不等于放行：同一脚本里的校验步解析门 3 自己的 verdict 日志，要求 48 个场景里 45 PASS / 0 SKIPPED / 3 RED，且红集合与该脚本里声明的 3 名花名册（`OMO_G_FAMILY_ROSTER`）**完全相等**——第 4 枚红、花名册里有任何一名转绿、出现 skip，或任何其他计数，都在校验步非零退出并在门 4 之前停链。逐场景计数的权威出处是那段 verdict 块，而不是本页复述的数字。
+> 豁免口径：收尾语**故意不作**「八连绿」的**宣称**——门 3（mock-LLM e2e）在已登记的 known-red 豁免下**按设计**非零退出，诚实的链就如实这么说，而不是声称所有门都绿。豁免是窄口径且机器校验的，不等于放行：同一脚本里的校验步解析门 3 自己的 verdict 日志，要求 47 个场景里 46 PASS / 0 SKIPPED / 1 RED，且红集合与该脚本里声明的 1 名花名册（`OMO_G_FAMILY_ROSTER`）**完全相等**——第 2 枚红、花名册里有任何一名转绿、出现 skip，或任何其他计数，都在校验步非零退出并在门 4 之前停链。逐场景计数的权威出处是那段 verdict 块，而不是本页复述的数字。
 
 ```bash
 scripts/cold-start.sh

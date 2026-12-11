@@ -264,41 +264,33 @@ describe("T7-B1 id-migration map and T8 cluster isolation (TEXT pins on drive.mj
     expect(table).not.toContain("subagentId");
   });
 
-  it("marks the SURVIVING T8-owned cluster and keeps the shape machinery out of it", () => {
-    // T8-B1 discharged the forward anchor: `task-resume-info` was RETIRED, so its
-    // cluster (marker, prompt, script, scenario, analyzer, fabricated legs) is gone
-    // from the driver and this pin names the ONE cluster that survives. The retired
-    // half is asserted too — `not.toContain` is the teeth that stop a future batch
-    // from "migrating" a fixture that no longer exists.
-    // Anchored by PROXIMITY, not by a raw count: each cluster's `const` must be
-    // preceded by its own marker line within the marker block. A bare count of the
-    // marker would drift with every legitimate citation (the driver's own
-    // self-test names it too), and a drifting count is a false red.
-    const marker = "T8-OWNED CLUSTER — DO NOT SHAPE-MIGRATE";
-    for (const clusterConst of ["const EMPTY_TASK_PROMPT"]) {
-      const constAt = DRIVER_SOURCE.indexOf(clusterConst);
-      expect(constAt, clusterConst).toBeGreaterThan(-1);
-      const markerAt = DRIVER_SOURCE.lastIndexOf(marker, constAt);
-      expect(markerAt, `no marker above ${clusterConst}`).toBeGreaterThan(-1);
-      expect(constAt - markerAt, `marker for ${clusterConst} is detached`).toBeLessThan(1500);
+  it("marks the RETIRED T8-owned cluster (T12b-F7): zero survives, nothing half-landed", () => {
+    // T8-B1 discharged the first retirement (`task-resume-info`); T12b-F7 retired
+    // the LAST owned cluster (`empty-task-response-corrected`, ARB-4 R2-三.2a/C4.1
+    // — its hook had no triggerable positive on rc.2). The fence collapses to the
+    // EMPTY registry plus a memorial, and every identifier of both retired
+    // clusters must be gone — `not.toContain` is the tooth that stops a future
+    // batch from "migrating" or resurrecting fixtures that no longer exist.
+    expect(DRIVER_SOURCE).toContain("T7_T8_OWNED_CLUSTERS = Object.freeze([])");
+    // LIVE FORMS only: the retirement memorial in drive.mjs NAMES these symbols
+    // on purpose (audit prose), so the pin targets the declarations/calls/
+    // registrations that would mean the fixture resurrected.
+    for (const gone of [
+      "const EMPTY_TASK_PROMPT =",
+      "function emptyTaskResponseCorrectedScript()",
+      "export function analyzeEmptyTaskResponseCorrected(",
+      "function fabricatedEmptyTaskResponseInput(",
+      "── T8-OWNED CLUSTER — DO NOT SHAPE-MIGRATE (T7",
+      "TASK_RESUME_PROMPT =",
+      "taskResumeInfoScript()",
+      "export function analyzeTaskResumeInfoAppended(",
+      "buildTaskResumeHint(",
+      "name: 'empty-task-response-corrected',",
+    ]) {
+      expect(DRIVER_SOURCE, `the retired ${gone} is still live in the driver`).not.toContain(gone);
     }
-    // The retired cluster leaves NO identifier behind (Q-7 §d verdict): a stale
-    // prompt, analyzer or scenario name here would mean the retirement half-landed.
-    for (const gone of ["TASK_RESUME_PROMPT", "taskResumeInfoScript", "analyzeTaskResumeInfoAppended", "task-resume-info-appended", "buildTaskResumeHint"]) {
-      expect(DRIVER_SOURCE, `the retired ${gone} is still in the driver`).not.toContain(gone);
-    }
-    // Every slice anchor is searched FROM THE START ANCHOR ONWARD: the anchor also
-    // occurs in this file's header, so an unanchored indexOf hands back an END
-    // before the START and the slice is silently empty — a length assertion over an
-    // empty slice is the vacuous green this repo exists to refuse.
-    const emptyTaskStart = DRIVER_SOURCE.indexOf("const EMPTY_TASK_PROMPT");
-    const emptyTask = DRIVER_SOURCE.slice(
-      emptyTaskStart,
-      DRIVER_SOURCE.indexOf("// ── P3-T15", emptyTaskStart),
-    );
-    expect(emptyTask.length).toBeGreaterThan(100);
-    expect(emptyTask).not.toContain("activation");
-    expect(emptyTask).not.toContain("shapeDelegationToolArgs");
+    // The memorial must be there and must NAME the retirement (audit trail).
+    expect(DRIVER_SOURCE).toContain("RETIRED WHOLESALE AT T12b-F7");
   });
 
   it("wires every T7-B1 helper into the driver's --self-test path", () => {
@@ -351,14 +343,9 @@ describe("T7-B2 migrated delegation clusters", () => {
     // R3-M-1 / this batch's forbidden list. The slices are the ones B1 anchored
     // (forward from each cluster's own `const`), so the pin cannot read the T7-B2
     // infrastructure block that sits BETWEEN the two clusters and call it a breach.
-    const emptyTaskStart = DRIVER_SOURCE.indexOf("const EMPTY_TASK_PROMPT");
-    const emptyTask = DRIVER_SOURCE.slice(emptyTaskStart, DRIVER_SOURCE.indexOf("// ── P3-T15", emptyTaskStart));
-    expect(emptyTask.length).toBeGreaterThan(100);
-    // T8-B1 discharged the retired half of this pin: the task-resume slice is
-    // gone with the cluster (pinned by `not.toContain` in the T7-B1 block above),
-    // so the surviving cluster is asserted directly, no loop over a phantom pair.
-    expect(emptyTask, "empty-task absorbed the shape lane").not.toContain("scenarioShapeChecks");
-    expect(emptyTask, "empty-task absorbed the activation token").not.toContain("activation");
+    // T12b-F7: the empty-task cluster is RETIRED (pinned GONE by the retirement
+    // test above) — a retired fixture cannot absorb a lane, so no slice survives.
+    expect(DRIVER_SOURCE).not.toContain("const EMPTY_TASK_PROMPT");
     // The team cluster is B3's, not this batch's: no lane in its analyzers.
     for (const fnName of ["analyzeTeamCreateAndMessage", "analyzeTeamShutdownHandshake"]) {
       const at = DRIVER_SOURCE.indexOf(`export function ${fnName}`);
@@ -424,24 +411,18 @@ describe("T7-B2 migrated delegation clusters", () => {
       .toMatch(/if \(E2E_SHAPE === E2E_SHAPE_ACTIVATION\) \{/);
   });
 
-  it("gives the SURVIVING T8-owned cluster its slice and length guard (R1-F2, discharged by T8-B1)", () => {
-    // R2/R1-F2 asked for symmetry across the two T8 clusters. T8-B1 retired
-    // task-resume, so the symmetry collapses to ONE named pair — and the collapse
-    // is asserted, not assumed: the unsuffixed names (the task-resume legs) must
-    // be GONE, or the retirement would be a rename rather than a removal.
-    for (const name of ["t8-cluster-slice-empty-task", "t8-cluster-contamination-empty-task"]) {
-      expect(DRIVER_SOURCE).toContain(`T7-B1 ${name}:`);
+  it("retired the T8 slice pins WITH the cluster (R1-F2 symmetry closed by T12b-F7)", () => {
+    // The named slice/contamination legs retired WITH their subject: the driver
+    // keeps the retirement WIRES (`T12b-F7 retired-cluster-*`) and must not keep
+    // searching for a slice that no longer exists — a slice over a gone fixture is
+    // the vacuous green this repo exists to refuse.
+    for (const name of ["T8-B1 t8-cluster-registry", "T12b-F7 retired-cluster-resurrection", "T12b-F7 retired-cluster-memorial"]) {
+      expect(DRIVER_SOURCE, `retirement wire ${name} missing`).toContain(name);
     }
+    expect(DRIVER_SOURCE).not.toContain("t8-cluster-slice-empty-task:")
+    expect(DRIVER_SOURCE).not.toContain("t8-cluster-contamination-empty-task:")
     expect(DRIVER_SOURCE).not.toContain("T7-B1 t8-cluster-slice:")
     expect(DRIVER_SOURCE).not.toContain("T7-B1 t8-cluster-contamination:")
-    const emptySliceAt = DRIVER_SOURCE.indexOf("const emptyTaskBody = t8SourceText.slice(");
-    expect(emptySliceAt).toBeGreaterThan(-1);
-    // FORWARD anchor, and a length guard BEFORE the contamination read: an empty
-    // slice is the vacuous green this repo exists to refuse.
-    const emptyGuardWindow = DRIVER_SOURCE.slice(emptySliceAt, emptySliceAt + 900);
-    expect(emptyGuardWindow).toContain("emptyTaskBody.length < 100");
-    expect(emptyGuardWindow).toContain("emptyTaskBody.includes('shapeDelegationToolArgs')");
-    expect(emptyGuardWindow).toContain("emptyTaskBody.includes('scenarioShapeChecks')");
   });
 });
 

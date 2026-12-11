@@ -31,17 +31,19 @@ import {
 interface FakePresets {
   registerOrder: string[]
   disposeOrder: string[]
+  disposeFailIds: string[]
   resolveCalls: string[]
   register(def: { id: string }): Promise<() => Promise<void>>
   list(): Promise<{ id: string; broken?: string }[]>
   resolve(id: string): Promise<never>
 }
 
-function fakePresets(opts: { throwOn?: string; brokenOn?: string } = {}): FakePresets {
+function fakePresets(opts: { throwOn?: string; brokenOn?: string; disposeThrowOn?: string } = {}): FakePresets {
   const rows: { id: string; broken?: string }[] = []
   const f: FakePresets = {
     registerOrder: [],
     disposeOrder: [],
+    disposeFailIds: [],
     resolveCalls: [],
     async register(def) {
       f.registerOrder.push(def.id)
@@ -53,6 +55,15 @@ function fakePresets(opts: { throwOn?: string; brokenOn?: string } = {}): FakePr
       // row, so `list()` after a rollback is the residue face — a seat the
       // rollback forgot to release survives here and goes red.
       return async () => {
+        // MINOR-1 leg knob: one seat's disposer fails LOUD — the rollback must
+        // name it (`dispose FAILED`) and still release the others in reverse
+        // (the silent-swallow mutant and the propagate-and-abort mutant both
+        // die on this fake: the named line pins the swallow-and-continue the
+        // F5 guard actually does, the disposeOrder pin proves the rest ran).
+        if (opts.disposeThrowOn === def.id) {
+          f.disposeFailIds.push(def.id)
+          throw new Error(`disposer threw for ${def.id}`)
+        }
         f.disposeOrder.push(def.id)
         const i = rows.findIndex((r) => r.id === def.id)
         if (i !== -1) rows.splice(i, 1)
@@ -239,6 +250,79 @@ describe('child-preset orchestration (③④)', { timeout: 20_000 }, () => {
     expect(orch.compositionProblem()).toContain('seat=concerto')
   })
 
+  // F5-R2 MINOR-1 (F5 评审 §6): a rollback whose OWN disposer fails mid-
+  // release must go LOUD (named `dispose FAILED: seat=<id>`), must NOT abort
+  // the loop, and must still take every remaining seat down in REVERSE. Both
+  // mutants of the F5 review died here: silent-swallow (M-R2-1a, no named
+  // line) and propagate-abort (M-R2-1b, survivors stay live).
+  it('a rollback disposer that THROWS names the seat and the rest still releases in reverse (F5-R2 MINOR-1)', async () => {
+    const lines: string[] = []
+    // oracle reads back broken (atomic rollback fires) AND explore's disposer
+    // throws — explore was registered FIRST, so it is released LAST: the
+    // failing release is the loop's last step, and oracle/hephaestus must
+    // still come down before it.
+    const presets = fakePresets({ brokenOn: 'omo-oracle', disposeThrowOn: 'omo-explore' })
+    const orch = createShapeRegistrationOrchestrator({
+      log: (l) => lines.push(l),
+      readSubagents: () => undefined,
+      explicitShape: 'child-preset',
+    })
+    await orch.attachAgentPresets(presets)
+    const disposeFailed = lines.filter((l) => l.includes('child composition rollback dispose FAILED:'))
+    expect(disposeFailed).toHaveLength(1)
+    expect(disposeFailed[0]).toContain('seat=omo-explore')
+    expect(disposeFailed[0]).toContain('disposer threw for omo-explore')
+    // 其余逆序释放：oracle、hephaestus went down BEFORE the throwing explore
+    expect(presets.disposeOrder).toEqual(['omo-oracle', 'omo-hephaestus'])
+    expect(presets.disposeFailIds).toEqual(['omo-explore'])
+    // the held list still empties (the throwing seat is released FROM THE
+    // HELD LIST — its row may stay live on the host, and the composition
+    // problem + named dispose FAILED line are what keep that audible)
+    expect(orch.heldRegistrations()).toHaveLength(0)
+    expect(orch.compositionProblem()).toContain('seat=omo-oracle')
+    const rosterAfter = await presets.list()
+    expect(rosterAfter.map((r) => r.id)).toEqual(['omo-explore'])
+  })
+
+  // F5-R2 MINOR-2 (F5 评审 §6): an UNEXPECTED escape from the orchestration
+  // body (the per-seat and concerto lanes name their own failures — this
+  // fires only on what neither lane can see) must land all-or-nothing: the
+  // outer guard rolls back every held seat in reverse and names the crash.
+  // Injected by making the child-failure rollback's OWN marker call throw
+  // once (a composition-verdict line the log carrier refuses): the outer
+  // guard then re-drives the rollback under seat=orchestration.
+  it('an unexpected orchestration escape lands the outer-guard rollback named seat=orchestration (F5-R2 MINOR-2)', async () => {
+    const lines: string[] = []
+    const presets = fakePresets({ brokenOn: 'omo-oracle' })
+    let poisoned = false
+    const orch = createShapeRegistrationOrchestrator({
+      log: (l) => {
+        // the first composition-rollback verdict for the oracle seat is the
+        // poisoned carrier call; everything else prints normally
+        if (!poisoned && l.includes('seat=omo-oracle FAILED')) {
+          poisoned = true
+          throw new Error('log carrier refused the verdict line')
+        }
+        lines.push(l)
+      },
+      readSubagents: () => undefined,
+      explicitShape: 'child-preset',
+    })
+    await orch.attachAgentPresets(presets)
+    // the guard fired: exactly one orchestration-named rollback verdict
+    const rollback = lines.filter((l) => l.startsWith(CHILD_COMPOSITION_ROLLBACK_PREFIX))
+    expect(rollback).toHaveLength(1)
+    expect(rollback[0]).toContain('seat=orchestration')
+    expect(rollback[0]).toContain('unexpected orchestration throw')
+    expect(rollback[0]).toContain('log carrier refused the verdict line')
+    // every HELD seat went down in REVERSE (the first rollback died before
+    // releasing anything; the guard re-drove the full list)
+    expect(presets.disposeOrder).toEqual(['omo-oracle', 'omo-hephaestus', 'omo-explore'])
+    expect(orch.heldRegistrations()).toHaveLength(0)
+    expect(await presets.list()).toEqual([])
+    expect(orch.compositionProblem()).toContain('seat=orchestration')
+  })
+
   // F5b/D1 (f5-verify §3.4): the CONDUCTOR's register() RESOLVES and its
   // roster row is LIVE, but the outlet's own readback verdict says `broken`.
   // registerConcertoPreset still RETURNS the held disposer in that face —
@@ -271,7 +355,14 @@ describe('child-preset orchestration (③④)', { timeout: 20_000 }, () => {
     expect(rollback).toHaveLength(1)
     expect(rollback[0]).toContain('seat=concerto')
     expect(rollback[0]).toContain('roster readback marks id=concerto broken: mock mount failure')
-    expect(rollback[0]).toContain('releasing 11 registered child preset(s)')
+    // F5-R2 MINOR-3: the conductor arm's sentence is now STATE-DEPENDENT — the
+    // register RESOLVED and its disposer was held, so the truth is "registered
+    // seats released, concerto registered-then-released"; the pre-MINOR-3 text
+    // claimed "concerto NOT registered" on THIS arm (false) while staying true
+    // on the child-failure arms (leg ⑩: 'concerto NOT registered' pinned there).
+    expect(rollback[0]).toContain('releasing 11 registered seat(s)')
+    expect(rollback[0]).toContain('concerto registered-then-released')
+    expect(rollback[0]).not.toContain('concerto NOT registered')
     // all 11 seats attempted (children first, conductor last by construction)
     expect(presets.registerOrder).toEqual([...LEAVES_EXCEPT_ATLAS, 'omo-atlas', 'concerto'])
     // EXACT reverse release — and the CONDUCTOR is released first of all; the

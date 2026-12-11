@@ -756,7 +756,7 @@ async function runLeg(leg) {
     const warnPatch = join(warnDsh, 'profiles', 'web', 'cordis.patch.yml')
     writeFileSync(join(ev, 'raw-warning-override-leg.log'),
       `# rc=${warnRun.status}\n$ bash scripts/install-concerto.sh  (cwd=${REPO_ROOT}, HOME=${warnHome}, DSH_HOME=${warnDsh}, OMO_INSTALL_FROM_LOCAL=1, OMO_ALLOW_UNTESTED_DSH=1 — DP-1' ARM 2 stub leg: non-pin 0.2.2-rc.1 <= TESTED_MAX installs LOUDLY)\n--- stdout ---\n${warnRun.stdout ?? ''}--- stderr ---\n${warnRun.stderr ?? ''}--- patch written under ${warnDsh}: ${existsSync(warnPatch)} ---`)
-    A.check('warning-untested-dsh-override', warnRun.status === 0 && wIdx !== -1 && /0\.2\.2-rc\.1/.test(wLine) && /0\.2\.2-rc\.2/.test(wLine) && /TESTED_MAX=0\.2\.2-rc\.2/.test(wLine),
+    A.check('warning-untested-dsh-override', warnRun.status === 0 && wIdx !== -1 && /0\.2\.2-rc\.1/.test(wLine) && /npm i -g @deepseek-ai\/dsh@0\.2\.2-rc\.2/.test(wLine) && /TESTED_MAX=0\.2\.2-rc\.2/.test(wLine), // F4b-R2 MINOR-1: the pin token is now pinned AS THE UPGRADE COMMAND (`npm i -g @deepseek-ai/dsh@<pin>`), not as a bare substring a second unrelated match could satisfy
       `carrier=raw-warning-override-leg.log (stub dsh 0.2.2-rc.1 + override, installer stdout) rc=${warnRun.status} L${wIdx} '${wLine.slice(0, 140)}' — DP-1' ARM 2: installs anyway, WARNING names version + pin + ceiling`)
   }
 

@@ -151,7 +151,7 @@ jobs:
       # shows as failed in the run UI. The red set is guarded by the very next
       # step (gate 3 verification, no continue-on-error), which parses the
       # driver's own machine-readable verdict out of the tee'd log and fails
-      # the JOB on counts other than 45 PASS / 3 RED / 48, on any roster
+      # the JOB on counts other than 46 PASS / 1 RED / 47, on any roster
       # drift (a 4th red, a new name, a red that went green), on a skipped
       # scenario, or on a log with no parsable verdict. So: the driver is
       # allowed to be red, the waiver roster is what has to stay EXACT.
@@ -179,7 +179,7 @@ jobs:
 
       # Gate 3 verification — the half of the waiver that is NOT waived.
       # Reads the tee'd log from the step above and asserts the exact shape
-      # the owner ruling describes (as narrowed by the F2 sync): 45 PASS / 3 RED / 48 total, skipped 0,
+      # the owner ruling describes (as narrowed by the F2/F7 syncs): 46 PASS / 1 RED / 47 total, skipped 0,
       # and the set of red scenario names EQUAL to the G-family roster below
       # (set equality: order-insensitive; one extra red or one missing red is
       # RED here). The roster is a constant written into this step, not read
@@ -187,10 +187,10 @@ jobs:
       # (a ledger file could move or be trimmed and take the assertion with
       # it); scripts/ci-local.sh carries the identical block and diffs it
       # against this one, so the twins cannot drift silently.
-      # A green gate 3 (48/48) is ALSO red here, on purpose: three registered
+      # A green gate 3 (47/47) is ALSO red here, on purpose: the ONE registered
       # waiver gaps reading green means the roster or the driver moved, and
       # the owner — not the CI log — decides when a waiver retires.
-      - name: gate 3 verification — 45/48 with the red set EXACTLY the G-family roster
+      - name: gate 3 verification — 46/47 with the red set EXACTLY the G-family roster
         env:
           OMO_GATE3_LOG: ${{ runner.temp }}/gate3-e2e.log
         run: |
@@ -208,10 +208,9 @@ jobs:
             exit 2
           fi
           rm -f "${TMPDIR:-/tmp}/omo-g3-verify-drift.$$.diff"
-          #: OMO-G3-VERIFY-BEGIN — the judgement itself. Keep this block
-          #: D-accounting (T12b-F2 sync): registered scenarios deleted by name = D=0 — no scenario registration moved; N=48-D=48, red=3 (the three G-family names below), pass=N-3=45, skipped=0. G-B1 retired TWO legs green (webfetch-private-target-unprobed + web-search-fetch-roundtrip: the plugin now denies non-public targets pre-execute — ARB-4 C1), so its waiver legs leave the roster; the waiver itself retires only by owner ruling.
-          #: byte-identical (after dedent) with scripts/ci-local.sh.
-          OMO_G_FAMILY_ROSTER='["json-error-recovery-pi-ai-lane","empty-task-response-corrected","web-search-credential-missing"]'
+                    #: OMO-G3-VERIFY-BEGIN — the judgement itself. Keep this block
+          #: D-accounting (T12b-F7 sync): registered scenarios DELETED by name = D=1 (`empty-task-response-detector`'s e2e face retired WITH the hook, ARB-4 R2-三.2a/C4.1) — N=48-D=47; G-B3 RE-DRAWN green (rc.2 never admits `web_search` without a credential — the scenario now asserts tool-absent + UNKNOWN_TOOL, R2-三.2c, so its waiver leg leaves the roster); G-B4 stays on the roster RE-DRAWN-pending: its raw-arguments premise died when BOTH adapters began rejecting malformed arguments before dispatch (pi-ai stream.ts / deepseek lib:1983-1991), and the honest real-fixture lane (an MCP/fixture tool returning JSON error text) needs fixture files outside this batch's write set — keep red, do not fake green (p65t12b/f7). red=1 (the ONE G-family name below), pass=N-1=46, skipped=0; the waiver retires only by owner ruling.
+          OMO_G_FAMILY_ROSTER='["json-error-recovery-pi-ai-lane"]'
           node --input-type=module -e '
             import { readFileSync } from "node:fs"
             const [logPath, rosterJson] = process.argv.slice(1)
@@ -230,26 +229,25 @@ jobs:
               && typeof s.bonus?.sandboxVanishedMidScenario === "string"
             const reds = verdict.scenarios.filter((s) => s.result !== "PASS" && !sealedSkip(s)).map((s) => s.name)
             const c = verdict.scenarioCounts
-            if (c.total !== 48) problems.push(`scenarioCounts.total=${c.total}, want 48`)
-            if (c.pass !== 45) problems.push(`scenarioCounts.pass=${c.pass}, want 45 — the waiver covers exactly one tally`)
-            if (c.red !== 3) problems.push(`scenarioCounts.red=${c.red}, want 3 — the waiver covers exactly three reds`)
+            if (c.total !== 47) problems.push(`scenarioCounts.total=${c.total}, want 47 — the F7 scenario retirement moved the denominator; a fourth shape here is drift`)
+            if (c.pass !== 46) problems.push(`scenarioCounts.pass=${c.pass}, want 46 — the waiver covers exactly one tally`)
+            if (c.red !== 1) problems.push(`scenarioCounts.red=${c.red}, want 1 — the waiver covers exactly one red`)
             if (c.skipped !== 0) problems.push(`scenarioCounts.skipped=${c.skipped}, want 0 — a skipped scenario never reached a verdict and is not on the roster`)
             if (new Set(reds).size !== reds.length) problems.push(`duplicate scenario names among the reds: ${reds.join(", ")}`)
             if (reds.length !== verdict.scenarios.filter((s) => s.result === "FAIL").length) problems.push("the driver counted a red that is not a FAIL row — the tally and the rows disagree")
             const extras = reds.filter((n) => !roster.includes(n))
             const missing = roster.filter((n) => !reds.includes(n))
-            if (extras.length > 0) problems.push(`red scenario(s) OUTSIDE the registered G-family roster (a 4th red is hard RED): ${extras.join(", ")}`)
+            if (extras.length > 0) problems.push(`red scenario(s) OUTSIDE the registered G-family roster (a 2nd red is hard RED): ${extras.join(", ")}`)
             if (missing.length > 0) problems.push(`registered G-family red(s) that did NOT report red — only upstream retiring them (ledger) moves this roster, never a quiet green: ${missing.join(", ")}`)
-            if (verdict.result !== "FAIL") problems.push(`the driver verdict itself reads ${verdict.result} while 3 scenarios are registered red — one of the two moved`)
+            if (verdict.result !== "FAIL") problems.push(`the driver verdict itself reads ${verdict.result} while 1 scenario is registered red — one of the two moved`)
             if (problems.length > 0) {
               console.error(`gate3-verify: FAIL — the gate 3 known-red waiver is not holding its exact shape (${reds.length} red reported: ${reds.join(", ")})`)
               for (const p of problems) console.error(`gate3-verify:   · ${p}`)
               process.exit(1)
             }
-            console.log(`gate3-verify: PASS — ${c.pass} PASS / ${c.red} RED / ${c.total} total, skipped ${c.skipped}, red set EQUAL to the 3-name G-family waiver roster (order-insensitive set equality): ${reds.join(", ")}`)
+            console.log(`gate3-verify: PASS — ${c.pass} PASS / ${c.red} RED / ${c.total} total, skipped ${c.skipped}, red set EQUAL to the 1-name G-family waiver roster (order-insensitive set equality): ${reds.join(", ")}`)
           ' "${OMO_GATE3_LOG:?gate3-verify needs the tee log written by the gate 3 step}" "$OMO_G_FAMILY_ROSTER"
           #: OMO-G3-VERIFY-END
-
       - name: gate 4 — doctor-lite
         run: node scripts/doctor-lite.mjs --json
 

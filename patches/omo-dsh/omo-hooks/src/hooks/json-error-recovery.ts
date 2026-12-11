@@ -88,12 +88,16 @@
 //   task                      → the DSH delegation namespace
 //   call_omo_agent            → the same namespace  OMO's two delegation tools
 //                               collapse onto DSH's: the 10 roster ids plus
-//                               `subagent`/`subagent_fork`. The namespace has
-//                               ONE definition in this package
-//                               (hooks/empty-task-response-detector.ts
-//                               DELEGATION_TOOL_NAMES — a same-package import,
-//                               not the forbidden omo-agents ↔ omo-hooks edge),
-//                               so it is reused rather than re-typed.
+//                               `subagent`/`subagent_fork`. The namespace lives
+//                               HERE (F7 retirement of `empty-task-response-detector`,
+//                               ARB-4 R2-三.2a/C4.1): it was that module's
+//                               DELEGATION_TOOL_NAMES and this file was its only
+//                               production consumer, so the transcription moved with
+//                               the retirement — still ONE definition in this
+//                               package, still a hand-copy of roster.ts guarded by
+//                               the unit-suite drift arm (tests/omo-hooks/
+//                               json-error-recovery.test.ts), never the forbidden
+//                               omo-agents ↔ omo-hooks import edge.
 //   background_output         → `job_output`      dsh-tool-jobs/lib/index.js:229
 //   session_read              → DROPPED           no DSH tool
 //   session_search            → DROPPED           no DSH tool
@@ -145,7 +149,49 @@
 // specifier resolution, and there is no bundler to rewrite it.
 import type { HookManifestEntry } from '../manifest.ts'
 import type { HookRegistrar } from '../index.ts'
-import { DELEGATION_TOOL_NAMES } from './empty-task-response-detector.ts'
+
+/**
+ * The delegation tool-name namespace — MOVED HERE at F7 (retirement of
+ * `empty-task-response-detector`, ARB-4 R2-三.2a/C4.1: rc.2's activation
+ * receipt is non-empty by construction and the detector explicitly skipped it,
+ * so the listener had no triggerable positive; it retires on the
+ * task-resume-info precedent, file deleted, never dead code). This file was
+ * that module's only PRODUCTION consumer, so the hand-transcription now lives
+ * here: still ONE definition in this package, still NOT an import from
+ * omo-agents (plan §4.1 forbids the edge), and still pinned against
+ * roster.ts `DELEGATION_TOOL_NAMES` by the unit-suite drift guard. The split
+ * constants keep the deviation explicit exactly as before: the 10 roster ids
+ * transcribed by hand from roster.ts:321-330 (`id == toolName`, roster.ts:70),
+ * plus the two base-composition delegation tools
+ * (dsh-base/cordis.patch.yml:349-366) — the latter are a registered superset,
+ * not roster tools.
+ */
+export const ROSTER_DELEGATION_TOOL_NAMES: readonly string[] = [
+  'explore',
+  'hephaestus',
+  'oracle',
+  'librarian',
+  'plan-consultant',
+  'plan-reviewer',
+  'atlas',
+  'multimodal-looker',
+  'sisyphus-junior',
+  'prometheus',
+]
+
+/**
+ * The two delegation tools the pinned base composition mounts
+ * (dsh-base/cordis.patch.yml:349-366; `toolName` defaults and overrides there).
+ * An explicit, reversible superset of the task book's set — same split, same
+ * reason, transcribed when the namespace moved.
+ */
+export const BASE_SUBAGENT_TOOL_NAMES: readonly string[] = ['subagent', 'subagent_fork']
+
+/** Every delegation tool name — the blacklist namespace this hook excludes. */
+export const DELEGATION_TOOL_NAMES: readonly string[] = [
+  ...ROSTER_DELEGATION_TOOL_NAMES,
+  ...BASE_SUBAGENT_TOOL_NAMES,
+]
 
 /** The manifest id this registrar implements (manifest.ts row H-15). */
 export const JSON_ERROR_RECOVERY_ID = 'json-error-recovery'

@@ -204,10 +204,19 @@ export function formatChildCompositionRollbackLine(
   seatId: string,
   reason: string,
   releasedCount: number,
+  // F5-R2 MINOR-3 (status-dependent, replaces the F5 one-size sentence): TRUE
+  // when the CONDUCTOR itself sits in the released set (the D1/F5b arm — the
+  // concerto register RESOLVED, readback judged it broken, its disposer was
+  // held first at :467). On that arm "concerto NOT registered" was FALSE (the
+  // row was live and then released) and "child preset(s)" miscounted the
+  // conductor as a child — both corrected by deriving the sentence from state.
+  conductorReleased = false,
 ): string {
   return `${CHILD_COMPOSITION_ROLLBACK_PREFIX}seat=${seatId} FAILED (${reason}) — `
-    + `releasing ${String(releasedCount)} registered child preset(s) in REVERSE order, `
-    + 'concerto NOT registered, zero registration exposed (atomic composition, ARB-4 D2)'
+    + `releasing ${String(releasedCount)} registered seat(s) in REVERSE order, `
+    + (conductorReleased
+      ? 'concerto registered-then-released, zero registration exposed post-rollback (atomic composition, ARB-4 D2)'
+      : 'concerto NOT registered, zero registration exposed (atomic composition, ARB-4 D2)')
 }
 
 export interface ShapeOrchestratorDeps {
@@ -294,6 +303,9 @@ export function createShapeRegistrationOrchestrator(deps: ShapeOrchestratorDeps)
         : { shape: RUNTIME_SHAPE_PENDING, source: RUNTIME_SHAPE_PENDING }
 
   const disposers: PresetDisposer[] = []
+  /** Parallel seat names for the disposer list (MINOR-1 naming; pushed at the
+   *  SAME sites as the disposers, spliced together at rollback). */
+  const disposerSeats: string[] = []
   let presets: AgentPresetsRegisterLike | undefined
   let armed = false
   let orchestrationStarted = false
@@ -357,7 +369,7 @@ export function createShapeRegistrationOrchestrator(deps: ShapeOrchestratorDeps)
       log(formatChildPresetFailedLine(def.id, describeError(err)))
       return reason
     }
-    if (disposer !== undefined) disposers.push(disposer)
+    if (disposer !== undefined) { disposers.push(disposer); disposerSeats.push(def.id) }
     let roster: RosterRowLike[]
     try {
       roster = await settledList(handle)
@@ -390,18 +402,28 @@ export function createShapeRegistrationOrchestrator(deps: ShapeOrchestratorDeps)
    * children read back healthy) or the moment its own outlet verdict says
    * the conductor did not mount; a failing seat never exposes a half face.
    */
-  async function rollbackComposition(seatId: string, reason: string): Promise<void> {
+  async function rollbackComposition(
+    seatId: string,
+    reason: string,
+    conductorReleased = false,
+  ): Promise<void> {
     const releasing = disposers.slice().reverse()
+    const releasingSeats = disposerSeats.slice().reverse()
     compositionProblem = `seat=${seatId}: ${reason}`
-    log(formatChildCompositionRollbackLine(seatId, reason, releasing.length))
-    for (const disposer of releasing) {
+    log(formatChildCompositionRollbackLine(seatId, reason, releasing.length, conductorReleased))
+    for (const [i, disposer] of releasing.entries()) {
       try {
         await disposer()
       } catch (err) {
-        log(`[omo-agents] child composition rollback dispose FAILED: ${describeError(err)}`)
+        // MINOR-1 (F5-R2): the failing disposer is NAMED by seat — a silent
+        // swallow hid WHICH release failed; the line names it, and the loop
+        // CONTINUES (fail-open per disposer: one stuck release must not park
+        // the remaining seats — the others still go down in reverse).
+        log(`[omo-agents] child composition rollback dispose FAILED: seat=${releasingSeats[i]}: ${describeError(err)}`)
       }
     }
     disposers.length = 0
+    disposerSeats.length = 0
   }
 
   /**
@@ -464,13 +486,13 @@ export function createShapeRegistrationOrchestrator(deps: ShapeOrchestratorDeps)
       // row is LIVE on the host, so dropping the disposer here left a broken
       // concerto row exposed after rollback (f5-verify D1). Held first, the
       // gate's rollback releases 11 seats in reverse, conductor first.
-      if (disposer !== undefined) disposers.push(disposer)
+      if (disposer !== undefined) { disposers.push(disposer); disposerSeats.push(CONCERTO_PRESET_ID) }
       if (!concertoLog.includes(formatConcertoRegisteredLine())) {
         const failedLine = concertoLog.find((line) => line.startsWith(CONCERTO_REGISTER_FAILED_PREFIX))
         const detail = failedLine !== undefined
           ? failedLine.slice(CONCERTO_REGISTER_FAILED_PREFIX.length).replace(' (disposer held — release still available)', '')
           : 'the registration outlet produced no success verdict'
-        await rollbackComposition(CONCERTO_PRESET_ID, `concerto preset register FAILED: ${detail}`)
+        await rollbackComposition(CONCERTO_PRESET_ID, `concerto preset register FAILED: ${detail}`, disposer !== undefined)
         return
       }
       try {

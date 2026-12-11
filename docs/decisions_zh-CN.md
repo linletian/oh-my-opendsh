@@ -261,6 +261,8 @@
   **卡片内置、半权**的案例——其不成比例与缓办 C 的同一理由。若将来真需要拆分，计分归属该次重跑的责任人彼时定。
   证据：`.omo/evidence/p6t11/D19-REVIEW.md`、`.omo/evidence/p6-l2-edit-ab/armA-session-log-digest.md`。
 
+- **2026-12-11**：**D1（注册编排评审发现）修复记录补登**（Phase6.5-T12b **F5b + F7**）。**D1/F5b 对称修复已落地**：conductor 的 disposer 在注册判定**之前**入列释放集——与 F5b 的 child 席位修复对称（先入列、后判定）——故 broken-concerto 或编排意外抛时，仍逆序释放全部 held disposer、零残留；F7 继而把 marker 措辞改为态相关（REVIEW-R2 MINOR-3）：concerto 在释放集内打印 `concerto registered-then-released`，否则维持 `concerto NOT registered`，D1 臂反向钉死假句；第三处硬编码 `omo-agents/src/index.ts:451` 同批改由单源 `formatConcertoRegisterFailedLine` / `CONCERTO_REGISTER_FAILED_PREFIX` 产出（输出字节不变；tests/omo-agents 82/82）。证据：`.omo/evidence/p65t12b/f5-r2/REVIEW-R2.md` MINOR-1/2/3、`.omo/evidence/p65t12b/f5b/`、`.omo/evidence/p65t12b/f7/INDEX.md` §4-②。
+
 ---
 
 **English version**: [`decisions.md`](./decisions.md)

@@ -104,6 +104,7 @@
 import {
   CONCERTO_TEMPLATE_DIR,
   concertoPresetDir,
+  formatConcertoRegisterFailedLine,
   syncConcertoPreset,
   type ConcertoSyncOutcome,
   type PresetDisposer,
@@ -448,7 +449,7 @@ export function apply(ctx: InjectingContext, config?: unknown): void {
           // Unreachable by construction (orchestrate never throws — its
           // outermost guard rolls back and names the crash); last-resort
           // marker, never a silent swallow.
-          console.log(`[omo-agents] concerto preset register FAILED: ${describeError(err)}`)
+          console.log(formatConcertoRegisterFailedLine(describeError(err)))
         }
         return () => shapeOrchestrator.releaseAllRegistrations()
       }

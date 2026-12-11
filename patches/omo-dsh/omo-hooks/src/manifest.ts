@@ -228,7 +228,7 @@ export interface HookManifestEntry {
  * concerto-mode-probe.sh **不在网内**——它 readdir src/hooks 派生全部计数与
  * registered 行（:493-527），派生自动跟随，手写数字反而是事故（R-11 在册）。
  */
-export const EXPECTED_HOOK_COUNT = 15
+export const EXPECTED_HOOK_COUNT = 14
 
 // P6.5-T6-B3 (gate-6 fix round), CLOSED by the T6 micro-fix round — what this 16
 // deliberately does NOT count, and why it cannot: `src/child-identity.ts` is the
@@ -268,8 +268,19 @@ export const EXPECTED_HOOK_COUNT = 15
  * unit suite, the `task-resume-info-appended` e2e scenario and the §1 status cell
  * all moved in ONE commit (Q-7 §d; the coverage baseline keeps H-23 as a
  * non-ported row so the audit trail survives, and c13's two-way file↔id arm is
- * what forces the file to leave with the row — a stub would be an `extra`). All 15
- * remaining rows are 'ported'.
+ * what forces the file to leave with the row — a stub would be an `extra`) →
+ * **down to 14 at T12b-F7**, where `empty-task-response-detector` (H-07) was
+ * RETIRED on the SAME precedent (ARB-4 R2-三.2a/C4.1 VALID): rc.2's
+ * `dsh-tool-subagent` activation receipt is `{kind:'activation', name}` rendered
+ * `started subagent <name>` — non-empty by construction — and the detector's own
+ * ACTIVATION ARM skipped exactly that frame, so NO triggerable positive existed on
+ * the ONE runtime this repo ships. The row, the listener file, the unit suite and
+ * the `empty-task-response-corrected` e2e scenario moved out in ONE commit; the
+ * upstream-side fact of H-07 stays in the coverage baseline and in the F7 evidence
+ * ledger (.omo/evidence/p65t12b/f7/) as the recorded upstream-behaviour
+ * difference — a retired behaviour must never become a silently vanished row. The
+ * phase3-hooks.md §1 H-07 status cell is ledger prose the MAIN thread owns
+ * (docs/plans/* is outside F7's write set). All 14 remaining rows are 'ported'.
  * **This paragraph is the authority**: every other count comment in this file
  * (header line 1, the AGENTS.md audit, the H-01 removal note, the one-way-sync
  * note, the status note, validateManifest's step 5) belongs to the same lineage
@@ -375,38 +386,20 @@ const MANIFEST_ROWS = [
     // consistency test's premise).
     status: 'ported',
   },
-  // H-07 — phase3-hooks.md §1 P1 行（原 P0 草案的 task_* 族模块已 §2 S-32 跳过，
-  // 本行是与 todo 执行器同批的 D 模式模块）。上游单文件、无测试文件。
-  // U-7 实测（P3-T7，前置**通过** → 按原计划实施，不改判跳过）：
-  //   * `dsh-subagent` 的 `AssistantOutputFold.collect()` 在子代理既无非空
-  //     assistant 消息、也无累积流文本时返回 `undefined`；
-  //   * `dsh-tool-subagent` 对前台结果 render 为
-  //     `outputValueText(value.output)`（lib/index.js:484-487），空 output 渲染出
-  //     **空文本**——无警告、无注释、无诊断。
-  //   ⇒ DSH 无原生等价纠正。收窄两点（记入 listener 头部）：非 `completed` 停止
-  //     原因已由 `stopReasonError`（lib/index.js:286-296）物化为 isError（故本
-  //     listener 跳过 isError 结果）；末句 "not waiting" 在 DSH 同样成立，改为
-  //     可执行指令。
-  // 委派工具名集合 = roster.ts `DELEGATION_TOOL_NAMES` 的 10 个（手抄 + 漂移
-  // 守测，因计划书 §4.1 禁止 omo-agents ↔ omo-hooks 互相 import）外加**钉死
-  // 基础组合**实际挂载的 `subagent`/`subagent_fork`（dsh-base/cordis.patch.yml
-  // :349-365）——后者是登记在案的超集，见 listener 头部与报告。
-  {
-    id: 'empty-task-response-detector',
-    upstreamFiles: ['packages/omo-opencode/src/hooks/empty-task-response-detector.ts'],
-    upstreamTestFiles: [],
-    event: 'tools/post-execute',
-    mode: 'D',
-    summary:
-      '空任务响应检测 → 纠正性工具结果（上游原地改写 output.output；DSH 走 accept{content} 替换渲染内容）；U-7 实测无原生覆盖，前置通过',
-    e2eScenario: 'empty-task-response-corrected',
-    // P3-T14: flipped 'pending' → 'ported' on the arbitration decision that
-    // moved H-07's e2e into this task (P3-T9's task book named only the todo
-    // scenario; the coverage gap was recorded there and closed here). Listener
-    // (P3-T7) + unit test + the `empty-task-response-corrected` scenario in
-    // tests/e2e/drive.mjs have all landed, which is the row-flip condition.
-    status: 'ported',
-  },
+  // H-07 `empty-task-response-detector` — RETIRED at T12b-F7 (the row left the
+  // roster in the SAME commit as src/hooks/empty-task-response-detector.ts, its
+  // unit suite and the `empty-task-response-corrected` e2e scenario — the exact
+  // task-resume-info shape above). 裁决理由（ARB-4 R2-三.2a/C4.1，VALID）：rc.2 的
+  // `dsh-tool-subagent` 回执恒为 `{kind:'activation', name}` 并渲染 `started
+  // subagent <name>`（dsh-tool-subagent/src/index.ts:261-270/:326-334），非空由
+  // 构造保证；本仓 listener 的 ACTIVATION ARM（原 :288-307）又对该帧显式跳过——
+  // 唯一运行时无可触发正例 ⇒ 沿 task-resume-info 先例退役，文件删除而非留死码。
+  // G-B2 缺口台账：本行曾断言的 correction 行为在 rc.2 上游缺失（空回执面已被
+  // name-ified 启动回执取代），场景退役后该行为失去被测对象——上游行为差异已记录
+  // （本节 + p65t12b/f7/INDEX.md + p65t8/b1 的 activation lane），未来若要处理空
+  // parent notice 须另立真实通知面需求与正例，不得用 fabricated activation frame
+  // 冒充。委派工具名集合的手抄转由 json-error-recovery.ts 承接（唯一生产消费者，
+  // 漂移守测同址迁移）；上游 OMO 侧仍是 ported 事实，记在覆盖基线，不是静默删除。
   // H-10 — phase3-hooks.md §1 P3 行。这是**文件族**而非目录模块：上游把这 16 个
   // 实现文件平铺在 hooks/ 顶层（ls-tree 实测 21 文件 = 16 实现 + 5 测试），故
   // upstreamFiles 用 `session-notification*.ts` 前缀枚举，而非某个目录。

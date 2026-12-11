@@ -296,7 +296,7 @@ describe('fresh-install-drive (T11-B2) smoke', { timeout: 20_000 }, () => {
     expect(text).toContain("A.check('pin-install-silent-no-override-warning', pinOverrideWarns.length === 0")
     expect(text).toContain("A.check('warning-local-sources', localWarn !== undefined")
     expect(text).toContain("A.check('warning-untested-dsh-override', warnRun.status === 0 && wIdx !== -1")
-    expect(text).toContain('/0\\.2\\.2-rc\\.1/.test(wLine) && /0\\.2\\.2-rc\\.2/.test(wLine) && /TESTED_MAX=0\\.2\\.2-rc\\.2/.test(wLine)')
+    expect(text).toContain('/0\\.2\\.2-rc\\.1/.test(wLine) && /npm i -g @deepseek-ai\\/dsh@0\\.2\\.2-rc\\.2/.test(wLine) && /TESTED_MAX=0\\.2\\.2-rc\\.2/.test(wLine)')
     expect(text).toContain('WARNING: OMO_INSTALL_FROM_LOCAL=1')
     // ZERO residue of the pre-F4b shape (the override WARNING was pinned on the pin leg):
     expect(text).not.toContain("A.check('warning-untested-dsh-override', overrideWarn !== undefined")

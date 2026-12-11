@@ -92,7 +92,6 @@ describe('P4-T16 the omo-hooks sources are loadable by Node strip-only type eras
       'hooks/bash-file-read-guard.ts',
       'hooks/directory-readme-injector.ts',
       'hooks/edit-error-recovery.ts',
-      'hooks/empty-task-response-detector.ts',
       'hooks/json-error-recovery.ts',
       'hooks/keyword-detector.ts',
       'hooks/keyword-detector/constants.ts',

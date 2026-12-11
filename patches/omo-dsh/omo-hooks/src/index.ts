@@ -38,9 +38,8 @@
 // sha256-verified provisioner under src/ast-grep/). apply()
 // validates the manifest, logs the summary boot marker, and runs the per-hook
 // registration loop; the loop's implementation registry (HOOK_REGISTRARS) now
-// carries **FIFTEEN** entries — 'bash-file-read-guard' (the C-mode pilot),
-// 'todo-continuation-enforcer' (E mode), 'empty-task-response-detector' (D
-// mode), 'session-notification' (F mode, the completion/error observer + the
+// carries **FOURTEEN** entries — 'bash-file-read-guard' (the C-mode pilot),
+// 'todo-continuation-enforcer' (E mode), 'session-notification' (F mode, the completion/error observer + the
 // platform backend abstraction), 'background-notification' (F mode, the
 // `ctx.jobs.onJobDone` observer that REUSES session-notification's
 // NotifierBackend), the P3-T14 D-mode trio 'edit-error-recovery' /
@@ -50,7 +49,7 @@
 // P3-T16 批 C B+D pair 'webfetch-redirect-guard' / 'prometheus-md-only', the
 // P3-T17 A-mode row 'ulw-execute', the P4-T12 A-mode row
 // 'keyword-detector', and the P6-T6 F-mode row
-// 'ast-grep-sg-provision' — so exactly fifteen `registered` lines are logged after
+// 'ast-grep-sg-provision' — so exactly fourteen `registered` lines are logged after
 // the summary.
 //
 // Two count notes, both historical. The roster was 14 rows until P4-T12: P3-T5's
@@ -73,7 +72,7 @@
 // BOOT-MARKER CONTRACT (probe / cold-start assertion anchors; the pure
 // formatters live in boot-markers.ts, whose header carries the full grammar —
 // KEEP THESE FORMATS STABLE and extend the probe, never the format):
-//   * `[omo-hooks] loaded: manifest 15 entries (pre-step=<n>, pre-execute=<n>,
+//   * `[omo-hooks] loaded: manifest 14 entries (pre-step=<n>, pre-execute=<n>,
 //      post-execute=<n>, turn-stopping=<n>, session/event=<n>, status=<n>,
 //      session-created=<n>)`
 //     — ONE line per boot, AFTER validateManifest accepted the roster. Every
@@ -83,8 +82,8 @@
 //       from the plugin's own modules, so it cannot drift).
 //   * `[omo-hooks] hook <id> registered on <event>`
 //     — one line per hook whose registrar is implemented AND returned cleanly.
-//       FIFTEEN such lines today ('bash-file-read-guard',
-//       'todo-continuation-enforcer', 'empty-task-response-detector',
+//       FOURTEEN such lines today ('bash-file-read-guard',
+//       'todo-continuation-enforcer',
 //       'session-notification', 'background-notification',
 //       'edit-error-recovery', 'json-error-recovery',
 //       'tool-output-truncator', 'directory-readme-injector',
@@ -155,7 +154,6 @@ import {
 } from './services/stop-continuation-guard.ts'
 import { registerBashFileReadGuard } from './hooks/bash-file-read-guard.ts'
 import { registerTodoContinuationEnforcer } from './hooks/todo-continuation-enforcer.ts'
-import { registerEmptyTaskResponseDetector } from './hooks/empty-task-response-detector.ts'
 import { registerSessionNotification } from './hooks/session-notification.ts'
 import { registerBackgroundNotification } from './hooks/background-notification.ts'
 import { registerEditErrorRecovery } from './hooks/edit-error-recovery.ts'
@@ -221,7 +219,7 @@ export interface HooksRegistrationContext {
    * fakes, a minimal host) means "this build cannot publish", which
    * {@link provideStopContinuationGuard} reports loudly on `console.warn` and then
    * degrades to — it never throws, because a boot failure here would take down
-   * fifteen listeners that have nothing to do with the guard.
+   * fourteen listeners that have nothing to do with the guard.
    * (P6-T6 note: the roster now carries SIXTEEN listeners — the count moved
    * with the ast-grep-sg-provision row; the sentence's point is unchanged.)
    */
@@ -312,8 +310,9 @@ export type HookRegistrar = (
  *   'todo-continuation-enforcer': registerTodoContinuationEnforcer
  *     (hooks/todo-continuation-enforcer.ts) — the E-mode steering listener plus
  *     its per-session circuit breaker (fiber-scoped WeakMap).
- *   'empty-task-response-detector': registerEmptyTaskResponseDetector
- *     (hooks/empty-task-response-detector.ts) — the D-mode result rewrite.
+ *   'empty-task-response-detector': RETIRED at T12b-F7 (ARB-4 R2-三.2a) — the
+ *     registrar, listener file, unit suite and e2e scenario left in ONE commit on
+ *     the task-resume-info precedent; the registry entry is GONE, not stubbed.
  * All three use the same preferred channel and return nothing.
  * P3-T12 added TWO MORE — the F-mode notification pair, and they are the first
  * entries to exercise the RETURNED-DISPOSER channel of discipline ①:
@@ -419,34 +418,25 @@ export type HookRegistrar = (
  *     pinned implicitly by this key order and explicitly by the registration unit
  *     suite, and no chain-merge (truncator → `next()` → re-bound downstream) is
  *     introduced.
- *   [RETIRED PAIR] 'empty-task-response-detector' (row 3) → 'task-resume-info'.
- *     This pair WAS a vacuum and no longer exists as a pair: 'task-resume-info'
- *     was RETIRED at T8-B1 (Q-7 §d — on rc.2 the guidance it appended is both
- *     duplicated by the native notice/tool description and spelled with an argument
- *     rc.2 does not accept), so the detector's short-circuit has no later
- *     `continuable`-tip competitor in the chain any more. The pair's registration
- *     order stays here as the audit trail of WHY the vacuum held, not as a live
- *     exemption: the detector's row stays where it is, and the T8-B1 ACTIVATION ARM
- *     in its file (rc.2 launch receipts are never rewritten) is the face that
- *     retired tip used to speak on.
- *   [PREEMPTION, ACCEPTED — NARROW AND BENIGN] 'empty-task-response-detector'
- *     (row 3) → 'agent-usage-reminder' (row 10). Registered because the two rows
- *     are the chain's two earliest short-circuiting listeners and the review asked
- *     for this pair by name. The ROUND-2 review corrected the first wording of
- *     this entry: the pair is NOT a tool-gate vacuum. The detector's tool gate is
- *     the DELEGATION tool-name set (empty-task-response-detector.ts
- *     {@link ROSTER_DELEGATION_TOOL_NAMES} + the two base `subagent` names), and
- *     the reminder's Gate 2 matches THAT SAME twelve-name set
- *     (agent-usage-reminder.ts:460-464 against {@link DELEGATION_TOOL_NAMES}) to
- *     latch `agentUsed`. So a delegation call whose rendered result is EMPTY takes the
- *     detector's accept decision without `next()`, the reminder never sees it, and
- *     its `agentUsed` latch is WITHHELD for that session — after which the reminder
- *     can still fire on up to MAX_REMINDERS later search/fetch results. The
- *     preemption is narrow (only an empty delegation render) and benign (the
- *     withheld latch only moves pure advice; no result is lost and no test
- *     expectation changes — the reminder's own append is content-preserving when
- *     it DOES fire). ACCEPTED as known composition semantics; no chain-merge is
- *     introduced.
+ *   [RETIRED PAIR — AUDIT ONLY] 'empty-task-response-detector' → 'task-resume-info'.
+ *     BOTH rows are retired: 'task-resume-info' at T8-B1 (Q-7 §d — on rc.2 the
+ *     guidance it appended is both duplicated by the native notice/tool description
+ *     and spelled with an argument rc.2 does not accept) and the detector itself at
+ *     T12b-F7 (ARB-4 R2-三.2a: rc.2's activation receipt carries the child NAME,
+ *     is non-empty by construction, and the detector's own ACTIVATION ARM skipped
+ *     it — no triggerable positive remains; retired on the same precedent). The
+ *     entry stays as the audit trail of WHY the vacuum held while both lived;
+ *     there is no live chain membership here any more.
+ *   [RETIRED PAIR — AUDIT ONLY] 'empty-task-response-detector' (row 3) →
+ *     'agent-usage-reminder' (row 10). This pair retired WITH the detector at
+ *     F7: the preemption it registered (an empty delegation render short-circuiting
+ *     before the reminder's Gate 2 could latch `agentUsed`) needed a listener that
+ *     rewrites empty delegation results, and no such listener ships any more. The
+ *     reminder's Gate 2 still matches the twelve-name DELEGATION set — that
+ *     transcription now lives in json-error-recovery.ts (the one definition of
+ *     DELEGATION_TOOL_NAMES in this package) and agent-usage-reminder.ts:460-464;
+ *     a delegation result now flows through to the reminder unrewritten, which is
+ *     rc.2's native shape.
  *   [VACUUM] 'tool-output-truncator' (row 8) → 'webfetch-redirect-guard' D half
  *     (row 12). `web_fetch` IS in TRUNCATABLE_TOOLS, so an over-limit web_fetch
  *     result WOULD preempt the guard's normalization — but the guard's D half
@@ -477,13 +467,14 @@ export type HookRegistrar = (
  *     so a simultaneous match needs a contrived text; the direction is benign
  *     (both append a reminder) and neither replaces the other's diagnostic.
  *     ACCEPTED as known composition semantics; no chain-merge.
- *   [VACUUM] 'empty-task-response-detector' (row 3) → 'json-error-recovery'
- *     (row 7): the two TOOL gates are DISJOINT outright — row 7's blacklist
- *     spreads `DELEGATION_TOOL_NAMES` (json-error-recovery.ts:148/:198), which is
- *     exactly the twelve names row 3 inspects, the two base `subagent`/`subagent_fork`
- *     tools included (empty-task-response-detector.ts:132/:135-138), so it excludes
- *     all of them. The vacuum is therefore by tool gate, not by the content gates
- *     (row 3 requiring an empty render vs row 7 returning early on one).
+ *   [RETIRED PAIR — AUDIT ONLY] 'empty-task-response-detector' (row 3) →
+ *     'json-error-recovery' (row 7): retired WITH the detector at F7. While both
+ *     lived the two TOOL gates were DISJOINT outright — row 7's blacklist spread
+ *     `DELEGATION_TOOL_NAMES`, exactly the twelve names row 3 inspected, the two
+ *     base `subagent`/`subagent_fork` tools included — so the vacuum was by tool
+ *     gate, not by the content gates. The twelve-name transcription that row 7's
+ *     blacklist consumes now lives in json-error-recovery.ts itself (the one
+ *     definition in this package); the audit entry stays.
  *   [PREEMPTION, ACCEPTED] 'prometheus-md-only' D half (row 13) is downstream of
  *     BOTH earlier D-mode rewriters for an `edit` result whose text matches their
  *     tables: 'edit-error-recovery' (row 6, `edit`-only) and 'json-error-recovery'
@@ -574,7 +565,6 @@ export type HookRegistrar = (
 export const HOOK_REGISTRARS: Record<string, HookRegistrar> = {
   'bash-file-read-guard': registerBashFileReadGuard,
   'todo-continuation-enforcer': registerTodoContinuationEnforcer,
-  'empty-task-response-detector': registerEmptyTaskResponseDetector,
   'session-notification': registerSessionNotification,
   'background-notification': registerBackgroundNotification,
   'edit-error-recovery': registerEditErrorRecovery,

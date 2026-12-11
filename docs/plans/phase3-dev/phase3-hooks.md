@@ -23,7 +23,7 @@
 | # | 模块 | 形态 | 模式 | 语义摘要 | 状态 |
 |---|---|---|---|---|---|
 | H-03 | `todo-continuation-enforcer/` | 目录 | E（=`agent.steer()` 副作用） | todo 未清时回合将停 → steer 注入续行上下文。todo 状态源 = **session todos 投影（dsh-tool-todo `stateOf`；U-4 实测：DSH 无 `ctx.todo` 服务，ROADMAP 原文的 `ctx.todo` 即指该原生投影）**。R-8 已闭环（goal-round-driver 互补，goals 活跃跳过） | ✅ **已移植**（场景 `todo-continuation-enforced`，P3-T7 listener + P3-T9 e2e，commit 42f57db+；熔断 = 进展复员 cap 5） |
-| H-07 | `empty-task-response-detector.ts` | 单文件 | D | 空任务响应检测 → 替换/追加纠正性工具结果（上游 `tool.execute.after` 原地改写 `output.output`）。U-7 已闭环（无原生等价纠正） | ✅ **已移植**（场景 `empty-task-response-corrected`，P3-T7 listener + P3-T14 e2e） |
+| H-07 | `empty-task-response-detector.ts` | 单文件 | ~~D~~ → — | 空任务响应检测 → 替换/追加纠正性工具结果（上游 `tool.execute.after` 原地改写 `output.output`）。U-7 已闭环（无原生等价纠正）。**T12b-F7 退役（沿 H-23 先例）**：rc.2 activation 回执**恒非空**且 detector 被显式跳过（结构上正触发不可达，arb-4 R2-三.2 实证）→ 撤销移植：listener 文件 + manifest 行 + 单测套件 + `empty-task-response-corrected` e2e 场景同 commit 撤；上游 v4.19.4 侧原语义（0.2.0 时代真实有效）作为历史事实保留在此；rc.2 空委派结果不回正的行为差异（wake-splice 无纠正）已在 Phase 6.5 台账/decisions 登记为上游行为差异（G-B2 邻域），不再由场景断言承载 | ♻️ **退役（T12b-F7，arb-4 R2-三.2）**——同批撤：listener 文件 + manifest H-07 行 + 单测套件 + `empty-task-response-corrected` e2e 场景（行保留作审计；证据 `.omo/evidence/p65t12b/f7/`） |
 
 ### P2 compaction 辅助 —— **整组跳过（DSH 原生覆盖）**
 
