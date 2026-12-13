@@ -91,7 +91,11 @@ preset 携带 **11-agent 名册**：指挥 **sisyphus** + **10 个委派目标**
 **单一事实源**：[`patches/omo-dsh/omo-agents/src/roster.ts`](./patches/omo-dsh/omo-agents/src/roster.ts)
 （下表逐行复制自其 `ROSTER`）——数据表镜像见
 [`docs/plans/phase2-dev/phase2-roster.md`](./docs/plans/phase2-dev/phase2-roster.md) §1。每个默认值都可用
-env 对逐 agent 覆盖，因此模型链留在配置里，而不在代码里。
+env 对逐 agent 覆盖，因此模型链留在配置里，而不在代码里。**例外——`team_create` 的成员 spawn 面：**
+该面**不读**裸 `OMO_<SEAT>_{PROVIDER,MODEL}` 对，默认走静态席位表；只有设置测试层显式 opt-in
+`OMO_TEST_SEAT_ROUTE_OVERRIDE=1` 时才读取（受保护席位 `sisyphus` / `multimodal-looker` 仍拒绝）。
+其余 resolver / child-preset 面维持通常的「env 覆盖默认值」语义。见决策 **D26**；是否统一生产语义
+属另行产品裁定，此处不改。
 
 | # | Agent | 类 | `maxDepth` | 席位 | 默认 `provider` / `model` | env 覆盖对 |
 |---|---|---|---|---|---|---|
@@ -136,6 +140,12 @@ env 对逐 agent 覆盖，因此模型链留在配置里，而不在代码里。
 - **残面如实说明：** 守卫校验的是它自己解析出的地址集；原生 provider 会按主机名再次自行解析，
   因此恶意的 public→private DNS rebinding 仍可能在「校验之后、发出请求之前」的窗口把请求落到私网。
   rebinding 的完全闭合需上游恢复固定连接地址方案，或由本仓提供受控 provider——此处不宣称已闭合。
+- **DNS 解析失败一律 fail-closed（这是一条真实的可用性取舍）。** 无法解析的主机名——解析报错、答案集为空、
+  或答案不是合法 IP——会在原生 fetch 之前被具名拒绝。探针直接读系统解析器，**不**镜像
+  `HTTP(S)_PROXY` / `NODE_USE_ENV_PROXY`；因此当环境里只有代理能解析主机名（本地 DNS 解析不了）时，
+  守卫会在解析阶段就拒绝，尽管走代理的 fetch 本可能成功。措辞刻意收窄：这**不是**「所有代理环境都被拒」；
+  一旦主机名解析为公网地址，之后的原始传输失败走的是另一条既有分支（不会被改判成私网拒绝）。
+  出处：`webfetch-redirect-guard.ts:175-188`（解析失败分支）与 `:215-225`（探针不镜像代理设置）。
 
 - ✅ 调研报告完成（[`docs/feasibility-report_zh-CN.md`](./docs/feasibility-report_zh-CN.md)，16 节：2026-08-16 主体 + 2026-08-19 追加调研 + 2026-08-29 follow-up note + 2026-09-11 OMO v5.0 勘误）
 - ✅ 18 项决策已确认 + 6 项风险处置已登记（详见[项目决策记录](./docs/decisions_zh-CN.md)）

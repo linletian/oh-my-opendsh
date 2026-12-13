@@ -324,6 +324,25 @@ export interface TeamContinuableChannel {
   startActivation(spec: TeamActivationSpec): Promise<TeamMemberActivation>
   /** rc.2 整树兜底 drain（typert 签名 `drainDescendants(parents: readonly Agent[])`）。 */
   drainDescendants(parents: readonly TeamAgent[]): Promise<void>
+  /**
+   * T12b-F9d（ARB-5 自查 F9C-1）· 宿主**子代理存活面**（rc.2
+   * dsh-subagent/lib/index.js:3152 listDescendants → :2471；逐行 activity 由
+   * SessionStore 的 `sessions.get` 盖章，:2530）。可选：缺席 = 存活面不可
+   * 观测 ⇒ 调用方**不得**据此宣称冷恢复（team-delete.ts 的冷恢复甄别把缺席
+   * 与遍历失败同办：继续按 GAP 处理）。它读的是 lead 的 subagent/catalog，
+   * **不是** root Agent registry（activation child 从来不在那里）。
+   *
+   * 越界登记（ARB-5 阻断 A 裁定授权链，T12b-F9e 定稿）：本文件不在 F9d 的
+   * 声明改动集内，此行是**纯类型声明**（0 运行时语义、0 既有调用点改动），
+   * 由 ARB-5 自查阻断 A 的裁定授权保留——理由：stop-continuation 的精确
+   * dispose 路径（`stop-continuation-guard.ts` → `team-delete.ts` 的 GAP
+   * 甄别）必须能问出"该会话在本宿主存活面上还有没有 child 行"，而它能接到的
+   * 通道类型就是这一枚（`TeamDeleteDeps.subagents: TeamContinuableChannel`）；
+   * 不补类型只剩 `as` 强转，等于把这次要修的"面不对齐"再藏回类型系统。
+   * 结构性替代方案（在 team-delete.ts 内部声明窄接口）会把类型真话降级成
+   * 断言，故不采。
+   */
+  listDescendants?(rootSessionId: string, signal: AbortSignal): Promise<readonly unknown[]>
 }
 
 /**

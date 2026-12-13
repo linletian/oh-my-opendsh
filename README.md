@@ -100,7 +100,12 @@ Full guide (options, adaptation, uninstall — incl. a plain-language "what the 
 (the `ROSTER` rows below are copied from it) — mirrored as the data table in
 [`docs/plans/phase2-dev/phase2-roster.md`](./docs/plans/phase2-dev/phase2-roster.md) §1. Every
 default is overridable per agent through the env pair, so the model chain stays in configuration
-rather than in code.
+rather than in code. **Exception — `team_create` member spawns:** the member-seat spawn face does
+**not** read the bare `OMO_<SEAT>_{PROVIDER,MODEL}` pairs; it uses the static seat table by default,
+and reads the pair only when the test-layer opt-in `OMO_TEST_SEAT_ROUTE_OVERRIDE=1` is set (protected
+seats `sisyphus` / `multimodal-looker` still refuse). Every other resolver / child-preset surface
+keeps the usual env-over-default semantics. See decision **D26**; whether to unify the production
+semantics is a separate product call, not changed here.
 
 | # | Agent | Class | `maxDepth` | Seat | Default `provider` / `model` | Env override pair |
 |---|---|---|---|---|---|---|
@@ -154,6 +159,16 @@ For the runtime install guidance see the note above (supported exact pin `0.2.2-
   provider resolves the hostname again on its own, so a malicious public→private DNS rebinding can
   still land a request on a private address between check and fetch. Closing rebinding completely needs
   an upstream pinned-connection fix or a controlled provider in this repo — not claimed closed here.
+- **DNS resolution failure is fail-closed (a real availability trade-off).** A hostname that cannot be
+  resolved — resolution error, empty answer set, or a non-IP/malformed answer — is refused before the
+  native fetch runs, with its own named reason. The probe reads the system resolver directly and does
+  **not** mirror `HTTP(S)_PROXY` / `NODE_USE_ENV_PROXY`, so in an environment where only the proxy can
+  resolve hostnames (local DNS does not), the guard refuses at resolution time even though the proxied
+  fetch might have worked. This is deliberately scoped: it is *not* "all proxy environments are
+  refused", and once a hostname resolves to a public address a later raw transport failure takes the
+  separate existing branch (it is not turned into a private-target refusal). See
+  `webfetch-redirect-guard.ts:175-188` (resolution-failure branch) and `:215-225` (probe does not
+  mirror proxy settings).
 
 - ✅ Feasibility report complete ([`docs/feasibility-report.md`](./docs/feasibility-report.md), 16 sections: 2026-08-16 main body + 2026-08-19 follow-up research + 2026-08-29 follow-up note + 2026-09-11 OMO v5.0 errata)
 - ✅ 18 decisions confirmed + 6 risk dispositions registered (see the [decision record](./docs/decisions.md))

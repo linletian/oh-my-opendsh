@@ -429,7 +429,11 @@ export interface StopContinuationActivationLike {
  */
 export interface StopContinuationSubagentsLike {
   interrupt(targetSessionId: string, authority: { kind: 'ancestor'; agent: unknown }): unknown
-  /** T12b-B1a 单形（rc.2）：整树兜底 drain；legacy drainContinuableChildren 臂已删。 */
+  /** T12b-B1a 单形（rc.2）：**整树兜底** drain；legacy drainContinuableChildren
+   * 臂已删。T12b-F9b（ARB-5 Q3-A）：正常路径**一次都不调**——整树 drain 会把
+   * root 永久入 closingRoots（后续一切委派抛 DRAINING 并连坐非本队孩子），而
+   * `/stop-continuation` 之后显式 prompt 仍被接受、lead 仍是活体；只有
+   * activation 句柄账 GAP（精确 dispose 覆盖不到）时才兜底开火一次。 */
   drainDescendants?(parents: readonly unknown[]): Promise<unknown>
 }
 
@@ -454,11 +458,11 @@ export interface StopContinuationTeamOutcome {
   /** drain 是否已发起（异步落地的 join 点在 `teamDrain`）。 */
   readonly drainInitiated: boolean
   /**
-   * T10-B2 新形专属（legacy 臂缺席 = 不冒报）：本次精确 dispose 成功的成员名、
+   * T10-B2 新形专属（legacy 臂缺席 = 不冒报）：本次精确 dispose 发起的成员名、
    * dispose **抛错**的成员名（可能仍驻留，与成功桶分账），以及 OBS-1 的
    * `activation ledger GAP` 名单——账上有 activationName、句柄账里却没有句柄
-   * 的成员（违约句柄不入账）。GAP 非空 = 精确 dispose 覆盖不到他们，整树兜底
-   * `drainDescendants([lead])` 因此**无条件**开火。
+   * 的成员（违约句柄不入账）。GAP **非空**才是整树兜底 `drainDescendants
+   * ([lead])` 的唯一开火理由（T12b-F9b / ARB-5 Q3-A：正常路径零整树 drain）。
    */
   /** 同步事实：本次对哪几枚句柄发起了 dispose（清单 = 句柄账）。 */
   readonly disposeInitiatedMemberNames?: readonly string[]
@@ -791,18 +795,30 @@ function cascadeTeamMembers(
     }
   }
 
-  // ── activation 臂（0.2.2-rc.2）：精确 dispose + 整树兜底，只发起不 await ──
-  // 与 legacy 的 drain 一把同构地挂在 NOTES-7 的 async 出口上：每个 dispose
-  // 与兜底 drain 都自带 catch（永不 reject），合成 promise 落成「全部成功」的
-  // boolean。team_delete 是本臂的权威同族（那边逐成员 dispose + drain
-  // Descendants([lead]) 兜底 + fault 不退账；guard 不写账，退账归 store）。
+  // ── T12b-F9b · ARB-5 Q3-A：**精确 dispose 为主，整树 drain 只有 GAP 才开** ──
+  // ARB-5 实锤（`stop-continuation-guard.ts:886-909` 旧形）：正常 retained-handle
+  // 路径把 `...pendingDisposes` 与 `drainDescendants([lead])` 装进同一个
+  // `Promise.all`——**必发起整树 drain**。旧辩解「会话确实要结束」与宿主事实
+  // 相反：`/stop-continuation` 不拦显式 user prompt（drive.mjs:31493-31495），
+  // 命令渲染也只说 continuation 停止「until it is cleared or the session ends」
+  // （commands/stop-continuation.ts:139-155）——lead 仍是活体读面者。而整树
+  // drain 会把 lead 永久塞进 closingRoots（dsh-subagent manager.ts:289-298），
+  // 该 root 后续一切委派（explore/atlas/再次 team_create）抛 DRAINING
+  // （assertAdmitting :693-706），并连坐同树非本队孩子。
+  // ARB-4 C3-② 与 D24 早已要求 stop-continuation 也逐 activation 精确 dispose
+  // ——本臂是该要求覆盖、旧 code 漏修的**同族残留**（不是新增类别）。
+  // 改法即 team_delete 的 F3 体例：句柄账快照 → 逐 activation dispose → 合成
+  // 出口只 join 这些尾巴；**整树兜底只在 GAP**（句柄缺位 / pre-T10 查询面 /
+  // 冷恢复残留）时开火一次，且开火即明示 DRAINING/连坐。「会话委派已关闭」
+  // 这句话只在兜底真开火时才说；正常精确路径返回正常 teardown 语义（会话未
+  // 关闭，后续显式 prompt/委派仍可）。
   {
     const disposeInitiatedMemberNames: string[] = []
     // disposeFailedMemberNames 是**异步**落地的桶（NOTES-7 的同一条尾巴），
     // join teamDrain 之后才是完整事实——同步 verdict 里它只反映已落地的部分。
     const disposeFailedMemberNames: string[] = []
     const activationLedgerGapMemberNames: string[] = []
-    // dispose 的异步尾巴（每枚自带 catch，永不 reject）——与整树兜底合成同一个
+    // dispose 的异步尾巴（每枚自带 catch，永不 reject）——与 GAP 兜底合成同一个
     // NOTES-7 出口；局部数组、随本次 stop 一起生灭，不留跨调用的状态。
     const pendingDisposes: Promise<boolean>[] = []
     // 句柄账：优先经查询面的只读透传臂；这枚方法缺席（pre-T10 提供面）= 全体
@@ -842,8 +858,9 @@ function cascadeTeamMembers(
     }
     if (activationLedgerGapMemberNames.length > 0) {
       // **OBS-1 落地（B1 遗留验收条目：违约句柄不入账）**：这些成员没有任何
-      // 精确 dispose 覆盖，整树兜底因此无条件开火，并打一行可 grep 的具名 GAP。
-      teamNote(`activation ledger GAP — member(s) ${activationLedgerGapMemberNames.join(', ')} of team ${teamRunId} carry an activationName but have NO retained handle; precise dispose cannot cover them, the whole-tree drainDescendants([lead]) backstop covers them (OBS-1)`)
+      // 精确 dispose 覆盖 ⇒ 整树兜底是唯一的收摊面。T12b-F9b：这句话从此**只在
+      // GAP 真开火时才说**（正常精确路径不再连坐整树），且明示 DRAINING/连坐。
+      teamNote(`activation ledger GAP — member(s) ${activationLedgerGapMemberNames.join(', ')} of team ${teamRunId} carry an activationName but have NO retained handle; precise dispose cannot cover them, the whole-tree drainDescendants([lead]) backstop fires once to collect them (OBS-1) — EXPLICIT: this lead session's delegation is now DRAINING/CLOSED, further delegation on this root throws DRAINING until the root session disposes, and non-team children of the same tree were drained too`)
     }
     if (interruptedMemberSessionIds.length === 0 && activationLedgerGapMemberNames.length === 0 && pendingDisposes.length === 0) {
       // ── F-1 修复（T10-B2 修复轮，双评审 R1-F1 / R2-F1 同判）────────────────
@@ -855,8 +872,8 @@ function cascadeTeamMembers(
       // 同情形照常开火的判据不一致，且无汇总 marker 可 grep。
       // 修法（R1）：早退多加一把尺子 `pendingDisposes.length === 0`——早退只
       // 允许发生在**一个 dispose 都没发起**时。句柄账非空 ⇒ 必走下面的合成出口
-      // （join 全部 dispose + 整树兜底），兜底开火判据与 team_delete 对齐：
-      // 有驻留事实要收就开火，与 interrupt 成败无关。
+      // （join 全部 dispose），**不再**因「有驻留事实要收」就去整树 drain——那
+      // 条对齐是 ARB-5 Q3-A 判掉的旧语义（整树 drain 只属于 GAP）。
       // 诚实性由门的第三把尺子担保：走到这里零 dispose、零兜底、零 GAP，
       // true = 驻留已全部释放（本次 stop 未新增、也未遗留任何收摊尾巴）。
       // 汇总 marker 补齐（R2-F1 缺口 ③）：marker 行族在这一支同样可 grep。
@@ -865,7 +882,7 @@ function cascadeTeamMembers(
       // dispose、必走合成出口）要么缺人（必 GAP、必兜底）——三把尺子同时为 0
       // 在当前判据下**按构造不可达**，本支只剩防御未来 roster/face 分歧的作用。
       // 因此对这条 return 里布尔的任何变异都不可观测（R2-M4 原靶点重放存活=
-      // 正证）；假绿面已从可达路径上删除，可达路径的钉在 :895 的 every 合成
+      // 正证）；假绿面已从可达路径上删除，可达路径的钉在下面的 every 合成
       // （变异 MU-F1-b 钉死 true ⇒ 3 红，见 raw-mutation-b2-fix.txt）。
       teamLog(
         `interrupted 0 member session(s) of team ${teamRunId} rooted at session ${sessionId} (activation arm: 0 precise dispose(s) initiated,`
@@ -881,35 +898,61 @@ function cascadeTeamMembers(
       }
     }
     let teamDrain: Promise<boolean> | undefined
+    // T12b-F9b（ARB-5 Q3-A）：整树兜底**只**为 GAP 开火——它与 dispose 尾巴
+    // 一起进同一个 join 出口，但不再无条件挂在尾部。零 GAP 的正常路径：
+    // `drainInitiated=false`，出口只 join 精确 dispose，会话**未**关闭。
+    const backstopFired = activationLedgerGapMemberNames.length > 0
     let drainInitiated = false
-    try {
-      teamDrain = Promise.all([
-        ...pendingDisposes,
-        // F3/ARB-4 C3 核对注（仅注释，行为不变）：本臂是 **stop-continuation
-        // 级联**——用户经 /stop-continuation 明确要求终结本会话的一切续跑
-        // （jobs 取消 + goal pause + 成员树停摆），会话确实要结束，整树
-        // drainDescendants([lead]) 在此是**合法终态级联**（ARB-4 允许 session
-        // 终态整树关停），与 team_delete/team-create 的"常态化整树尾巴"不同族，
-        // 不随 F3 收窄。明示核对：GAP 名单在 :843-847 具名 NOTE；关账行 :890
-        // `drain settled — whole-tree backstop released the subagent tree`；
-        // rc.2 语义原文（"Close admission and stop all instances in the selected
-        // subagent trees"，types/index.d.ts:224 引文见 :425-428）已在本文件
-        // 成文——drain 后本 root 的委派随会话终结关闭，直至 root dispose。
-        subagents.drainDescendants!([leadAgent]).then(
-          () => {
-            teamLog(`drain settled — whole-tree backstop released the subagent tree of team ${teamRunId} rooted at session ${sessionId}`)
-            return true
-          },
-          (error: unknown) => {
-            deps.log(`[omo-hooks] ${STOP_CONTINUATION_GUARD_ID} team drain FAILED: team ${teamRunId}: ${describeError(error)} (loud-but-non-fatal)`)
-            return false
-          },
-        ),
-      ]).then((results) => results.every((ok) => ok === true))
-      drainInitiated = true
-    } catch (error) {
-      teamNote(`drain could not even be initiated: ${describeError(error)} — ${interruptedMemberSessionIds.length} interrupted member(s) stay resident`)
-      teamDrain = Promise.resolve(false)
+    if (backstopFired) {
+      try {
+        pendingDisposes.push(
+          subagents.drainDescendants!([leadAgent]).then(
+            () => {
+              // 兜底自己的落地行（T12b-F9b）：与精确路径的 `member activation(s)
+              // … released` 行区分开——整树 drain 连坐非本队孩子，读日志的人
+              // 必须一眼看出这一次是 GAP 兜底、不是精确收摊。
+              teamLog(`drain settled — whole-tree backstop drainDescendants([lead]) released the subagent tree of team ${teamRunId} rooted at session ${sessionId} (this root is DRAINING: further delegation throws until the root session disposes; non-team children of the same tree were drained too)`)
+              return true
+            },
+            (error: unknown) => {
+              deps.log(`[omo-hooks] ${STOP_CONTINUATION_GUARD_ID} team drain FAILED: team ${teamRunId}: ${describeError(error)} (loud-but-non-fatal)`)
+              return false
+            },
+          ),
+        )
+        drainInitiated = true
+      } catch (error) {
+        teamNote(`drain could not even be initiated: ${describeError(error)} — ${interruptedMemberSessionIds.length} interrupted member(s) stay resident`)
+        teamDrain = Promise.resolve(false)
+      }
+    }
+    if (teamDrain === undefined) {
+      // 正常精确路径：出口只 join 依次发起的 dispose；每个尾巴自带 catch（永不
+      // reject），`every` 合成给出「驻留已全部释放」的布尔（NOTES-7 口径不变）。
+      // 收摊落定时打一行**精确** marker（不宣称整树/会话关闭）：这正是真机
+      // e2e 早就 grep 的 `drain settled — resident member activation(s) … released`
+      // ——该文案本就是为了精确收摊而行，旧共享尾部错误地把它也挂在了整树 drain 后。
+      //
+      // **T12b-F9d（ARB-5 自查 F9C-2）**：GAP 兜底的尾巴也在同一个
+      // `pendingDisposes` 里，所以 `allOk` **不能**单独决定走哪句收摊话术——
+      // 旧形 `if (allOk) precise/no-drain` 在兜底开火且全场成功时，同一次运行
+      // 先打「this root is DRAINING」再打「NO whole-tree drain; this session
+      // stays open」（实锤 `arb-5/f9c-gap-log-probe.log`：drains=1 + DRAINING
+      // + 该句同现）。收摊话术按 `backstopFired` 分岔：兜底开火 ⇒ 打兜底收摊
+      // 行（语义 = 整树已关、root DRAINING），**绝不**出现「NO whole-tree
+      // drain / stays open」；只有零 GAP 的精确路径才允许说这两句。
+      teamDrain = Promise.all(pendingDisposes).then((results) => {
+        const allOk = results.every((ok) => ok === true)
+        if (allOk && !backstopFired) {
+          teamLog(`drain settled — resident member activation(s) of team ${teamRunId} released (precise dispose, NO whole-tree drain; this session stays open for new delegation)`)
+        } else if (allOk) {
+          // 措辞刻意**不复述** `activation ledger GAP`（那枚 token 是 GAP NOTE
+          // 行的唯一可 grep 身份，收摊行复述它会让读日志的人/测试数到两枚
+          // GAP NOTE）；这里只说「这次是兜底收摊，不是精确收摊」。
+          teamLog(`drain settled — the whole-tree backstop drainDescendants([lead]) closed out team ${teamRunId} rooted at session ${sessionId} (this root is DRAINING: further delegation throws until the root session disposes; non-team children of the same tree were drained too — NOT a precise-only close-out)`)
+        }
+        return allOk
+      })
     }
     const failedClause = interruptFailedMemberSessionIds.length > 0
       ? `, interrupt failed ${interruptFailedMemberSessionIds.length}`
@@ -917,7 +960,7 @@ function cascadeTeamMembers(
     teamLog(
       `interrupted ${interruptedMemberSessionIds.length} member session(s) of team ${teamRunId}`
       + ` rooted at session ${sessionId} (activation arm: ${disposeInitiatedMemberNames.length} precise dispose(s) initiated,`
-      + ` dispose failed ${disposeFailedMemberNames.length}, ledger GAP ${activationLedgerGapMemberNames.length}, whole-tree backstop ${drainInitiated ? 'initiated' : 'NOT initiated'}${failedClause})`,
+      + ` dispose failed ${disposeFailedMemberNames.length}, ledger GAP ${activationLedgerGapMemberNames.length}, whole-tree backstop ${drainInitiated ? 'initiated (GAP backstop: this root is DRAINING until the root session disposes)' : 'NOT initiated (precise-dispose-only: the session stays open for new delegation)'}${failedClause})`,
     )
     return {
       teamServicePresent: true, teamRunId,

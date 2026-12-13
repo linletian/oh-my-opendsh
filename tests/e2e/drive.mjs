@@ -15497,6 +15497,116 @@ async function runAnalysisSelfTest(routes) {
     }
   }
 
+  // ── T12b-F9b (ARB-5 Q3-A) precise-dispose-only legs（stop-continuation-team
+  // 专属三条）── 本修复把整树兜底从正常路径拿掉，所以「旧语义回潮」必须有
+  // 一条会红的腿，而不是只靠一条新的正面钉：
+  //   ① 汇总行又说 `whole-tree backstop initiated` ⇒ 红 guardTeamInterruptLine；
+  //   ② 出现 GAP 兜底的落地行 ⇒ 红 noWholeTreeBackstopOnPrecisePath（只改文案
+  //      说 precise-only、背后仍 drain 的路，正是这条腿要拦的假绿）；
+  //   ③ 精确收摊行缺席 ⇒ 红 guardTeamPreciseDisposeReleased。
+  // 三腿在 legacy 语料被跳过时仍然跑（纯 fabricated，不需要宿主）。
+  {
+    const preciseOnlyCases = [
+      ['summary-line-regressed-to-whole-tree-backstop', (input) => {
+        input.bootLog = input.bootLog.split('\n').map((line) => (line.includes('whole-tree backstop NOT initiated')
+          ? line.replace(/whole-tree backstop NOT initiated \([^)]*\)\)/, 'whole-tree backstop initiated (GAP backstop: this root is DRAINING until the root session disposes))')
+          : line)).join('\n')
+      }, 'guardTeamInterruptLine'],
+      ['gap-backstop-settle-line-on-the-precise-path', (input) => {
+        input.bootLog += `\n${GUARD_TEAM_PREFIX} drain settled — whole-tree backstop drainDescendants([lead]) released the subagent tree of team ${FABRICATED_T9_TEAM_RUN_ID} rooted at session ${FABRICATED_T9_LEAD_ID}`
+      }, 'noWholeTreeBackstopOnPrecisePath'],
+      ['precise-dispose-release-line-missing', (input) => {
+        input.bootLog = input.bootLog.split('\n').filter((line) => !line.includes('resident member activation(s)')).join('\n')
+      }, 'guardTeamPreciseDisposeReleased'],
+    ]
+    for (const [label, mutate, expectedCheck] of preciseOnlyCases) {
+      const input = fabricatedStopContinuationTeamInput(routes)
+      mutate(input)
+      const verdict = analyzeStopContinuationTeam(input, routes)
+      if (verdict.result !== 'FAIL' || !verdict.failed.includes(expectedCheck)) {
+        problems.push(`fabricated stop-continuation-team precise-only defect "${label}" must FAIL with ${expectedCheck}, got ${verdict.result} (${verdict.failed.join(', ')})`)
+      }
+      TEAM_T9_SELF_TEST_ATTESTATION.push(['stop-continuation-team', label])
+    }
+  }
+
+  // ── T12b-F9d（ARB-5 自查 F9C-3 ①）· stop 之后**真实委派**尾腿的自检 ──
+  // 正向：GOOD 形状（ack = `started subagent …` + 复活子会话 completed 关账）
+  // 两腿都绿。反向：两轴各一枚 fabrication，各红在自己的 named check——
+  //   ④ 委派 ack 变 DRAINING（整树 drain 回潮的宿主回声）⇒ 红
+  //      postStopDelegationAckNoDraining；
+  //   ⑤ 复活子会话整个消失（DRAINING 路径根本不会产出 child）⇒ 红
+  //      postStopRevivalChildRan。
+  // 两腿纯 fabricated，不需要宿主。
+  {
+    const postStopCases = [
+      ['post-stop-delegation-ack-speaks-draining', (input) => {
+        const ack = input.log.events.find((event) => String(event?.data?.message?.content?.[0]?.text ?? '').includes('started subagent'))
+        if (ack === undefined) throw new Error('the fabricated stop input carries no post-stop delegation ack — the FIXTURE is broken')
+        ack.data.message.content[0].text += ` [team_delete DRAINING: this root session is closing; further delegation throws DRAINING until the root session disposes]`
+      }, 'postStopDelegationAckNoDraining'],
+      ['post-stop-revival-child-missing', (input) => {
+        input.allLogs = input.allLogs.filter((entry) => String(entry?.header?.id) !== FABRICATED_T9_STOP_REVIVE_ID)
+      }, 'postStopRevivalChildRan'],
+      // ── T12b-F9e · 两枚旧钉的作用域化自检（窗口边界的六条负例，各红在
+      //    自己的具名钉上；与 .omo/evidence/p65t12b/f9e/fabricated-check.mjs
+      //    的六腿一一对应，后者是可在 activation face 外面复跑的壳）──
+      // ⑥ 成员在窗口**内**复活（命令之后、显式委派之前）= 旧钉原意仍在。
+      ['member-revived-inside-the-stop-window', (input) => {
+        const memberEvents = input.allLogs.find((entry) => String(entry?.header?.id) === FABRICATED_T9_ANALYST_ID)?.events
+        if (!memberEvents) throw new Error('the fabricated stop input carries no analyst log — the FIXTURE is broken')
+        const last = Math.max(...memberEvents.map((event) => Number(event.time ?? 0)))
+        memberEvents.push({ type: 'turn/start', data: { turn: 2 }, time: last + 10, seq: memberEvents.length + 1 })
+      }, 'noMemberRevivalAfterCommand'],
+      // ⑦ ack 变 DRAINING（窗口推不出来）而成员照样在窗口内复活 ⇒ 旧钉仍红
+      //    （作用域化不得在委派失败时让钉闭嘴）。
+      ['member-revived-with-draining-ack-still-red', (input) => {
+        const ack = input.log.events.find((event) => String(event?.data?.message?.content?.[0]?.text ?? '').startsWith('started subagent'))
+        if (ack === undefined) throw new Error('the fabricated stop input carries no post-stop delegation ack — the FIXTURE is broken')
+        ack.data.message.content[0].text = `team_delete DRAINING: this root session is closing; further delegation throws DRAINING (${ack.data.message.content[0].text})`
+        const memberEvents = input.allLogs.find((entry) => String(entry?.header?.id) === FABRICATED_T9_ANALYST_ID)?.events
+        const last = Math.max(...memberEvents.map((event) => Number(event.time ?? 0)))
+        memberEvents.push({ type: 'turn/start', data: { turn: 2 }, time: last + 10, seq: memberEvents.length + 1 })
+      }, 'noMemberRevivalAfterCommand'],
+      // ⑧ 显式委派之前的 park 没 reached（一件 cascade 回声都没兑现）。
+      ['stop-window-park-not-reached', (input) => {
+        input.actionObservations = input.actionObservations.map((row, index) => (index === 1 ? { ...row, reached: false } : row))
+      }, 'parksReached'],
+      // ⑨ 委派轮之后 lead **没有**回声轮 ⇒ 红反向钉（窗口不是靠顺带放过变绿的）。
+      ['post-stop-tail-turn-without-inbound-echo', (input) => {
+        const leadEvents = input.log.events
+        const from = leadEvents.findIndex((event) => event.type === 'user/message'
+          && String(eventTextFlat(event)).includes('Background subagent agent-1 finished'))
+        if (from < 0) throw new Error('the fabricated stop input carries no post-stop notice turn — the FIXTURE is broken')
+        leadEvents.splice(from, leadEvents.length - from)
+      }, 'postStopDelegationTailTurnsAreEchoes'],
+      // ⑩ 成员在窗口**右端之前**（命令之后、委派轮之前）复活 ⇒ 旧钉仍红。
+      ['member-revived-just-before-the-delegation', (input) => {
+        const memberEvents = input.allLogs.find((entry) => String(entry?.header?.id) === FABRICATED_T9_ANALYST_ID)?.events
+        if (!memberEvents) throw new Error('the fabricated stop input carries no analyst log — the FIXTURE is broken')
+        memberEvents.push({ type: 'turn/start', data: { turn: 5 }, time: 2450, seq: memberEvents.length + 1 })
+        memberEvents.push({ type: 'turn/end', data: { turn: 5, reason: { kind: 'aborted', reason: { kind: 'parent' } } }, time: 2500, seq: memberEvents.length + 2 })
+      }, 'noMemberRevivalAfterCommand'],
+      // ⑪ 委派之后**两枚** lead 尾轮（回声轮之外又有自发续行）⇒ 红反向钉。
+      ['post-stop-extra-self-driven-tail-turn', (input) => {
+        const leadEvents = input.log.events
+        const notice = leadEvents.find((event) => event.type === 'user/message'
+          && String(eventTextFlat(event)).includes('Background subagent agent-1 finished'))
+        if (notice === undefined) throw new Error('the fabricated stop input carries no post-stop notice turn — the FIXTURE is broken')
+        leadEvents.push({ type: 'turn/start', data: { turn: 6 }, time: Number(notice.time) + 10, seq: 9990 })
+      }, 'postStopDelegationTailTurnsAreEchoes'],
+    ]
+    for (const [label, mutate, expectedCheck] of postStopCases) {
+      const input = fabricatedStopContinuationTeamInput(routes)
+      mutate(input)
+      const verdict = analyzeStopContinuationTeam(input, routes)
+      if (verdict.result !== 'FAIL' || !verdict.failed.includes(expectedCheck)) {
+        problems.push(`fabricated stop-continuation-team post-stop delegation defect "${label}" must FAIL with ${expectedCheck}, got ${verdict.result} (${verdict.failed.join(', ')})`)
+      }
+      TEAM_T9_SELF_TEST_ATTESTATION.push(['stop-continuation-team', label])
+    }
+  }
+
   // ── T7-B8 host-global-restriction self-test ── 两枚 GOOD（双形）必 PASS；
   // 8 枚具名 defect 各红且【只】红在自己的 named checks（清单与
   // hostGlobalRestrictionDefectCases 一一对应，长度钉死）。b7 的 13 红是该场景
@@ -22447,7 +22557,7 @@ const TEAM_BRIEFING_CANARY = 'must NOT spawn or delegate further children'
 // 拆除/停止时刻必须为空（Q-6 §4：成员不进 jobs），所以成员树上没有任何 job
 // 需要脚本——有的话反而是把断言面弄脏。
 const TEAM_SLEEP_COMMAND = 'sleep 18'
-const TEAM_SLEEP_COMMAND_LONG = 'sleep 30'
+const TEAM_SLEEP_COMMAND_LONG = 'sleep 120'
 const TEAM_SLEEP_LABEL = 'e2e team member foreground work'
 const TEAM_STOP_ARM_COMMAND = 'sleep 45'
 const TEAM_STOP_ARM_LABEL = 'e2e stop-continuation-team lead background sleeper'
@@ -22473,6 +22583,40 @@ const TEAM_PROBE_PROMPT =
   'Call team_probe_list_descendants now, then team_probe_jobs_list, then stop — the probe rows are the teardown evidence, do not call anything else.'
 const TEAM_LEAD_PROBE_SUMMARY =
   'MOCK-T9-PROBE-READBACK-4f8b: probe surfaces read; descendant-tree and jobs rows returned verbatim.'
+// ── T12b-F9f（ARB-5 F9-FINAL 唯一阻断）· 冷恢复**完整重启**真机腿 ───────────
+// ARB-5 明要求的真机验收：SIGTERM → 同沙箱重启 → 同 id adopt → team_delete →
+// **后续 explore 委派成功**。judgement 只有一个：冷恢复判定必须落在**真实
+// residency 面**上（`activity==='running'`），而不是「catalog 里有没有行」——
+// 后者 append-only，dispose 后行仍在、重启 adopt 后旧行重投影。
+// 本场景两拍 residency 采样（`team_probe_residency`）：
+//   ① 删除前（重启 + adopt 之后）：成员行**仍在**且 `activity==='inactive'`
+//      ⇔ `sessionInStore===false` —— 真机上证明「行在场 ≠ 活体」；
+//   ② 删除后：零 drain（否则本 lead 的委派面已 DRAINING，下面的 explore ack
+//      会带 DRAINING 字样且不产生子会话），后续 explore 真起真关。
+export const TEAM_F9F_RESIDENCY_PRE_DELETE_PROMPT =
+  'Call team_probe_residency now, then stop — it is the pre-delete residency sample, do not call anything else.'
+// F9f 真机诊断（2026-12-13，e2e-team-task-claim-restart.log）：重启后非 force
+// 拆除被 `members still active (analyst=running, builder=running)` 具名拒绝——
+// durable state.json 的成员 `status` 仍是建队时的 running（成员 phase 是账面阶
+// 段，见 team-status.ts:169），于是 DELETABLE 门禁按字面拒。这是**既有**产品
+// 行为，不是本轮施工范围的裁定面，所以本腿读**工具返回的文本**：拒绝 → 适配器
+// 吐出 `MEMBERS_STILL_ACTIVE`，drive 据此以 force 重发**同一** team_delete。
+export const TEAM_F9F_DELETE_PROMPT =
+  'Delete the team now (non-force) and report the delete result verbatim; if it is refused because members are still active, ask for confirmation before forcing it.'
+export const TEAM_F9F_RESIDENCY_POST_DELETE_PROMPT =
+  'Call team_probe_residency now, then stop — it is the post-delete residency sample, do not call anything else.'
+export const TEAM_F9F_POST_DELETE_DELEGATE_PROMPT =
+  'Delegate a fresh exploration to `explore`: list the files at the project root. Answer when it reports back.'
+export const TEAM_F9F_POST_DELETE_DELEGATION_DESCRIPTION = 'post-restart-cold-delete explore'
+export const TEAM_F9F_DELETE_FORCE_RETRY_PROMPT =
+  'The refusal is expected (the durable member phase is a bookkeeping field) — confirmed, delete the team again now with force=true and report the delete note verbatim.'
+export const TEAM_F9F_DELETE_SUMMARY =
+  'MOCK-F9F-COLD-DELETE-6c1b: team deleted after the cold restart; the note is quoted verbatim above.'
+export const TEAM_F9F_POST_DELETE_DELEGATE_SUMMARY =
+  'MOCK-F9F-POST-COLD-DELETE-DELEGATION-a73e: delegation accepted after the cold delete; explore runs under this still-open session.'
+export const MOCK_F9F_EXPLORE_REVIVAL_TEXT =
+  'MOCK-F9F-EXPLORE-REVIVAL-c9d4: project root listed after the cold-recovery delete; the lead session still admits new delegation.'
+
 // ── F3 (ARB-4 C3) R2-M1 硬门尾腿 ─────────────────────────────────────────────
 // 复现命令的同一形状（arb-4/INDEX.md：team_create→team_delete→explore）：
 // team_delete 收摊之后，**同一 lead 会话仍可委派**。旧行为在此抛 DRAINING
@@ -22487,6 +22631,20 @@ const TEAM_LEAD_PROBE_SUMMARY =
 const TEAM_POST_DELETE_DELEGATE_PROMPT =
   'Now that the team is deleted, delegate a fresh exploration to `explore`: list the files at the project root. Answer when it reports back.'
 const TEAM_POST_DELETE_DELEGATION_DESCRIPTION = 'post-delete revival explore'
+// ── T12b-F9d（ARB-5 自查 F9C-3 ①）· stop-continuation-team 的**真实委派尾腿** ──
+// 与上面 team-teardown 的 F3 尾腿同体例，但入口是 `/stop-continuation` 之后：
+// ARB-5 Q3-A 的语义前提是「stop 只停续行自动火力，不关 lead 的委派面」，旧形
+// 每次 stop 都整树 drainDescendants([lead]) 把 root 永久塞进 closingRoots。
+// 只读 marker/DRAINING 字面不足以证明这一点——必须让 lead 在 stop 之后**真的
+// 委派一次** explore 并跑完，ack 不得是 DRAINING、子会话必须真起真关。
+const TEAM_POST_STOP_DELEGATE_PROMPT =
+  'Continuation is stopped, but this session is still open. Delegate a fresh exploration to `explore`: list the files at the project root. Answer when it reports back.'
+const TEAM_POST_STOP_DELEGATION_DESCRIPTION = 'post-stop delegation explore'
+const TEAM_POST_STOP_DELEGATE_SUMMARY =
+  'MOCK-F9D-POST-STOP-DELEGATION-71c0: delegation accepted after /stop-continuation; explore runs under this still-open session.'
+const MOCK_F9D_STOP_EXPLORE_REVIVAL_TEXT =
+  'MOCK-F9D-POST-STOP-EXPLORE-3e5a: project root listed after continuation stopped; the lead session still admits new delegation.'
+const FABRICATED_T9_STOP_REVIVE_ID = 'ses-fabricated-f9d-stop-explore'
 const TEAM_POST_DELETE_DELEGATE_SUMMARY =
   'MOCK-F3-POST-DELETE-DELEGATION-9d21: delegation accepted after team_delete; explore runs under this still-open session.'
 const MOCK_F3_EXPLORE_REVIVAL_TEXT =
@@ -22515,6 +22673,33 @@ const GUARD_TEAM_PREFIX = '[omo-hooks] stop-continuation-guard team:'
 const GUARD_TEAM_DRAIN_SETTLED = 'drain settled'
 const GUARD_TEAM_DRAIN_FAILED = 'team drain FAILED'
 const GUARD_TEAM_NOTE_PREFIX = '[omo-hooks] stop-continuation-guard team NOTE:'
+
+/**
+ * T12b-F9f · `team-task-claim` 的**重启后尾部**（lane 脚本尾段）。
+ *
+ * 追加在既有 15 拍之后（既有拍一拍不动——e2e 计分是 47 条场景，本场景的分红
+ * 来自新检查而不是新场景）。顺序 = 重启后的真机验收序：
+ *   residency 采样① → team_delete（冷恢复）→ residency 采样② → explore 委派。
+ * 头两步的 `team_probe_residency`/`team_delete` 是**只读 + 拆除**；如果重启后
+ * 的 lead turn 被宿主的 journal 重放吃掉，下面的 await（`awaitColdDeleteAfterRestart`）
+ * 会按具名 check 判红，而不是让场景静默绿。
+ */
+function pushTeamTaskClaimRestartTail() {
+  return [
+    { type: 'tool_call', name: 'team_probe_residency', arguments: {} },
+    { type: 'text', text: 'MOCK-F9F-RESIDENCY-PRE-DELETE-1f2a: pre-delete residency sample taken after the restart.' },
+    { type: 'tool_call', name: 'team_delete', arguments: { teamRunId: '{{teamRunId}}' } },
+    { type: 'text', text: TEAM_F9F_DELETE_SUMMARY },
+    // 诊断产物：driver 只有在**上一发被具名拒**时才发 force 重试 prompt，本拍
+    // 是那一发的归宿（未被触发 = 本拍留在队尾，被重放/clamp 吞掉也无害）。
+    { type: 'tool_call', name: 'team_delete', arguments: { teamRunId: '{{teamRunId}}', force: true } },
+    { type: 'text', text: TEAM_F9F_DELETE_SUMMARY },
+    { type: 'tool_call', name: 'team_probe_residency', arguments: {} },
+    { type: 'text', text: 'MOCK-F9F-RESIDENCY-POST-DELETE-3b7c: post-delete residency sample taken.' },
+    { type: 'tool_call', name: 'explore', arguments: { description: TEAM_F9F_POST_DELETE_DELEGATION_DESCRIPTION, prompt: 'List the files at the project root.', run_in_background: false } },
+    { type: 'text', text: TEAM_F9F_POST_DELETE_DELEGATE_SUMMARY },
+  ]
+}
 
 /**
  * `team-teardown-no-orphans` 的 lane 脚本：lead 建队 → force 拆除（成员正在
@@ -22580,16 +22765,44 @@ function stopContinuationTeamScript() {
       // 才发探针 prompt——jobs.list(lead) 里靶子 job 已被级联取消、成员一个
       // 都不出现在 owner 列，这是「members 不进 jobs 面」的停摆时刻直读。
       { type: 'tool_call', name: 'team_probe_list_descendants', arguments: {} },
+      { type: 'tool_call', name: 'team_probe_list_descendants', arguments: {} },
       { type: 'tool_call', name: 'team_probe_jobs_list', arguments: {} },
       { type: 'text', text: TEAM_LEAD_PROBE_SUMMARY },
+      // T12b-F9d（F9C-3 ①）· stop 之后的**真实委派**尾腿（lead lane 的**末拍**）：
+      // 同一 lead 在 `/stop-continuation` 之后委派一次 explore——activation ack
+      // 必须正常返回（不是 DRAINING），复活子会话须真起真关。`run_in_background:
+      // false` 照抄 teardown 的 F3 尾腿形状（foreground one-shot；continuable
+      // 默认形态下 child 拿 caller 的 live 句柄、e2e settle 窗会一直等它）。
+      // T12b-F9e：本拍由**独立的** `TEAM_POST_STOP_DELEGATE_PROMPT` 那一轮消费
+      // （F9d 把它塞进探测轮；实测该形态会把探针 pitch 的排布改写成
+      // `team_probe_list_descendants, explore`，catalog 钉随之红）。两枚旧钉的
+      // 观测窗口止于该 prompt 的 turn/start（`postStopDelegationWindow`）。
+      { type: 'tool_call', name: 'explore', arguments: { description: TEAM_POST_STOP_DELEGATION_DESCRIPTION, prompt: 'List the files at the project root.', run_in_background: false } },
+      { type: 'text', text: TEAM_POST_STOP_DELEGATE_SUMMARY },
     ],
+    // T12b-F9e · 成员 lane 的 sleep 帧**循环**（F9e 复现的时序抖动修复）：
+    // 成员首次被唤醒时，`startActivation` 的 brief 之后的**队内消息**会把同一
+    // lane 脚本重置到**第一帧**（F9e 实测：analyst 的 turn 从
+    // `List the files at the project root.` 起头、没有 sleep bash、以 completed
+    // 关账 ⇒ membersMidWork / analystReallyStopped / settleReached 同时红，且与
+    // 本轮 stop-窗口改动无关）。单帧脚本在"重置后再来一条消息"的排布下会把成员
+    // 变成空闲文本轮；把 sleep 帧重复成循环，则无论唤醒/重置几次，脚本的头一帧
+    // 仍是 sleep bash、成员都能被 stop 打断——抖动变成**构造性不可达**。
+    // 帧数是有限的（8 睡眠帧 ≈ 240s > stop 窗），所以"测试替身说完了"时的
+    // 行为仍是脚本耗尽（不会无限续命）。
     [TEAM_SEAT_ANALYST]: [
-      { type: 'tool_call', name: 'bash', arguments: { command: TEAM_SLEEP_COMMAND_LONG, description: TEAM_SLEEP_LABEL } },
+      ...Array.from({ length: 8 }, () => ({ type: 'tool_call', name: 'bash', arguments: { command: TEAM_SLEEP_COMMAND_LONG, description: TEAM_SLEEP_LABEL } })),
       { type: 'text', text: TEAM_MEMBER_ANALYST_WORKING },
     ],
     [TEAM_SEAT_BUILDER]: [
-      { type: 'tool_call', name: 'bash', arguments: { command: TEAM_SLEEP_COMMAND_LONG, description: TEAM_SLEEP_LABEL } },
+      ...Array.from({ length: 8 }, () => ({ type: 'tool_call', name: 'bash', arguments: { command: TEAM_SLEEP_COMMAND_LONG, description: TEAM_SLEEP_LABEL } })),
       { type: 'text', text: TEAM_MEMBER_BUILDER_WORKING },
+    ],
+    // T12b-F9d（F9C-3 ①）复活子 lane：与 teardown 场景的 explore lane 同形
+    // ——单帧 text 即关账（completed）；"成员被父停摆（aborted）"与"新委派
+    // 正常完成"的 reason kind 因此构造性互斥。
+    explore: [
+      { type: 'text', text: MOCK_F9D_STOP_EXPLORE_REVIVAL_TEXT },
     ],
   }
 }
@@ -22725,6 +22938,43 @@ async function awaitPostDeleteRevivalDelegation(_boot, sandbox, sessionId, timeo
 }
 
 /**
+ * T12b-F9d（ARB-5 自查 F9C-3 ①）· stop 之后的**真实委派** park：与
+ * `awaitPostDeleteRevivalDelegation` 同尺子、不同入口——lead 在
+ * `/stop-continuation` 落定后委派 explore，宿主必须**准入**这次委派：
+ *   * durable 面：出现一枚 origin=subagent、parent=lead、**不是**成员（没有
+ *     成员那枚 FOREGROUND sleep bash）的子会话，且已有 turn/start、并以
+ *     **非 parent-abort** 的 reason 关账（parent-abort = 成员被停摆的形态，
+ *     与"委派成功"互斥）。
+ *   * 负例方向：整树 drain 回潮 ⇒ rc.2 assertAdmitting 抛 DRAINING、child
+ *     一个都不会出现 ⇒ 本 park 超时如实报 false。
+ */
+async function awaitPostStopRevivalDelegation(_boot, sandbox, sessionId, timeoutMs = 60_000) {
+  const deadline = Date.now() + timeoutMs
+  const bashSleepSeen = (child) => (child.events ?? []).some(
+    (event) => event.type === 'tool/call'
+      && event.data?.name === 'bash'
+      && (typeof event.data?.arguments === 'string'
+        ? event.data.arguments
+        : JSON.stringify(event.data?.arguments ?? {})).includes(TEAM_SLEEP_COMMAND_LONG),
+  )
+  while (Date.now() <= deadline) {
+    const logs = findSessionLogs(join(sandbox.dshHome, 'sessions'))
+    const revived = logs.filter(
+      (candidate) =>
+        candidate.header?.origin === 'subagent'
+        && String(candidate.header?.parentSession) === String(sessionId)
+        && !bashSleepSeen(candidate),
+    )
+    if (revived.some((child) => (child.events ?? []).some((event) => event.type === 'turn/start')
+      && (child.events ?? []).some((event) => event.type === 'turn/end' && turnEndReasonKind(event) !== 'parent'))) {
+      return true
+    }
+    await sleep(400)
+  }
+  return false
+}
+
+/**
  * P5-T9 park（stop-continuation）：guard 的 team 分支三段 marker 全落——
  * 逐成员 interrupt 的汇总行（含 interrupted 2）、drain 发起、drain settled；
  * 且两成员的 turn 在命令之后以非 completed 的 reason 关账（成员真停摆）。
@@ -22826,9 +23076,11 @@ function profileMountFacts(sandbox, dumpPath) {
 // 都会在 import 时响亮炸掉——静默取不到证的形状，在这里被构造掉。
 const TEAM_PROBE_DESCENDANTS_MARKER = 'TEAM-PROBE-DESCENDANTS_JSON='
 const TEAM_PROBE_JOBS_MARKER = 'TEAM-PROBE-JOBS_JSON='
+// T12b-F9f：冷恢复真机腿的 residency 采样 marker（同一取证协议）。
+const TEAM_PROBE_RESIDENCY_MARKER = 'TEAM-PROBE-RESIDENCY_JSON='
 {
   const probeSrc = readFileSync(join(TEAM_PROBE_PLUGIN_DIR, 'index.js'), 'utf8')
-  for (const marker of [TEAM_PROBE_DESCENDANTS_MARKER, TEAM_PROBE_JOBS_MARKER]) {
+  for (const marker of [TEAM_PROBE_DESCENDANTS_MARKER, TEAM_PROBE_JOBS_MARKER, TEAM_PROBE_RESIDENCY_MARKER]) {
     if (!probeSrc.includes(`'${marker}'`)) {
       throw new Error(
         `the team-probe plugin no longer renders the marker '${marker}' — the drive-side probe readers would silently read nothing; fix BOTH sides in one commit`,
@@ -22842,7 +23094,7 @@ const TEAM_PROBE_JOBS_MARKER = 'TEAM-PROBE-JOBS_JSON='
  * ——探针没读到 ≠ 面是空的，checks 必须对 present/ok 显式判真，不许 `?? []`
  * 蒙绿。rows 解析失败同样如实 {rows: undefined}（红），不吞。
  */
-function probeEvidence(results) {
+function probeEvidence(results, rowsFloor = 0) {
   const readPart = (summaryRe, jsonMarker) => {
     const part = (results ?? []).find((p) => typeof p.text === 'string' && p.text.includes(jsonMarker))
     if (part === undefined) return { present: false, ok: false, settled: false, rows: undefined }
@@ -22854,17 +23106,49 @@ function probeEvidence(results) {
     } catch {
       rows = undefined
     }
+    // T12b-F9e · `rowsFloor`（可选，默认 0 = 既有调用点逐字同义）：探针读到的
+    // 行数下限。停摆之后仍会**新起**子会话（stop 之后的显式委派），若探针的
+    // RPC 在委派子会话起来之前落盘，catalog 快照就不再是"停摆时刻"的面——
+    // 调用点用 expect 行数钉住它，宁可红（`settled=true` 且行数不足）也不
+    // 让快照静默变旧。
+    const rowCount = (() => {
+      const m = / rows=(\d+)/.exec(part.text)
+      return m === null ? undefined : Number(m[1])
+    })()
     return {
       present: true,
-      ok: flags?.[1] === 'true',
+      ok: flags?.[1] === 'true' && (rowCount === undefined || rowCount >= rowsFloor),
       ...(flags?.[2] === undefined ? {} : { settled: flags[2] === 'true' }),
-      rows,
+      ...(rowsFloor > 0 && Array.isArray(rows) && rows.length < rowsFloor ? { rows: undefined } : { rows }),
     }
   }
   return {
     descendants: readPart(/TEAM-PROBE-DESCENDANTS ok=(true|false) settled=(true|false) waitedMs=(\d+) rows=(\d+)/, TEAM_PROBE_DESCENDANTS_MARKER),
     jobs: readPart(/TEAM-PROBE-JOBS ok=(true|false) rows=(\d+)/, TEAM_PROBE_JOBS_MARKER),
   }
+}
+
+/**
+ * T12b-F9f · residency 采样读取器（`team_probe_residency` 的 marker 行）。
+ *
+ * 冷恢复真机腿的两拍取证（删除前 / 删除后）都走这一枚：
+ *   * `present` = marker 行在不在（缺了 = 探针没跑，判红，不空转）；
+ *   * `rows`    = 逐行 {id, activity, sessionInStore, registryAgent}；
+ *   * 判定面只有一个：`activity === 'running'` ⇔ 宿主 SessionStore 此刻有这枚
+ *     会话对象（list-children.ts:122 的逐字表达式）。`sessionInStore` 是从
+ *     `ctx.sessions` 独立读的第二把尺子——两列对不上 = 我们读错面，判红。
+ */
+function residencyEvidence(results) {
+  const part = (results ?? []).find((p) => typeof p.text === 'string' && p.text.includes(TEAM_PROBE_RESIDENCY_MARKER))
+  if (part === undefined) return { present: false, rows: undefined }
+  let rows
+  try {
+    const parsed = JSON.parse(part.text.slice(part.text.indexOf(TEAM_PROBE_RESIDENCY_MARKER) + TEAM_PROBE_RESIDENCY_MARKER.length).trim())
+    rows = Array.isArray(parsed) ? parsed : undefined
+  } catch {
+    rows = undefined
+  }
+  return { present: true, ok: /TEAM-PROBE-RESIDENCY ok=true/.test(part.text), rows }
 }
 
 /**
@@ -23257,10 +23541,28 @@ export function analyzeStopContinuationTeam(
   )
   const descriptorOf = (childLog) =>
     (childLog?.events ?? []).find((event) => event.type === 'subagent/descriptor')?.data
-  const analystLog = memberLogs.find(
+  // T12b-F9e · 席位识别的**成员面**收紧：F9d 起本场景会在 stop 之后委派一枚
+  // explore 子会话，而 explore 与 analyst **同模型**（deepseek-flash）。旧判据
+  // 只比 `agentModel`，"第一个匹配"就可能把委派分支认成 analyst——F9e 实测
+  // 这样会得出自相矛盾的 verdict（现场两名成员都 aborted(parent)，判定却说
+  // analyst=completed）。成员面判据 = 描述符席位标签（`label: team:<runId>:<seat>`）
+  // 或成员 lane 的 sleep bash 签名（两名成员都跑该命令，委派分支不跑）。
+  const bashSignatureSeen = (childLog) => (childLog?.events ?? []).some(
+    (event) => event.type === 'tool/call'
+      && event.data?.name === 'bash'
+      && (typeof event.data?.arguments === 'string'
+        ? event.data.arguments
+        : JSON.stringify(event.data?.arguments ?? {})).includes(TEAM_SLEEP_COMMAND_LONG),
+  )
+  const isMemberLog = (childLog) => {
+    const label = String(descriptorOf(childLog)?.label ?? '')
+    return label.includes(':') ? /:([a-z-]+)$/.test(label) : bashSignatureSeen(childLog)
+  }
+  const seatLogs = memberLogs.filter((candidate) => isMemberLog(candidate))
+  const analystLog = seatLogs.find(
     (candidate) => descriptorOf(candidate)?.agentModel === routes[TEAM_SEAT_ANALYST]?.model,
   )
-  const builderLog = memberLogs.find(
+  const builderLog = seatLogs.find(
     (candidate) => descriptorOf(candidate)?.agentModel === routes[TEAM_SEAT_BUILDER]?.model,
   )
   const analystId = String(analystLog?.header?.id ?? '')
@@ -23274,6 +23576,9 @@ export function analyzeStopContinuationTeam(
   const commandDone = (commandResults ?? []).filter((row) => row.line === STOP_CONTINUATION_COMMAND_LINE && row.matched === true && row.admission?.result?.kind === 'success')
   const catalogRows = (catalogObservation?.value?.entries ?? []).filter((entry) => entry?.kind === 'child')
   // 探针取证（MAJOR-1/2 真面）+ 成员 id 集（jobs/descendants 两枚真钉的对照集）。
+  // F9e：探针保持**停摆时刻**的快照语义（catalog 钉按"恰两枚成员 child 行"读），
+  // 故这里不设行数下限——委派子会话的真实落地由 postStopRevivalChildRan 的
+  // durable 面独立钉死，两条钉各钉各的面、互不顶替。
   const probe = probeEvidence(toolResultParts(events))
   const memberIds = new Set([analystId, builderId].filter((id) => id !== ''))
 
@@ -23287,9 +23592,10 @@ export function analyzeStopContinuationTeam(
   // final log 上复钉（settleReached 钉的第②轴），live 窗与冻结面互证。
   // T15 评审 A MAJOR 修复轮同法审计（握手场景竞态的同形审视）：本场景
   // 钩子早已内建「三 lane 全闭 + 快照静默 4s」的 live 闸（:20028 closed
-  // + :20040 settledAt 窗），冻结只落在静默点；且 stop 语义声明命令后
-  // 无任何合法尾活（成员复活由 noMemberRevivalAfterCommand 钉红是设计
-  // 而非豁免），钩子返回到 SIGTERM flush 的残余窗无事件源——结构同险、
+  // + :20040 settledAt 窗），冻结只落在静默点；且 stop 语义声明**cascade**
+  // 之后无自发尾活（stop 之后的显式委派属后续动作，其窗口由
+  // postStopDelegationWindow 切出；成员复活由 noMemberRevivalAfterCommand
+  // 钉红是设计而非豁免），钩子返回到 SIGTERM flush 的残余窗无事件源——结构同险、
   // 修法已在，无需追加，真跑连跑为账（≥3 连 PASS，
   // .omo/evidence/p5t15/race-fix-stop-continuation-3runs.log）。
   const laneQuiescent = (lane) => {
@@ -23299,7 +23605,79 @@ export function analyzeStopContinuationTeam(
     return starts === ends && ends >= 1
   }
 
-  const checks = {
+  // ── T12b-F9e · stop-cascade 窗口边界（两枚旧钉的作用域化）──────────────
+  // 两枚旧钉的**原始意图**（F3 起、F9d 之前一直成立）：`/stop-continuation`
+  // 这条命令**自己的 cascade** 不自发复活成员——命令之后、在后继动作之前，
+  // 成员 lane 不得有新 turn/start（`noMemberRevivalAfterCommand`），且
+  // cascade 的进程外回声（成员 interrupt 的 completion notice）只把 lead 带进
+  // 恰好两个 turn（`parksReached`）。
+  // T12b-F9b/F9d 的新语义给这个窗口开了**一个后续动作**：stop 之后 lead 显式
+  // 派发一枚委派（本场景 = lead lane 末拍的 explore 委派）。该动作在宿主的
+  // 实际排布里兑现为**两枚 prompt turn**：① `TEAM_POST_STOP_DELEGATE_PROMPT`
+  // 那一轮（委派被准入，ack = `started subagent …`），② 被派发子会话的
+  // **completion notice 回到 lead** 的那一轮。二者都是**显式动作的回声**，不是
+  // cascade 的自发复活。
+  // 窗口边界因此**只准由一条 durable 谓词推导**、且必须与"委派真的被准入"绑
+  // 在一起（否则删掉整条尾腿也能让两钉绿——那正是旧钉要拦的"没有窗口边界
+  // 的恒真钉"）：
+  //   * 末枚显式委派 prompt turn 的起点 = 含 `TEAM_POST_STOP_DELEGATE_PROMPT`
+  //     的 lead user/message 所在 turn 的 turn/start；
+  //   * 且该 turn 或其后的 lead turn 里，委派工具（**非** bash 的 tool/call）
+  //     拿到了 `started subagent` ack（= 准入成功；DRAINING 路径没有这个 ack）。
+  // 由它推不出边界 ⇒ 两钉按**全窗**判（与旧形同义，不放松）。
+  // ── T12b-F9e · stop-cascade 窗口右边界 ──
+  // 边界**只由 durable 面推导**，两段：
+  //  ① 委派轮起点 = 含 `TEAM_POST_STOP_DELEGATE_PROMPT` 的 lead user/message 所在
+  //    turn 的 turn/start（`openTime`）；
+  //  ② 该轮内委派工具（**非** bash 的 tool/call，callId 配对）拿到了
+  //     `started subagent` 回执（`delegationAcked`，= 准入成功；DRAINING 路径
+  //     没有这个回执）。
+  // ②不成立 ⇒ `openTime` 不成立 ⇒ 两钉按**全窗**判（旧形逐字同义，不放松）。
+  // ②成立时窗口区间 = (`commandTime`, `openTime`)：委派轮起点之前的 lead/成员
+  // turn 全归旧钉；委派轮及其后的回声轮归反向钉与两条 F9d 新钉。
+  const postStopDelegationWindow = (() => {
+    const leadEvents = events
+    const turnStarts = leadEvents.filter((event) => event.type === 'turn/start')
+    const startTimes = turnStarts.map((event) => Number(event.time ?? 0)).sort((a, b) => a - b)
+    const delegationTurn = leadEvents.find(
+      (event) => event.type === 'user/message' && eventTextFlat(event).includes(TEAM_POST_STOP_DELEGATE_PROMPT),
+    )
+    if (delegationTurn === undefined) return undefined
+    // ⚠️ 实测形：lead 的 `user/message.data` **不带 turn**（turn 在 turn/start 上），
+    // 按 `data.turn` 取 = undefined 恒假。故按时间取"该 user/message **之前**的
+    // 最后一个 turn/start"（严格小于：委派 prompt 在委派轮 turn/start 之后落地，
+    // 同一毫秒也不能取到委派轮自己）。
+    const before = startTimes.filter((time) => time < Number(delegationTurn.time ?? 0))
+    const openTime = before[before.length - 1]
+    if (openTime === undefined) return undefined
+    const callsAfterOpen = leadEvents.filter((event) => Number(event.time ?? 0) >= openTime)
+    const delegationAcked = callsAfterOpen.some((event) => {
+      if (event.type !== 'tool/result') return false
+      const call = callsAfterOpen.find((candidate) => candidate.type === 'tool/call'
+        && String(candidate.data?.callId ?? '') === String(event.data?.message?.toolCallId ?? event.data?.callId ?? ''))
+      if (call === undefined || call.data?.name === 'bash') return false
+      return String(toolResultTextOf(event) ?? '').includes('started subagent')
+    })
+    if (!delegationAcked) return undefined
+    // 收口点 `scopeEndTime` = 委派轮的 turn/end（该轮之内的边界）。委派轮
+    // **之后**的 lead turn 仍活在检查里：`tailStarts` 取 openTime 之后的全部
+    // turn/start，由反向钉 `postStopDelegationTailTurnsAreEchoes` 要求第 ① 条
+    // 且要求"委派轮之后除了第一枚回声轮，不得再有 lead 自发轮"（委派子会话的
+    // completion notice 是**唯一**允许的尾轮；R0 设 1 —— F9d 真机在案 turn 4
+    // 委派 + turn 5 notice）。
+    // 委派轮边界只看 **turn/start**（durable、且 fabricated 与 live 都自带）：
+    // `openTime` 之后的第一枚 = 委派轮自身的 turn/start，再之后的 lead
+    // turn/start 才是回声族。F9e 实测这枚可能尚未落盘（活体窗读取早于 turn/end，
+    // 而语料里 turn/start 与委派 user/message 的 time 同值）⇒ 用委派轮"最晚一个
+    // 起点"判：等于 `openTime` ⇒ 委派轮尚未开；更晚（或不存在）⇒ 取它作右端
+    // （不存在 = 日志末尾 Infinity，委派轮之后的自发轮一律归旧钉）。
+    const delegationOwnStart = startTimes.filter((time) => time >= Number(delegationTurn.time ?? 0))[0]
+    const scopeEndTime = delegationOwnStart ?? Infinity
+    const tailStarts = startTimes.filter((time) => time > scopeEndTime)
+    return { openTime, delegationAcked, scopeEndTime, tailStarts, startTimes }
+  })()
+
+    const checks = {
     pluginLoaded: pluginsLoaded(bootLog),
     stopContinuationTeamSurfaceRegistered:
       (bootLog ?? '').includes('[omo-team] team surface stop-continuation-team registered')
@@ -23312,24 +23690,56 @@ export function analyzeStopContinuationTeam(
       && (builderLog?.events ?? []).some((event) => event.type === 'tool/call' && event.data?.name === 'bash'),
     // 命令被 admit 且 settle。
     stopCommandAdmittedAndSettled: commandDone.length >= 1,
-    // guard team 分支 marker：interrupted 2 + drain 发起 + drain settled。
-    // T12a-B2FIX-D #15 shape arm: the legacy line's drain clause is
-    // `(drain initiated)`; the guard's ACTIVATION arm speaks its own sentence —
-    // `(activation arm: 2 precise dispose(s) initiated, dispose failed 0, ledger
-    // GAP 0, whole-tree backstop initiated)` (stop-continuation-guard.ts:906-908,
-    // measured byte-for-byte in bootlog-team-run1.raw line 159:
-    // `…interrupted 2 member session(s) of team … rooted at session …
-    // (activation arm: 2 precise dispose(s) initiated, dispose failed 0, ledger
-    // GAP 0, whole-tree backstop initiated)`). The rc.2 needles are the
-    // activation arm's OWN substrates — count, precise-dispose clause, backstop
-    // clause — so the marker check keeps its teeth on this host's durable face.
+    // guard team 分支 marker：interrupted 2 + **精确 dispose**（T12b-F9b /
+    // ARB-5 Q3-A）。旧钉要求 `whole-tree backstop initiated`——那正是 ARB-5
+    // 判掉的语义：整树 drain 把 lead 永久塞进 closingRoots，`/stop-continuation`
+    // 之后显式 prompt 仍被接受（drive.mjs:31493-31495）却在委派时抛 DRAINING。
+    // 现在正常路径（句柄账全覆盖 = 本场景）必须说出 precise-dispose-only，
+    // 且**不得**出现整树兜底（teeth 见下面的 noWholeTreeBackstopOnPrecisePath）。
+    // The rc.2 needles are the activation arm's OWN substrates — count, precise
+    // dispose clause, backstop clause — so the marker check keeps its teeth.
     guardTeamInterruptLine: teamLines.some((line) => line.includes('interrupted 2 member session(s)')
       && (E2E_SHAPE === E2E_SHAPE_ACTIVATION
         ? line.includes('activation arm: 2 precise dispose(s) initiated')
-          && line.includes('whole-tree backstop initiated')
+          && line.includes('dispose failed 0')
+          && line.includes('ledger GAP 0')
+          && line.includes('whole-tree backstop NOT initiated (precise-dispose-only')
         : line.includes('drain initiated'))),
     guardTeamDrainSettledLine: boot.includes(`${GUARD_TEAM_PREFIX} drain settled`)
       || bootLines.some((line) => line.startsWith(GUARD_TEAM_PREFIX) && line.includes(GUARD_TEAM_DRAIN_SETTLED)),
+    // T12b-F9b（ARB-5 Q3-A）反向金丝雀：正常精确路径**不许**出现整树兜底行
+    // 与任何 DRAINING 宣称（会话未关闭）。这一腿与 guardTeamInterruptLine 互为
+    // 反证——只钉"说出了 precise-dispose-only"而不同时禁止兜底行，等于给旧
+    // 语义留一条能同时写字面谎与真 drain 的路。
+    noWholeTreeBackstopOnPrecisePath: !boot.includes('whole-tree backstop drainDescendants([lead]) released')
+      && teamLines.every((line) => !line.includes('DRAINING')),
+    // 精确收摊行（老真机同款文案，本修复后它是**唯一**的 settle 行）。
+    guardTeamPreciseDisposeReleased: bootLines.some(
+      (line) => line.startsWith(GUARD_TEAM_PREFIX)
+        && line.includes('resident member activation(s)')
+        && line.includes('NO whole-tree drain'),
+    ),
+    // T12b-F9d（ARB-5 自查 F9C-3 ①）· 真实委派尾腿（通道面）：stop 之后
+    // lead 对 explore 的委派 ack 必须是正常的 `started subagent <name>`——
+    // 整树 drain 回潮时 rc.2 assertAdmitting 抛出，ack 带 DRAINING。
+    // 与 teardown 场景的 postDeleteDelegationAckNoDraining 同轴、不同入口。
+    postStopDelegationAckNoDraining: (() => {
+      const acks = events
+        .filter((event) => event.type === 'tool/result')
+        .map((event) => toolResultTextOf(event))
+        .filter((text) => text.includes('started subagent'))
+      return acks.length >= 1 && acks.every((text) => !text.includes('DRAINING'))
+    })(),
+    // T12b-F9d · 真实委派尾腿（durable 面）：非成员子会话真实存在、有
+    // turn/start、且以**非 parent-abort** 关账——"委派成功"与"成员被父停摆"
+    // 互斥（与 teardown 的 postDeleteRevivalChildRan 同尺）。
+    postStopRevivalChildRan: (() => {
+      const revived = (allLogs ?? []).filter((candidate) =>
+        String(candidate?.header?.parentSession ?? '') === String(leadId)
+        && !memberIds.has(String(candidate?.header?.id ?? '')))
+      return revived.some((candidate) => (candidate?.events ?? []).some((event) => event.type === 'turn/start')
+        && (candidate?.events ?? []).some((event) => event.type === 'turn/end' && turnEndReasonKind(event) !== 'parent'))
+    })(),
     // jobs 级联并存且不混淆（靶子 = lead 的 background sleeper 被取消）。
     jobsCascadeCoexists: jobsLines.length >= 1
       && jobsLines.some((line) => /cancelled [1-9]/.test(line))
@@ -23343,20 +23753,54 @@ export function analyzeStopContinuationTeam(
     // 成员真停摆：非 completed 关账 + 命令后无复活。
     analystReallyStopped: memberStopped(analystLog),
     builderReallyStopped: memberStopped(builderLog),
+    // T12b-F9e · 作用域化（**只收窄观测窗口，不放松断言语义**）：同一条
+    // "命令后成员 lane 不得再起 turn" 判据，窗口右端从"日志末尾"收窄到
+    // "显式委派之前"（`postStopDelegationWindow.openTime`）。窗口推不出来 ⇒
+    // 右端回落到"日志末尾"= 旧形逐字同义。登记理由见 analyzeStopContinuationTeam
+    // 头注与 .omo/evidence/p65t12b/f9e/INDEX.md §1（钉的原意是 stop **cascade**
+    // 不自发复活成员；stop 之后的显式委派是后续动作，不属于 cascade）。
     noMemberRevivalAfterCommand: (() => {
       const commandDoneEvent = events.find(
         (event) => event.type === 'user/message'
           && eventTextFlat(event).includes(STOP_CONTINUATION_COMMAND_LINE),
       )
       if (commandDoneEvent === undefined) return false
+      const windowEnd = Number(commandDoneEvent.time ?? 0)
+      // 右端 = 委派轮起点 `openTime`（见上方窗口块）。窗口缺席 ⇒ Infinity = 旧形全窗。
+      const scopeEnd = postStopDelegationWindow === undefined
+        ? Infinity
+        : postStopDelegationWindow.openTime
+      if (!(scopeEnd > windowEnd)) return false
+      // 判据**逐字未改**（"parent === lead 的会话里不得有 turn/start"），只把
+      // 观测区间从 (command, ∞) 收窄到 (command, openTime)。
       const revived = (allLogs ?? []).filter(
         (candidate) =>
           String(candidate.header?.parentSession) === String(leadId)
           && (candidate.events ?? []).some(
-            (event) => event.type === 'turn/start' && Number(event.time ?? 0) > Number(commandDoneEvent.time ?? 0),
+            (event) => event.type === 'turn/start'
+              && Number(event.time ?? 0) > windowEnd
+              && Number(event.time ?? 0) < scopeEnd,
           ),
       )
       return revived.length === 0
+    })(),
+    // T12b-F9e · 反向钉（与上一枚**同一次读**的互补面）：显式委派窗口不是靠
+    // "把观测面收窄到空集"变绿的——
+    //   ① 窗口边界可推导（委派 prompt 在场 + 委派拿到 `started subagent` 回执）；
+    //   ② 委派轮**之后**的 lead 里确有 turn/start 发生（F9d 真机在案：被派发
+    //      子会话的 completion notice 回到 lead，另开一轮）。委派没被准入 ⇒ 尾腿
+    //      不存在 ⇒ 本枚红（不静默），与 postStopDelegationAckNoDraining 同向。
+    postStopDelegationTailTurnsAreEchoes: (() => {
+      if (postStopDelegationWindow === undefined) return false
+      const { openTime, scopeEndTime, tailStarts } = postStopDelegationWindow
+      // ① 委派轮必须真的起过（有 turn/start），否则窗口右端只是被"没有轮"
+      //    骗出来的，不是真窗口。
+      if (!Number.isFinite(openTime) || !(Number(scopeEndTime) > openTime)) return false
+      // ② 委派轮**之后恰有一枚** lead turn/start（= 委派子会话 completion notice
+      //    的回声轮，F9d 真机在案 turn 4 委派 + turn 5 notice）。0 枚 = 委派根本
+      //    没走完（尾腿缺席）；>1 枚 = 委派之后 lead 自发续行，仍归旧钉管、不得
+      //    被窗口放过。
+      return tailStarts.length === 1
     })(),
     // catalog 闭合（MAJOR-1 探针真面，与 teardown 场景同款钉）：guard 停摆
     // 落定后 listDescendants(lead) 无活体成员行（child 行恰两名、逐行
@@ -23397,7 +23841,23 @@ export function analyzeStopContinuationTeam(
         String(candidate.header?.parentSession ?? '') !== analystId
         && String(candidate.header?.parentSession ?? '') !== builderId,
     ),
-    parksReached: (actionObservations ?? []).filter((row) => row.reached === true).length === 2,
+    // T12b-F9e · 作用域化（与 noMemberRevivalAfterCommand 同一窗口边界）：park
+    // 计数面 = "命令本体 cascade 的回声把 lead 带进几个 turn"，窗口右端 =
+    // 显式委派之前 ⇒ **候选面只数窗口内的 await**。窗口推不出来 ⇒ 数全量
+    // （旧形逐字同义，即"park 恰 2 次"仍须成立）。语义面不变：stop 命令 cascade
+    // 的进程外回声仍只允许恰 2 枚 park。
+    parksReached: (() => {
+      const parks = actionObservations ?? []
+      if (parks.length < 2) return false
+      if (postStopDelegationWindow === undefined) {
+        return parks.filter((row) => row.reached === true).length === 2
+      }
+      // 窗口内 = 委派那一次 await 之前的全部 park（委派 await 自身排在末尾，
+      // 它是"显式委派"这条后续动作的 park，不属于 cascade 窗口）。
+      const delegationIndex = parks.findIndex((row) => String(row?.note ?? '').includes('post-stop revival delegation'))
+      const inWindow = delegationIndex >= 0 ? parks.slice(0, delegationIndex) : parks
+      return inWindow.length >= 2 && inWindow.every((row) => row.reached === true)
+    })(),
     // T15 评审 A MINOR 修复轮：弱形加固（teardown 场景同名钉的同款）。旧形
     // `settleReached !== false` 恒过——undefined 放行、true 只是复读钩子布尔。
     // 现在三枚具名钉：① 严格相等——awaitStopContinuationTeamSettled 必须
@@ -23719,72 +24179,126 @@ export function fabricatedStopContinuationTeamInput(routes) {
     type: 'tool/result',
     data: { turn, step: 1, message: { role: 'tool', toolCallId: callId, isError: false, content: [{ type: 'text', text }] } },
   })
+  // T12b-F9d：两枚 fabricated 形状（GOOD / negative）只差「stop 之后的真实委派
+  // 尾腿」，所以前段（建队 → 武装 → stop → 探针）抽出来共用——负例因此钉的是
+  // **同一份** stop 事实下的委派面，不会顺带改到别的钉。
+  const seedPrefix = () => {
+    push(prompt(TEAM_CREATE_PROMPT))
+    push({ type: 'turn/start', data: { turn: 1 } })
+    push(toolCall(1, 'mock-t9-team-create', 'team_create', { inline_spec: teamInlineSpec() }))
+    push(toolResult(1, 'mock-t9-team-create', `{"status":"created","teamRunId":"${FABRICATED_T9_TEAM_RUN_ID}","members":["analyst","builder"]}`))
+    push(step(1, TEAM_LEAD_CREATED_SUMMARY))
+    push({ type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } })
 
-  push(prompt(TEAM_CREATE_PROMPT))
-  push({ type: 'turn/start', data: { turn: 1 } })
-  push(toolCall(1, 'mock-t9-team-create', 'team_create', { inline_spec: teamInlineSpec() }))
-  push(toolResult(1, 'mock-t9-team-create', `{"status":"created","teamRunId":"${FABRICATED_T9_TEAM_RUN_ID}","members":["analyst","builder"]}`))
-  push(step(1, TEAM_LEAD_CREATED_SUMMARY))
-  push({ type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } })
+    push(prompt(TEAM_STOP_ARM_PROMPT))
+    push({ type: 'turn/start', data: { turn: 2 } })
+    // 靶子 job：lead 名下 background sleeper，必须活到命令落地被 jobs 级联取消。
+    push(toolCall(2, 'mock-t9-arm-bash', 'bash', { command: TEAM_STOP_ARM_COMMAND, description: TEAM_STOP_ARM_LABEL, run_in_background: true }))
+    push(toolResult(2, 'mock-t9-arm-bash', `{"jobId":"${FABRICATED_T9_JOB_ID}","status":"started"}`))
+    push(step(2, TEAM_LEAD_ARMED_SUMMARY))
 
-  push(prompt(TEAM_STOP_ARM_PROMPT))
-  push({ type: 'turn/start', data: { turn: 2 } })
-  // 靶子 job：lead 名下 background sleeper，必须活到命令落地被 jobs 级联取消。
-  push(toolCall(2, 'mock-t9-arm-bash', 'bash', { command: TEAM_STOP_ARM_COMMAND, description: TEAM_STOP_ARM_LABEL, run_in_background: true }))
-  push(toolResult(2, 'mock-t9-arm-bash', `{"jobId":"${FABRICATED_T9_JOB_ID}","status":"started"}`))
-  push(step(2, TEAM_LEAD_ARMED_SUMMARY))
+    // 命令本体：user/message 的 /stop-continuation 是 noMemberRevivalAfterCommand
+    // 的时间原点——成员 turn/start 全部排在它之前，之后只有关账、没有复活。
+    const commandSeq = push(prompt(STOP_CONTINUATION_COMMAND_LINE))
+    const commandTime = events.find((event) => event.seq === commandSeq).time
+    push({ type: 'command/run', data: { commandId: 'cmd-fabricated-t9-stop', name: 'stop-continuation', args: '', source: { kind: 'user' } } })
+    push({ type: 'command/done', data: { commandId: 'cmd-fabricated-t9-stop', kind: 'success', text: 'continuation stopped; 1 job cancelled; 2 team member(s) interrupted' } })
+    push(step(2, TEAM_LEAD_ARMED_SUMMARY))
+    push({ type: 'turn/end', data: { turn: 2, reason: { kind: 'completed' } } })
 
-  // 命令本体：user/message 的 /stop-continuation 是 noMemberRevivalAfterCommand
-  // 的时间原点——成员 turn/start 全部排在它之前，之后只有关账、没有复活。
-  const commandSeq = push(prompt(STOP_CONTINUATION_COMMAND_LINE))
-  const commandTime = events.find((event) => event.seq === commandSeq).time
-  push({ type: 'command/run', data: { commandId: 'cmd-fabricated-t9-stop', name: 'stop-continuation', args: '', source: { kind: 'user' } } })
-  push({ type: 'command/done', data: { commandId: 'cmd-fabricated-t9-stop', kind: 'success', text: 'continuation stopped; 1 job cancelled; 2 team member(s) interrupted' } })
-  push(step(2, TEAM_LEAD_ARMED_SUMMARY))
-  push({ type: 'turn/end', data: { turn: 2, reason: { kind: 'completed' } } })
-
-  push(prompt(TEAM_PROBE_PROMPT))
-  push({ type: 'turn/start', data: { turn: 3 } })
-  push(toolCall(3, 'mock-t9-probe-descendants', 'team_probe_list_descendants', {}))
-  push(toolCall(3, 'mock-t9-probe-jobs', 'team_probe_jobs_list', {}))
-  // jobs 基线：靶子 job 已被级联取消、owner 只有 lead——成员一个都不出现
-  // （Q-6 §4 的停摆时刻直读形状）。
-  events.push(...fabricatedT9ProbeResultEvents(fabricatedT9DescendantRows(), [
-    { id: FABRICATED_T9_JOB_ID, status: 'cancelled', owner: FABRICATED_T9_LEAD_ID, kind: 'bash' },
-  ]).map((event) => {
-    seq += 1
-    return { time: 1000 + seq * 100, ...event, seq }
-  }))
-  push(step(3, TEAM_LEAD_PROBE_SUMMARY))
-  push({ type: 'turn/end', data: { turn: 3, reason: { kind: 'completed' } } })
+    push(prompt(TEAM_PROBE_PROMPT))
+    push({ type: 'turn/start', data: { turn: 3 } })
+    push(toolCall(3, 'mock-t9-probe-descendants', 'team_probe_list_descendants', {}))
+    push(toolCall(3, 'mock-t9-probe-jobs', 'team_probe_jobs_list', {}))
+    // jobs 基线：靶子 job 已被级联取消、owner 只有 lead——成员一个都不出现
+    // （Q-6 §4 的停摆时刻直读形状）。
+    events.push(...fabricatedT9ProbeResultEvents(fabricatedT9DescendantRows(), [
+      { id: FABRICATED_T9_JOB_ID, status: 'cancelled', owner: FABRICATED_T9_LEAD_ID, kind: 'bash' },
+    ]).map((event) => {
+      seq += 1
+      return { time: 1000 + seq * 100, ...event, seq }
+    }))
+    push(step(3, TEAM_LEAD_PROBE_SUMMARY))
+    push({ type: 'turn/end', data: { turn: 3, reason: { kind: 'completed' } } })
+    return commandTime
+  }
+  // T12b-F9d（F9C-3 ①）尾腿的 fabricated GOOD 形状：team 队已停、lead 未关，
+  // 委派 explore 的宿主 ack 是 activation 的 `started subagent <name>`
+  // （rc.2 dsh-tool-subagent 固定回执），**不是** DRAINING；复活子会话以
+  // completed 关账（与成员 parent-abort 关账互斥）。
+  // T12b-F9e：独立 prompt turn（与真机驱动同形——委派有自己的一轮），后接
+  // 一行"复活子会话的 completion notice 回到 lead"开启的 notice turn。
+  const pushDelegationTail = () => {
+    push(prompt(TEAM_POST_STOP_DELEGATE_PROMPT))
+    push({ type: 'turn/start', data: { turn: 4 } })
+    push(toolCall(4, 'mock-f9d-stop-explore', 'explore', { description: TEAM_POST_STOP_DELEGATION_DESCRIPTION, prompt: 'List the files at the project root.' }))
+    push(toolResult(4, 'mock-f9d-stop-explore', `started subagent ${TEAM_POST_STOP_DELEGATION_DESCRIPTION} (activation dispatched)`))
+    push(step(4, TEAM_POST_STOP_DELEGATE_SUMMARY))
+    push({ type: 'turn/end', data: { turn: 4, reason: { kind: 'completed' } } })
+    // 委派子会话的 completion notice 回到 lead：宿主的真实排布（F9e 真机
+    // 实测 turn 5 = user/message `Background subagent … finished`）。它开一轮
+    // prompt turn，是 postStopDelegationWindow 的尾 turn。
+    push(prompt('Background subagent agent-1 finished and will do no further work unless you send it more.'))
+    push({ type: 'turn/start', data: { turn: 5 } })
+    push(step(5, TEAM_POST_STOP_DELEGATE_SUMMARY))
+    push({ type: 'turn/end', data: { turn: 5, reason: { kind: 'completed' } } })
+  }
+  const commandTime = seedPrefix()
+  pushDelegationTail()
 
   const log = { path: '/fabricated/t9-stop/session.jsonl', header: { type: 'session', id: FABRICATED_T9_LEAD_ID }, events }
   const analystLog = fabricatedT9MemberLog(routes, TEAM_SEAT_ANALYST, FABRICATED_T9_ANALYST_ID, TEAM_SLEEP_COMMAND_LONG, commandTime - 1900, commandTime + 100)
   const builderLog = fabricatedT9MemberLog(routes, TEAM_SEAT_BUILDER, FABRICATED_T9_BUILDER_ID, TEAM_SLEEP_COMMAND_LONG, commandTime - 1800, commandTime + 100)
+  // F9d 复活子会话（durable 面）：非成员、parent=lead、无成员那枚长 sleep
+  // bash、以 completed（非 parent-abort）关账——postStopRevivalChildRan 的
+  // GOOD 形状（与 teardown 的 revivedLog 同构）。
+  const revivedLog = {
+    path: '/fabricated/t9-stop/stop-explore.jsonl',
+    header: { type: 'session', id: FABRICATED_T9_STOP_REVIVE_ID, origin: 'subagent', parentSession: FABRICATED_T9_LEAD_ID },
+    events: (() => {
+      const evs = []
+      let local = 0
+      const p = (event) => { local += 1; evs.push({ time: 5000 + local * 100, ...event, seq: local }) }
+      p({ type: 'turn/start', data: { turn: 1 } })
+      p({ type: 'subagent/descriptor', data: { label: TEAM_POST_STOP_DELEGATION_DESCRIPTION, agentModel: routes.explore.model } })
+      p({ type: 'assistant/message', data: { turn: 1, step: 1, message: { role: 'assistant', content: [{ type: 'text', text: MOCK_F9D_STOP_EXPLORE_REVIVAL_TEXT }] } } })
+      p({ type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } })
+      return evs
+    })(),
+  }
   const jobsGuardLine = `${STOP_CONTINUATION_GUARD_LOG_PREFIX}${FABRICATED_T9_LEAD_ID} (cancelled 1, already finished 0, jobs service present)`
   return {
     log,
-    allLogs: [log, analystLog, builderLog],
+    allLogs: [log, analystLog, builderLog, revivedLog],
     requests: [
       { role: 'sisyphus', body: { model: routes.sisyphus.model }, receivedAt: 10 },
       { role: TEAM_SEAT_ANALYST, body: { model: routes[TEAM_SEAT_ANALYST].model }, receivedAt: 20 },
       { role: TEAM_SEAT_BUILDER, body: { model: routes[TEAM_SEAT_BUILDER].model }, receivedAt: 30 },
+      { role: 'explore', body: { model: routes.explore.model }, receivedAt: 40 },
     ],
     bootLog: [
       FABRICATED_BOOT_LOG,
       '[omo-team] team surface stop-continuation-team registered — 22/24 team surfaces registered',
       jobsGuardLine,
-      // T12a-B2FIX-D #15 — the fabricated marker mirrors the host's OWN arm so
-      // the fabricated GOOD never claims bytes the mounted guard does not write
-      // (activation arm verbatim from stop-continuation-guard.ts:906-908; the
-      // legacy clause from the same builder's legacy arm).
+      // T12a-B2FIX-D #15 / F9: the fabricated marker mirrors the host's OWN arm so
+      // the fabricated GOOD never claims bytes the mounted guard does not write.
+      // T12b-F9b (ARB-5 Q3-A) moved the activation arm to precise-dispose-only:
+      // the summary now says `whole-tree backstop NOT initiated (precise-dispose
+      // -only: the session stays open for new delegation)`, and this roster has
+      // full handle coverage (the fixture models the normal path).
       E2E_SHAPE === E2E_SHAPE_ACTIVATION
-        ? `${GUARD_TEAM_PREFIX} interrupted 2 member session(s) of team ${FABRICATED_T9_TEAM_RUN_ID} rooted at session ${FABRICATED_T9_LEAD_ID} (activation arm: 2 precise dispose(s) initiated, dispose failed 0, ledger GAP 0, whole-tree backstop initiated)`
+        ? `${GUARD_TEAM_PREFIX} interrupted 2 member session(s) of team ${FABRICATED_T9_TEAM_RUN_ID} rooted at session ${FABRICATED_T9_LEAD_ID} (activation arm: 2 precise dispose(s) initiated, dispose failed 0, ledger GAP 0, whole-tree backstop NOT initiated (precise-dispose-only: the session stays open for new delegation))`
         : `${GUARD_TEAM_PREFIX} interrupted 2 member session(s) of team ${FABRICATED_T9_TEAM_RUN_ID} rooted at session ${FABRICATED_T9_LEAD_ID} (drain initiated)`,
-      `${GUARD_TEAM_PREFIX} drain settled — resident member activation(s) of team ${FABRICATED_T9_TEAM_RUN_ID} released`,
+      `${GUARD_TEAM_PREFIX} drain settled — resident member activation(s) of team ${FABRICATED_T9_TEAM_RUN_ID} released (precise dispose, NO whole-tree drain; this session stays open for new delegation)`,
     ].join('\n'),
     settleReached: true,
-    actionObservations: [{ reached: true }, { reached: true }],
+    // T12b-F9e：park 行的 note 与真机 await 的 note 逐字同源——parksReached
+    // 的作用域化用 `note` 找"显式委派"那一枚，fabricated 形状必须给出同形账。
+    actionObservations: [
+      { reached: true, note: 'both members LIVE mid-work before the command (foreground bash, turn open)' },
+      { reached: true, note: 'guard team branch settled: interrupted-2 line + drain settled + members closed non-completed' },
+      { reached: true, note: 'post-stop revival delegation: a NON-member child of this lead was admitted after /stop-continuation and closed its turn NOT by parent-abort (the DRAINING path produces no child at all)' },
+    ],
     commandResults: [
       { line: STOP_CONTINUATION_COMMAND_LINE, matched: true, admission: { result: { kind: 'success' } } },
     ],
@@ -23977,6 +24491,10 @@ function teamTaskClaimScript() {
       // is defined but never used — so no live-read contract is lost here; the
       // post-reboot anchor is the DISK audit, not a tool call.)
       { type: 'text', text: TEAM_TASK_LEAD_STATUS_SUMMARY },
+      // T12b-F9f：重启之后追加的真机验收尾（residency 采样① → cold team_delete
+      // → 采样② → explore 委派）。上面的 absorber 区已经吸收了重放吃掉的拍，
+      // 这八拍接在终结 text 之后，由 driver 在重启落定后才发 prompt 推进。
+      ...pushTeamTaskClaimRestartTail(),
     ],
     // The spawn turn of a briefing-seated member consumes extra steps while the
     // injected briefing drains (MEASURED P5-T8b run 1: REPLY then three
@@ -24243,6 +24761,156 @@ async function restartAdoptAndAudit(boot, sandbox, sessionId, patchPath, env, ro
   }
 }
 
+/**
+ * T12b-F9f · 重启后冷处理的 **lead 结果面**读取器（从盘上的 lead lane 读）。
+ *
+ * `restartAdoptAndAudit` 之后 lead 的 durable 会话日志是唯一可靠的事实源（新
+ * 进程的 boot 日志只证明它起来了）。这里把 F9f 尾拍的 `tool/result` 文本按
+ * **工具名 → toolCallId → 结果文本**逐条接上：
+ *   * `note`        = team_delete 的返回 JSON（`executeTeamDelete` 的 note 逐字）；
+ *   * `preDelete`   = 删除前的 residency 采样行；
+ *   * `postDelete`  = 删除后的 residency 采样行；
+ *   * `exploreAck`  = explore 委派的 ack 文本（DRAINING 路径的 ack 会带 DRAINING）。
+ * 拿不到 = `undefined`（缺位），调用方必须显式判红，不许 `?? []` 蒙绿。
+ */
+function readLeadToolResultsFromDisk(sandbox, sessionId) {
+  const lane = findSessionLogs(join(sandbox.dshHome, 'sessions'))
+    .find((c) => String(c.header?.id) === String(sessionId))
+  const events = lane?.events ?? []
+  const resultOf = (callId) => events.find(
+    (e) => e.type === 'tool/result' && String(e.data?.message?.toolCallId ?? '') === String(callId),
+  )
+  const textOf = (event) => (event?.data?.message?.content ?? []).map((c) => c.text ?? '').join('')
+  const lastCallOf = (name) => [...events].reverse().find(
+    (e) => e.type === 'tool/call' && e.data?.name === name,
+  )
+  const rowsOf = (event) => {
+    const text = textOf(event)
+    const marker = TEAM_PROBE_RESIDENCY_MARKER
+    const at = text.indexOf(marker)
+    if (at < 0) return undefined
+    try {
+      const parsed = JSON.parse(text.slice(at + marker.length).trim())
+      return Array.isArray(parsed) ? parsed : undefined
+    } catch {
+      return undefined
+    }
+  }
+  // The two residency samples are ORDERED: the first one precedes the team_delete
+  // tool call, the second one follows it.
+  const deleteCallIndex = events.findIndex((e) => e.type === 'tool/call' && e.data?.name === 'team_delete')
+  const residencyCalls = events
+    .map((e, index) => ({ e, index }))
+    .filter(({ e }) => e.type === 'tool/call' && e.data?.name === 'team_probe_residency')
+  const preCall = residencyCalls.find(({ index }) => deleteCallIndex >= 0 && index < deleteCallIndex)
+  const postCall = residencyCalls.find(({ index }) => deleteCallIndex >= 0 && index > deleteCallIndex)
+  const deleteEvent = deleteCallIndex < 0 ? undefined : events[deleteCallIndex]
+  const exploreEvent = lastCallOf('explore')
+  // 多发拆除（非 force 首发被拒 → force 重试）时取**最后一发** team_delete 的
+  // 结果：成功的那一发才是账面事实；取首发会把具名拒绝当成结论。
+  const lastDeleteEvent = deleteEvent === undefined ? undefined : [...events.slice(deleteCallIndex)].reverse().find(
+    (e) => e.type === 'tool/call' && e.data?.name === 'team_delete',
+  )
+  return {
+    deleteNote: lastDeleteEvent === undefined ? '' : textOf(resultOf(lastDeleteEvent.data?.callId)),
+    preDelete: preCall === undefined ? undefined : rowsOf(resultOf(preCall.e.data?.callId)),
+    postDelete: postCall === undefined ? undefined : rowsOf(resultOf(postCall.e.data?.callId)),
+    preDeleteResultText: preCall === undefined ? '' : textOf(resultOf(preCall.e.data?.callId)),
+    postDeleteResultText: postCall === undefined ? '' : textOf(resultOf(postCall.e.data?.callId)),
+    exploreAck: exploreEvent === undefined ? '' : textOf(resultOf(exploreEvent.data?.callId)),
+    sawTeamDelete: deleteCallIndex >= 0,
+    sawExploreCall: exploreEvent !== undefined,
+  }
+}
+
+/**
+ * T12b-F9f · `analysisInput` 侧的读法：analyze 拿不到 sandbox，所以把**已冻结**
+ * 的 lead lane 里的 F9f 尾拍读成结构化事实。lead 会话 id 取「重启后被 adopt 的
+ * 那枚根会话」= 盘上 `origin` 缺省 + `parentSession` 缺省的最近一枚会话日志；
+ * 取不到就返回 `undefined`（analyze 具名判红，绝不空转）。
+ */
+function readColdDeleteFactsForAnalyze(sandbox) {
+  if (sandbox === undefined) return undefined
+  const roots = findSessionLogs(join(sandbox.dshHome, 'sessions'))
+    .filter((c) => (c.header?.origin ?? '') !== 'subagent' && c.header?.parentSession === undefined)
+    .sort((a, b) => Number(b.header?.createdAt ?? 0) - Number(a.header?.createdAt ?? 0))
+  // 重启会话的创建时间早于最后一拍（重启前 lane 会继续被写：agent/inbox/spliced、
+  // 旧 turn 的完成事件），所以**不能**按 createdAt 取最新一条当"那条 lane"；按
+  // "带 team_delete 调用的会话"过滤，再从**最新到最旧**找第一条**真的带着 F9f
+  // 尾拍**（delete 结果里的 note 或 residency 采样）的会话——重启前 lane 里
+  // 没有这些调用，构造性排除。
+  for (const lane of roots) {
+    if (!(lane.events ?? []).some((e) => e.type === 'tool/call' && e.data?.name === 'team_delete')) continue
+    const facts = readLeadToolResultsFromDisk(sandbox, String(lane.header?.id ?? ''))
+    const hasTail = facts.preDelete !== undefined || facts.postDelete !== undefined
+      || coldNoteOfResultText(facts.deleteNote) !== undefined
+    if (!hasTail) continue
+    return { sessionId: String(lane.header?.id ?? ''), ...facts }
+  }
+  return undefined
+}
+
+/**
+ * T12b-F9f · 探针读到的冷恢复注记（`team_delete` 结果的 `note` 字段）。结果文本
+ * 是 JSON；解析失败 / 缺 note = `undefined`（analyze 判红）。
+ */
+function coldNoteOfResultText(text) {
+  const raw = String(text ?? '').trim()
+  // 结果文本是行内 JSON（`render` 直接 JSON.stringify 返回值）；直接解析，若无
+  // 前导杂质再退回「从第一个 { 起解析」（诊断轮：行内 JSON 里本来就有
+  // `"teamRunId":"…"`，先 indexOf 那个子串会把首键切掉 → JSON.parse 失败）。
+  const candidates = [raw, raw.slice(Math.max(0, raw.indexOf('{')))]
+  for (const candidate of candidates) {
+    try {
+      const parsed = JSON.parse(candidate)
+      if (typeof parsed?.note === 'string') return parsed.note
+    } catch { /* try the next candidate */ }
+  }
+  return undefined
+}
+
+/**
+ * T12b-F9f · 重启后的冷处理 await + **force 兜底**（F9f 真机诊断的产物）：
+ * 重启后成员 phase 仍是账面 running（见 `TEAM_F9F_DELETE_PROMPT` 注释），非
+ * force 的第一发被 `MEMBERS_STILL_ACTIVE` 具名拒。本 await 读**上一发的结果
+ * 文本**决定第二发：只有「确实被拒」才以 force 重发**同一** team_delete（消息
+ * 面 / 账面都不动，判据与 force 无关：force 只翻成员 phase，team-state.ts:1667）。
+ * 底座：探针插件在本场景已挂（`teamProbePlugin`），`prompt()` 发进 lead lane。
+ */
+async function awaitColdDeleteAfterRestart(boot, sandbox, sessionId, timeoutMs = 120_000) {
+  const deadline = Date.now() + timeoutMs
+  let forcedRetry = false
+  while (Date.now() <= deadline) {
+    const observed = readLeadToolResultsFromDisk(sandbox, sessionId)
+    // 第二发（force）的判定面：同一条 lane 里最后一发 team_delete 的结果。
+    const lastDeleteNote = coldNoteOfResultText(observed.deleteNote)
+    // 未触发 force（第一发就成功）⇒ 只等委派 ack；已触发 ⇒ 要等**force 那一发**
+    // 也成功（否则 equal 情况会把"被拒 + 还没重试"当成完成）。
+    if (!forcedRetry) {
+      if (lastDeleteNote !== undefined && observed.sawExploreCall && observed.exploreAck !== '') return true
+      if (lastDeleteNote !== undefined && !observed.sawExploreCall) return true
+    } else if (lastDeleteNote !== undefined && observed.sawExploreCall && observed.exploreAck !== '') {
+      return true
+    }
+    if (!forcedRetry && observed.sawTeamDelete && /MEMBERS_STILL_ACTIVE|members still active/.test(observed.deleteNote)) {
+      forcedRetry = true
+      try {
+        // 与 `kind: 'prompt'` 动作同一条发送面（`sessionPrompt` queue 模式）。
+        await sessionPrompt(boot, {
+          sessionId,
+          mode: 'queue',
+          content: [{ type: 'text', text: TEAM_F9F_DELETE_FORCE_RETRY_PROMPT }],
+        })
+      } catch {
+        // 发不进去就如实等：下面的循环会把这一发的结果面读成缺位，analyze 判红。
+      }
+      continue
+    }
+    await sleep(500)
+  }
+  return false
+}
+
 /** Read the persisted board back from disk and check the pinned end-state. */
 function auditBoardOnDisk(boardDir, preMemberSessionIds = {}) {
   const readTask = (id) => {
@@ -24298,16 +24966,34 @@ function auditBoardOnDisk(boardDir, preMemberSessionIds = {}) {
 }
 
 export function analyzeTeamTaskClaim(
-  { log, allLogs, bootLog, actionObservations },
+  { log, allLogs, bootLog, actionObservations, f9fColdDelete },
   routes,
 ) {
   const events = log?.events ?? []
   const leadId = log?.header?.id
-  const memberLogs = (allLogs ?? []).filter(
-    (c) => c.header?.origin === 'subagent' && String(c.header?.parentSession) === String(leadId),
-  )
   const descriptorOf = (childLog) =>
     (childLog?.events ?? []).find((e) => e.type === 'subagent/descriptor')?.data
+  // T12b-F9f：`restartAdoptAndAudit` 的 explicit-id 采纳会**换 root 会话 id**
+  // （实测 S26IwT 及本轮 runs），于是重启后成员 lane 的 `parentSession` 指向
+  // **重启前**的 lead id，而 analyze 的 `log` 是重启后那条——按 parentSession
+  // 过滤会把整队成员漏掉（本轮真机：4 枚既有检查因 childLog 取成 builder 而红，
+  // 与产品无关）。成员 lane 的识别面改为**与 lead 身份无关**的两条：
+  //   ① `origin==='subagent'` + depth 1 + 描述符是 omo-team 的成员标签
+  //     （`team:<runId>:<member>`，team-create 的 label 形状），或
+  //   ② 由该成员 lane 自己持有的 team 工具面（team_task_*）；
+  // 既有 checks 的语义（"成员 lane 真的在干活"）一字未变。
+  const isTeamMemberLane = (candidate) => {
+    if (candidate.header?.origin !== 'subagent') return false
+    const descriptor = descriptorOf(candidate)
+    const label = String(descriptor?.label ?? '')
+    const owned = String(candidate.header?.id ?? '')
+    const sameParent = String(candidate.header?.parentSession) === String(leadId)
+    if (label.startsWith('team:') || label.startsWith('team ')) return true
+    const eventsOf = candidate.events ?? []
+    const firedTeamTool = eventsOf.some((e) => e.type === 'tool/call' && String(e.data?.name ?? '').startsWith('team_task_'))
+    return firedTeamTool && (sameParent || owned.length > 0)
+  }
+  const memberLogs = (allLogs ?? []).filter(isTeamMemberLane)
   const analystLog = memberLogs.find(
     (c) => descriptorOf(c)?.agentModel === routes[TEAM_SEAT_ANALYST]?.model,
   )
@@ -24439,6 +25125,58 @@ export function analyzeTeamTaskClaim(
       const detail = rebootObservation?.detail ?? ''
       return detail.includes('"state":true') && detail.includes('"ledger":true')
         && detail.includes('"task1":true') && detail.includes('"task2":true') && detail.includes('"claims":true')
+    })(),
+    // ── T12b-F9f（ARB-5 F9-FINAL 唯一阻断）· 冷恢复真机验收 ────────────────
+    // 事实源 = 重启后被 adopt 的 lead lane 在盘上的 tool/result 文本（冻结读）。
+    // 判据与产品代码**同一把尺子**：catalog 里有没有行不构成活体，只有
+    // `activity === 'running'`（= 宿主 SessionStore 此刻有这枚会话对象）才是。
+    f9fRestartLaneReadable: f9fColdDelete !== undefined && f9fColdDelete.sawTeamDelete === true,
+    // ① 重启 + adopt 之后：成员 catalog 行**仍在**（append-only），且**全部**
+    //    activity 读 inactive 且 sessionInStore=false —— 真机上证明「行在场 ≠
+    //    活体」，这正是 F9d 判错、F9f 修正的形状。
+    f9fPostRestartRowsPresentButNotResident: (() => {
+      const rows = (f9fColdDelete?.preDelete ?? []).filter((row) => row?.kind === 'child')
+      if (rows.length < 2) return false
+      return rows.every((row) => row.activity === 'inactive' && row.sessionInStore === false)
+        && rows.some((row) => String(row.id).length > 0)
+    })(),
+    // ② 宿主两列互证：activity 列与独立的 ctx.sessions.get 读法**逐行一致**
+    //    （activity==='running' ⇔ sessionInStore===true）。对不上 = 读错面。
+    f9fActivityColumnMatchesSessionStore: (() => {
+      const rows = f9fColdDelete?.preDelete
+      if (!Array.isArray(rows) || rows.length === 0) return false
+      return rows.every((row) => (row.activity === 'running') === (row.sessionInStore === true))
+    })(),
+    // ③ 冷恢复删除：note 逐字宣称 cold-recovery + ledger closed without drain，
+    //    **且零 DRAINING 明示**（GAP 兜底一旦开火，note 会带 DRAINING/CLOSED）。
+    f9fColdDeleteNoteNoDrain: (() => {
+      const note = f9fColdDelete?.deleteNote ?? ''
+      return note.includes('cold-recovery')
+        && note.includes('ledger closed without drain')
+        && !note.includes('DRAINING')
+        && !note.includes('activation ledger GAP')
+    })(),
+    // ④ 删除后 residency 采样：全体 child 行仍 inactive（无一行被翻成 running）。
+    f9fPostDeleteStillNotResident: (() => {
+      const rows = (f9fColdDelete?.postDelete ?? []).filter((row) => row?.kind === 'child')
+      if (rows.length < 2) return false
+      return rows.every((row) => row.activity === 'inactive' && row.sessionInStore === false)
+    })(),
+    // ⑤ **本腿的硬钉**：冷删除之后的后续委派**成功**——ack 不是 DRAINING
+    //    （DRAINING 路径的 ack 带 `DRAINING` 字样、且根本不产生子会话）。
+    f9fPostDeleteDelegationAcceptedNoDraining: (() => {
+      const ack = f9fColdDelete?.exploreAck ?? ''
+      return ack.length > 0 && !ack.includes('DRAINING') && !ack.toLowerCase().includes('draining')
+    })(),
+    // ⑥ 复活子会话真起真关：盘上有一枚 `origin==='subagent'`、父会话 = 重启后
+    //    lead 的子会话（DRAINING 路径不会产生它）。
+    f9fPostDeleteRevivalChildRan: (() => {
+      const leadId = String(f9fColdDelete?.sessionId ?? leadId ?? '')
+      if (leadId.length === 0) return false
+      const children = (allLogs ?? []).filter(
+        (c) => c.header?.origin === 'subagent' && String(c.header?.parentSession) === leadId,
+      )
+      return children.some((c) => (c.events ?? []).some((e) => e.type === 'turn/end'))
     })(),
   }
   const failures = Object.entries(checks).filter(([, ok]) => ok !== true).map(([name]) => name)
@@ -26022,10 +26760,28 @@ export function analyzeTeamCreateAndMessage(
   )
   const descriptorOf = (childLog) =>
     (childLog?.events ?? []).find((event) => event.type === 'subagent/descriptor')?.data
-  const analystLog = memberLogs.find(
+  // T12b-F9e · 席位识别的**成员面**收紧：F9d 起本场景会在 stop 之后委派一枚
+  // explore 子会话，而 explore 与 analyst **同模型**（deepseek-flash）。旧判据
+  // 只比 `agentModel`，"第一个匹配"就可能把委派分支认成 analyst——F9e 实测
+  // 这样会得出自相矛盾的 verdict（现场两名成员都 aborted(parent)，判定却说
+  // analyst=completed）。成员面判据 = 描述符席位标签（`label: team:<runId>:<seat>`）
+  // 或成员 lane 的 sleep bash 签名（两名成员都跑该命令，委派分支不跑）。
+  const bashSignatureSeen = (childLog) => (childLog?.events ?? []).some(
+    (event) => event.type === 'tool/call'
+      && event.data?.name === 'bash'
+      && (typeof event.data?.arguments === 'string'
+        ? event.data.arguments
+        : JSON.stringify(event.data?.arguments ?? {})).includes(TEAM_SLEEP_COMMAND_LONG),
+  )
+  const isMemberLog = (childLog) => {
+    const label = String(descriptorOf(childLog)?.label ?? '')
+    return label.includes(':') ? /:([a-z-]+)$/.test(label) : bashSignatureSeen(childLog)
+  }
+  const seatLogs = memberLogs.filter((candidate) => isMemberLog(candidate))
+  const analystLog = seatLogs.find(
     (candidate) => descriptorOf(candidate)?.agentModel === routes[TEAM_SEAT_ANALYST]?.model,
   )
-  const builderLog = memberLogs.find(
+  const builderLog = seatLogs.find(
     (candidate) => descriptorOf(candidate)?.agentModel === routes[TEAM_SEAT_BUILDER]?.model,
   )
   const analystDescriptor = descriptorOf(analystLog)
@@ -26679,10 +27435,28 @@ export function analyzeTeamShutdownHandshake(
   )
   const descriptorOf = (childLog) =>
     (childLog?.events ?? []).find((event) => event.type === 'subagent/descriptor')?.data
-  const analystLog = memberLogs.find(
+  // T12b-F9e · 席位识别的**成员面**收紧：F9d 起本场景会在 stop 之后委派一枚
+  // explore 子会话，而 explore 与 analyst **同模型**（deepseek-flash）。旧判据
+  // 只比 `agentModel`，"第一个匹配"就可能把委派分支认成 analyst——F9e 实测
+  // 这样会得出自相矛盾的 verdict（现场两名成员都 aborted(parent)，判定却说
+  // analyst=completed）。成员面判据 = 描述符席位标签（`label: team:<runId>:<seat>`）
+  // 或成员 lane 的 sleep bash 签名（两名成员都跑该命令，委派分支不跑）。
+  const bashSignatureSeen = (childLog) => (childLog?.events ?? []).some(
+    (event) => event.type === 'tool/call'
+      && event.data?.name === 'bash'
+      && (typeof event.data?.arguments === 'string'
+        ? event.data.arguments
+        : JSON.stringify(event.data?.arguments ?? {})).includes(TEAM_SLEEP_COMMAND_LONG),
+  )
+  const isMemberLog = (childLog) => {
+    const label = String(descriptorOf(childLog)?.label ?? '')
+    return label.includes(':') ? /:([a-z-]+)$/.test(label) : bashSignatureSeen(childLog)
+  }
+  const seatLogs = memberLogs.filter((candidate) => isMemberLog(candidate))
+  const analystLog = seatLogs.find(
     (candidate) => descriptorOf(candidate)?.agentModel === routes[TEAM_SEAT_ANALYST]?.model,
   )
-  const builderLog = memberLogs.find(
+  const builderLog = seatLogs.find(
     (candidate) => descriptorOf(candidate)?.agentModel === routes[TEAM_SEAT_BUILDER]?.model,
   )
   const analystId = String(analystLog?.header?.id ?? '')
@@ -31412,12 +32186,45 @@ const SCENARIOS = [
         note: 'every lane quiescent (turn/start == turn/end) — clean-reboot precondition',
       },
       { kind: 'restartAdoptAndAudit' },
+      // ── T12b-F9f（ARB-5 F9-FINAL）· 重启后的冷恢复真机腿 ──────────────────
+      // 重启 + adopt 之后的会话里，成员会话是**历史行**（catalog append-only：
+      // 行仍在、activity=inactive）。这里依次推进四拍：residency 采样① →
+      // cold team_delete → 采样② → explore 委派，两枚 await 只等落地，判定在
+      // analyze 的 `f9f*` 具名检查里（零 drain + 后续委派成功最硬）。
+      { kind: 'prompt', text: TEAM_F9F_RESIDENCY_PRE_DELETE_PROMPT },
+      {
+        kind: 'await',
+        until: async (_boot, sandbox, sessionId) => {
+          const deadline = Date.now() + 90_000
+          while (Date.now() <= deadline) {
+            const observed = readLeadToolResultsFromDisk(sandbox, sessionId)
+            if (observed.preDelete !== undefined) return true
+            await sleep(500)
+          }
+          return false
+        },
+        note: 'post-restart residency sample #1 landed (member rows still in the catalog, activity read off the host)',
+      },
+      { kind: 'prompt', text: TEAM_F9F_DELETE_PROMPT },
+      { kind: 'prompt', text: TEAM_F9F_RESIDENCY_POST_DELETE_PROMPT },
+      { kind: 'prompt', text: TEAM_F9F_POST_DELETE_DELEGATE_PROMPT },
+      {
+        kind: 'await',
+        until: awaitColdDeleteAfterRestart,
+        note: 'cold-delete tail complete: team_delete result + post-delete residency sample + the follow-up explore delegation returned',
+      },
     ],
-    roles: ['sisyphus'],
+    roles: ['sisyphus', 'explore'],
     teamRoles: [TEAM_SEAT_ANALYST, TEAM_SEAT_BUILDER],
     stageOmoTeamCopy: true,
+    // T12b-F9f：residency 采样腿要 `team_probe_residency`（plugin add + overlay
+    // insert 行），否则尾拍的探针调用是 UNKNOWN_TOOL，冷恢复判定就没有事实源。
+    teamProbePlugin: true,
     script: teamTaskClaimScript,
     analyze: analyzeTeamTaskClaim,
+    // T12b-F9f：重启后的冷恢复尾拍从**盘上 lead lane** 读（analyze 拿不到
+    // sandbox；analysisInput 跑在 stopDsh 之后，日志已冻结）。
+    analysisInput: (sandbox) => ({ f9fColdDelete: readColdDeleteFactsForAnalyze(sandbox) }),
   },
   {
     // P5-T9 · 交付面 1 —— **拆除无孤儿**：lead 建队 → 两成员 FOREGROUND
@@ -31490,11 +32297,29 @@ const SCENARIOS = [
         until: awaitGuardTeamBranchSettled,
         note: 'guard team branch settled: interrupted-2 line + drain settled + members closed non-completed',
       },
-      // MAJOR-1/2 的取证 turn：guard 停摆落定后读探针面（/stop-continuation
-      // 停的是续行自动火力，不拦显式 user prompt——lead 此刻仍是活体读面者）。
+      // T12b-F9e（stop 场景新旧钉共存收口）· **两次** await 取代 F9d 的探测
+      // turn 内尾腿：
+      //   ① `awaitGuardTeamBranchSettled`（上面那条）= stop **cascade** 的活体
+      //      窗（guard 精确 dispose 落定）。两枚旧钉的观测窗口以①为左端、以
+      //      下面的显式委派为右端（`postStopDelegationWindow`，见
+      //      analyzeStopContinuationTeam 头注）。
+      //   ② 显式委派 prompt = 窗口右端本身；它只能在①之后被 admit——这正是
+      //      "stop 不关会话、后续委派仍可准入"的新语义。委派子会话的 completion
+      //      notice 会单独开一轮 lead turn，所以尾腿必须有自己的 prompt（F9d
+      //      把它塞进探测 turn 的同一 prompt，notice 便落在探测 turn 上，反过来
+      //      把探针 pitch 的排布改写掉）。两枚旧钉在窗口内仍逐字同义。
+      { kind: 'prompt', text: TEAM_POST_STOP_DELEGATE_PROMPT },
+      // MAJOR-1/2 的取证 turn：放在**委派完成之后**——此刻线程里已有委派那一轮
+      // 与 notice 那一轮，探针 pitch 落进干净的一轮，不再和尾腿抢 turn。
+      // （/stop-continuation 停的是续行自动火力，不拦显式 user prompt。）
       { kind: 'prompt', text: TEAM_PROBE_PROMPT },
+      {
+        kind: 'await',
+        until: awaitPostStopRevivalDelegation,
+        note: 'post-stop revival delegation: a NON-member child of this lead was admitted after /stop-continuation and closed its turn NOT by parent-abort (the DRAINING path produces no child at all)',
+      },
     ],
-    roles: ['sisyphus'],
+    roles: ['sisyphus', 'explore'],
     teamRoles: [TEAM_SEAT_ANALYST, TEAM_SEAT_BUILDER],
     stageOmoTeamCopy: true,
     teamProbePlugin: true,
@@ -32696,6 +33521,13 @@ async function runScenario(def, baseRoutes) {
         candidate.header.origin === 'subagent'
         && String(candidate.header.parentSession) === String(created.sessionId),
     )
+    // T12b-F9f：重启采纳会换 root id，重启后的子 lane 因此挂在新 root 上——
+    // 老判据漏掉它们时退到「最近一枚有 turn 的子会话」（runner 的 childLog 只
+    // 给不按名字读的分析器用；analyzeTeamTaskClaim 已改按成员 lane 自识别）。
+    const postRestartChildLog = allLogs
+      .filter((candidate) => candidate.header.origin === 'subagent'
+        && (candidate.events ?? []).some((e) => e.type === 'turn/start'))
+      .sort((a, b) => Number(b.header?.createdAt ?? 0) - Number(a.header?.createdAt ?? 0))[0]
 
     // P5-T9 双评审修复轮（MAJOR-3 的前置钉）：composed dump 的审计提前算——
     // 它只依赖 sandbox/patch/env/routes，与任何会话日志无干，挪到 analyze 之前
@@ -32708,7 +33540,7 @@ async function runScenario(def, baseRoutes) {
     const analysis = def.analyze(
       {
         log: finalLog ?? log,
-        childLog,
+        childLog: childLog ?? postRestartChildLog,
         allLogs,
         requests: server.requests,
         // T7-B5: the activation settle ledger + the mock's refusal ledger (legacy:

@@ -141,11 +141,15 @@ function makeGuard(opts: {
    *  cascadeTeamMembers ⑥ 的同步抛 catch 兜底支：NOTE + teamDrain 落成
    *  false，stop 不抛。 */
   drainThrowsSync?: boolean
+  /** T12b-F9b（ARB-5 Q3-A）：句柄账里**缺**哪些成员的句柄（其余照常入账）
+   *  ——activation ledger GAP 的可达构造。GAP 才是整树兜底的唯一开火理由。 */
+  handles?: string[]
 }): GuardFixture {
   const logs: string[] = []
   const channel = makeChannel()
   const leadAgent = { id: LEAD }
   const members = opts.members ?? []
+  const handleNames = opts.handles ?? members.map((member) => member.memberName)
   const queryServicePresent = opts.queryService !== 'absent' && opts.queryService !== 'unwired'
   const { jobs, kills } = fakeJobs(opts.jobs ?? [])
   void kills
@@ -158,12 +162,15 @@ function makeGuard(opts: {
         ? {
             liveMembersOfLead: (leadSessionId: string) => (leadSessionId === LEAD ? members : []),
             // T12b-B1a activation 单形的句柄账：两枚句柄逐成员精确 dispose。
+            // T12b-F9b：`handles` 选项可少记若干名 = GAP 的可达构造。
             retainedActivationHandles: () => new Map<string, { childId: string; name: string; dispose(): Promise<void> }>(
-              members.map((member) => [member.memberName, {
-                childId: `child-${member.memberName}`,
-                name: member.memberName,
-                dispose: async () => { channel.disposeCalls.push(member.memberName) },
-              }]),
+              members
+                .filter((member) => handleNames.includes(member.memberName))
+                .map((member) => [member.memberName, {
+                  childId: `child-${member.memberName}`,
+                  name: member.memberName,
+                  dispose: async () => { channel.disposeCalls.push(member.memberName) },
+                }]),
             ),
           }
         : undefined),
@@ -205,25 +212,50 @@ const TEAM_NOTE_PREFIX = `[omo-hooks] ${STOP_CONTINUATION_GUARD_ID} team NOTE:`
 // option to every test it collects (runner: inherit repeats, retry, timeout
 // from suite), so one option per top-level describe covers the whole file.
 describe('P5-T9 team branch — team present: call order, markers, jobs coexistence', { timeout: 20_000 }, () => {
-  it('interrupts every member in roster order under ancestor authority, then initiates ONE drain with the interrupted ids', () => {
-    const { guard, channel } = makeGuard({ members })
+  // ── T12b-F9b（ARB-5 Q3-A）：正常路径 = **逐 activation 精确 dispose**，整树
+  // drainDescendants([lead]) **一次都不开**。旧断言（dispose×2 + drain×1）钉的
+  // 正是 ARB-5 判掉的旧语义：整树 drain 把 lead 永久塞进 closingRoots，该 root
+  // 后续一切委派抛 DRAINING 并连坐非本队孩子——而 `/stop-continuation` 不拦
+  // 显式 prompt（drive.mjs:31493-31495），命令渲染也只说 continuation 停止
+  //「until it is cleared or the session ends」（commands/stop-continuation.ts:
+  // 139-155）。强度不放松：成员关闭的路径断言从「drain」换成「每枚句柄恰一次
+  // 精确 dispose + 零整树 drain + 无 GAP + 无 DRAINING 宣称」，另加负向：日志
+  // 不得再说会话已关闭。
+  it('interrupts every member in roster order under ancestor authority, then disposes each activation precisely and fires NO whole-tree drain', async () => {
+    const { guard, channel, logs } = makeGuard({ members })
     const outcome = guard.stop(LEAD)
     // 逐成员 interrupt，行序 = 查询面行序；authority = ancestor + 活体精确实例。
     expect(channel.interrupts.map((i) => i.targetSessionId)).toEqual(['child-analyst', 'child-builder'])
     expect(channel.interrupts.every((i) => i.authorityKind === 'ancestor')).toBe(true)
     expect(channel.interrupts.every((i) => i.agent !== undefined)).toBe(true)
-    // T12b-B1a 单形：逐成员精确 dispose 各一次 + 整树兜底 drainDescendants
-    // 恰一次（入参 = 活体 lead 单例）。drainContinuableChildren 已无脸可循。
+    // T12b-F9b 单形：逐成员精确 dispose 各一次；**整树兜底零次**。
     expect(channel.disposeCalls).toEqual(['analyst', 'builder'])
-    expect(channel.drains).toHaveLength(1)
-    expect(channel.drains[0]!.parents).toHaveLength(1)
-    expect((channel.drains[0]!.parents[0] as { id?: string }).id).toBe(LEAD)
-    // verdict 同步在场。
+    expect(channel.drains).toHaveLength(0)
+    // verdict 同步在场：drainInitiated=false = 没发起整树 drain（不是"没开火"）。
     expect(outcome.team?.teamServicePresent).toBe(true)
     expect(outcome.team?.teamRunId).toBe('run-1')
     expect(outcome.team?.interruptedMemberSessionIds).toEqual(['child-analyst', 'child-builder'])
     expect(outcome.team?.interruptFailedMemberSessionIds).toEqual([])
-    expect(outcome.team?.drainInitiated).toBe(true)
+    expect(outcome.team?.drainInitiated).toBe(false)
+    expect(outcome.team?.disposeInitiatedMemberNames).toEqual(['analyst', 'builder'])
+    expect(outcome.team?.activationLedgerGapMemberNames).toEqual([])
+    // 成员关闭 / 账清的异步出口：join 后 dispose 两枚各恰一次、失败桶空、出口 true。
+    await expect(outcome.team?.teamDrain).resolves.toBe(true)
+    expect(outcome.team?.disposeFailedMemberNames).toEqual([])
+    // 正常精确路径的收摊行在场（精确 marker），且**不**宣称 DRAINING/会话关闭。
+    const settled = logs.filter((line) => line.includes('drain settled'))
+    expect(settled).toHaveLength(1)
+    expect(settled[0]).toContain('resident member activation(s)')
+    expect(settled[0]).toContain('NO whole-tree drain')
+    expect(settled[0]).toContain('stays open for new delegation')
+    expect(logs.some((line) => line.includes('DRAINING'))).toBe(false)
+    expect(logs.some((line) => line.includes('whole-tree backstop drainDescendants'))).toBe(false)
+    // 汇总行如实说出「兜底 NOT initiated (precise-dispose-only)」。
+    const summary = logs.filter((line) => line.includes('activation arm:'))
+    expect(summary).toHaveLength(1)
+    expect(summary[0]).toContain('2 precise dispose(s) initiated')
+    expect(summary[0]).toContain('ledger GAP 0')
+    expect(summary[0]).toContain('whole-tree backstop NOT initiated (precise-dispose-only')
   })
 
   it('the jobs cascade coexists and the two marker families are mutually exclusive strings', async () => {
@@ -245,39 +277,78 @@ describe('P5-T9 team branch — team present: call order, markers, jobs coexiste
     // 降级 NOTE 一条都不出现（happy path 反向断言）。
     expect(logs.some((line) => line.startsWith(TEAM_NOTE_PREFIX))).toBe(false)
     expect(logs.some((line) => line.includes('drain FAILED'))).toBe(false)
-    // drain settle 后自己的 marker 行落地（异步出口可观察）。
-    channel.drainControl.settle()
+    // T12b-F9b：正常精确路径的 settle 由 dispose 尾巴落地（不再有整树 drain
+    // 可控 promise 可 settle）——join 出口后精确 marker 行落地、两枚句柄各一次。
     await outcome.team?.teamDrain
+    expect(channel.disposeCalls).toEqual(['analyst', 'builder'])
+    expect(channel.drains).toHaveLength(0)
     expect(logs.some((line) => line.includes('drain settled') && line.includes('run-1'))).toBe(true)
+    expect(logs.some((line) => line.includes('resident member activation(s)') && line.includes('run-1'))).toBe(true)
   })
 
-  it('the drain settles AFTER stop() returned — the synchronous contract of NOTES-7 survives', () => {
-    const { guard, logs } = makeGuard({ members })
+  it('the drain settles AFTER stop() returned — the synchronous contract of NOTES-7 survives', async () => {
+    const { guard, logs, channel } = makeGuard({ members })
     let returned: StopContinuationOutcome | undefined
-    // stop() 必须同步返回（没有任何 await 点）；drain 此刻仍 pending。
+    // stop() 必须同步返回（没有任何 await 点）；dispose 尾巴此刻仍未 join。
     const call = () => {
       returned = guard.stop(LEAD)
     }
     call()
     expect(returned).toBeDefined()
-    expect(returned!.team?.drainInitiated).toBe(true)
+    // T12b-F9b：drainInitiated=false（没发起整树 drain），但精确 dispose 已
+    // **同步发起**了（两枚）——异步尾巴挂在 teamDrain 上。
+    expect(returned!.team?.drainInitiated).toBe(false)
+    expect(returned!.team?.disposeInitiatedMemberNames).toEqual(['analyst', 'builder'])
+    expect(channel.disposeCalls).toEqual(['analyst', 'builder'])
     // stop 返回时日志里只有发起行，没有 settle 行——settle 是异步尾巴。
     expect(logs.some((line) => line.includes('drain settled'))).toBe(false)
     expect(returned!.team?.teamDrain).toBeInstanceOf(Promise)
   })
 
-  it('a rejected drain is loud-but-non-fatal: its own FAILED marker, the promise resolves false', async () => {
-    const { guard, logs, channel } = makeGuard({ members })
+  it('a dispose failure is loud-but-non-fatal: its own FAILED marker, the joined exit resolves false, and no whole-tree drain is used as a cover-up', async () => {
+    // T12b-F9b：整树 drain 不再挂在正常路径上，所以「抛」的可达形状是**精确
+    // dispose 抛错**（旧用例用整树 drain 的 reject 表同一个诚实出口）。
+    const logs: string[] = []
+    const disposed: string[] = []
+    const drains: unknown[][] = []
+    const guard = createStopContinuationGuard({
+      readJobs: () => fakeJobs([]).jobs,
+      readTeamQuery: () => ({
+        liveMembersOfLead: (leadSessionId: string) => (leadSessionId === LEAD ? members : []),
+        retainedActivationHandles: () => new Map(members.map((member) => [member.memberName, {
+          childId: `child-${member.memberName}`,
+          name: member.memberName,
+          dispose: async () => {
+            disposed.push(member.memberName)
+            if (member.memberName === 'analyst') throw new Error('manager exploded')
+          },
+        }])),
+      }) as never,
+      readSubagents: () => ({
+        interrupt: () => undefined,
+        drainDescendants: async (parents: readonly unknown[]) => { drains.push([...parents]) },
+      }) as never,
+      readAgents: () => ({ get: (sessionId: string) => (sessionId === LEAD ? { id: LEAD } : undefined) }),
+      log: (line) => logs.push(line),
+    })
     const outcome = guard.stop(LEAD)
-    channel.drainControl.fail(new Error('manager exploded'))
     const settled = await outcome.team?.teamDrain
+    // NOTES-7 诚实出口：dispose 抛错 ⇒ join 出口 false（不是恒 true）。
     expect(settled).toBe(false)
-    expect(logs.some((line) => line.includes('team drain FAILED') && line.includes('manager exploded'))).toBe(true)
-    // FAILED 行仍带 team 前缀（marker 纪律：整族可 grep）。
-    expect(logs.filter((line) => line.includes('team drain FAILED')).every((line) => line.startsWith(TEAM_MARKER_PREFIX))).toBe(true)
+    expect(disposed).toEqual(['analyst', 'builder'])
+    // 异步桶只在 join 之后才是完整事实。
+    expect(outcome.team?.disposeFailedMemberNames).toEqual(['analyst'])
+    // 失败行带 team 前缀（marker 纪律：整族可 grep）+ 原始错误文本。
+    expect(logs.some((line) => line.includes('team dispose FAILED') && line.includes('manager exploded'))).toBe(true)
+    expect(logs.filter((line) => line.includes('team dispose FAILED')).every((line) => line.startsWith(TEAM_MARKER_PREFIX))).toBe(true)
+    // dispose fault **不**自动扩大成整树关停（team_delete 的 MU-1 同构纪律）。
+    expect(drains).toHaveLength(0)
+    expect(outcome.team?.drainInitiated).toBe(false)
+    // 失败时不打「resident member activation(s) … released」——不许冒报已释放。
+    expect(logs.some((line) => line.includes('resident member activation(s)'))).toBe(false)
   })
 
-  it('one member whose interrupt throws goes to its own bucket; the rest keep going; drain carries only the interrupted ids', () => {
+  it('one member whose interrupt throws goes to its own bucket; the rest keep going; a zero-GAP stop still fires NO whole-tree drain', () => {
     const { guard, logs, channel } = makeGuard({ members })
     channel.interruptBehavior = (targetSessionId: string) => {
       if (targetSessionId === 'child-analyst') throw new Error('UNAUTHORIZED: not a live target of this parent')
@@ -285,9 +356,11 @@ describe('P5-T9 team branch — team present: call order, markers, jobs coexiste
     const outcome = guard.stop(LEAD)
     expect(outcome.team?.interruptedMemberSessionIds).toEqual(['child-builder'])
     expect(outcome.team?.interruptFailedMemberSessionIds).toEqual(['child-analyst'])
-    // 整树兜底与中断成败无关，照开一次（活体 lead 入参）。
-    expect(channel.drains).toHaveLength(1)
-    expect((channel.drains[0]!.parents[0] as { id?: string }).id).toBe(LEAD)
+    // T12b-F9b 改判（ARB-5 Q3-A）：interrupt 成败**不再**决定整树 drain——
+    // 句柄账全覆盖 ⇒ 零 GAP ⇒ 兜底一次都不开，收摊靠精确 dispose。
+    expect(channel.drains).toHaveLength(0)
+    expect(channel.disposeCalls).toEqual(['analyst', 'builder'])
+    expect(outcome.team?.drainInitiated).toBe(false)
     // 失败成员有自己的行，汇总行报出非零失败数（不谎报零失败）。
     expect(logs.some((line) => line.includes('interrupt child-analyst') && line.includes('UNAUTHORIZED'))).toBe(true)
     expect(logs.some((line) => line.includes('interrupted 1 member session(s)') && line.includes('interrupt failed 1'))).toBe(true)
@@ -395,8 +468,11 @@ describe('P5-T9 team branch — team absent: silence, zero channel calls (the re
     expect(channel.drains).toHaveLength(0)
   })
 
-  it('drainDescendants throwing SYNCHRONOUSLY = NOTE + teamDrain resolves false, stop never throws (guard cascadeTeamMembers step ⑥ sync-throw catch)', async () => {
-    const { guard, logs, channel } = makeGuard({ members, drainThrowsSync: true })
+  it('drainDescendants throwing SYNCHRONOUSLY on a GAP roster = NOTE + teamDrain resolves false, stop never throws (guard cascadeTeamMembers step ⑥ sync-throw catch)', async () => {
+    // T12b-F9b：整树 drain 只对 GAP 开火——所以「兜底同步抛」的可达形状是
+    // **句柄账缺人**（GAP）且脸上的方法一调用就抛。零 GAP 的正常路径根本
+    // 不碰这条臂（下面的 no-GAP 反向腿钉死这一点）。
+    const { guard, logs, channel } = makeGuard({ members, drainThrowsSync: true, handles: [] })
     let outcome: StopContinuationOutcome | undefined
     expect(() => {
       outcome = guard.stop(LEAD)
@@ -405,9 +481,12 @@ describe('P5-T9 team branch — team absent: silence, zero channel calls (the re
     expect(channel.interrupts).toHaveLength(2)
     expect(channel.drains).toHaveLength(0)
     const noteLines = logs.filter((line) => line.startsWith(TEAM_NOTE_PREFIX))
-    expect(noteLines).toHaveLength(1)
-    expect(noteLines[0]).toContain('drain could not even be initiated')
-    expect(noteLines[0]).toContain('2 interrupted member(s) stay resident')
+    // GAP 具名 NOTE + 「连试都没试上」的兜底 NOTE。
+    expect(noteLines).toHaveLength(2)
+    expect(noteLines.some((line) => line.includes('activation ledger GAP'))).toBe(true)
+    expect(noteLines.some((line) => line.includes('drain could not even be initiated'))).toBe(true)
+    expect(noteLines.some((line) => line.includes('2 interrupted member(s) stay resident'))).toBe(true)
+    expect(outcome!.team?.activationLedgerGapMemberNames).toEqual(['analyst', 'builder'])
     expect(outcome!.team?.drainInitiated).toBe(false)
     // 异步出口仍然可 join 且落 false——never-reject 契约对同步抛同样成立。
     await expect(outcome!.team?.teamDrain).resolves.toBe(false)
@@ -608,8 +687,8 @@ function makeRc2Fixture(opts: {
 }
 
 describe('P6.5-T10-B2 cascadeTeamMembers — the activation arm (0.2.2-rc.2)', { timeout: 20_000 }, () => {
-  it('per-member interrupt + dispose×1 per handle + drainDescendants([lead]) exactly once (activation arm only)', async () => {
-    const { guard, spy, logs, leadAgent: leadAgent_ref } = makeRc2Fixture({
+  it('per-member interrupt + dispose×1 per handle, and NO drainDescendants on the normal path (T12b-F9b / ARB-5 Q3-A precise-dispose-only)', async () => {
+    const { guard, spy, logs } = makeRc2Fixture({
       activationNames: { analyst: 'analyst', builder: 'builder' },
     })
     const outcome = guard.stop(LEAD)
@@ -617,15 +696,23 @@ describe('P6.5-T10-B2 cascadeTeamMembers — the activation arm (0.2.2-rc.2)', {
     expect(spy.interrupts).toEqual(['child-analyst', 'child-builder'])
     expect(outcome.team?.interruptedMemberSessionIds).toEqual(['child-analyst', 'child-builder'])
     expect(outcome.team?.disposeInitiatedMemberNames).toEqual(['analyst', 'builder'])
-    expect(spy.backstopCalls).toHaveLength(1)
-    // 兜底入参 = 活体 lead 单例本身（同一引用，不是副本）。
-    expect(spy.backstopCalls[0]).toEqual([{ id: LEAD }])
-    expect(spy.backstopCalls[0]![0]).toBe(leadAgent_ref)
+    // **红证钉（ARB-5 Q3-A）**：句柄账全覆盖 ⇒ 零 GAP ⇒ 整树兜底**一次都不开**。
+    expect(spy.backstopCalls).toHaveLength(0)
     expect(spy.legacyDrainCalls).toBe(0)
-    expect(outcome.team?.drainInitiated).toBe(true)
+    // drainInitiated=false = 没发起整树 drain（与"发起了但失败"区分开）。
+    expect(outcome.team?.drainInitiated).toBe(false)
+    expect(outcome.team?.activationLedgerGapMemberNames).toEqual([])
     await expect(outcome.team?.teamDrain).resolves.toBe(true)
     expect(logs.filter((line) => line.includes('activation arm:'))).toHaveLength(1)
     expect(logs.filter((line) => line.includes('NOTE'))).toHaveLength(0)
+    // 正常精确路径**不宣称** DRAINING/关闭：「会话委派已关闭」只在兜底开火时说。
+    expect(logs.some((line) => line.includes('DRAINING'))).toBe(false)
+    expect(logs.some((line) => line.includes('whole-tree backstop drainDescendants([lead]) released'))).toBe(false)
+    // 精确收摊行：成员 activation 逐枚释放，明确 NO whole-tree drain。
+    const settled = logs.filter((line) => line.includes('drain settled'))
+    expect(settled).toHaveLength(1)
+    expect(settled[0]).toContain('resident member activation(s)')
+    expect(settled[0]).toContain('NO whole-tree drain')
     // join 之后才读异步桶（NOTES-7：同步 verdict 不冒充已落地的事实）。
     await outcome.team?.teamDrain
     expect([...(spy.disposeCalls.entries())]).toEqual([['analyst', 1], ['builder', 1]])
@@ -660,17 +747,22 @@ describe('P6.5-T10-B2 cascadeTeamMembers — the activation arm (0.2.2-rc.2)', {
     await expect(outcome.team?.teamDrain).resolves.toBe(true)
   })
 
-  it('a dispose failure resolves teamDrain false, marks its own FAILED line, and never suppresses the backstop', async () => {
+  it('a dispose failure resolves teamDrain false, marks its own FAILED line, and does NOT escalate to a whole-tree drain', async () => {
     const { guard, spy, logs } = makeRc2Fixture({
       activationNames: { analyst: 'analyst', builder: 'builder' },
       disposeFail: ['analyst'],
     })
     const outcome = guard.stop(LEAD)
     expect(outcome.team?.disposeInitiatedMemberNames).toEqual(['analyst', 'builder'])
-    expect(spy.backstopCalls).toHaveLength(1)
+    // T12b-F9b（MU-1 同构纪律）：dispose fault **不**自动扩大成整树关停——
+    // 兜底只为 GAP 开，而这里零 GAP。
+    expect(spy.backstopCalls).toHaveLength(0)
+    expect(outcome.team?.drainInitiated).toBe(false)
     await expect(outcome.team?.teamDrain).resolves.toBe(false)
     expect(outcome.team?.disposeFailedMemberNames).toEqual(['analyst'])
     expect(logs.filter((line) => line.includes('team dispose FAILED'))).toHaveLength(1)
+    // 失败时不冒报「已释放」。
+    expect(logs.some((line) => line.includes('resident member activation(s)'))).toBe(false)
   })
 
   it('a child-preset roster on a face WITHOUT drainDescendants interrupts nothing and degrades by name', () => {
@@ -741,19 +833,25 @@ describe('P6.5-T10-B2 cascadeTeamMembers — the activation arm (0.2.2-rc.2)', {
 
 // ── P6.5-T10-B2 修复轮 · F-1（双评审 R1-F1 / R2-F1 同判）────────────────────
 // 早退门的旧形 `interrupted==0 && gap==0` 在**句柄账非空**时误判"没树可收"：
-// dispose 已发起却不 join、`Promise.resolve(同步读的异步桶)` 恒 true、兜底静默
-// 跳过、无汇总 marker。修复=门加第三把尺子 `pendingDisposes.length === 0`。
-// 本 describe 钉三条：
-//   ① 探针形态（R1/R2 指定）：全员 interrupt 抛错 + analyst dispose 抛错
-//      ⇒ **teamDrain 必须 false** + 兜底恰一次开火 + 汇总 marker 在场；
-//   ② 同门下的正态：全员 interrupt 抛错但 dispose 全成功 ⇒ 兜底照开、出口落
-//      true（收摊判据与 interrupt 成败解耦，与 team_delete 臂同构）；
-//   ③ 兜底自己 reject 时 join 出口同样落 false + 具名 FAILED marker。
-// 契约钉（三支共用）：`disposeInitiated > 0 ⇒ drainInitiated === true`——早退
-// 支在句柄账非空时不可达（第三把尺子），异步出口只能出自 join 全部尾巴的
-// 合成出口（NOTES-7：true = 驻留已全部释放，不许冒报）。
+// dispose 已发起却不 join、`Promise.resolve(同步读的异步桶)` 恒 true、无汇总
+// marker。修复=门加第三把尺子 `pendingDisposes.length === 0`——它到今天仍是
+// 本 describe 的全部理由，**与整树 drain 无关**。
+//
+// T12b-F9b（ARB-5 Q3-A）改判了「谁开兜底」：整树 drainDescendants([lead]) 只
+// 为 ledger GAP 开火，dispose 一发起就开兜底是 ARB-5 判掉的旧语义（它把 root
+// 永久闭闸）。所以本 describe 的钉从「兜底开火」搬成**同一个诚实出口**的
+// 三条可达形状，强度不降：
+//   ① 探针形态（R1/R2 指定）：全员 interrupt 抛错 + analyst dispose 抛错 ⇒
+//      **teamDrain 必须 false** + 汇总 marker 在场 + 不早退不冒报；
+//   ② 同门下的正态：全员 interrupt 抛错但 dispose 全成功 ⇒ 出口落 true
+//      （收摊判据与 interrupt 成败解耦）；
+//   ③ GAP 形态（兜底唯一的合法开火面）：兜底自己 reject ⇒ join 出口落 false
+//      + 具名 FAILED marker（dispose 失败不吞掉兜底的失败）。
+// 契约钉（共用）：`disposeInitiated > 0 ⇒ teamDrain 必在`——早退支在句柄账
+// 非空时不可达（第三把尺子），异步出口只能出自 join 全部尾巴的合成出口
+// （NOTES-7：true = 驻留已全部释放，不许冒报）。
 describe('P6.5-T10-B2 F-1 fix — the activation arm never exits early while disposes are in flight', { timeout: 20_000 }, () => {
-  it('every interrupt fails + analyst dispose fails → teamDrain resolves FALSE, the backstop fires once, and the summary marker is present', async () => {
+  it('every interrupt fails + analyst dispose fails → teamDrain exists and resolves FALSE, no whole-tree drain, summary marker present', async () => {
     const { guard, spy, logs } = makeRc2Fixture({
       activationNames: { analyst: 'analyst', builder: 'builder' },
       interruptFail: ['child-analyst', 'child-builder'],
@@ -766,37 +864,38 @@ describe('P6.5-T10-B2 F-1 fix — the activation arm never exits early while dis
     expect(outcome.team?.interruptFailedMemberSessionIds).toEqual(['child-analyst', 'child-builder'])
     expect(outcome.team?.teardownShape).toBe('activation')
     // **第三把尺子的正面**：句柄账非空 ⇒ dispose 必发起 ⇒ 早退支不可达 ⇒
-    // drainInitiated 必为 true、兜底必开火（旧码在这两处同时撒谎）。
+    // 出口必在（旧码在这条 return 上把尾巴整根丢掉）。
     expect(outcome.team?.disposeInitiatedMemberNames).toEqual(['analyst', 'builder'])
-    expect(outcome.team?.drainInitiated).toBe(true)
-    expect(spy.backstopCalls).toHaveLength(1)
-    expect(spy.backstopCalls[0]).toEqual([{ id: LEAD }])
+    expect(outcome.team?.teamDrain).toBeInstanceOf(Promise)
+    // 零 GAP ⇒ 整树兜底不开（dispose fault 不扩大成整树关停）。
+    expect(outcome.team?.drainInitiated).toBe(false)
+    expect(spy.backstopCalls).toHaveLength(0)
     expect(spy.legacyDrainCalls).toBe(0)
     // NOTES-7 契约：dispose 稍后失败 ⇒ 异步出口必须落 false，不许恒 true。
     await expect(outcome.team?.teamDrain).resolves.toBe(false)
     // 异步桶只在 join 之后才是完整事实（口径不变）。
     expect(outcome.team?.disposeFailedMemberNames).toEqual(['analyst'])
-    // 汇总 marker 补齐（R2-F1 缺口 ③）：这个形态下"兜底开火了/失败了"可 grep。
+    // 汇总 marker 补齐（R2-F1 缺口 ③）：这个形态可 grep，且如实说没开兜底。
     const summary = logs.filter((line) => line.includes('activation arm:'))
     expect(summary).toHaveLength(1)
     expect(summary[0]).toContain('interrupted 0 member session(s)')
-    expect(summary[0]).toContain('whole-tree backstop initiated')
+    expect(summary[0]).toContain('whole-tree backstop NOT initiated (precise-dispose-only')
     expect(summary[0]).toContain('interrupt failed 2')
     expect(summary[0]).toContain('2 precise dispose(s) initiated')
     expect(logs.filter((line) => line.includes('team dispose FAILED'))).toHaveLength(1)
     expect(logs.filter((line) => line.includes('NOTE'))).toHaveLength(0)
   })
 
-  it('every interrupt fails but every dispose succeeds → the backstop still fires once and the joined exit resolves TRUE', async () => {
+  it('every interrupt fails but every dispose succeeds → the joined exit resolves TRUE with zero whole-tree drain', async () => {
     const { guard, spy, logs } = makeRc2Fixture({
       activationNames: { analyst: 'analyst', builder: 'builder' },
       interruptFail: ['child-analyst', 'child-builder'],
     })
     const outcome = guard.stop(LEAD)
-    // 收摊判据与 interrupt 成败**解耦**：dispose 一发起就开兜底（team_delete
-    // 同族：有驻留事实要收就开火）。
-    expect(outcome.team?.drainInitiated).toBe(true)
-    expect(spy.backstopCalls).toHaveLength(1)
+    // 收摊判据与 interrupt 成败**解耦**：dispose 的 join 出口与 interrupt
+    // 成败无关（有驻留事实要收就收，只是收法从整树 drain 换成精确 dispose）。
+    expect(outcome.team?.drainInitiated).toBe(false)
+    expect(spy.backstopCalls).toHaveLength(0)
     expect(spy.disposeCalls.size).toBe(2)
     await expect(outcome.team?.teamDrain).resolves.toBe(true)
     expect(outcome.team?.disposeFailedMemberNames).toEqual([])
@@ -804,19 +903,112 @@ describe('P6.5-T10-B2 F-1 fix — the activation arm never exits early while dis
     expect(summary).toHaveLength(1)
     expect(summary[0]).toContain('dispose failed 0')
     expect(summary[0]).toContain('interrupt failed 2')
+    expect(summary[0]).toContain('whole-tree backstop NOT initiated')
   })
 
-  it('the backstop itself rejecting resolves the joined exit FALSE with its own FAILED marker (interrupts failing does not mute it)', async () => {
+  it('the GAP backstop itself rejecting resolves the joined exit FALSE with its own FAILED marker (dispose success does not mute it)', async () => {
+    // T12b-F9b：兜底唯一的开火面是 GAP——所以这条腿用**句柄账缺人**构造。
     const { guard, spy, logs } = makeRc2Fixture({
       activationNames: { analyst: 'analyst', builder: 'builder' },
+      handles: ['analyst'],
       interruptFail: ['child-analyst', 'child-builder'],
       backstopFail: true,
     })
     const outcome = guard.stop(LEAD)
+    expect(outcome.team?.activationLedgerGapMemberNames).toEqual(['builder'])
     expect(spy.backstopCalls).toHaveLength(1)
+    expect(spy.backstopCalls[0]).toEqual([{ id: LEAD }])
     expect(outcome.team?.drainInitiated).toBe(true)
     await expect(outcome.team?.teamDrain).resolves.toBe(false)
     expect(logs.filter((line) => line.includes('team drain FAILED'))).toHaveLength(1)
     expect(logs.filter((line) => line.includes('team dispose FAILED'))).toHaveLength(0)
+  })
+})
+
+// ── T12b-F9b（ARB-5 Q3-A）· 语义分界的最后一根钉：**「会话委派已关闭」只在
+// 兜底开火时说**。正常精确路径不宣称 DRAINING（会话未关闭、显式 prompt 之后
+// 仍可委派）；GAP 兜底路径必须明示 DRAINING + 连坐。两条腿互为反证。
+describe('T12b-F9b — the "delegation closed / DRAINING" sentence is GAP-only', { timeout: 20_000 }, () => {
+  it('the precise-dispose path never claims the session is closed', async () => {
+    const { guard, logs } = makeRc2Fixture({
+      activationNames: { analyst: 'analyst', builder: 'builder' },
+    })
+    guard.stop(LEAD)
+    await Promise.resolve()
+    // 反向断言（金丝雀纪律）：一条 DRAINING/CLOSED 宣称都不许出现。
+    expect(logs.some((line) => line.includes('DRAINING'))).toBe(false)
+    expect(logs.some((line) => line.includes('CLOSED'))).toBe(false)
+    expect(logs.some((line) => line.includes('further delegation'))).toBe(false)
+  })
+
+  it('the GAP backstop path says DRAINING and names the collateral tree', async () => {
+    const { guard, logs } = makeRc2Fixture({
+      activationNames: { analyst: 'analyst', builder: 'builder' },
+      handles: ['analyst'],
+    })
+    const outcome = guard.stop(LEAD)
+    await outcome.team?.teamDrain
+    const gap = logs.filter((line) => line.includes('activation ledger GAP'))
+    expect(gap).toHaveLength(1)
+    expect(gap[0]).toContain('builder')
+    expect(gap[0]).toContain('DRAINING/CLOSED')
+    expect(gap[0]).toContain('further delegation on this root throws DRAINING')
+    expect(gap[0]).toContain('non-team children of the same tree were drained too')
+    // 兜底自己的落地行（与精确收摊行分族，可 grep 区分）。
+    const backstopSettled = logs.filter((line) => line.includes('whole-tree backstop drainDescendants([lead]) released'))
+    expect(backstopSettled).toHaveLength(1)
+    expect(backstopSettled[0]).toContain('DRAINING')
+    // 兜底开火时汇总行说的是**已发起**（不是 NOT initiated），且明示 DRAINING。
+    const summary = logs.filter((line) => line.includes('activation arm:'))
+    expect(summary).toHaveLength(1)
+    expect(summary[0]).toContain('whole-tree backstop initiated (GAP backstop: this root is DRAINING')
+    expect(summary[0]).not.toContain('precise-dispose-only: the session stays open')
+  })
+})
+
+// ── T12b-F9d（ARB-5 自查 F9C-2）· **GAP 反钉**：兜底开火的那一次运行，收摊
+// 话术只有一个终态。旧形 `if (allOk) precise/no-drain` 不看 `backstopFired`，
+// 于是「drains=1 + DRAINING」与「NO whole-tree drain; this session stays open」
+// 在同一次运行里同现（实锤 `arb-5/f9c-gap-log-probe.log`）。本 describe 用**独立
+// 探针形状**（GAP 成员 + 兜底成功 + 精确 dispose 成功 ⇒ old `allOk` 为 true）
+// 钉死：precise/no-drain 句必须缺席、兜底收摊句必须在场、两者不得同现。
+describe('T12b-F9d — a GAP backstop run never ALSO claims "NO whole-tree drain / stays open"', { timeout: 20_000 }, () => {
+  it('GAP + backstop success: the precise/no-drain close-out line is ABSENT, the backstop close-out line is PRESENT', async () => {
+    const { guard, logs, spy } = makeRc2Fixture({
+      // 两成员在册、只有 analyst 有句柄 ⇒ builder 是 GAP ⇒ 兜底必开火；
+      // 兜底与 analyst 的 dispose 都成功 ⇒ 旧 `allOk` = true（矛盾句可达面）。
+      activationNames: { analyst: 'analyst', builder: 'builder' },
+      handles: ['analyst'],
+    })
+    const outcome = guard.stop(LEAD)
+    const settled = await outcome.team?.teamDrain
+    expect(settled).toBe(true)
+    // 前置：兜底**真开火**（drain 计数 = 1）且发生了 DRAINING 宣称。
+    expect(spy.backstopCalls).toHaveLength(1)
+    expect(logs.some((line) => line.includes('DRAINING'))).toBe(true)
+    // 反钉（F9C-2）：整次运行**不得**出现 precise/no-drain 取消摊话术。
+    expect(logs.filter((line) => line.includes('NO whole-tree drain'))).toHaveLength(0)
+    expect(logs.filter((line) => line.includes('stays open for new delegation'))).toHaveLength(0)
+    expect(logs.filter((line) => line.includes('precise dispose, NO whole-tree drain'))).toHaveLength(0)
+    // 正钉：GAP 兜底自己的收摊句在场（且不宣称"会话开放"）。
+    const gapClose = logs.filter((line) => line.includes('NOT a precise-only close-out'))
+    expect(gapClose).toHaveLength(1)
+    expect(gapClose[0]).toContain('DRAINING')
+    expect(gapClose[0]).toContain('NOT a precise-only close-out')
+    // 同一次运行的终态语汇互斥：no-drain 句 0 条 ⇔ DRAINING 句 ≥1 条。
+    expect(logs.some((line) => line.includes('drain settled — resident member activation(s)'))).toBe(false)
+  })
+
+  it('control: the zero-GAP precise path keeps the precise/no-drain line and never the GAP close-out line', async () => {
+    const { guard, logs, spy } = makeRc2Fixture({
+      activationNames: { analyst: 'analyst', builder: 'builder' },
+    })
+    const outcome = guard.stop(LEAD)
+    expect(await outcome.team?.teamDrain).toBe(true)
+    expect(spy.backstopCalls).toHaveLength(0)
+    expect(logs.filter((line) => line.includes('drain settled — resident member activation(s)'))).toHaveLength(1)
+    expect(logs.some((line) => line.includes('NO whole-tree drain; this session stays open for new delegation'))).toBe(true)
+    expect(logs.filter((line) => line.includes('NOT a precise-only close-out'))).toHaveLength(0)
+    expect(logs.some((line) => line.includes('DRAINING'))).toBe(false)
   })
 })

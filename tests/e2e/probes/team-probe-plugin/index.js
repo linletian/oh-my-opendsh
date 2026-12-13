@@ -21,7 +21,11 @@
 // 零 @deepseek-ai import（q5b/omo 插件同构纪律），duck-typed ctx；`jobs` 经
 // ctx.get 惰性取（未挂载时如实 ok:false + 具名 detail，绝不冒充空面）。
 export const name = 'team-probe-plugin'
-export const inject = ['agents', 'subagents', 'tools']
+// T12b-F9f：`sessions` 必须显式 inject——否则 `ctx.get('sessions')` 在插件自己的
+// scope 里拿不到宿主 SessionStore，`sessionInStore` 恒 false（真机诊断实锤：一个
+// 安静探针被当成真副作用，把 sisyphus 的 mock 队列整体推后一拍）。`agents` 同理
+// 已列（residency 第二把尺子）。
+export const inject = ['agents', 'sessions', 'subagents', 'tools']
 
 const log = (msg) => console.log(`[team-probe-plugin] ${msg}`)
 
@@ -32,6 +36,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 // 断言。改这里 = 改取证协议，drive 侧的 reader 必须同 commit 对齐。
 const DESCENDANTS_MARKER = 'TEAM-PROBE-DESCENDANTS_JSON='
 const JOBS_MARKER = 'TEAM-PROBE-JOBS_JSON='
+// T12b-F9f：冷恢复真机腿的取证 marker（`team_probe_residency`）。
+const RESIDENCY_MARKER = 'TEAM-PROBE-RESIDENCY_JSON='
 
 export function apply(ctx) {
   log('loaded')
@@ -212,5 +218,103 @@ export function apply(ctx) {
     },
   })
 
-  log('tools registered: team_probe_list_descendants, team_probe_jobs_list')
+  // ── team_probe_residency ───────────────────────────────────────────────────
+  // T12b-F9f（ARB-5 F9-FINAL 唯一阻断）真机取证面：**一次采样**里同时读三把
+  // 事实，供 drive 判「成员此刻是不是活体」：
+  //   1. `ctx.subagents.listDescendants(root)`——catalog 行 + 每行 `activity`
+  //      （宿主逐字 `sessions.get(id) === undefined ? 'inactive' : 'running'`，
+  //      dsh-subagent list-children.ts:122）。catalog 是 append-only 持久投影，
+  //      **行在场不等于活体**：dispose 后行仍在（inactive）、重启 adopt 后旧行
+  //      重投影（inactive）——这正是 F9d 判错的形状，本探针让它在真机上可见；
+  //   2. `ctx.sessions.get(id)`——宿主 **SessionStore**（内存态 store）里这一刻
+  //      有没有这枚会话对象，即 activity 列的事实来源；
+  //   3. `ctx.agents.get(id)`——root Agent registry（rc.2 activation child 从不
+  //      入册；team-status.ts:239 的 member.resident 用的就是这一面）。
+  // 只读：零 interrupt、零 drain、零写盘。
+  ctx.tools.register({
+    name: 'team_probe_residency',
+    description: 'T12b-F9f probe: read one consistent residency sample for the caller-rooted subagent tree — ctx.subagents.listDescendants rows (with the host-stamped activity column), ctx.sessions.get(sessionId) per row, and ctx.agents.get(sessionId) per row — so the driver can prove live-vs-historical row discrimination on the REAL host face instead of trusting a fixture.',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      required: [],
+      properties: {},
+    },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['ok', 'rootSessionId', 'rowCount', 'rows', 'failure'],
+        properties: {
+          ok: { type: 'boolean' },
+          rootSessionId: { type: 'string' },
+          rowCount: { type: 'integer' },
+          rows: {
+            type: 'array',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['id', 'parentId', 'depth', 'kind'],
+              properties: {
+                id: { type: 'string' },
+                parentId: { type: 'string' },
+                depth: { type: 'integer' },
+                kind: { type: 'string' },
+                activity: { type: 'string' },
+                mode: { type: 'string' },
+                sessionInStore: { type: 'boolean' },
+                registryAgent: { type: 'boolean' },
+              },
+            },
+          },
+          failure: { type: 'string' },
+        },
+      },
+      render: (_args, value) => [
+        { type: 'text', text: `TEAM-PROBE-RESIDENCY ok=${value.ok} rows=${value.rowCount}${value.failure === '' ? '' : ` failure=${value.failure}`}` },
+        { type: 'text', text: `${RESIDENCY_MARKER}${JSON.stringify(value.rows)}` },
+      ],
+    },
+    async execute(_args, exec) {
+      const sender = exec.agent
+      if (sender === undefined) throw new Error('team_probe_residency: exec.agent is undefined')
+      const rootSessionId = String(sender.id)
+      const sessions = ctx.get?.('sessions')
+      const agents = ctx.get?.('agents')
+      let rows = []
+      let failure = ''
+      try {
+        exec.signal?.throwIfAborted?.()
+        const listed = await ctx.subagents.listDescendants(rootSessionId, exec.signal)
+        rows = listed.map((row) => {
+          const id = String(row.id)
+          let sessionInStore = false
+          let registryAgent = false
+          try {
+            sessionInStore = sessions?.get?.(id) !== undefined
+          } catch { sessionInStore = false }
+          try {
+            registryAgent = agents?.get?.(id) !== undefined
+          } catch { registryAgent = false }
+          return {
+            id,
+            parentId: String(row.parentId),
+            depth: Number(row.depth),
+            kind: String(row.kind),
+            activity: String(row.activity ?? 'none'),
+            ...row.mode === undefined ? {} : { mode: String(row.mode) },
+            sessionInStore,
+            registryAgent,
+          }
+        })
+      } catch (error) {
+        // 服务面坏了不静默：ok:false + 具名 failure 进 JSON，drive 判红。
+        failure = error instanceof Error ? error.message : String(error)
+      }
+      log(`team_probe_residency root=${rootSessionId} rows=${rows.length}${failure === '' ? '' : ` error=${failure}`}`)
+      return { ok: failure === '', rootSessionId, rowCount: rows.length, rows, failure }
+    },
+  })
+
+  log('tools registered: team_probe_list_descendants, team_probe_jobs_list, team_probe_residency')
 }
