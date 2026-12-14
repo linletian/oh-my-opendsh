@@ -54,20 +54,23 @@
 # cutoff, which freezes the whole resolved tree (transitives included).
 #
 # THE CUTOFF IS A SAFE POINT, NOT A PUBLISH INSTANT (PR #9 round 2; recomputed
-# for 0.2.0-rc.2 at the T12b cutover). npm applies `--before` PER PACKAGE
-# (`Date.parse(time[ver]) <= before`), and the dsh monorepo does not publish its
-# family atomically, so the cutoff must lie strictly between the pinned version's
-# FAMILY-MAX publish instant (an inclusive lower bound) and its SUCCESSOR
-# family's MIN publish instant (an exclusive upper bound) — successor picked by
-# PUBLISH TIME from the registry's own time map, never by semver order. For
-# 0.2.0-rc.2 (registry `npm view @deepseek-ai/dsh time`, read this round):
-# target 2026-09-29T09:56:27.792Z, earliest-later version 0.2.1-alpha.1 at
-# 2026-10-03T04:53:22.343Z; the committed 2026-10-01T07:24:55.067Z is the
-# midpoint, verified by a REAL `npm install --package-lock-only` at exactly that
-# cutoff: 278/278 @deepseek-ai/dsh* lock entries at 0.2.0-rc.2, any depth
-# (scripts/bump-dsh.sh's own family_verdict → `ok`). Historical note, kept as
-# history: the previous cutoff 2026-09-10T09:05:02.041Z was the 0.1.5-rc.1
-# midpoint (231/231 at rc.1) — it sits BEFORE 0.2.0-rc.2's publish instant and
+# for 0.2.2-rc.2 by scripts/bump-dsh.sh at the T12b bump — the BUMP-R2 round
+# recomputed it from the registry time map and re-verified the frozen tree). npm
+# applies `--before` PER PACKAGE (`Date.parse(time[ver]) <= before`), and the
+# dsh monorepo does not publish its family atomically, so the cutoff must lie
+# strictly between the pinned version's FAMILY-MAX publish instant (an inclusive
+# lower bound) and its SUCCESSOR family's MIN publish instant (an exclusive
+# upper bound) — successor picked by PUBLISH TIME from the registry's own time
+# map, never by semver order. For 0.2.2-rc.2 (registry `npm view
+# @deepseek-ai/dsh time`, read this round): target 2026-11-12T02:16:12.076Z,
+# earliest-later version 0.2.2-rc.3 at 2026-11-13T08:05:45.455Z; the committed
+# 2026-11-12T17:10:58.765Z is the midpoint, verified by a REAL
+# `npm install --package-lock-only` at exactly that cutoff: 327/327
+# @deepseek-ai/dsh* lock entries at 0.2.2-rc.2, any depth (scripts/bump-dsh.sh's
+# own family_verdict → `ok`). Historical notes, kept as history: the previous
+# cutoff 2026-10-01T07:24:55.067Z was the 0.2.0-rc.2 midpoint (278/278 at
+# 0.2.0-rc.2), and before that 2026-09-10T09:05:02.041Z was the 0.1.5-rc.1
+# midpoint (231/231 at rc.1) — both sit BEFORE 0.2.2-rc.2's publish instant and
 # would ETARGET this install line; never reuse a cutoff across generations.
 # This is where the pin discipline lands on the CI side;
 # .github/workflows/compat-probe.yml carries the same cutoff (gate 7 d09
@@ -94,7 +97,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  DSH_VERSION: 0.2.0-rc.2
+  DSH_VERSION: 0.2.2-rc.2
   PNPM_VERSION: 11.9.0
 
 jobs:
@@ -125,7 +128,7 @@ jobs:
           # --before is load-bearing: the exact version pin alone leaves every
           # caret-ranged transitive floating (see the D7 header note). Keep this
           # cutoff identical to compat-probe.yml's and re-verify it on a bump.
-          npm install --global "@deepseek-ai/dsh@${DSH_VERSION}" --before=2026-10-01T07:24:55.067Z
+          npm install --global "@deepseek-ai/dsh@${DSH_VERSION}" --before=2026-11-12T17:10:58.765Z
           dsh --version
 
       - name: gate 1 — typecheck
@@ -134,9 +137,115 @@ jobs:
       - name: gate 2 — unit tests
         run: pnpm vitest run
 
-      - name: gate 3 — mock-LLM e2e
-        run: pnpm test:e2e
+      # Gate 3 runs the ACTIVATION face — T12b-B1c (DP-3): activation is now the
+      # driver's OWN default (tests/e2e/mock-llm-server.mjs resolveE2eShape flips
+      # an unset OMO_E2E_SHAPE to activation; legacy is deleted), so the shape env
+      # knobs are GONE from this step. One shape the driver cannot drift; one
+      # fewer knob to disagree with this gate's own contract below.
+      #
+      # WAIVER RETIRED (owner ruling 2026-12-10, T12b-F8): the known-red waiver
+      # roster that sat on this step is RETIRED, because the red set emptied
+      # itself — G-B1 fixed plugin-side at F2 (ARB-4 C1), G-B2 retired WITH its
+      # scenario and its hook at F7, G-B3 re-drawn green onto rc.2's real
+      # absent-tool face (R2-三.2c), G-B4 turned green at F7 once the honest
+      # fixture lane landed. `continue-on-error` is therefore GONE: gate 3 is an
+      # ordinary first-failure gate again — the driver's own non-zero exit fails
+      # this step and the JOB, exactly like gates 1-2 and 4-8. What gate 3
+      # requires now is FULL GREEN: 47 PASS / 0 RED / 47 with skipped 0, asserted
+      # by the verification step below (counts, not prose).
+      - name: gate 3 — mock-LLM e2e (activation face — FULL GREEN required)
+        env:
+          OMO_GATE3_LOG: ${{ runner.temp }}/gate3-e2e.log
+        run: |
+          # The log is a REDIRECT, not a pipe, and that is load-bearing: the
+          # driver flushes its ~450KB machine-readable verdict and then calls
+          # process.exit() (drive.mjs:34375). A pipe write is ASYNC and can be
+          # truncated by exit() before the tail lands (observed locally
+          # ACT-D5: the tee'd log ended mid-verdict with no scenarioCounts),
+          # while a regular-file write is synchronous and complete. The job log
+          # still shows everything, via the cat after the run; the exit code is
+          # carried past `set -e` by the `|| rc=` guard, so the step exits with
+          # the driver's real code and THAT fails the job.
+          rc=0
+          pnpm test:e2e > "$OMO_GATE3_LOG" 2>&1 || rc=$?
+          cat "$OMO_GATE3_LOG"
+          exit $rc
 
+      # Gate 3 verification — the machine check of the FULL-GREEN contract that
+      # replaced the retired waiver (owner ruling 2026-12-10, T12b-F8). It reads
+      # the tee'd log from the step above and asserts 47 PASS / 0 RED / 47 total
+      # with skipped 0, and that the set of red scenario names is EMPTY. The
+      # roster constant is KEPT — as an EMPTY array, a retired name-list held
+      # here as a drift pin: the set-equality machinery below stays armed, so a
+      # red scenario is named by scenario and not only by a count, and any name
+      # re-added to the roster is an owner ruling, never a code edit. Design
+      # tradeoff registered in .omo/evidence/p65t12b/f8: the step is deliberately
+      # NOT flattened into a bare count diff, because the anti-truncation exit 2
+      # (a log whose verdict tail cannot be parsed is unauditable, not green),
+      # the sealed-skip channel, the tally-vs-rows cross-check and the twin-block
+      # diff below all still bite. The roster is a constant written into this
+      # step, not read from a ledger path, so the check is self-contained on the
+      # tracked face (a ledger file could move or be trimmed and take the
+      # assertion with it); scripts/ci-local.sh carries the identical block and
+      # diffs it against this one, so the twins cannot drift silently.
+      - name: gate 3 verification — 47/47 FULL GREEN with an EMPTY red set
+        env:
+          OMO_GATE3_LOG: ${{ runner.temp }}/gate3-e2e.log
+        run: |
+          # Preflight, before anything expensive: the verification logic itself
+          # must be the SAME in the workflow and in its local twin. Both files
+          # carry the block between the two markers below; if either is edited
+          # without the other, this fails before the roster is ever read.
+          OMO_G3_DIFF_SED='/^[[:space:]]*#[[:space:]]*: OMO-G3-VERIFY-BEGIN/,/^[[:space:]]*#[[:space:]]*: OMO-G3-VERIFY-END/p'
+          if ! diff -u \
+               <(sed -n "$OMO_G3_DIFF_SED" .github/workflows/ci.yml | sed 's/^[[:space:]]*//') \
+               <(sed -n "$OMO_G3_DIFF_SED" scripts/ci-local.sh | sed 's/^[[:space:]]*//') \
+             > "${TMPDIR:-/tmp}/omo-g3-verify-drift.$$.diff" 2>&1; then
+            echo "gate3-verify: FAIL — the gate 3 verification block has drifted between .github/workflows/ci.yml and scripts/ci-local.sh; the two are supposed to carry ONE judgement:" >&2
+            cat "${TMPDIR:-/tmp}/omo-g3-verify-drift.$$.diff" >&2
+            exit 2
+          fi
+          rm -f "${TMPDIR:-/tmp}/omo-g3-verify-drift.$$.diff"
+          #: OMO-G3-VERIFY-BEGIN — the judgement itself. Keep this block
+          #: D-accounting (T12b-F8 waiver retirement, owner ruling 2026-12-10): N=47 scenarios (48 minus D=1 — `empty-task-response-detector`'s e2e face retired WITH the hook, ARB-4 R2-三.2a/C4.1); pass=47, red=0, skipped=0 — FULL GREEN, no exceptions. The G-family roster is RETIRED, not transferred: G-B1 fixed plugin-side (ARB-4 C1), G-B2 retired WITH its scenario and its hook at F7, G-B3 re-drawn green onto rc.2's real absent-tool face (R2-三.2c), G-B4 green at F7 with the honest fixture lane. The roster below is therefore an EMPTY array kept as a drift pin — any red fails here, and re-populating it takes an owner ruling, never a code edit.
+          OMO_G_FAMILY_ROSTER='[]'
+          node --input-type=module -e '
+            import { readFileSync } from "node:fs"
+            const [logPath, rosterJson] = process.argv.slice(1)
+            const roster = JSON.parse(rosterJson)
+            let verdict = null
+            for (const line of readFileSync(logPath, "utf8").split("\n")) {
+              if (!line.includes(String.raw`"scenarioCounts"`)) continue
+              try { verdict = JSON.parse(line) } catch {}
+            }
+            const problems = []
+            if (verdict === null || !Array.isArray(verdict.scenarios) || typeof verdict.scenarioCounts !== "object" || verdict.scenarioCounts === null) {
+              console.error(`gate3-verify: FAIL — no parsable drive verdict JSON carrying scenarioCounts in ${logPath}; a verdict nobody can parse is a RED gate, never a green one`)
+              process.exit(2)
+            }
+            const sealedSkip = (s) => s.result === "SKIP" && s.skipReason === "sandbox-vanished"
+              && typeof s.bonus?.sandboxVanishedMidScenario === "string"
+            const reds = verdict.scenarios.filter((s) => s.result !== "PASS" && !sealedSkip(s)).map((s) => s.name)
+            const c = verdict.scenarioCounts
+            if (c.total !== 47) problems.push(`scenarioCounts.total=${c.total}, want 47 — the F7 scenario retirement moved the denominator; a fourth shape here is drift`)
+            if (c.pass !== 47) problems.push(`scenarioCounts.pass=${c.pass}, want 47 — gate 3 requires FULL GREEN since the waiver retired (owner ruling 2026-12-10)`)
+            if (c.red !== 0) problems.push(`scenarioCounts.red=${c.red}, want 0 — the roster is retired and EMPTY; any red at all is a hard RED`)
+            if (c.skipped !== 0) problems.push(`scenarioCounts.skipped=${c.skipped}, want 0 — a skipped scenario never reached a verdict and is not a pass`)
+            if (new Set(reds).size !== reds.length) problems.push(`duplicate scenario names among the reds: ${reds.join(", ")}`)
+            if (reds.length !== verdict.scenarios.filter((s) => s.result === "FAIL").length) problems.push("the driver counted a red that is not a FAIL row — the tally and the rows disagree")
+            const extras = reds.filter((n) => !roster.includes(n))
+            const missing = roster.filter((n) => !reds.includes(n))
+            if (extras.length > 0) problems.push(`red scenario(s) against a RETIRED and EMPTY roster — every red is hard RED: ${extras.join(", ")}`)
+            if (missing.length > 0) problems.push(`roster entries that did NOT report red — the retired roster is an EMPTY array, so a name living there is itself drift (owner ruling territory, never a code edit): ${missing.join(", ")}`)
+            if (verdict.result !== "PASS") problems.push(`the driver verdict itself reads ${verdict.result} while the gate 3 contract is FULL GREEN — one of the two moved`)
+            if (problems.length > 0) {
+              console.error(`gate3-verify: FAIL — gate 3 is not FULL GREEN (${reds.length} red reported: ${reds.join(", ")})`)
+              for (const p of problems) console.error(`gate3-verify:   · ${p}`)
+              process.exit(1)
+            }
+            console.log(`gate3-verify: PASS — ${c.pass} PASS / ${c.red} RED / ${c.total} total, skipped ${c.skipped}, red set EMPTY and equal to the retired (empty) roster — FULL GREEN, no exceptions`)
+          ' "${OMO_GATE3_LOG:?gate3-verify needs the tee log written by the gate 3 step}" "$OMO_G_FAMILY_ROSTER"
+          #: OMO-G3-VERIFY-END
       - name: gate 4 — doctor-lite
         run: node scripts/doctor-lite.mjs --json
 
@@ -149,9 +258,40 @@ jobs:
       - name: gate 7 — docs consistency
         run: node scripts/check-docs-consistency.mjs
 
+      # Gate 8's child-preset legs mount the rc.2 install tree. In CI that tree
+      # IS the one installed by the D7 step above, so its path is RESOLVED here
+      # through the same entry point scripts/run-proofs.sh:77-79 uses — doctor-
+      # lite's resolveDshNodeModules() (scripts/doctor-lite.mjs, exported and
+      # type-declared; walks up from the `dsh` binary, read-only) — and handed
+      # to gate 8 through $GITHUB_ENV. No runner layout is ever hardcoded HERE:
+      # an empty resolution fails this step LOUD (exit 2) before gate 8 starts.
+      # Stated accurately (BUMP-R2 delta review R-3): scripts/run-proofs.sh:150
+      # does carry its own default for an unset OMO_RC2_NODE_MODULES
+      # (/tmp/dsh-0.2.2-rc.2/node_modules). That fallback path is not produced
+      # by anything on a GitHub runner — nothing installs dsh there — so if the
+      # env ever failed to reach gate 8, run-proofs would fail loudly there too
+      # (missing tree), not silently mount a guessed directory. The loudness is
+      # therefore in TWO places on CI, and this step is the first one.
+      - name: resolve rc.2 install tree (gate 8 input)
+        run: |
+          NM="$(node --input-type=module -e "
+            import('./scripts/doctor-lite.mjs').then((m) => m.resolveDshNodeModules()).then((nm) => process.stdout.write(nm ?? ''))
+          " 2>/dev/null)"
+          if [ -z "$NM" ]; then
+            echo "cannot resolve the installed dsh's node_modules from the dsh binary" >&2
+            exit 2
+          fi
+          echo "OMO_RC2_NODE_MODULES=$NM" >> "$GITHUB_ENV"
+
       # Gate 8 (2026-09-10): the session-free PROOFS. They were manual-only and
       # rotted silently — concerto-mode-probe.sh's deny assertion survived six
       # days past the F1 change that invalidated it, and prove-route-logging.mjs
       # had three separate 0.1.5-rc.1 breaks. Zero LLM cost, no network, no boot.
+      # T12b-B1c (DP-3): run-proofs is single-form child-preset by default (the
+      # shape knob is deleted at T12b), so only the activation-tree locator
+      # OMO_RC2_NODE_MODULES is passed — it points the migrated legs at the rc.2
+      # tree resolved above, and is NOT a shape switch (run-proofs.sh:145-161).
       - name: gate 8 — session-free proofs
+        env:
+          OMO_RC2_NODE_MODULES: ${{ env.OMO_RC2_NODE_MODULES }}
         run: scripts/run-proofs.sh

@@ -69,6 +69,25 @@ export interface RouteEnvVars {
 export interface RosterEntry {
   /** 'oracle' — simultaneously the DSH toolName and the persona file basename. */
   readonly id: string
+  /**
+   * T3-B1 (phase6.5-plan.md §4.3 WP-2) — the row's OWN agent-preset id, and
+   * the PRODUCTION TRUTH SOURCE for it: `child-presets.ts` reads this field for
+   * every `PresetDefinition.id` (L263), every delegation row's `agentPreset`
+   * (L230) and every description (L179), so what is authored here is what gets
+   * registered. The 10 delegation rows author `omo-<seatId>`; the conductor row
+   * authors `concerto`, the ONE authored exception — its preset is the concerto
+   * mode preset whose id is `concerto` (not `omo-sisyphus`) and whose
+   * composition is the conductor composition, not a child (mirrors how
+   * `personaFile` is absent-by-design on this row rather than derived).
+   *
+   * `childPresetId()` is therefore NOT the production id source: it is a TEST
+   * INVARIANT — `tests/omo-agents/child-presets.test.ts` asserts, seat by seat,
+   * that `entry.presetId === childPresetId(entry.id)` for all 10 delegation
+   * rows and that the conductor's literal is `concerto`. A typo in one of these
+   * cells turns that assertion red instead of registering a phantom preset that
+   * the derived delegation rows could never resolve.
+   */
+  readonly presetId: string
   /** 'oracle-persona.md' under system-sections/ (absent on the conductor row). */
   readonly personaFile?: string
   /** The per-field env override pair, e.g. OMO_ORACLE_PROVIDER / OMO_ORACLE_MODEL. */
@@ -108,6 +127,8 @@ export interface RosterEntry {
 const ROSTER_ROWS = [
   {
     id: 'sisyphus',
+    // T3-B1 child-preset id (WP-2 single source): see RosterEntry.presetId.
+    presetId: 'concerto',
     // Route-only conductor row (see header): no personaFile / class / maxDepth.
     routeEnvVars: { provider: 'OMO_SISYPHUS_PROVIDER', model: 'OMO_SISYPHUS_MODEL' },
     // STRONG seat — deepseek-official / deepseek-v4-pro. OMO chain-head
@@ -120,6 +141,8 @@ const ROSTER_ROWS = [
   },
   {
     id: 'explore',
+    // T3-B1 child-preset id (WP-2 single source): see RosterEntry.presetId.
+    presetId: 'omo-explore',
     personaFile: 'explore-persona.md',
     routeEnvVars: { provider: 'OMO_EXPLORE_PROVIDER', model: 'OMO_EXPLORE_MODEL' },
     // FAST seat — deepseek (llm-pi-ai catalog route) / deepseek-flash. OMO
@@ -142,6 +165,8 @@ const ROSTER_ROWS = [
   },
   {
     id: 'hephaestus',
+    // T3-B1 child-preset id (WP-2 single source): see RosterEntry.presetId.
+    presetId: 'omo-hephaestus',
     personaFile: 'hephaestus-persona.md',
     routeEnvVars: { provider: 'OMO_HEPHAESTUS_PROVIDER', model: 'OMO_HEPHAESTUS_MODEL' },
     // STRONG seat — frontier autonomous deep worker. OMO chain head (roster
@@ -157,6 +182,8 @@ const ROSTER_ROWS = [
   },
   {
     id: 'oracle',
+    // T3-B1 child-preset id (WP-2 single source): see RosterEntry.presetId.
+    presetId: 'omo-oracle',
     personaFile: 'oracle-persona.md',
     routeEnvVars: { provider: 'OMO_ORACLE_PROVIDER', model: 'OMO_ORACLE_MODEL' },
     // STRONG seat — read-only high-IQ architecture/debug advisor. OMO chain
@@ -170,6 +197,8 @@ const ROSTER_ROWS = [
   },
   {
     id: 'librarian',
+    // T3-B1 child-preset id (WP-2 single source): see RosterEntry.presetId.
+    presetId: 'omo-librarian',
     personaFile: 'librarian-persona.md',
     routeEnvVars: { provider: 'OMO_LIBRARIAN_PROVIDER', model: 'OMO_LIBRARIAN_MODEL' },
     // FAST seat — documentation / OSS source search. OMO chain head (roster
@@ -186,6 +215,8 @@ const ROSTER_ROWS = [
   },
   {
     id: 'plan-consultant',
+    // T3-B1 child-preset id (WP-2 single source): see RosterEntry.presetId.
+    presetId: 'omo-plan-consultant',
     personaFile: 'plan-consultant-persona.md',
     routeEnvVars: { provider: 'OMO_PLAN_CONSULTANT_PROVIDER', model: 'OMO_PLAN_CONSULTANT_MODEL' },
     // STRONG seat — pre-plan gap analysis (OMO v4 name: metis). OMO chain head
@@ -199,6 +230,8 @@ const ROSTER_ROWS = [
   },
   {
     id: 'plan-reviewer',
+    // T3-B1 child-preset id (WP-2 single source): see RosterEntry.presetId.
+    presetId: 'omo-plan-reviewer',
     personaFile: 'plan-reviewer-persona.md',
     routeEnvVars: { provider: 'OMO_PLAN_REVIEWER_PROVIDER', model: 'OMO_PLAN_REVIEWER_MODEL' },
     // STRONG seat — plan review (OMO v4 name: momus). OMO chain head (roster
@@ -212,6 +245,8 @@ const ROSTER_ROWS = [
   },
   {
     id: 'atlas',
+    // T3-B1 child-preset id (WP-2 single source): see RosterEntry.presetId.
+    presetId: 'omo-atlas',
     personaFile: 'atlas-persona.md',
     routeEnvVars: { provider: 'OMO_ATLAS_PROVIDER', model: 'OMO_ATLAS_MODEL' },
     // STRONG seat — todo-execution orchestrator (the only sub-agent that keeps
@@ -228,6 +263,8 @@ const ROSTER_ROWS = [
   },
   {
     id: 'multimodal-looker',
+    // T3-B1 child-preset id (WP-2 single source): see RosterEntry.presetId.
+    presetId: 'omo-multimodal-looker',
     personaFile: 'multimodal-looker-persona.md',
     routeEnvVars: { provider: 'OMO_MULTIMODAL_LOOKER_PROVIDER', model: 'OMO_MULTIMODAL_LOOKER_MODEL' },
     // VISION seat — deepseek-official / deepseek-flash, the ONLY id on the
@@ -253,6 +290,8 @@ const ROSTER_ROWS = [
   },
   {
     id: 'sisyphus-junior',
+    // T3-B1 child-preset id (WP-2 single source): see RosterEntry.presetId.
+    presetId: 'omo-sisyphus-junior',
     personaFile: 'sisyphus-junior-persona.md',
     routeEnvVars: { provider: 'OMO_SISYPHUS_JUNIOR_PROVIDER', model: 'OMO_SISYPHUS_JUNIOR_MODEL' },
     // FAST seat — focused executor without delegation rights (volume work). OMO
@@ -268,6 +307,8 @@ const ROSTER_ROWS = [
   },
   {
     id: 'prometheus',
+    // T3-B1 child-preset id (WP-2 single source): see RosterEntry.presetId.
+    presetId: 'omo-prometheus',
     personaFile: 'prometheus-persona.md',
     routeEnvVars: { provider: 'OMO_PROMETHEUS_PROVIDER', model: 'OMO_PROMETHEUS_MODEL' },
     // STRONG seat — interview-style strategic planning (as a delegation target
@@ -396,4 +437,109 @@ export function denyToolNamesFor(entry: RosterEntry): readonly string[] | undefi
  */
 export function allowToolNamesFor(entry: RosterEntry): readonly string[] | undefined {
   return entry.class === 'allowlist' ? entry.allowTools : undefined
+}
+
+// ── T3-B1: child preset identity + per-class restriction metadata ───────────
+// phase6.5-plan.md §4.3 WP-2 / phase6.5-tasks.md T3. Everything below is
+// ROSTER DATA: pure derivations over the rows above. It deliberately changes
+// none of the legacy render bytes (`denyToolNamesFor` / `allowToolNamesFor`
+// stay exactly as the 0.2.0 sentinel renderer consumes them), because the
+// new-shape restriction layer is a DIFFERENT mechanism (runtime
+// `ctx.tools.restrict` on the child ctx, T1-B4) with a different vocabulary —
+// merging the two would fork the semantics of both.
+
+/**
+ * The prefix every internal child preset id carries. One constant so a rename
+ * is one edit (same discipline as the sentinel delimiters above).
+ */
+export const CHILD_PRESET_ID_PREFIX = 'omo-'
+
+/**
+ * seat id → child preset id (`explore` → `omo-explore`). Throws on the
+ * conductor: `sisyphus` rides the `concerto` preset (its row authors
+ * `presetId: 'concerto'`), so a caller that reaches for
+ * `childPresetId('sisyphus')` is holding the wrong assumption about the seat
+ * and must be told, not handed `omo-sisyphus` to register as a phantom child.
+ */
+export function childPresetId(seatId: string): string {
+  if (seatId === CONDUCTOR_ID) {
+    throw new Error(
+      `roster: '${CONDUCTOR_ID}' is the conductor — it rides the 'concerto' preset, `
+      + 'there is no child preset id for it (plan §4.3 WP-2)',
+    )
+  }
+  return `${CHILD_PRESET_ID_PREFIX}${seatId}`
+}
+
+/** The restriction layer's input: `allow` or `deny` (T1-B4: allow is the closure). */
+export interface ChildRestriction {
+  readonly allow?: readonly string[]
+  readonly deny?: readonly string[]
+}
+
+/**
+ * Names outside the roster that the deny layer must still enumerate: the
+ * rc.2 `apply_patch` (F-10) and the two generic delegation tools the F1 fix
+ * dropped from the composition. They are not seats, so `DELEGATION_TOOL_NAMES`
+ * cannot supply them — naming them once here keeps the deny set exhaustive over
+ * the KNOWN names (a deny layer only covers what it lists; the allow layer is
+ * what closes late registrations, T1-B4).
+ */
+export const RC2_DENY_TOOL_NAMES = ['apply_patch', 'subagent', 'subagent_fork'] as const
+
+/**
+ * Per-class restriction METADATA for the per-child restriction layer (plan
+ * §4.3 H-3/R2-H-3; T3-B1 ruling §3). Roster data, NOT a plugin row: it never
+ * enters a `PresetDefinition`.
+ *
+ *   - read-only / worker → deny `[...DELEGATION_TOOL_NAMES, ...RC2_DENY_TOOL_NAMES]`
+ *     (the 10 seat names plus apply_patch and the two generic spawn/fork names;
+ *     read-only keeps write/edit off at the `tool-fs` ROW, see
+ *     child-presets.ts `CLASS_TOOL_FS_CONFIG`)
+ *   - allowlist (multimodal-looker) → allow, copied from the row's OWN
+ *     `allowTools` (never restated here)
+ *   - orchestrator (atlas) → `undefined`: no layer applied, it keeps delegating
+ *
+ * FAIL-CLOSED (T3-B1 fix round, arbiter A2). Exactly TWO cases return a legal
+ * `undefined`: the `orchestrator` class, and a NON-delegation row that declares
+ * no class — i.e. the route-only conductor (`sisyphus`, whose row records `—`
+ * for class in phase2-roster.md §1 and which rides the `concerto` preset).
+ * Everything else throws, in the same R-7 discipline as `denyToolNamesFor`
+ * above: a delegation row with a missing class, an allowlist row with a missing
+ * `allowTools`, and any class outside the four §4.4 classes. Before this round
+ * all three silently returned `undefined`, which in the restriction layer means
+ * NO restriction at all — a mis-authored row would have mounted an unrestricted
+ * child instead of failing at registration.
+ *
+ * tests/omo-agents/child-presets.test.ts asserts the deny set equals that
+ * derivation, the two legal `undefined` seats, and the three throw paths.
+ */
+export function restrictionFor(entry: RosterEntry): ChildRestriction | undefined {
+  const klass: string | undefined = entry.class
+  if (entry.delegation && klass === undefined) {
+    throw new Error(
+      `roster: delegation row '${entry.id}' declares no class — its restriction cannot be computed`,
+    )
+  }
+  switch (entry.class) {
+    case 'read-only':
+    case 'worker':
+      return { deny: [...DELEGATION_TOOL_NAMES, ...RC2_DENY_TOOL_NAMES] }
+    case 'allowlist':
+      if (entry.allowTools === undefined) {
+        throw new Error(
+          `roster: allowlist row '${entry.id}' declares no allowTools — its restriction cannot be computed`,
+        )
+      }
+      return { allow: [...entry.allowTools] }
+    case 'orchestrator':
+      return undefined
+    default:
+      // The route-only conductor is the only class-less row that is not a
+      // delegation target (plan §4.2 / phase2-roster.md §1 `—` cell).
+      if (klass === undefined && !entry.delegation) return undefined
+      throw new Error(
+        `roster: row '${entry.id}' declares unknown class '${klass ?? '(none)'}' — its restriction cannot be computed`,
+      )
+  }
 }

@@ -28,7 +28,8 @@
 //
 // The `.ts` extension in the import paths is load-bearing (Node 24
 // type-stripping does no specifier resolution; see the plugin's index.ts).
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { HOOK_MANIFEST, type HookManifestEntry } from '../../patches/omo-dsh/omo-hooks/src/manifest.ts'
 import type { HooksRegistrationContext } from '../../patches/omo-dsh/omo-hooks/src/index.ts'
 import { dshRuntimeShape } from '../../patches/omo-dsh/omo-hooks/src/dsh-runtime-shape.ts'
@@ -55,6 +56,8 @@ import {
   readJobsService,
   registerBackgroundNotification,
   shouldNotifyForJob,
+  shouldNotifyForJobChildPreset,
+  BACKGROUND_NOTE_SUBAGENT_NATIVE_DELIVERY,
   toJobSnapshot,
   type JobsSurface,
 } from '../../patches/omo-dsh/omo-hooks/src/hooks/background-notification.ts'
@@ -345,7 +348,9 @@ describe('P3-T12 background-notification — path 1: the ctx.jobs.onJobDone PUSH
   it('⑤ different job ids each notify', async () => {
     const h = harness({ jobs: { onJobDone: () => () => {} } })
     h.listener.onJobDone(job(), undefined)
-    h.listener.onJobDone(job({ id: 'bash-2', kind: 'subagent', label: 'explore' }), undefined)
+    // F1 (ARB-4 C2)：kind 从 subagent 换成 bash——单形面 subagent 恒退役，
+    // 本腿钉的是「不同 id 各通知一次」，kind 不得替它决定结果。
+    h.listener.onJobDone(job({ id: 'bash-2', kind: 'bash', label: 'explore' }), undefined)
     await drainMicrotasks()
     expect(h.sent).toHaveLength(2)
     expect(h.lines).toEqual([
@@ -769,7 +774,9 @@ describe('P3-T13 background-notification — the DEFERRED acquisition (ctx.injec
       ])
 
       // The push channel really delivers: one settlement -> one anchor.
-      subscribed[0](job({ id: 'subagent-1', kind: 'subagent', label: 'explore' }), undefined)
+      // F1 (ARB-4 C2)：kind 换 bash——subagent 形在单形面恒被退役，本腿要钉
+      // 的是推送通道的送达，不是已被退役的 kind。
+      subscribed[0](job({ id: 'subagent-1', kind: 'bash', label: 'explore' }), undefined)
       await drainMicrotasks()
       const backendExists = process.platform === 'linux' || process.platform === 'darwin'
       if (backendExists) {
@@ -1357,10 +1364,12 @@ describe('P4.5-T2 background-notification — the 0.2.x PUSH path (events.subscr
 
   it('⑧ the settled event carries the terminal STATUS into the anchor line', async () => {
     const h = harness({ jobs: v2JobsSurface().surface })
-    h.listener.onJobEvent(settledEvent(jobView({ id: 'bash-2', kind: 'subagent', label: 'explore', status: 'killed', detail: 'cancelled by user' }), false))
+    // F1 (ARB-4 C2)：kind 换 bash——subagent settlement 在单形面恒退役（另见
+    // 单形门腿③），本钉的是 settled event 把 terminal STATUS 带进 anchor 行。
+    h.listener.onJobEvent(settledEvent(jobView({ id: 'bash-2', kind: 'bash', label: 'explore', status: 'killed', detail: 'cancelled by user' }), false))
     await drainMicrotasks()
     expect(h.lines).toEqual(['[omo-hooks] background-notification: killed explore'])
-    expect(h.sent[0].body).toBe('Background subagent job bash-2 finished: killed\nexplore\ncancelled by user')
+    expect(h.sent[0].body).toBe('Background bash job bash-2 finished: killed\nexplore\ncancelled by user')
   })
 })
 
@@ -1638,5 +1647,86 @@ describe('P4.5-T2 background-notification — the 0.2.x registrar: NOTE tristate
     await drainMicrotasks()
     // Push still owns the surface: the pull path never re-scanned list().
     expect(listB).not.toHaveBeenCalled()
+  })
+})
+
+// ══ F1 (ARB-4 C2) — THE SINGLE-FORM NOTIFY GATE (rc.2 / bash-only) ══════════
+// The T8-B1 双形 dispatch over `consumedRuntimeShape` is RETIRED (ARB-4 C2):
+// the consumer-side shape reader snapshot the holder at apply time and nobody
+// re-notified after the probe settled (`default-path-team-run2` 实锤). In the
+// single-form world the rule stands without a verdict: `child-preset` notifies
+// for **bash jobs only**; the `subagent` branch is retired because the parent
+// receives the native name-ified completion notice automatically (Q-5 §51:
+// exactly ONE under `delivery:'parent'`; Q-7 §a.1 quotes its bytes — the host's
+// own sentence already tells that receiver to `send it more`).
+//
+// Every case here is a hook-unit case: the scenario's rc.2 lane (`background-
+// notification-log` with a real rc.2 boot) is B2's, not this batch's.
+describe('F1 (ARB-4 C2) background-notification — the single-form gate (bash only, subagent retired)', () => {
+  it('① shouldNotifyForJobChildPreset: bash true, subagent false, the base gate dominates', () => {
+    const bash = toJobSnapshot(job({ id: 'bash-1', kind: 'bash' }))!
+    const subagent = toJobSnapshot(job({ id: 'sa-1', kind: 'subagent' }))!
+    expect(shouldNotifyForJobChildPreset(bash)).toBe(true)
+    expect(shouldNotifyForJobChildPreset(subagent)).toBe(false)
+    // The base gate still dominates: a reported or non-terminal job never
+    // notifies, so the kind arm cannot widen the surface.
+    expect(shouldNotifyForJobChildPreset(toJobSnapshot(job({ kind: 'bash', reported: true }))!)).toBe(false)
+    expect(shouldNotifyForJobChildPreset(toJobSnapshot(job({ kind: 'subagent', status: 'running' }))!)).toBe(false)
+    // Any other kind is bash-like (the arm names ONE kind).
+    expect(shouldNotifyForJobChildPreset(toJobSnapshot(job({ kind: 'team' }))!)).toBe(true)
+  })
+
+  it('② a settled subagent job is NOT notified, says its NOTE once, and leaves bash working', async () => {
+    const h = harness()
+    h.listener.onJobDone(job({ id: 'sa-1', kind: 'subagent', label: 'explore' }), undefined)
+    await drainMicrotasks()
+    expect(h.sent).toEqual([])
+    expect(h.lines.filter((l) => l.includes(BACKGROUND_LOG_PREFIX))).toEqual([])
+    const notes = h.lines.filter((l) => l.includes(BACKGROUND_NOTE_SUBAGENT_NATIVE_DELIVERY))
+    expect(notes).toHaveLength(1)
+    expect(notes[0]).toBe(formatBackgroundNotificationNoteLine(BACKGROUND_NOTE_SUBAGENT_NATIVE_DELIVERY))
+    // The suppression is once-per-id, not once-per-process…
+    h.listener.onJobDone(job({ id: 'sa-1', kind: 'subagent', label: 'explore' }), undefined)
+    await drainMicrotasks()
+    expect(h.lines.filter((l) => l.includes(BACKGROUND_NOTE_SUBAGENT_NATIVE_DELIVERY))).toHaveLength(1)
+    // …and a second retired id names itself once too.
+    h.listener.onJobDone(job({ id: 'sa-2', kind: 'subagent', label: 'oracle' }), undefined)
+    await drainMicrotasks()
+    expect(h.lines.filter((l) => l.includes(BACKGROUND_NOTE_SUBAGENT_NATIVE_DELIVERY))).toHaveLength(2)
+    expect(h.sent).toEqual([])
+    // …and bash rides on, unchanged.
+    h.listener.onJobDone(job({ id: 'bash-9', kind: 'bash', label: 'pnpm test' }), undefined)
+    await drainMicrotasks()
+    expect(h.sent).toHaveLength(1)
+    expect(h.sent[0]?.body).toContain('bash-9')
+    expect(h.lines.filter((l) => l.includes(BACKGROUND_LOG_PREFIX))).toHaveLength(1)
+  })
+
+  it('③ the 0.2.x push path takes the same fork (settled + kind, not the transport)', async () => {
+    const h = harness()
+    h.listener.onJobEvent(settledEvent(jobView({ id: 'sa-3', kind: 'subagent' }), false))
+    h.listener.onJobEvent(settledEvent(jobView({ id: 'bash-3', kind: 'bash' }), false))
+    await drainMicrotasks()
+    expect(h.sent.map((s) => s.body)).toEqual([expect.stringContaining('bash-3')])
+    // An `awaited` subagent settlement was already delivered natively twice
+    // over; the gate must still answer false (no behaviour drift).
+    h.listener.onJobEvent(settledEvent(jobView({ id: 'sa-4', kind: 'subagent' }), true))
+    await drainMicrotasks()
+    expect(h.sent).toHaveLength(1)
+  })
+
+  it('④ the consumer never reads the shape service any more (ARB-4 C2 negative pin)', () => {
+    const src = readFileSync(
+      new URL('../../patches/omo-dsh/omo-hooks/src/index.ts', import.meta.url), 'utf8')
+    // index.ts no longer wires a reader nor stashes a verdict.
+    expect(src).not.toContain('setRuntimeShapeReader(() => consumedRuntimeShape)')
+    expect(src).not.toContain("inject(['omoRuntimeShape']")
+    expect(src).not.toContain('runtime shape degraded')
+    // And the hook owns the rule with no environment knob and no second source.
+    const hook = readFileSync(
+      new URL('../../patches/omo-dsh/omo-hooks/src/hooks/background-notification.ts', import.meta.url), 'utf8')
+    expect(hook).not.toContain('OMO_RUNTIME_SHAPE')
+    expect(hook).not.toContain('setRuntimeShapeReader')
+    expect(hook).toContain('export function shouldNotifyForJobChildPreset')
   })
 })

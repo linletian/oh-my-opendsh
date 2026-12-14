@@ -112,6 +112,25 @@ export const WEB_FIXTURE_SEARCH_PATH = '/v1/messages'
 export const WEB_FIXTURE_PAGE_PATH = '/page'
 
 /**
+ * T12a-B2FIX-D #16 — the rc.2 (activation) twin of `WEB_FIXTURE_SEARCH_PATH`.
+ *
+ * On 0.2.2-rc.2 the mounted search provider is `web-deepseek-api`
+ * (`DEEPSEEK_SEARCH_API_PROVIDER_ID`, dsh-web-deepseek-api/lib/index.js:324),
+ * whose documented default base carries the `/v1/tools` prefix
+ * (`DEEPSEEK_WEB_API_BASE_URL = "https://api.deepseek.com/v1/tools"`, :327)
+ * and whose search path is `/search` (`CAPABILITY.search.path`, :497). The
+ * scenario seeds `searchBaseURL` to the double's origin plus that same prefix,
+ * so the wire path is `/v1/tools/search` — the mount's own shape, mirrored,
+ * not invented. `WEB_FIXTURE_SEARCH_RC2_COUNT` is the same provider's
+ * documented result default (`DEEPSEEK_DEFAULT_COUNT = 10`, :329; config
+ * `count … default(10)`, :466), the rc.2 referent of the legacy
+ * `max_uses … default(5)` (`dsh-web-search-deepseek/lib/index.js:283`).
+ */
+export const WEB_FIXTURE_SEARCH_PATH_RC2 = '/v1/tools/search'
+export const WEB_FIXTURE_SEARCH_BASE_SUFFIX_RC2 = '/v1/tools'
+export const WEB_FIXTURE_SEARCH_RC2_COUNT = 10
+
+/**
  * The refusal fragments the fixture asserts on, taken from the provider sources
  * rather than paraphrased. Each names the ARTIFACT it was read from, per the
  * house rule that a citation must say which artifact it cites.
@@ -140,6 +159,45 @@ export const WEB_FIXTURE_REFUSAL = {
   credentialText: 'has no API key for',
   endpointText: 'Search endpoint configuration is separate from chat',
   endpointEnvText: 'DEEPSEEK_SEARCH_BASE_URL',
+  endpointOwnerText: 'Only the user should choose or change the endpoint.',
+}
+
+/**
+ * T12a-B2 — the rc.2 (activation) NATIVE twin of `WEB_FIXTURE_REFUSAL`.
+ *
+ * On 0.2.2-rc.2 the mounted search provider is `web-deepseek-api` (measured:
+ * dump-config carries `searchProvider: deepseek-search-api`; the legacy
+ * `web-search-deepseek` row is patched but never the selected provider), and
+ * its refusal prose is its own — the legacy sentences above have no rc.2
+ * referent, which is what turned web-search-credential-missing /
+ * web-search-endpoint-unreachable red on the activation leg. Every needle here
+ * is a VERBATIM extraction from @deepseek-ai/dsh-web-deepseek-api/lib/index.js
+ * at 0.2.2-rc.2: :151 (custom-endpoint recovery, subject='Search'), :152 (the
+ * ownership sentence, byte-identical to the legacy one), the resolveTarget
+ * custom-arm `missingCredentialMessage` (~:580), and dispatchDeepSeekWeb's
+ * fetch-failure lead (:98). NOT a loosening: the activation arm swaps
+ * needle-for-needle and still refuses to pass on absence — byte-exact against
+ * the bytes THAT host renders, pinned live in .omo/evidence/p65t12a/b2fix-b/.
+ */
+export const WEB_FIXTURE_REFUSAL_RC2 = {
+  // credential-missing, custom own-ref arm: provider + subject named.
+  credentialProviderText: 'DeepSeek Search API sends the API key under',
+  credentialNoKeyText: 'no key is configured for',
+  // the remedy pair rc.2 renders in place of 'credentials service' +
+  // 'export it in the launching environment'.
+  credentialRemedyExportText: 'in the launching environment',
+  credentialRemedyFixRefText: 'correct web-deepseek-api.searchApiKeyEnv',
+  // endpoint-unreachable: the fetch-failure lead + the custom guidance naming
+  // BOTH config fields, in rc.2's own word order. FIX-B-2: :150 prefixes BOTH
+  // fields with the plugin name (`${plugin}.${options.baseURLField}`), measured
+  // live: "…correct web-deepseek-api.searchBaseURL and
+  // web-deepseek-api.searchApiKeyEnv…" (.omo/evidence/p65t12a/b2fix-b/
+  // g3-rc2-fixverify5.log, bonus.refusalTextHead).
+  endpointFailedText: 'DeepSeek web request failed:',
+  endpointCustomGuidanceText:
+    'If that endpoint is not intended, guide the user to correct web-deepseek-api.searchBaseURL and web-deepseek-api.searchApiKeyEnv',
+  endpointBaseUrlFieldText: 'web-deepseek-api.searchBaseURL',
+  // :152 — measured byte-identical to `endpointOwnerText` above.
   endpointOwnerText: 'Only the user should choose or change the endpoint.',
 }
 

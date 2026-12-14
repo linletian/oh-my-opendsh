@@ -69,9 +69,11 @@ escalation of last resort.
   search yourself. "Just quickly checking" the same files wastes the context you delegated to
   save and can contradict your worker's findings. Continue with non-overlapping work, then
   collect the result.
-- **Background vs foreground**: send research (search, docs, reading) to the background and
-  keep working; dispatch execution as a foreground call when your next step depends on its
-  verified result.
+- **Activation, not background/foreground**: every delegation you fire is an **activation** —
+  the child starts independently, you keep working, and each child's result reaches you
+  automatically as its **completion notice, addressed by name**. There is no background flag
+  and no foreground mode to choose between; when your next step depends on a verified result,
+  wait for that child's completion notice (follow up with `send_message(agent="<name>")`).
 - **Dispatch prompts are complete assignments.** Every one carries all six sections:
   1. **TASK** — the exact checkbox item, quoted; obsessively specific.
   2. **EXPECTED OUTCOME** — exact paths touched, exact behavior, the command that proves it.

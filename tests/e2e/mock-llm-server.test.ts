@@ -122,6 +122,156 @@ function streamedContent(frames: WireChunk[]): string {
   return frames.map((frame) => frame.choices?.[0]?.delta?.content ?? "").join("");
 }
 
+describe("mock-llm-server anchor gate (T12b-D6)", () => {
+  // The gate exists because a positional cursor hands a SPURIOUS lead wake turn
+  // the scenario's next scripted turn (measured: ACT-D5 gate 3 run-2 burned the
+  // team send batch 372ms before the builder's spawn turn closed, so the message
+  // landed as a mid-turn steer at a resident member and three cold-wake checks
+  // went red together). An anchored step may only replay once the verbatim text
+  // that ASKS for it is already in the request body; until then the lane holds.
+  const anchor = 'Message both team members now';
+  // The cast is honest bookkeeping, not a hole: the runtime contract of the two
+  // new fields is asserted by the replay below and by the startup refusals — the
+  // JSDoc union in ./mock-llm-server.mjs carries them, this literal just names
+  // them before tsc's union narrowing catches up with the authored shape.
+  const anchoredScript = (): MockScript => ({
+    lead: [
+      { type: 'text', text: 'created' },
+      {
+        type: 'tool_call',
+        name: 'team_send_message',
+        arguments: { to: 'analyst', body: 'x' },
+        anchorText: anchor,
+        holdText: 'holding: no messaging turn yet',
+      },
+      { type: 'text', text: 'summary' },
+    ],
+  } as unknown as MockScript);
+
+  it('holds an anchored step (inert text, cursor unmoved) until the anchor is in the body', async () => {
+    const server = await startMockLlmServer({ script: anchoredScript() });
+    try {
+      const replayed: string[] = [];
+      const toolCalls: unknown[] = [];
+      for (const body of [
+        openAiBody('MOCKROLE=lead'), // step 0 replays as authored
+        openAiBody('MOCKROLE=lead'), // the anchored step: no anchor in the body…
+        openAiBody('MOCKROLE=lead'), // …a SECOND spurious wake: the cursor is STILL there
+        openAiBody(`MOCKROLE=lead ${anchor} — the scenario asked for this turn`),
+      ]) {
+        const capture = await readSseFully(await postChat(server.baseUrl, body));
+        replayed.push(streamedContent(capture.frames));
+        toolCalls.push(capture.frames.some((f) => (f.choices?.[0]?.delta?.tool_calls?.length ?? 0) > 0));
+      }
+      // Held twice, released once — and released ONLY on the anchored request.
+      expect(replayed).toEqual([
+        'created',
+        'holding: no messaging turn yet',
+        'holding: no messaging turn yet',
+        '',
+      ]);
+      expect(toolCalls).toEqual([false, false, false, true]);
+      // The held turns are real turns (finish_reason stop), never a hang: a hold
+      // that kept the stream open would stall the scenario instead of ordering it.
+      const third = await postChat(server.baseUrl, openAiBody('MOCKROLE=lead'));
+      const tail = await readSseFully(third);
+      expect(streamedContent(tail.frames)).toBe('summary'); // cursor sits exactly where it was authored
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('refuses a half-declared anchor at startup — never at replay time', async () => {
+    await expect(
+      startMockLlmServer({
+        script: { lead: [{ type: 'tool_call', name: 't', arguments: {}, anchorText: 'x' }] } as unknown as MockScript,
+      }),
+    ).rejects.toThrow(/needs a non-empty holdText/);
+    await expect(
+      startMockLlmServer({
+        script: { lead: [{ type: 'tool_call', name: 't', arguments: {}, holdText: 'x' }] } as unknown as MockScript,
+      }),
+    ).rejects.toThrow(/only meaningful together with anchorText/);
+    await expect(
+      startMockLlmServer({
+        script: { lead: [{ type: 'tool_call', name: 't', arguments: {}, anchorText: '', holdText: 'h' }] } as unknown as MockScript,
+      }),
+    ).rejects.toThrow(/anchorText must be a non-empty string/);
+  });
+
+  it('leaves unanchored lanes byte-for-byte on the old sequential path', async () => {
+    const server = await startMockLlmServer({
+      script: { lead: [{ type: 'text', text: 'a' }, { type: 'text', text: 'b' }] },
+    });
+    try {
+      const bodies: string[] = [];
+      for (let call = 0; call < 3; call += 1) {
+        const capture = await readSseFully(await postChat(server.baseUrl, openAiBody('MOCKROLE=lead')));
+        bodies.push(streamedContent(capture.frames));
+      }
+      expect(bodies).toEqual(['a', 'b', 'b']); // the pre-existing clamp, unchanged
+    } finally {
+      await server.close();
+    }
+  });
+});
+
+describe("mock-llm-server all-of anchor gate (RP-FIX / ARB-3 §Q2)", () => {
+  // `anchorTexts` parks a step until EVERY needle is in the body — the parade
+  // summary must not release until all ten native notice subjects have entered the
+  // conductor's request. This mirrors the CI shape (one notice short = still held).
+  const tenAnchors = Array.from({ length: 10 }, (_unused, i) => `NoticeSubjectAgent${i + 1}Reported`);
+  const hold = 'MOCK-HOLD-not-yet';
+  const allOfScript = (): MockScript => ({
+    lead: [
+      { type: 'text', text: 'dispatched' },
+      { type: 'text', text: 'SUMMARY', anchorTexts: tenAnchors, holdText: hold },
+    ],
+  } as unknown as MockScript);
+
+  it('holds until all-of, releases once when the last needle lands', async () => {
+    const server = await startMockLlmServer({ script: allOfScript() });
+    try {
+      const replayed: string[] = [];
+      // dispatch (unanchored, replays as authored)
+      replayed.push(streamedContent((await readSseFully(await postChat(server.baseUrl, openAiBody('MOCKROLE=lead')))).frames));
+      // nine of ten subjects present → still held, cursor unmoved (three wakes)
+      const nine = openAiBody(`MOCKROLE=lead ${tenAnchors.slice(0, 9).join(' ')}`);
+      const nineText = streamedContent((await readSseFully(await postChat(server.baseUrl, nine))).frames);
+      replayed.push(nineText);
+      replayed.push(streamedContent((await readSseFully(await postChat(server.baseUrl, nine))).frames));
+      // all ten present → release exactly once
+      const all = openAiBody(`MOCKROLE=lead ${tenAnchors.join(' ')}`);
+      replayed.push(streamedContent((await readSseFully(await postChat(server.baseUrl, all))).frames));
+      expect(replayed).toEqual(['dispatched', hold, hold, 'SUMMARY']);
+      // the anchored tail step stays honest: it replays SUMMARY only while its
+      // all-of needles are STILL present, and holds again the moment one is absent
+      replayed.push(streamedContent((await readSseFully(await postChat(server.baseUrl, all))).frames));
+      expect(replayed[replayed.length - 1]).toBe('SUMMARY');
+      replayed.push(streamedContent((await readSseFully(await postChat(server.baseUrl, openAiBody('MOCKROLE=lead')))).frames));
+      expect(replayed[replayed.length - 1]).toBe(hold);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('refuses a malformed all-of anchor at startup, never at replay time', async () => {
+    await expect(startMockLlmServer({
+      script: { lead: [{ type: 'text', text: 'x', anchorTexts: [] }] } as unknown as MockScript,
+    })).rejects.toThrow(/anchorTexts must be a non-empty array/);
+    await expect(startMockLlmServer({
+      script: { lead: [{ type: 'text', text: 'x', anchorTexts: ['a', ''], holdText: 'h' }] } as unknown as MockScript,
+    })).rejects.toThrow(/anchorTexts\[1\] must be a non-empty string/);
+    await expect(startMockLlmServer({
+      script: { lead: [{ type: 'text', text: 'x', anchorTexts: ['a'] }] } as unknown as MockScript,
+    })).rejects.toThrow(/anchorTexts needs a non-empty holdText/);
+    // a holdText with NEITHER anchor stays refused with the pre-existing message
+    await expect(startMockLlmServer({
+      script: { lead: [{ type: 'text', text: 'x', holdText: 'h' }] } as unknown as MockScript,
+    })).rejects.toThrow(/only meaningful together with anchorText/);
+  });
+});
+
 describe("mock-llm-server (T17 L2 core)", () => {
   it("replays a text step as an OpenAI SSE completion (content delta, stop, usage, [DONE])", async () => {
     const script: MockScript = {

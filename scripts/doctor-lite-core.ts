@@ -16,7 +16,10 @@ export interface DshVersion {
  *  (P4.5-T12b, same commit as ci.yml's DSH_VERSION: the pin and everything
  *  derived from it move together — T8d's lesson). Exact minor, not a floor
  *  (phase4.5-tasks Q1: a >= floor would let untested 0.3.x pass silently).
- *  Artifact of the target: installed dsh --version = 0.2.0-rc.2. */
+ *  Artifact of the target: installed dsh --version = 0.2.2-rc.2 — the phase 6.5
+ *  target that became the installed reality at the T12b activation flip (global
+ *  `npm i -g @deepseek-ai/dsh@0.2.2-rc.2`, verified by `dsh --version`; the
+ *  pre-flip installed artifact was 0.2.0-rc.2). Minor stays 0.2.x either way. */
 export const PINNED_MAJOR = 0
 export const PINNED_MINOR = 2
 
@@ -350,5 +353,189 @@ export function delegationRowContractProblems(
     problems.push('persona missing or empty (sentinels unrendered?)')
   }
   return problems
+}
+
+// ── T5-B1: SHAPE-DISPATCHED CONTRACTS (phase6.5-tasks.md T5; plan §4.3) ─────
+//
+// `delegationRowContractProblems` above is the retired-legacy contract text.
+// T12b-B1a deleted the legacy form: `child-preset` is the ONLY shape and the
+// checker below owns every delegation row. The removed-key ban (`persona` /
+// `toolFilter` / `backgroundMode`) SURVIVES as the shape-invariant tooth —
+// those keys appearing on a delegation row in the surviving form is RED. The
+// shape arrives from the caller (never probed here: doctor-lite is a STATIC
+// gate, so the shape is EXPLICIT or the loud default — flipped by T12b-B1a
+// to 'child-preset'); 'auto'/garbage/absent is NOT a third shape, it is
+// "not explicit" → the static default).
+
+/** The three keys the NEW shape bans on every delegation row (plan §4.3 F1 加固;
+ *  the census c30 owns the template face, this list is doctor-lite's half). */
+export const NEW_SHAPE_BANNED_ROW_KEYS = ['persona', 'toolFilter', 'backgroundMode'] as const
+
+/**
+ * The static gate's shape decision, FLIPPED by T12b-B1a (DP-3 默认翻): the
+ * ONLY shape is 'child-preset'. An explicit `OMO_RUNTIME_SHAPE=child-preset`
+ * states it; 'auto'/garbage/unset is "not explicit" → the loud default, now
+ * child-preset. An explicit `OMO_RUNTIME_SHAPE=legacy` is the DELETED form:
+ * named-rejected loud on stderr, the gate still answers child-preset — the
+ * legacy renderer is gone, there is nothing else to render, and a named no is
+ * better than a silent stall.
+ */
+export function staticRuntimeShape(
+  env: Record<string, string | undefined> = process.env,
+): 'child-preset' {
+  if (env.OMO_RUNTIME_SHAPE === 'legacy') {
+    process.stderr.write('doctor-lite: OMO_RUNTIME_SHAPE=legacy REJECTED — the legacy form was deleted at T12b; auditing the child-preset shape\n')
+  }
+  return 'child-preset'
+}
+
+/**
+ * Where that decision came from, so the pass line cannot lie about it (T5-B1
+ * fix round, tester TB1-D01) — FLIPPED by T12b-B1a (DP-3): ONLY
+ * `child-preset` is an explicit token (T12b deleted the second shape; an
+ * explicit 'legacy' prints `rejected-legacy:…` naming its rejection). An
+ * unset env AND a set-but-not-a-shape value ('auto', garbage, '',
+ * 'CHILD-PRESET') are both "not explicit" → `default-child-preset`, because
+ * a static gate has no Host to probe and answers with its loud default. When
+ * the env IS set but is not a shape token, the label names the raw value so
+ * the caller sees WHY the default answered. No third shape, ever.
+ */
+export function runtimeShapeSource(env: Record<string, string | undefined> = process.env): string {
+  const raw = env.OMO_RUNTIME_SHAPE
+  if (raw === 'child-preset') return 'explicit:OMO_RUNTIME_SHAPE'
+  if (raw === 'legacy') return 'rejected-legacy:OMO_RUNTIME_SHAPE=legacy is the deleted form (T12b)'
+  if (raw === undefined) return 'default-child-preset'
+  return `default-child-preset:OMO_RUNTIME_SHAPE=${JSON.stringify(raw)} is not a shape token`
+}
+
+/**
+ * Row ids of every row in a parsed composition, group-recursion included (the
+ * census source for the shape gate — derived, never a literal).
+ */
+export function flattenRowIds(rows: readonly unknown[]): string[] {
+  const ids: string[] = []
+  const walk = (list: readonly unknown[]): void => {
+    for (const row of list) {
+      if (!isMappingRow(row)) continue
+      if (typeof row.id === 'string') ids.push(row.id)
+      if (Array.isArray(row.config)) walk(row.config)
+    }
+  }
+  walk(rows)
+  return ids
+}
+
+/** Row ids the NEW-form child preset definitions mount (flattened, group-recursion
+ * included) — built by the caller from `buildChildPresetDefinitions()` and fed
+ * here so this module stays free of any plugin import. */
+export function flattenDefinitionRowIds(definitions: unknown): string[] {
+  const ids: string[] = []
+  if (!Array.isArray(definitions)) return ids
+  for (const def of definitions) {
+    if (!isMappingRow(def)) continue
+    if (Array.isArray(def.plugins)) ids.push(...flattenRowIds(def.plugins))
+  }
+  return ids
+}
+
+/** Every row whose `name` equals `name`, group-recursion included — lets the
+ * gate collect `@deepseek-ai/dsh-tool-subagent` rows wherever they sit
+ * (conductor template, or a child preset's delegation group) without the caller
+ * hand-walking the nesting. */
+export function collectRowsByName(rows: readonly unknown[], name: string): Array<Record<string, unknown>> {
+  const found: Array<Record<string, unknown>> = []
+  const walk = (list: readonly unknown[]): void => {
+    for (const row of list) {
+      if (!isMappingRow(row)) continue
+      if (row.name === name) found.push(row)
+      if (Array.isArray(row.config)) walk(row.config)
+    }
+  }
+  walk(rows)
+  return found
+}
+
+/**
+ * The NEW-shape half of the per-row delegation contract (T5-B1 主线程裁定 ②③):
+ * banned keys must be ABSENT (read off the RAW row config — the installed Config
+ * hands out `backgroundMode: 'one-shot'` as a default, so a validated-side read
+ * would call every default a violation), `agentPreset` must name the roster
+ * child preset, and that id must be in the DECLARED set the caller derived from
+ * `buildChildPresetDefinitions()` — an `agentPreset` naming nothing is the F1
+ * bypass in its new disguise (rc.2 accepts the row silently; only this static
+ * gate catches it before boot). `resolve`/broken health is NOT checked here:
+ * that is the Host-external post-boot probe (plan §4.3, T4).
+ */
+export function childPresetDelegationRowProblems(
+  rawConfig: Record<string, unknown>,
+  want: { readonly id: string; readonly agentPreset: string },
+  declaredPresetIds: readonly string[],
+): string[] {
+  const problems: string[] = []
+  for (const banned of NEW_SHAPE_BANNED_ROW_KEYS) {
+    if (rawConfig[banned] !== undefined) {
+      problems.push(`${banned}: banned key present on a child-preset delegation row (the NEW shape carries none — the persona/toolFilter/filter live in the child preset)`)
+    }
+  }
+  const preset = rawConfig.agentPreset
+  if (typeof preset !== 'string' || preset.length === 0) {
+    problems.push(`agentPreset=${JSON.stringify(preset)} (want ${JSON.stringify(want.agentPreset)} — roster presetId; a row without agentPreset inherits the parent concerto and re-opens F1)`)
+    return problems
+  }
+  if (preset !== want.agentPreset) {
+    problems.push(`agentPreset=${JSON.stringify(preset)} (want ${JSON.stringify(want.agentPreset)} — roster presetId)`)
+  }
+  if (!declaredPresetIds.includes(preset)) {
+    problems.push(`agentPreset=${JSON.stringify(preset)} names NO declared child preset (buildChildPresetDefinitions declares ${String(declaredPresetIds.length)} ids) — an absent target is the F1 bypass in agentPreset form`)
+  }
+  return problems
+}
+
+/** The T10 explore persona heading check, shape-agnostic: the caller hands over
+ * wherever the persona bytes live THIS shape (legacy row config, new-shape
+ * child preset persona row) and the same heading is asserted there. */
+export function personaHeadingProblem(persona: unknown, heading: string): string | undefined {
+  return typeof persona !== 'string' || !persona.includes(heading)
+    ? `persona bytes are missing the T10 heading ${JSON.stringify(heading)} (unrendered sentinel, or the persona moved and this is not where it lives)`
+    : undefined
+}
+
+/** What the census gate compares (T12b-B1a single-form: the ONE rendered
+ * row-id list plus the roster/definition sets it must agree with). */
+export interface ShapeCensusInput {
+  readonly renderedRowIds: readonly string[]
+  readonly delegationRowIds: readonly string[]
+  /** Row ids the child preset definitions mount (`flattenDefinitionRowIds`). */
+  readonly newFormMountedRowIds: readonly string[]
+}
+
+function countOf(ids: readonly string[], id: string): number {
+  return ids.filter((entry) => entry === id).length
+}
+
+/**
+ * The CENSUS gate, single-form since T12b-B1a. Every expectation is derived:
+ *   (a) every roster delegation row appears EXACTLY ONCE in the ONE rendered
+ *       composition — a dropped or doubled row reddens;
+ *   (b) a delegation row NOT mounted by any child preset definition would hand
+ *       the conductor a dangling `agentPreset` reference — cross-checked here
+ *       against the rendered composition too;
+ *   (c) the counts are REPORTED, never asserted against a hand-written
+ *       constant — a template edit moves the number and the gate moves with it.
+ */
+export function shapeCensusProblems(input: ShapeCensusInput): string[] {
+  const problems: string[] = []
+  for (const delegationId of input.delegationRowIds) {
+    const seen = countOf(input.renderedRowIds, delegationId)
+    if (seen !== 1) {
+      problems.push(`child-preset: delegation row ${delegationId} present ${String(seen)}× (want exactly 1 — roster census)`)
+    }
+  }
+  return problems
+}
+
+/** The census summary line — derived text for the check message. */
+export function shapeCensusSummary(input: ShapeCensusInput): string {
+  return `census rendered=${String(input.renderedRowIds.length)} childPresetMounted=${String(input.newFormMountedRowIds.length)} delegationRows=${String(input.delegationRowIds.length)}`
 }
 

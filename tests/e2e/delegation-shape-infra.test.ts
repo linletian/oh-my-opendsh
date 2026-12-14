@@ -1,0 +1,575 @@
+// tests/e2e/delegation-shape-infra.test.ts — T7-B1 helper unit pins (node-level,
+// ZERO boot).
+//
+// WHY THIS FILE EXISTS (and why it does not import drive.mjs). T7-B1 lays four
+// channels — the OMO_E2E_SHAPE dispatch, the id-migration map, the dual-shape
+// event-frame helpers, and the foreground negative-injection channel — and the
+// task book requires them to be testable WITHOUT booting a dsh. `drive.mjs` is
+// imported nowhere in this repo's TS suites as a module (it probes the runtime
+// catalog at import time; `tests/omo-hooks/manifest-coverage-consistency.test.ts`
+// reads it as TEXT for the same reason), so the pure frame machinery lives in
+// `mock-llm-server.mjs` — a side-effect-free module the driver already imports —
+// and this suite pins it there. `drive.mjs` keeps the env seal, the migration
+// table and the cluster markers, and is asserted here as TEXT, which is the
+// precedent this repo already set for that file.
+//
+// WHAT IS LOAD-BEARING: the CONTRAST legs. A dual-shape helper that returned the
+// same frame for both shapes would pass every "does it produce a frame" test and
+// still be decorative, so each legacy leg is asserted against its activation
+// opposite, and the negative channel is asserted RED on the activation face and
+// SILENT on legacy (the foreground 对照 that survives to T12b).
+//
+// ACCESS NOTE (updated by T7-B2): `mock-llm-server.d.mts` now declares the whole
+// T7 seam — the shape tokens, `resolveE2eShape`, the frame helpers, the host notice
+// prefix, `forgeForegroundMode`, `activationShapeProblems` and the `shape` option of
+// `startMockLlmServer`. The namespace import stays narrowed by one cast ON PURPOSE:
+// it is the falsifiable seam. If the .d.mts drifts from the .mjs (a dropped export,
+// a renamed one), `tsc --noEmit` catches the declaration, and this cast + the legs
+// below still catch the runtime, so neither channel can go quietly stale.
+
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+
+import * as mockLlm from "./mock-llm-server.mjs";
+
+type DelegationShape = "activation";
+
+interface T7ShapeApi {
+  E2E_SHAPE_ENV: string;
+  E2E_SHAPE_ACTIVATION: DelegationShape;
+  resolveE2eShape: (env: Record<string, string | undefined>) => DelegationShape;
+  shapeDelegationToolArgs: (args: Record<string, unknown>, shape: DelegationShape) => Record<string, unknown>;
+  delegationResultFrame: (input: {
+    shape?: DelegationShape;
+    childId?: string;
+    name?: string;
+    foregroundText?: string;
+  }) => { kind: string; text: string; childId?: string; name?: string };
+  NOTICE_SUBJECT_PREFIX: string;
+  completionNoticeText: (input: { shape?: DelegationShape; childId?: string; name?: string }) => string;
+  forgeForegroundMode: (
+    events: Array<{ type: string; data?: Record<string, unknown> }>,
+    options?: { types?: string[]; match?: (event: { type: string; data?: Record<string, unknown> }) => boolean },
+  ) => number;
+  activationShapeProblems: (input: {
+    shape?: DelegationShape;
+    events?: Array<{ type: string; data?: Record<string, unknown> }>;
+    toolResult?: { kind: string; text: string; childId?: string; name?: string };
+    noticeText?: string;
+  }) => string[];
+  startMockLlmServer: (options: {
+    script: Record<string, unknown[]>;
+    host?: string;
+    shape?: DelegationShape;
+  }) => Promise<{ baseUrl: string; port: number; shape: DelegationShape; close: () => Promise<void> }>;
+}
+
+const api = mockLlm as unknown as T7ShapeApi;
+const DRIVER_SOURCE = readFileSync(new URL("./drive.mjs", import.meta.url), "utf8");
+
+describe("T7-B1 shape dispatch — OMO_E2E_SHAPE", () => {
+  it("defaults to activation — the single shipped face on 0.2.2-rc.2 (T12b-B1c)", () => {
+    // legacy is deleted at T12b; an unset OMO_E2E_SHAPE now resolves activation.
+    expect(api.resolveE2eShape({})).toBe("activation");
+    expect(api.resolveE2eShape({ OMO_E2E_SHAPE: "" })).toBe("activation");
+  });
+
+  it("honours an explicit value instead of re-deciding it (T5 ruling ④)", () => {
+    expect(api.resolveE2eShape({ OMO_E2E_SHAPE: "activation" })).toBe("activation");
+    // T12b-B1e monomorph: the retired token is refused BY NAME, never honoured.
+    expect(() => api.resolveE2eShape({ OMO_E2E_SHAPE: "legacy" })).toThrow(/legacy/);
+  });
+
+  it("THROWS on an invalid shape rather than defaulting it quietly", () => {
+    // The load-bearing leg: `activaton` must not run 49 scenarios against the
+    // wrong runtime face and print green.
+    expect(() => api.resolveE2eShape({ OMO_E2E_SHAPE: "activaton" })).toThrow(/OMO_E2E_SHAPE/);
+    expect(() => api.resolveE2eShape({ OMO_E2E_SHAPE: "ACTIVATION" })).toThrow(/valid delegation shape/);
+    expect(() => api.resolveE2eShape({ OMO_E2E_SHAPE: "0.2.2-rc.2" })).toThrow(/OMO_E2E_SHAPE/);
+  });
+
+  it("rejects an unknown shape at the server boundary too", async () => {
+    await expect(api.startMockLlmServer({ script: { sisyphus: [{ type: "text", text: "x" }] }, shape: "nope" as never }))
+      .rejects.toThrow(/shape must be/);
+  });
+
+  it("carries the resolved shape into every spawned scenario via scenarioEnv (TEXT pin)", () => {
+    // drive.mjs is asserted as text — the import-time catalog probe is exactly
+    // why this suite does not import it.
+    expect(DRIVER_SOURCE).toContain("env[E2E_SHAPE_ENV] = E2E_SHAPE");
+    expect(DRIVER_SOURCE).toContain("export const E2E_SHAPE = resolveE2eShape(process.env)");
+    expect(DRIVER_SOURCE).toContain("startMockLlmServer({ script: def.script(sandbox, setup), shape: E2E_SHAPE })");
+    // ONE resolution point: the mock must not read the environment for the shape.
+    expect(DRIVER_SOURCE).not.toMatch(/process\.env\.OMO_E2E_SHAPE/g);
+  });
+});
+
+describe("T7-B1 monomorphic frame helpers (T12b-B1e — the legacy arms are deleted)", () => {
+  it("REFUSES the retired legacy token by name", () => {
+    expect(() => api.delegationResultFrame({ shape: "legacy" as never, childId: "ses-legacy-child" }))
+      .toThrow(/unknown shape/);
+    expect(() => api.completionNoticeText({ shape: "legacy" as never, childId: "ses-legacy-child" }))
+      .toThrow(/unknown shape/);
+    expect(() => api.shapeDelegationToolArgs({}, "legacy" as never)).toThrow(/unknown shape/);
+  });
+
+  it("builds the rc.2 activation face with a name and NO id", () => {
+    const frame = api.delegationResultFrame({ shape: "activation", name: "lead/alpha" });
+    expect(frame).toEqual({ kind: "activation", name: "lead/alpha", text: "started subagent lead/alpha" });
+    expect("childId" in frame).toBe(false);
+  });
+
+  it("refuses an activation frame with no name (an unnamed activation is unpinnable)", () => {
+    expect(() => api.delegationResultFrame({ shape: "activation" })).toThrow(/name is required/);
+  });
+
+  it("answers ONLY the activation face — no id frame exists any more", () => {
+    const activation = api.delegationResultFrame({ shape: "activation", name: "lead/one" });
+    expect(activation.kind).toBe("activation");
+    expect("childId" in activation).toBe(false);
+    expect(activation.name).toBeDefined();
+  });
+
+  it("delivers ONE notice on the ONLY face, keyed by the name the product uses (D3→B1e)", () => {
+    // T12b-B1e MONOMORPH: the id-subject legacy arm (installed 0.2.0
+    // @deepseek-ai/dsh-subagent/lib/index.js:613-616) is DELETED with its face;
+    // the name-subject sentence below is the only notice the suite authors.
+    // T7B1-T-01 fix: the WHOLE rc.2 model-facing sentence, transcribed verbatim
+    // from the installed 0.2.2-rc.2 tree — `const subject = \`Background subagent
+    // ${childName}\`` at @deepseek-ai/dsh-subagent/lib/index.js:434, the
+    // completed+continuable arm at :436, and the identical construction at
+    // lib/types/continuation-messages.js:57. `toBe`, not `toContain`: the point of
+    // the fix is that the prefix is part of the pinned bytes.
+    const activationNotice = api.completionNoticeText({ shape: "activation", name: "lead/one" });
+    expect(activationNotice).toBe(
+      "Background subagent lead/one finished and will do no further work unless you send it more.",
+    );
+    // THE SUBJECT IS THE NAME, NEVER AN ID (monomorph): the activation sentence
+    // names the child by its rc.2 tree path; a legacy-shaped call cannot come back.
+    expect(activationNotice.startsWith(api.NOTICE_SUBJECT_PREFIX)).toBe(true);
+    expect(activationNotice).not.toContain("ses-legacy-child");
+    // An unkeyed activation call refuses; so does every retired-token call.
+    expect(() => api.completionNoticeText({ shape: "legacy" as never })).toThrow(/unknown shape/);
+    expect(() => api.completionNoticeText({ shape: "activation" })).toThrow(/keyed by name/);
+  });
+
+  it("pins the host's subject prefix so the tail-only regression (T7B1-T-01) is a named red", () => {
+    // Mutation self-proof: revert completionNoticeText to the B1 tail-only string
+    // and the FIRST two legs below go red — the helper would no longer equal the
+    // host's bytes, and the prefix leg names the defect it just re-opened.
+    expect(api.NOTICE_SUBJECT_PREFIX).toBe("Background subagent ");
+    const notice = api.completionNoticeText({ shape: "activation", name: "lead/one" });
+    // Both arms now return a sentence (D3), so this is typed `string`, NOT
+    // `string | undefined`: a vanished arm is a tsc error at the call site, and the
+    // `toBeTypeOf` below is the runtime counterpart of that declaration.
+    expect(notice).toBeTypeOf("string");
+    expect(notice.startsWith(api.NOTICE_SUBJECT_PREFIX)).toBe(true);
+    expect(notice).not.toBe("lead/one finished and will do no further work unless you send it more.");
+    // The tail still carries the host's exact predicate — the fix adds a subject,
+    // it does not paraphrase the sentence.
+    expect(notice.endsWith(" finished and will do no further work unless you send it more.")).toBe(true);
+  });
+
+  it("drops the retired run_in_background switch on the only face (monomorph)", () => {
+    const legacyArgs = { description: "d", prompt: "p", run_in_background: true };
+    const shaped = api.shapeDelegationToolArgs(legacyArgs, "activation");
+    expect("run_in_background" in shaped).toBe(false);
+    expect(shaped).toEqual({ description: "d", prompt: "p" });
+    // A non-delegation call rides through untouched.
+    const readArgs = { file_path: "/tmp/x" };
+    expect(api.shapeDelegationToolArgs(readArgs, "activation")).toBe(readArgs);
+  });
+
+  it("reports an unknown shape loudly instead of picking a face", () => {
+    expect(() => api.shapeDelegationToolArgs({}, "sideways" as never)).toThrow(/unknown shape/);
+    expect(() => api.delegationResultFrame({ shape: "sideways" as never, name: "n" })).toThrow(/unknown shape/);
+  });
+});
+
+describe("T7-B1 foreground negative-injection channel", () => {
+  const events = () => [
+    { type: "subagent/descriptor", data: { version: 3, mode: "continuable", label: "child" } },
+    { type: "subagent/catalog", data: { childId: "ses-child", mode: "continuable", label: "team:t:child" } },
+  ];
+
+  it("forgeries LAND and are counted (an unlanded forgery makes every red claim vacuous)", () => {
+    const log = events();
+    expect(api.forgeForegroundMode(log)).toBe(2);
+    expect(log.every((event) => event.data?.mode === "foreground")).toBe(true);
+  });
+
+  it("scopes a forgery by predicate, so a cluster can be hit without spraying", () => {
+    const log = events();
+    const forged = api.forgeForegroundMode(log, {
+      types: ["subagent/catalog"],
+      match: (event) => event.data?.childId === "ses-child",
+    });
+    expect(forged).toBe(1);
+    expect(log[0].data?.mode).toBe("continuable");
+    expect(log[1].data?.mode).toBe("foreground");
+  });
+
+  it("turns the activation assertion RED on a forged foreground surface, by name", () => {
+    const log = events();
+    api.forgeForegroundMode(log);
+    const problems = api.activationShapeProblems({
+      shape: "activation",
+      events: log,
+      toolResult: { kind: "continuable", text: "started subagent ses-child", childId: "ses-child" },
+      noticeText: api.NOTICE_SUBJECT_PREFIX + "lead/child finished and will do no further work unless you send it more.",
+    });
+    expect(problems.some((p) => p.startsWith("forged-foreground-frame"))).toBe(true);
+    expect(problems.some((p) => p.startsWith("tool-face-kind"))).toBe(true);
+    expect(problems.some((p) => p.startsWith("tool-face-id"))).toBe(true);
+  });
+
+  it("REFUSES the retired legacy token instead of staying silent (T12b-B1e)", () => {
+    expect(() => api.activationShapeProblems({ shape: "legacy" as never, events: events() }))
+      .toThrow(/unknown shape/);
+  });
+
+  it("reddens an id-bearing completion notice on the activation face", () => {
+    const problems = api.activationShapeProblems({
+      shape: "activation",
+      noticeText: api.NOTICE_SUBJECT_PREFIX + "ses-child finished and will do no further work unless you send it more.",
+    });
+    expect(problems.some((p) => p.startsWith("notice-id"))).toBe(true);
+  });
+
+  it("passes a clean activation surface — the channel is a rule, not a constant red", () => {
+    const problems = api.activationShapeProblems({
+      shape: "activation",
+      events: events(),
+      toolResult: api.delegationResultFrame({ shape: "activation", name: "lead/child" }),
+      noticeText: api.completionNoticeText({ shape: "activation", name: "lead/child" }),
+    });
+    expect(problems).toEqual([]);
+  });
+});
+
+describe("T7-B1 id-migration map and T8 cluster isolation (TEXT pins on drive.mjs)", () => {
+  it("names every T1-B1 measured legacy id field with a target and a reason", () => {
+    const table = DRIVER_SOURCE.slice(
+      DRIVER_SOURCE.indexOf("export const DELEGATION_ID_MIGRATION"),
+      DRIVER_SOURCE.indexOf("T7_T8_OWNED_CLUSTERS = Object.freeze"),
+    );
+    expect(table.length).toBeGreaterThan(200);
+    for (const field of ["childId", "childSessionId", "sessionId", "agentId", "agent_id"]) {
+      expect(table).toMatch(new RegExp(`^  ${field}: \\{ target:`, "m"));
+    }
+    // The two retention verdicts must be NAMED, not implied.
+    expect(table).toMatch(/sessionId:.*why: 'session domain/s);
+    expect(table).toMatch(/agentId:.*why: 'seat domain/s);
+    // No `subagentId` field is invented by the map (T1-B1: 0 hits in drive.mjs).
+    expect(table).not.toContain("subagentId");
+  });
+
+  it("marks the RETIRED T8-owned cluster (T12b-F7): zero survives, nothing half-landed", () => {
+    // T8-B1 discharged the first retirement (`task-resume-info`); T12b-F7 retired
+    // the LAST owned cluster (`empty-task-response-corrected`, ARB-4 R2-三.2a/C4.1
+    // — its hook had no triggerable positive on rc.2). The fence collapses to the
+    // EMPTY registry plus a memorial, and every identifier of both retired
+    // clusters must be gone — `not.toContain` is the tooth that stops a future
+    // batch from "migrating" or resurrecting fixtures that no longer exist.
+    expect(DRIVER_SOURCE).toContain("T7_T8_OWNED_CLUSTERS = Object.freeze([])");
+    // LIVE FORMS only: the retirement memorial in drive.mjs NAMES these symbols
+    // on purpose (audit prose), so the pin targets the declarations/calls/
+    // registrations that would mean the fixture resurrected.
+    for (const gone of [
+      "const EMPTY_TASK_PROMPT =",
+      "function emptyTaskResponseCorrectedScript()",
+      "export function analyzeEmptyTaskResponseCorrected(",
+      "function fabricatedEmptyTaskResponseInput(",
+      "── T8-OWNED CLUSTER — DO NOT SHAPE-MIGRATE (T7",
+      "TASK_RESUME_PROMPT =",
+      "taskResumeInfoScript()",
+      "export function analyzeTaskResumeInfoAppended(",
+      "buildTaskResumeHint(",
+      "name: 'empty-task-response-corrected',",
+    ]) {
+      expect(DRIVER_SOURCE, `the retired ${gone} is still live in the driver`).not.toContain(gone);
+    }
+    // The memorial must be there and must NAME the retirement (audit trail).
+    expect(DRIVER_SOURCE).toContain("RETIRED WHOLESALE AT T12b-F7");
+  });
+
+  it("wires every T7-B1 helper into the driver's --self-test path", () => {
+    const selfTest = DRIVER_SOURCE.slice(
+      DRIVER_SOURCE.indexOf("async function runAnalysisSelfTest"),
+      DRIVER_SOURCE.indexOf("// Importing this module"),
+    );
+    for (const helper of ["resolveE2eShape", "delegationResultFrame", "completionNoticeText", "forgeForegroundMode", "activationShapeProblems", "DELEGATION_ID_MIGRATION", "T7_T8_OWNED_CLUSTERS"]) {
+      expect(selfTest).toContain(helper);
+    }
+    // The driver also exposes the negative-injection channel for B2's scenarios.
+    expect(DRIVER_SOURCE).toContain("export function injectForgedForeground");
+  });
+});
+
+// ── T7-B2: the MIGRATED clusters, pinned at scenario level ────────────────────
+// `drive.mjs` is read as TEXT (its import-time runtime-catalog probe is exactly
+// why no TS suite imports it — the manifest-coverage-consistency precedent), and
+// the frame/rule machinery is exercised through the real exports above.
+describe("T7-B2 migrated delegation clusters", () => {
+  const MIGRATED = [
+    "analyzeHello",
+    "analyzeDemo",
+    "analyzeExploreWriteDenied",
+    "analyzeExploreNestedDelegationDenied",
+    "analyzeRosterParade",
+    "analyzePlanReviewerWriteDenied",
+    "analyzeAtlasNestedDelegation",
+    "analyzeAgentUsageReminderAppended",
+  ];
+
+  it("wires the shape lane into EVERY migrated scenario, one call site per body", () => {
+    // Per-body, not one global `includes`: in a 31k-line driver a single call site
+    // anywhere would satisfy a global pin and every un-migrated scenario would ride
+    // the registry as a fiction.
+    for (const fnName of MIGRATED) {
+      const at = DRIVER_SOURCE.indexOf(`export function ${fnName}`);
+      expect(at, fnName).toBeGreaterThan(-1);
+      const body = DRIVER_SOURCE.slice(at, at + 6000);
+      expect(body, `${fnName} has no shape lane`).toContain("...scenarioShapeChecks({");
+      // And the lane must be INSIDE this body, not in the next function's head.
+      const nextFn = body.slice(25).search(/^export function /m);
+      const laneAt = body.indexOf("...scenarioShapeChecks({");
+      expect(laneAt, `${fnName} lane is missing`).toBeGreaterThan(-1);
+      if (nextFn > -1) expect(laneAt, `${fnName} lane is outside the body`).toBeLessThan(nextFn + 25);
+    }
+  });
+
+  it("keeps the migration scope honest: the T8 clusters and the team cluster stay out", () => {
+    // R3-M-1 / this batch's forbidden list. The slices are the ones B1 anchored
+    // (forward from each cluster's own `const`), so the pin cannot read the T7-B2
+    // infrastructure block that sits BETWEEN the two clusters and call it a breach.
+    // T12b-F7: the empty-task cluster is RETIRED (pinned GONE by the retirement
+    // test above) — a retired fixture cannot absorb a lane, so no slice survives.
+    expect(DRIVER_SOURCE).not.toContain("const EMPTY_TASK_PROMPT");
+    // The team cluster is B3's, not this batch's: no lane in its analyzers.
+    for (const fnName of ["analyzeTeamCreateAndMessage", "analyzeTeamShutdownHandshake"]) {
+      const at = DRIVER_SOURCE.indexOf(`export function ${fnName}`);
+      expect(at, fnName).toBeGreaterThan(-1);
+      expect(DRIVER_SOURCE.slice(at, at + 6000), `${fnName} must not carry a shape lane`).not.toContain("...scenarioShapeChecks({");
+    }
+  });
+
+  it("reads bash's own run_in_background as NOT a delegation parameter", () => {
+    // Anti-mechanical-replace (task ruling 4): the parameter belongs to two
+    // different schemas. The lane takes an explicit delegation list, so the only
+    // acceptable reading of the wire is through that list.
+    const laneCalls = [...DRIVER_SOURCE.matchAll(/delegations:\s*(\[[^\n]*\])/g)].map((m) => m[1]);
+    expect(laneCalls.length).toBeGreaterThanOrEqual(6);
+    for (const list of laneCalls) {
+      expect(list, `bash is not a delegation tool: ${list}`).not.toContain("'bash'");
+    }
+    // The scenarios that really delegate declare at least one tool name.
+    expect(laneCalls.some((list) => list.includes("'explore'"))).toBe(true);
+    expect(laneCalls.some((list) => list.includes("'plan-reviewer'"))).toBe(true);
+    expect(DRIVER_SOURCE).toContain("seedName: `sisyphus/${agent}`");
+    // Depth 2: atlas's own child is named by its position in the tree (T1 Q-17).
+    expect(DRIVER_SOURCE).toContain("seedName: 'sisyphus/atlas/explore'");
+  });
+
+  it("cites the installed rc.2 tree for every literal the activation face asserts", () => {
+    // Two independent sources of truth per task ruling 3: a helper that drifted from
+    // rc.2 reddens here even though its own output would still match itself.
+    const truthAt = DRIVER_SOURCE.indexOf("export const T7B2_RC2_TRUTH");
+    expect(truthAt).toBeGreaterThan(-1);
+    const truth = DRIVER_SOURCE.slice(truthAt, DRIVER_SOURCE.indexOf("function parsedToolArgs", truthAt));
+    expect(truth.length).toBeGreaterThan(400);
+    expect(truth).toContain("dsh-tool-subagent/lib/index.js:408-423");
+    expect(truth).toContain("dsh-subagent/lib/index.js:434");
+    expect(truth).toContain("dsh-tool-subagent-control/lib/index.js:257");
+    // The literals themselves, spelled out — not built by the helper under test.
+    expect(truth).toContain('started subagent ${name}');
+    expect(truth).toContain("Background subagent ${name} finished and will do no further work unless you send it more.");
+    expect(truth).toContain("legacyControlParam: 'agent_id'");
+    // And they agree with the helper that the scenarios consume.
+    expect(api.completionNoticeText({ shape: "activation", name: "lead/x" }))
+      .toBe("Background subagent lead/x finished and will do no further work unless you send it more.");
+    expect(api.delegationResultFrame({ shape: "activation", name: "lead/x" }).text)
+      .toBe("started subagent lead/x");
+  });
+
+  it("declares the self-test FACE GUARD: the legacy corpus is never activation evidence", () => {
+    expect(DRIVER_SOURCE).toContain("function t7b2ShapeSelfTest(problems, routes)");
+    expect(DRIVER_SOURCE).toMatch(/t7b2ShapeSelfTest\(problems, routes\)\n\s*if \(E2E_SHAPE === E2E_SHAPE_ACTIVATION\)/);
+    expect(DRIVER_SOURCE).toContain("SELF-TEST FACE — activation");
+    // INFO-2 (arbitration): the STDOUT banner must say the same thing the guard said
+    // on stderr. Before this round the activation run printed the FULL 48-scenario
+    // "SELF-TEST OK" corpus banner right after skipping that corpus, so a gate that
+    // greps stdout read a green claim about bytes it never checked.
+    expect(DRIVER_SOURCE).toContain("SELF-TEST OK (shape legs only / legacy corpus skipped)");
+    const activationBannerAt = DRIVER_SOURCE.indexOf("SELF-TEST OK (shape legs only / legacy corpus skipped)");
+    const legacyBannerAt = DRIVER_SOURCE.indexOf("SELF-TEST OK: [${TOOL_RESULT_SHAPE_SELF_TEST_BANNER}]");
+    expect(activationBannerAt).toBeGreaterThan(-1);
+    expect(legacyBannerAt).toBeGreaterThan(activationBannerAt);
+    // The two banners sit in ONE if/else on the resolved shape — a banner printed on
+    // both faces would put the false claim back on stdout.
+    expect(DRIVER_SOURCE.slice(activationBannerAt - 400, legacyBannerAt))
+      .toMatch(/if \(E2E_SHAPE === E2E_SHAPE_ACTIVATION\) \{/);
+  });
+
+  it("retired the T8 slice pins WITH the cluster (R1-F2 symmetry closed by T12b-F7)", () => {
+    // The named slice/contamination legs retired WITH their subject: the driver
+    // keeps the retirement WIRES (`T12b-F7 retired-cluster-*`) and must not keep
+    // searching for a slice that no longer exists — a slice over a gone fixture is
+    // the vacuous green this repo exists to refuse.
+    for (const name of ["T8-B1 t8-cluster-registry", "T12b-F7 retired-cluster-resurrection", "T12b-F7 retired-cluster-memorial"]) {
+      expect(DRIVER_SOURCE, `retirement wire ${name} missing`).toContain(name);
+    }
+    expect(DRIVER_SOURCE).not.toContain("t8-cluster-slice-empty-task:")
+    expect(DRIVER_SOURCE).not.toContain("t8-cluster-contamination-empty-task:")
+    expect(DRIVER_SOURCE).not.toContain("T7-B1 t8-cluster-slice:")
+    expect(DRIVER_SOURCE).not.toContain("T7-B1 t8-cluster-contamination:")
+  });
+});
+
+// ── T7-B2 / D1: the MERGE LAYER (scenarioShapeChecks) has BEHAVIOUR ────────────
+// `scenarioShapeChecks` lives in drive.mjs, and no TS suite imports that file (its
+// import-time runtime-catalog probe is the standing reason, stated in this file's
+// header). So the load-bearing proof splits, and the split is stated rather than
+// papered over:
+//   * BEHAVIOUR of the merge layer = the `T7-B2 merge-layer-*` legs inside
+//     `t7b2ShapeSelfTest`, which run on BOTH faces because the face guard sits
+//     AFTER them, and which call the real merge layer through the driver's own
+//     module scope. R2 proved the gap: mutation ③ (activation branch relaxed to
+//     always true) and mutation ④ (the merge layer's shape default hard-wired to
+//     legacy) both ran GREEN before this batch (r2-mut3-*.log, r2-mut4-*.log),
+//     because nothing had ever called that function.
+//   * THIS SUITE owns (a) the same forged input pushed through the seam it CAN
+//     import, and (b) TEXT pins that the behavioural leg exists, calls the merge
+//     layer more than once, and asserts the KEY SET — not merely a value — since
+//     gate 3 consumes the keys by name.
+describe("T7-B2 merge-layer behaviour pins (D1/R2-F1)", () => {
+  const FORGED_DELEGATION_CALL = () => [{
+    type: "tool/call",
+    data: {
+      name: "explore",
+      arguments: JSON.stringify({ description: "forged", prompt: "forged", run_in_background: true }),
+    },
+  }];
+
+  it("drops the forged switch on the importable seam — the legacy seam is gone (B1e)", () => {
+    const args = { description: "forged", prompt: "forged", run_in_background: true };
+    expect(api.shapeDelegationToolArgs(args, "activation")).not.toHaveProperty("run_in_background");
+    // T12b-B1e monomorph: the same-reference legacy arm is deleted — the retired
+    // token THROWS by name instead of keeping forged bytes on the wire.
+    expect(() => api.shapeDelegationToolArgs(args, "legacy" as never)).toThrow(/unknown shape/);
+    expect(api.shapeDelegationToolArgs(args, "activation")).toEqual({ description: "forged", prompt: "forged" });
+    // The negative skeleton: the forged CALL args reach the seam clean, and a
+    // forged FOREGROUND descriptor on the same face reddens by name — no second
+    // face tolerates it any more (T12b-B1e).
+    expect(api.activationShapeProblems({
+      shape: "activation",
+      events: [{ type: "subagent/descriptor", data: { version: 3, mode: "foreground" } }],
+    }).some((p) => p.startsWith("forged-foreground-frame"))).toBe(true);
+    expect(() => api.activationShapeProblems({ shape: "legacy" as never, events: FORGED_DELEGATION_CALL() }))
+      .toThrow(/unknown shape/);
+    // The notice names the seed; the retired id-subject arm throws (D3→B1e).
+    expect(api.completionNoticeText({ shape: "activation", name: "sisyphus/explore" }))
+      .toContain("sisyphus/explore");
+    expect(() => api.completionNoticeText({ shape: "legacy" as never, childId: "ses-merge-child" }))
+      .toThrow(/unknown shape/);
+  });
+
+  it("calls the merge layer on the only face in --self-test and asserts its KEY SET by name", () => {
+    // The slice is EXACTLY the new leg: from the function's opening to the next
+    // comment banner that used to be its first line. An unanchored pin over the
+    // whole 32k-line driver would match prose and call it coverage.
+    const legAt = DRIVER_SOURCE.indexOf("function t7b2ShapeSelfTest");
+    expect(legAt).toBeGreaterThan(-1);
+    const leg = DRIVER_SOURCE.slice(legAt, DRIVER_SOURCE.indexOf("the SHAPE LANE is WIRED", legAt));
+    expect(leg.length).toBeGreaterThan(1500);
+    // ① CALLED, and called BOTH remaining ways (T12b-B1e monomorph drops the
+    // legacy contrast): default dispatch (the mutation ④ catcher) + explicit activation.
+    expect([...leg.matchAll(/scenarioShapeChecks\(/g)].length).toBeGreaterThanOrEqual(2);
+    // ② THE KEY SET is compared as a set, so a wrong-face answer is a red even when
+    // every individual value happens to be true.
+    for (const key of [
+      "shapeActivationDelegationSeen",
+      "shapeActivationSurfaceClean",
+    ]) {
+      expect(leg, `the merge-layer leg never names ${key}`).toContain(key);
+    }
+    // T12b-B1e: the merge layer no longer ANSWERS legacy keys — only anti-leak.
+    expect(leg).toContain("const LEGACY_KEYS = ['shapeLegacyArgsUntouched', 'shapeLegacyChannelSilent']");
+    expect(leg).toContain("JSON.stringify(keyNames(");
+    expect(leg).toContain("E2E_SHAPE === E2E_SHAPE_ACTIVATION ? ACTIVATION_KEYS : LEGACY_KEYS");
+    // ③ THE VALUES the arbiter named: Seen must be TRUE, SurfaceClean must be FALSE
+    // against a forged BOOLEAN run_in_background, and no legacy key may leak onto the
+    // activation face.
+    expect(leg).toContain("run_in_background: true");
+    expect(leg).toContain("activationChecks.shapeActivationDelegationSeen !== true");
+    expect(leg).toContain("activationChecks.shapeActivationSurfaceClean !== false");
+    expect(leg).toContain("legacyKey in activationChecks");
+    // ④ EVERY failure path is NAMED, so a vanished leg shrinks a name, not a banner.
+    for (const name of [
+      "T7-B2 merge-layer-default-shape-keys",
+      "T7-B2 merge-layer-activation-keys",
+      "T7-B2 merge-layer-activation-seen",
+      "T7-B2 merge-layer-activation-surface-clean-must-be-false",
+      "T7-B2 merge-layer-activation-leaks-legacy-key",
+      "T7-B2 merge-layer-red-named",
+    ]) {
+      expect(leg, `the merge-layer leg has no named problem ${name}`).toContain(name);
+    }
+    // ⑤ The leg sits BEFORE the face guard — otherwise it never runs on activation,
+    // which is the exact hole D1 closed.
+    const guardAt = DRIVER_SOURCE.indexOf("if (E2E_SHAPE === E2E_SHAPE_ACTIVATION) {\n    process.stderr.write('drive: SELF-TEST FACE");
+    expect(guardAt).toBeGreaterThan(legAt + 200);
+  });
+});
+
+// ── T7-B3 / R1-F1 + R1-F3 ─────────────────────────────────────────────────────
+// The dormant capture face (`toolResult` / `noticeText`) and the forger
+// (`injectForgedForeground`) each had ZERO referents after B2 — ARBITRATION 8 and
+// 10 assigned the disposition to B3: 接线 and a real caller, or delete. This
+// describe pins the 接线 from the import seam (the rule bites an id-bearing
+// captured face by name, and stays silent on legacy) AND pins that the drive now
+// forwards both parameters and actually CALLS the forger, so a future re-dormancy
+// reddens a name here instead of rotting quietly.
+describe("T7-B3 — the dormant capture face and the forger have real wiring (R1-F1 / R1-F3)", () => {
+  it("reddens an id-bearing captured face by name (monomorph, T12b-B1e)", () => {
+    const idFace = { kind: "activation", childId: "ses-captured-1", name: "sisyphus/explore", text: "started subagent sisyphus/explore" };
+    const idNotice = "Background subagent ses-captured-1 finished and will do no further work unless you send it more.";
+    const activation = mockLlm.activationShapeProblems({
+      shape: "activation",
+      events: [],
+      toolResult: idFace,
+      noticeText: idNotice,
+    });
+    expect(activation.some((p) => p.startsWith("tool-face-id"))).toBe(true);
+    expect(activation.some((p) => p.startsWith("notice-id"))).toBe(true);
+    // NOT kind: the capture is a genuine rc.2 kind, so kind must NOT be a red.
+    expect(activation.some((p) => p.startsWith("tool-face-kind"))).toBe(false);
+    expect(() => mockLlm.activationShapeProblems({ shape: "legacy" as never, events: [], toolResult: idFace, noticeText: idNotice }))
+      .toThrow(/unknown shape/);
+    const clean = mockLlm.activationShapeProblems({
+      shape: "activation",
+      events: [],
+      toolResult: mockLlm.delegationResultFrame({ shape: "activation", name: "sisyphus/explore" }),
+      noticeText: "Background subagent sisyphus/explore finished and will do no further work unless you send it more.",
+    });
+    expect(clean).toEqual([]);
+  });
+
+  it("pins that the drive forwards the capture face and calls the forger (TEXT)", () => {
+    expect(DRIVER_SOURCE).toContain("activationShapeProblems({ shape, events, toolResult, noticeText })");
+    for (const name of [
+      "T7-B3 dormant-face-passthrough-tool-face-id",
+      "T7-B3 dormant-face-passthrough-notice-id",
+      "T7-B3 dormant-face-passthrough-clean-arm-is-broken",
+      "T7-B3 forged-foreground-count",
+      "T7-B3 forged-foreground-named",
+    ]) {
+      expect(DRIVER_SOURCE, `the B3 leg ${name} is gone`).toContain(name);
+    }
+    // The forger has a real caller inside the self-test — and it is called TWICE
+    // (activation + the legacy contrast), which is what makes the two shapes and
+    // the per-call `shape` override falsifiable rather than asserted in prose.
+    const forgeCalls = DRIVER_SOURCE.split("injectForgedForeground(").length - 1;
+    expect(forgeCalls).toBeGreaterThanOrEqual(2);
+  });
+});

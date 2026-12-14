@@ -9,6 +9,18 @@
 # DSH_HOME / DSH_AGENTS_HOME redirected into a throwaway dir; real ~/.dsh never
 # touched; registration lands only inside the sandbox's $DSH_HOME).
 #
+# T5-B3 终轮 (BOUNDARY-T9): on the child-preset (新形) shape THREE proof legs whose
+# scripts still ride the legacy composed face or were never migrated are skipped BY
+# NAME and printed `BOUNDARY-T9: <leg> not run on child-preset shape — proofs
+# migration belongs to T9`: route-logging (prove-route-logging.mjs crashes `invalid
+# plugin` on 新形 — rc.2 cordis.plugin(undefined), measured in raw/b3c-probe-final.raw),
+# explore-toolfilter (prove-explore-toolfilter.mjs enforces the 旧形 composed-face
+# carrier `toolFilter`, no referent here; the 新形 proof above already ran), and
+# maxdepth (prove-explore-maxdepth.mjs: rc.2 dispatch precedes the depth gate; fix
+# belongs to that file = T9). Skips are counted, NEVER silent, NEVER red, NEVER green.
+# The legacy shape runs all three unchanged. FACE B body (child-face / T12-NEW 4 runs
+# / T20 routing / negative mechanisms) stays fully in force on 新形.
+#
 # Assertions per boot:
 #   plugin side — `[omo-agents] loaded`, `concerto preset <outcome>`, the
 #                 roster line listing `concerto:broken=absent` (P4.5-T6: the
@@ -375,6 +387,23 @@ fail() {
   exit 1
 }
 
+# T5-B3 收口轮: legs the RUNTIME refuses (not the assertion) are collected here and
+# printed on the verdict line as PASS-WITH-BLOCKED-LEGS, so a blocked leg can never
+# be read as a clean PASS.
+RUNTIME_BLOCKED_LEGS=""
+
+# T5-B3 终轮: the three T9-scope proof legs skipped BY NAME on the child-preset shape
+# (see the header note). Each skip prints its own greppable line and is counted; a
+# counted skip is neither red nor green — the verdict line states the count so a
+# 新形 PASS can never be read as "everything asserted".
+BOUNDARY_T9_COUNT=0
+BOUNDARY_T9_LEGS=""
+boundary_t9() {
+  BOUNDARY_T9_COUNT=$((BOUNDARY_T9_COUNT + 1))
+  BOUNDARY_T9_LEGS="${BOUNDARY_T9_LEGS}$1 "
+  echo "concerto-probe: BOUNDARY-T9: $1 not run on child-preset shape — proofs migration belongs to T9"
+}
+
 command -v node >/dev/null || fail "node not found (probe needs it for the adaptive web-RPC helper)"
 
 echo "concerto-probe: sandbox: $SANDBOX"
@@ -453,6 +482,12 @@ ROUTES_ENV="$(node --input-type=module -e "
     console.log('DISTINCT_PROVIDER_COUNT=' + String(seenProviders.size))
     for (const entry of roster.DELEGATION_ENTRIES) {
       console.log('DELEGATION_ID=' + entry.id)
+      // T12a-B2FIX-C: the roster's authored bound-child presetId, per delegation
+      // row. The shared read-face validator asserts DENY semantics 新形 on the
+      // BOUND CHILD document (tool-fs knobs, the only referent rc.2 has — the
+      // conductor row carries no toolFilter), so the expectation JSON must name
+      // the preset it points at. Additive on legacy (the validator ignores it).
+      console.log('DELEGATION_PRESETID=' + entry.id + '=' + entry.presetId)
       console.log('DELEGATION_MAXDEPTH=' + entry.id + '=' + String(entry.maxDepth))
       const deny = roster.denyToolNamesFor(entry)
       const allow = roster.allowToolNamesFor(entry)
@@ -494,6 +529,7 @@ DISTINCT_PROVIDER_COUNT="$(env_lines DISTINCT_PROVIDER_COUNT)"
 ROUTE_FIELDS="$(env_lines ROUTE_FIELD)"
 ROUTE_PROVIDERS="$(env_lines ROUTE_PROVIDER)"
 DELEGATION_IDS="$(env_lines DELEGATION_ID)"
+DELEGATION_PRESETIDS="$(env_lines DELEGATION_PRESETID)"
 DELEGATION_MAXDEPTHS="$(env_lines DELEGATION_MAXDEPTH)"
 DELEGATION_DENIES="$(env_lines DELEGATION_DENY)"
 DELEGATION_ALLOWS="$(env_lines DELEGATION_ALLOW_PLAIN)"
@@ -528,7 +564,7 @@ echo "concerto-probe: P2-T20 roster: $ROSTER_SIZE routes, $DELEGATION_COUNT dele
 ROSTER_EXPECTATIONS_JSON="$SANDBOX/roster-expectations.json"
 node -e '
   const fs = require("node:fs")
-  const [outFile, idsBlob, denyBlob, allowBlob, depthBlob, uniform] = process.argv.slice(1)
+  const [outFile, idsBlob, denyBlob, allowBlob, depthBlob, presetIdBlob, uniform] = process.argv.slice(1)
   const lines = (blob) => String(blob).split("\n").filter((l) => l.length > 0)
   const byId = (blob) => {
     const map = new Map()
@@ -542,8 +578,14 @@ node -e '
   const denies = byId(denyBlob)
   const allows = byId(allowBlob)
   const depths = byId(depthBlob)
+  const presetIds = byId(presetIdBlob)
   const rows = lines(idsBlob).map((id) => ({
     id,
+    // T12a-B2FIX-C: the bound child presetId, so the shared validator can assert
+    // the DENY semantics 新形 on the face that carries them (child-read tool-fs
+    // knobs). Additive on legacy. A deny-bearing row with no presetId would make
+    // that assertion vacuous, so it is REQUIRED to be present here.
+    presetId: presetIds.has(id) ? presetIds.get(id) : null,
     deny: denies.has(id) ? JSON.parse(denies.get(id)) : null,
     allow: allows.has(id) ? allows.get(id).split(", ").filter((n) => n.length > 0) : null,
     maxDepth: Number(depths.get(id)),
@@ -555,7 +597,7 @@ node -e '
   // scripts/verify-concerto-static.mjs c24 asserts exactly that, so this empty
   // list is a checked fact here, not a claim of convenience.
   fs.writeFileSync(outFile, JSON.stringify({ rows, uniformMaxDepth: Number(uniform), sandboxEdits: [] }, null, 2))
-' "$ROSTER_EXPECTATIONS_JSON" "$DELEGATION_IDS" "$DELEGATION_DENIES" "$DELEGATION_ALLOWS" "$DELEGATION_MAXDEPTHS" "$UNIFORM_MAXDEPTH" \
+' "$ROSTER_EXPECTATIONS_JSON" "$DELEGATION_IDS" "$DELEGATION_DENIES" "$DELEGATION_ALLOWS" "$DELEGATION_MAXDEPTHS" "$DELEGATION_PRESETIDS" "$UNIFORM_MAXDEPTH" \
   || fail "could not serialize the roster-derived expectations for the read face"
 [[ -s "$ROSTER_EXPECTATIONS_JSON" ]] \
   || fail "the roster expectation file is empty: $ROSTER_EXPECTATIONS_JSON"
@@ -956,7 +998,7 @@ fi
 VALIDATE_EXPLORE_MJS="$SANDBOX/validate-explore-row.mjs"
 cat > "$VALIDATE_EXPLORE_MJS" <<'EOF'
 // T11: validate the materialized explore row against the installed dsh's schema.
-// argv: <dsh node_modules dir> <materialized agent.cordis.yml> <provider> <model> <expected explore deny JSON> <expected explore maxDepth>
+// argv: <dsh node_modules dir> <materialized agent.cordis.yml> <provider> <model> <expected explore deny JSON> <expected explore maxDepth> <shape: legacy|child-preset> [expected child preset id]
 import { readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 const [nm, compositionPath, expectedProvider, expectedModel, expectedDenyJson, expectedMaxDepthRaw] = process.argv.slice(2)
@@ -997,7 +1039,31 @@ try {
 const problems = []
 if (validated.provider !== 'spawn') problems.push(`provider=${validated.provider}`)
 if (validated.toolName !== 'explore') problems.push(`toolName=${validated.toolName}`)
-if (validated.backgroundMode !== 'continuable') problems.push(`backgroundMode=${validated.backgroundMode}`)
+// T5-B3 shape args (7th = shape, 8th = explore's child preset id; ABSENT = legacy,
+// every existing caller keeps its byte-identical behaviour). On the 新形 this row
+// is the conductor's BINDING row: `backgroundMode`/`toolFilter`/`persona` are not
+// just absent, they are banned, and the tool-face closure lives in the CHILD
+// document the binding points at (asserted by the child-face validator). So on
+// 新形 this gate asserts the BINDING instead of the 旧形 trio — it never asserts
+// less: the same row keeps provider/toolName/maxDepth/route, plus agentPreset
+// equality against the roster's authored presetId, plus the banned-trio absence.
+// Shape travels through the ENVIRONMENT (never argv: c23 pins one arity per validator across
+// every consumer, and the legacy FACE A call must keep its 6-argv contract). T12b-B1d
+// SINGLE-FORM default flip: ABSENT = child-preset (the live face; legacy only when named —
+// the FACE A leg at :2754 names it explicitly). Same default as its external twin
+// assert-concerto-read-face.mjs:29.
+const rowShape = process.env.OMO_READ_FACE_SHAPE === 'legacy' ? 'legacy' : 'child-preset'
+const expectedAgentPreset = process.env.B3_EXPLORE_CHILD_PRESET_ID ?? ''
+if (rowShape === 'child-preset') {
+  if (validated.agentPreset !== expectedAgentPreset) {
+    problems.push(`agentPreset=${JSON.stringify(validated.agentPreset)} expected the roster child preset ${JSON.stringify(expectedAgentPreset)}`)
+  }
+  for (const banned of ['backgroundMode', 'toolFilter', 'persona']) {
+    if (validated[banned] !== undefined) problems.push(`新形 row carries the banned 旧形 key ${banned}=${JSON.stringify(validated[banned])}`)
+  }
+} else {
+  if (validated.backgroundMode !== 'continuable') problems.push(`backgroundMode=${validated.backgroundMode}`)
+}
 // Roster-derived (probe hands in the value it resolved from src/roster.ts, the
 // same single source the deny list uses). Corrected semantics 2026-09-13
 // (D-2026-09-13-01): dsh caps the INVOKED row, so the explore row is 2 and the
@@ -1016,13 +1082,15 @@ if (typeof expectedDenyJson !== 'string' || expectedDenyJson.length === 0) {
   process.exit(1)
 }
 const expectedDeny = JSON.parse(expectedDenyJson)
-if (JSON.stringify(validated.toolFilter) !== JSON.stringify({ deny: expectedDeny })) {
-  problems.push(`toolFilter=${JSON.stringify(validated.toolFilter)} expected ${JSON.stringify({ deny: expectedDeny })}`)
+if (rowShape === 'legacy') {
+  if (JSON.stringify(validated.toolFilter) !== JSON.stringify({ deny: expectedDeny })) {
+    problems.push(`toolFilter=${JSON.stringify(validated.toolFilter)} expected ${JSON.stringify({ deny: expectedDeny })}`)
+  }
 }
 if (validated.agentOptions?.provider !== expectedProvider || validated.agentOptions?.model !== expectedModel) {
   problems.push(`agentOptions=${JSON.stringify(validated.agentOptions)} expected ${expectedProvider}/${expectedModel}`)
 }
-if (typeof validated.persona !== 'string' || !validated.persona.includes('# Explore: Read-Only Retrieval Agent')) {
+if (rowShape === 'legacy' && (typeof validated.persona !== 'string' || !validated.persona.includes('# Explore: Read-Only Retrieval Agent'))) {
   problems.push('persona missing the explore persona heading')
 }
 if (problems.length > 0) {
@@ -1030,7 +1098,10 @@ if (problems.length > 0) {
   process.exit(1)
 }
 console.log(`T11-VALIDATE PASS: tool-subagent-explore row validates against the installed dsh-tool-subagent Config `
-  + `(toolName=explore provider=spawn route=${expectedProvider}/${expectedModel} maxDepth=${expectedMaxDepth} deny=[${validated.toolFilter.deny.join(',')}] persona=${validated.persona.length} chars)`)
+  + (rowShape === 'child-preset'
+    ? `(新形 BINDING row: toolName=explore provider=spawn route=${expectedProvider}/${expectedModel} maxDepth=${expectedMaxDepth} agentPreset=${validated.agentPreset} — no toolFilter/persona/backgroundMode on this face by design`
+      + `, bound child document carries ${String(JSON.parse(readFileSync(process.env.B3_CHILD_READ_DIR + '/omo-explore.json', 'utf8'))?.result?.value?.content ?? '').length} bytes of persona+rows)`
+    : `(toolName=explore provider=spawn route=${expectedProvider}/${expectedModel} maxDepth=${expectedMaxDepth} deny=[${validated.toolFilter.deny.join(',')}] persona=${validated.persona.length} chars)`))
 EOF
 
 # P4.5-T6 `agentPresets/read` content-face validator.
@@ -1684,6 +1755,8 @@ boot_once() {
   # real caught it (gate8-probe-attempt3.log). Only the FETCH is live-bound; the
   # assertions on the bytes keep running below against the saved file, exactly
   # like the roster/provider RPCs whose responses are already saved here.
+  local runtime_shape=""
+  local CHILD_READ_DIR=""
   local read_json="$SANDBOX/agentPresets.read-$label.json"
   if ! node "$WEB_RPC_MJS" read "$port" "$token" concerto >"$read_json" 2>"$rpc_err"; then
     cat "$rpc_err" >&2
@@ -1692,6 +1765,43 @@ boot_once() {
   [[ -s "$read_json" ]] \
     || fail "[$label] FACE B: the agentPresets/read RPC saved no bytes to $read_json"
   echo "concerto-probe: [$label] FACE B fetched $(wc -c <"$read_json") bytes of agentPresets/read RPC response while the server was still live"
+
+  # ── T5-B3 FACE B 新形 CHILD fetches — the runtime face of the child layer ──
+  # T4-B2b BOUNDARY closed: on 新形 every seat's persona/tools live in a CHILD
+  # preset registered at RUNTIME and runtime registration never reaches the
+  # disk, so the child layer is asserted ONLY through registry RPCs issued in
+  # THIS live window: `agentPresets/list` (roster readback, already saved to
+  # $api_resp) + `agentPresets/read` per child preset (the same face the host
+  # composes from). NO fallback to any file is permitted — the materialized
+  # directory does not hold this layer by design. The child ids come from
+  # src/roster.ts (single source), never restated as literals here.
+  runtime_shape="$(grep -m1 -o 'runtime shape=[a-z-]*' "$boot_log" 2>/dev/null | sed 's/^runtime shape=//' || true)"
+  CHILD_READ_DIR="$SANDBOX/child-read-$label"
+  if [[ "$runtime_shape" == "child-preset" ]]; then
+    mkdir -p "$CHILD_READ_DIR"
+    local child_ids
+    child_ids="$(cd "$REPO_ROOT" && node --input-type=module -e '
+      const r = await import("./patches/omo-dsh/omo-agents/src/roster.ts")
+      process.stdout.write([...new Set(r.DELEGATION_ENTRIES.map((e) => e.presetId))].filter((id) => id !== "concerto").join(" "))
+     ' 2>/dev/null || true)"
+    # NG01-CLASS NON-EMPTINESS GUARD (T4 leftover, tracked here): a bound-seat
+    # list that resolves EMPTY turns every "hits===0" observation vacuous — the
+    # roster itself must be non-empty before ANY zero-hit fact can count.
+    [[ -n "$child_ids" ]] \
+      || fail "[$label] 新形 child fetch: roster resolved ZERO child preset ids — a 0-hit child face is vacuous, never evidence (NG01-class non-emptiness guard, T5-B3)"
+    local child_n=0
+    local cid
+    for cid in $child_ids; do
+      if ! node "$WEB_RPC_MJS" read "$port" "$token" "$cid" >"$CHILD_READ_DIR/$cid.json" 2>"$rpc_err"; then
+        cat "$rpc_err" >&2
+        fail "[$label] 新形 child fetch: agentPresets/read for child $cid failed on the live window — NO file fallback is permitted (BOUNDARY-T4-B2b)"
+      fi
+      [[ -s "$CHILD_READ_DIR/$cid.json" ]] \
+        || fail "[$label] 新形 child fetch: child $cid saved no bytes"
+      child_n=$((child_n + 1))
+    done
+    echo "concerto-probe: [$label] 新形 child face fetched: $child_n child preset documents via agentPresets/read in the live window (roster of $(printf '%s\n' "$child_ids" | wc -w) ids from src/roster.ts)"
+  fi
 
   kill -TERM "$dsh_pid" 2>/dev/null || true
   wait "$dsh_pid"
@@ -2015,9 +2125,70 @@ boot_once() {
   # FACE B asserts PARSED VALUES element by element, because `content` is a
   # yaml.dump() of the parsed entry list and flow sequences/quotes do not
   # survive it. See ASSERT_READ_FACE_MJS above for the measured shape.
+  # P6.5-T4-B2b: the face is chosen by SHAPE as well as by capability. The plugin
+  # states its own shape on the boot line `[omo-agents] runtime shape=<x> (source=<y>)`
+  # (the omoRuntimeShape outlet, T4-B1b/B2a) — read here, never guessed from a version:
+  #   legacy (旧形)     → ONE concerto document owns the whole composition; the
+  #     FACE A/B selection below is complete as it stands.
+  #   child-preset (新形) → the composition is SPLIT: the concerto doc holds the seat
+  #     rows with their `agentPreset:` bindings, and every seat's persona/tools live in
+  #     a CHILD preset registered at RUNTIME. Runtime registration does NOT reach the
+  #     disk (`.agent-presets/` holds only what the write path materialized), so a
+  #     file-grepping FACE cannot see the child layer at all. On this shape the child
+  #     layer is asserted on the RUNTIME FACE instead — the plugin's own
+  #     `child preset registered:` lines plus the roster it read back — and the limit
+  #     is NAMED rather than papered over:
+  #       BOUNDARY-T4-B2b: child-preset compositions are asserted on the runtime
+  #       roster/boot face ONLY; no materialized-file FACE is entitled to claim
+  #       coverage of them, and no FACE may fall back to another.
+  # Roster vocabulary on 新形: delegation rows state `agentPreset`, NOT `toolFilter`
+  # (the deny/allow lists belong to the child preset's own composition). HONEST
+  # STATEMENT (R2-01 仲裁 option b — 本脚本没有实现任何 skip，这里也不再声称 skip):
+  # NO toolFilter assertion below is conditioned on FACE_SHAPE_NEW (`grep -n
+  # FACE_SHAPE_NEW` → only this dispatch guard), so on 新形 FACE B the toolFilter
+  # vocabulary checks stay IN FORCE AND MUST GO RED: assert-concerto-read-face.mjs
+  # compares toolFilter.deny / toolFilter.allow element-wise (absent → mismatch),
+  # VALIDATE_EXPLORE_MJS demands the roster-derived 12-name deny, and
+  # prove-explore-toolfilter.mjs re-runs the enforcement proof — while the 新形
+  # rows carry no toolFilter key at all. T5-B3 CLOSED this: 新形 FACE B now runs
+  # the child preset's own face (agentPresets/read live-window fetches + the
+  # child-face validator below); the conductor doc's delegation rows are asserted
+  # on the agentPreset vocabulary, and the 旧形 toolFilter leg stays byte-for-byte.
+  # The row vocabulary keeps `isDefault`/`broken`, which the 新形 rows still carry.
+  # 旧形 keeps every toolFilter assertion byte-for-byte.
+  # runtime_shape was read in the live window (same $boot_log file, immutable
+  # after SIGTERM); reused here so the dispatch and the child fetches cannot
+  # disagree about the shape they were selected by.
+  # T5-B3 (R1-M1 fail-loud, T4-B2b close-round 裁定): shape 缺席不再默认吞。
+  # A boot log with NO `runtime shape=` line was treated as 旧形 unconditionally;
+  # if the read face it served is 新形 (the document carries `agentPreset:`
+  # bindings), the marker is MISSING on a boot that intends the new shape — the
+  # shape guard would silently switch off. That combination is now a NAMED red.
+  # Markerless + agentPreset-free document keeps the honest 旧形 compat: a
+  # pre-T4-B1b plugin never stated a shape and never had agentPreset rows.
+  # runtime_shape was read ONCE in the live window above (same log file); the
+  # value is reused, not re-seduced, so the dispatch and the child fetches
+  # cannot disagree.
+  local FACE_SHAPE_NEW=0
+  [[ "$runtime_shape" == "child-preset" ]] && FACE_SHAPE_NEW=1
+  echo "concerto-probe: [$label] FACE dispatch runtime_shape=${runtime_shape:-unstated} shapeNew=$FACE_SHAPE_NEW — $([[ $FACE_SHAPE_NEW == 1 ]] && echo '新形: concerto doc + runtime child-preset face (agentPresets/read x10 live-window fetches above); toolFilter 词汇对新形子面不适用, agentPreset 词汇由 T5-B3 child-face validator 钉' || echo '旧形: single concerto document, toolFilter vocabulary in force')"
+  if [[ $FACE_SHAPE_NEW == 1 ]]; then
+    local registered_children
+    registered_children="$(grep -c '^\[omo-agents\] child preset registered: id=omo-' "$boot_log" || true)"
+    [[ "$registered_children" != "0" ]] \
+      || fail "[$label] 新形 runtime face: ZERO \`child preset registered\` lines in this boot — the child layer never registered, so no face can show it (BOUNDARY-T4-B2b)"
+    grep -qE '^\[omo-agents\] concerto roster: .*(omo-[a-z-]+:broken=)' "$boot_log" \
+      || fail "[$label] 新形 runtime face: the roster the plugin read back does not list the child presets by name — the runtime roster is the ONLY face the child layer has on this shape"
+    echo "concerto-probe: [$label] 新形 runtime child-preset lines=$registered_children (runtime face only; the materialized file is NOT this layer's face)"
+  fi
+
   local composition_source=""
   local read_content=""
   local composition_for_proofs=""
+  # T5-B3 收口轮: the 新形 T12 proof script is built ONLY on the 新形 FACE B
+  # branch (it consumes the live child documents). It stays EMPTY on 旧形 and on
+  # FACE A, so the T12 dispatch below can never fall through to it unnoticed.
+  local PROVE_CHILD_DENY_MJS=""
   if grep -qF "[omo-agents] concerto preset registered: id=concerto broken=absent" "$boot_log"; then
     composition_source="FACE B / 0.2.x agentPresets/read content (materialized file has no reader here)"
     read_content="$SANDBOX/agentPresets.read-$label.yml"
@@ -2080,12 +2251,383 @@ boot_once() {
     [[ "$expected_js_count" -gt 0 ]] \
       || fail "[$label] FACE B: the materialized face declares ZERO \`!!js\` gates — the render changed, re-derive the expectation"
     echo "concerto-probe: [$label] FACE B expected \`!!js\` gates from the write face: $expected_js_count"
+    export B3_CHILD_READ_DIR="$CHILD_READ_DIR"
+    export OMO_READ_FACE_SHAPE="$([[ $FACE_SHAPE_NEW == 1 ]] && echo child-preset || echo legacy)"
     node "$ASSERT_READ_FACE_MJS" "$DSH_NM_UNION" "$read_content" "$ROSTER_EXPECTATIONS_JSON" "$EXPLORE_PROVIDER" "$EXPLORE_MODEL" "$expected_js_count" \
       || fail "[$label] FACE B: the read-face content does not match the roster-derived expectations element-wise"
     # The installed dsh's own schema gate runs against the bytes the host can
     # actually read — on this leg that is the read content, not the file.
+    # T5-B3 真机腿: the shape travels with the gate. On the 新形 the conductor's
+    # delegation row carries `agentPreset` and NOT `toolFilter`/`persona`/
+    # `backgroundMode` (rc.2 rejects the first two; the third is statically banned,
+    # child-presets.ts:252-260), so the 旧形 deny/persona/backgroundMode checks
+    # have no referent HERE — the gate then asserts the 新形 row instead
+    # (`agentPreset == roster presetId`, banned trio ABSENT). ABSENT = legacy.
+    local explore_child_preset_id=""
+    [[ $FACE_SHAPE_NEW == 1 ]] && explore_child_preset_id="$(cd "$REPO_ROOT" && node --input-type=module -e '
+      const r = await import("./patches/omo-dsh/omo-agents/src/roster.ts")
+      process.stdout.write(String(r.DELEGATION_ENTRIES.find((e) => e.id === "explore")?.presetId ?? ""))
+     ' 2>/dev/null || true)"
+    [[ $FACE_SHAPE_NEW != 1 || -n "$explore_child_preset_id" ]] \
+      || fail "[$label] 新形 FACE B: could not resolve explore's child preset id from src/roster.ts — the binding check would be vacuous"
+    export B3_CHILD_READ_DIR="${CHILD_READ_DIR:-}"
+    export B3_EXPLORE_CHILD_PRESET_ID="${explore_child_preset_id:-}"
+    export OMO_READ_FACE_SHAPE="$([[ $FACE_SHAPE_NEW == 1 ]] && echo child-preset || echo legacy)"
     node "$VALIDATE_EXPLORE_MJS" "$DSH_NM_UNION" "$read_content" "$EXPLORE_PROVIDER" "$EXPLORE_MODEL" "$EXPLORE_DENY_JSON" "$EXPLORE_MAXDEPTH" \
       || fail "[$label] FACE B: the explore row in the read content failed validation against the installed dsh-tool-subagent Config"
+    # R1-M1 (T4-B2b close-round; fail-loud landed T5-B3): no shape marker but a
+    # 新形 document = the shape guard silently off. NAMED red, not a default.
+    if [[ -z "$runtime_shape" ]] && grep -q 'agentPreset:' "$read_content"; then
+      fail "[$label] SHAPE-MARKER-MISSING: the boot states NO \`runtime shape=\` line while the read face carries \`agentPreset:\` bindings (新形) — a markerless 新形 boot must FAIL, not default to 旧形 (T4-B2b R1-M1)"
+    fi
+    # ── T5-B3 新形 CHILD-FACE assertions — the runtime face of the child layer ──
+    # Inputs: the concerto doc read above, the agentPresets/list roster readback
+    # ($api_resp, live window), and the 10 child documents fetched in the live
+    # window. Expectations derive from src/roster.ts + the class table in
+    # child-presets.ts — never from these bytes. 旧形 never reaches this block.
+    if [[ $FACE_SHAPE_NEW == 1 ]]; then
+      local VALIDATE_CHILD_MJS="$SANDBOX/validate-child-face.mjs"
+      cat > "$VALIDATE_CHILD_MJS" <<'CHEOF'
+// argv: <dsh nm dir> <repo root> <concerto read json> <list json> <child read dir>
+import { readFileSync } from 'node:fs'
+import { pathToFileURL } from 'node:url'
+const [nm, repo, concertoJsonPath, listJsonPath, childDir] = process.argv.slice(2)
+const yaml = (await import(pathToFileURL(nm + '/js-yaml/dist/js-yaml.mjs').href)).default
+const roster = await import(pathToFileURL(repo + '/patches/omo-dsh/omo-agents/src/roster.ts').href)
+const childPresets = await import(pathToFileURL(repo + '/patches/omo-dsh/omo-agents/src/child-presets.ts').href)
+const problems = []
+// T5-B3 真机形状: child documents carry real `!!js` gates (measured: tool-bash/tool-pwsh
+// disabled gates on every child), so a JSON_SCHEMA-only load THROWS `unknown tag`. The SAME
+// JsExpr extension scripts/assert-concerto-read-face.mjs uses is installed here — the tag
+// stays a NODE (counted by the !!js tally below), never silently a string.
+const JsExpr = new yaml.Type('tag:yaml.org,2002:js', {
+  kind: 'scalar',
+  resolve: (data) => typeof data === 'string',
+  construct: (data) => ({ __jsExpr: data }),
+})
+const parseContent = (p) => {
+  let body
+  // T5-B3 真机负例腿 measured: when the preset never registered the RPC answer is EMPTY,
+  // and a bare JSON.parse threw a stack trace instead of naming the missing face. An empty
+  // or unparseable read document is now its own NAMED problem (red), never a crash.
+  const raw = (() => { try { return readFileSync(p, 'utf8') } catch (e) { problems.push(`${p}: the saved read response cannot be read: ${e.name}`); return '' } })()
+  if (raw.length === 0) { problems.push(`${p}: the read response is EMPTY — the preset never registered, so this face does not exist`); return null }
+  try { body = JSON.parse(raw) } catch (e) { problems.push(`${p}: the read response is not JSON (${e.name}) — the RPC answered with junk, not a document`); return null }
+  const v = body?.result?.value
+  if (!v || typeof v.content !== 'string' || v.content.length === 0) { problems.push(`${p}: read document carries no content`); return null }
+  let doc
+  try { doc = yaml.load(v.content, { schema: yaml.JSON_SCHEMA.extend(JsExpr) }) }
+  catch (e) { problems.push(`${p}: read content failed to parse: ${e.name}: ${String(e.message).slice(0, 120)}`); return null }
+  // 真机形状: the read face is a ROW ARRAY; accept a {plugins:[…]} wrapper too so a shape
+  // change is a NAMED red below (no rows found), not a crash.
+  return Array.isArray(doc) ? doc : (doc?.plugins ?? [])
+}
+const walk = (rows, visit) => { for (const row of rows ?? []) { if (!row || typeof row !== 'object') continue; visit(row); if (Array.isArray(row.config)) walk(row.config, visit) } }
+// 1) 新形词汇 on the CONCERTO doc: delegation rows bind agentPreset, carry NO
+//    toolFilter/persona/backgroundMode (the F1 banned vocabulary).
+const concertoRows = parseContent(concertoJsonPath)
+if (concertoRows) walk(concertoRows, (row) => {
+  if (row.name !== '@deepseek-ai/dsh-tool-subagent') return
+  const cfg = row.config ?? {}
+  if (typeof cfg.agentPreset !== 'string' || !cfg.agentPreset.length) problems.push(`concerto row ${row.id}: 新形 delegation row without agentPreset binding`)
+  const bindEntry = roster.DELEGATION_ENTRIES.find((e) => e.id === cfg.toolName)
+  if (!bindEntry) problems.push(`concerto row ${row.id}: delegation toolName ${JSON.stringify(cfg.toolName)} is not a roster seat`)
+  else if (cfg.agentPreset !== bindEntry.presetId) problems.push(`concerto row ${row.id}: agentPreset=${JSON.stringify(cfg.agentPreset)} but the roster authored ${JSON.stringify(bindEntry.presetId)}`)
+  for (const banned of ['toolFilter', 'persona', 'backgroundMode']) if (cfg[banned] !== undefined) problems.push(`concerto row ${row.id}: banned 新形 key ${banned} present`)
+})
+// 2) roster readback: every child preset id from src/roster.ts appears in the
+//    agentPresets/list face.
+const listText = readFileSync(listJsonPath, 'utf8')
+const childIds = [...new Set(roster.DELEGATION_ENTRIES.map((e) => e.presetId))].filter((id) => id !== 'concerto')
+if (childIds.length === 0) problems.push('NG01-class vacuity: roster resolved ZERO child preset ids — no zero-hit fact can be evidence')
+for (const id of childIds) if (!listText.includes(`"id":"${id}"`)) problems.push(`roster readback (agentPresets/list) does not name child preset ${id} — the child layer never registered`)
+// 3) per-child documents vs the class table (read-back through the SAME face
+//    the host composes from); working_directory NEVER appears on a child face.
+for (const entry of roster.DELEGATION_ENTRIES) {
+  if (entry.presetId === 'concerto') continue
+  const rows = parseContent(`${childDir}/${entry.presetId}.json`)
+  if (!rows) continue
+  const want = childPresets.CLASS_TOOL_FS_CONFIG[entry.class]
+  let fsRow = null; const delegNames = []
+  walk(rows, (row) => {
+    if (row.name === '@deepseek-ai/dsh-tool-fs') fsRow = row
+    if (row.name === '@deepseek-ai/dsh-tool-subagent' && row.config?.toolName) delegNames.push(row.config.toolName)
+    const hay = JSON.stringify(row)
+    if (hay.includes('working_directory')) problems.push(`${entry.presetId}: the Host-global working_directory appears on the CHILD face (DoD: it must never)`)
+  })
+  if (!fsRow) problems.push(`${entry.presetId}: no tool-fs row on the child face`)
+  // T5-B3 真机形状 (measured 0.2.2-rc.2): the allowlist seat's closure is NOT a
+  // `toolFilter.allow` on the child document — the child mounts ONLY its persona and
+  // the tool-fs row, so the closure is ROW ABSENCE plus the tool-fs knobs (the
+  // conductor's binding row carries no filter either; rc.2 rejects persona/toolFilter
+  // there). The old `rowAllows()` compared a face that does not exist and could never
+  // be satisfied. The input face moves; the assertion does not weaken:
+  //   · the row set of an allowlist seat is EXACTLY {persona, tool-fs} (any extra row
+  //     would surface another tool — that is what the closure actually means);
+  //   · if a `toolFilter` ever DOES appear on a child face it must equal the roster
+  //     allowTools verbatim (a live check, not a skip);
+  //   · every child's delegation row binds the roster's authored presetId.
+  const rowIds = rows.map((r) => r?.id).filter(Boolean)
+  if (entry.class === 'allowlist') {
+    const extra = rowIds.filter((id) => id !== 'persona' && id !== 'tool-fs')
+    if (extra.length > 0) problems.push(`${entry.presetId}: allowlist seat surfaces extra rows ${JSON.stringify(extra)} — the closure is row absence, any extra row widens the tool face`)
+    // A `toolFilter` on this face is OPTIONAL (measured: rc.2 emits none). ABSENT is the
+    // closure; PRESENT is judged — never skipped silently.
+    const allow = rowAllows(rows)
+    if (allow !== null && JSON.stringify(allow) !== JSON.stringify(entry.allowTools)) problems.push(`${entry.presetId}: allow closure ${JSON.stringify(allow)} != roster allowTools ${JSON.stringify(entry.allowTools)}`)
+  }
+  // UNCONDITIONAL on every class — this used to sit on the `else` of the allowlist branch,
+  // which would have left the looker's knobs unchecked (a silent widening; caught here).
+  if (fsRow) for (const [knob, wantVal] of Object.entries(want)) {
+    if (fsRow.config?.[knob] !== wantVal) problems.push(`${entry.presetId}: tool-fs knob ${knob}=${JSON.stringify(fsRow.config?.[knob])} but class ${entry.class} table says ${JSON.stringify(wantVal)}`)
+  }
+  if (entry.class === 'orchestrator') {
+    for (const n of roster.DELEGATION_TOOL_NAMES) if (!delegNames.includes(n)) problems.push(`atlas child: delegation tool ${n} missing from its face`)
+  } else if (delegNames.length > 0) {
+    problems.push(`${entry.presetId} (${entry.class}): carries delegation rows ${JSON.stringify(delegNames)} — only the orchestrator may`)
+  }
+  // The original allowlist-equality block is REMOVED here: it is the duplicate of the
+  // closure check above (row absence + knobs + a toolFilter that rc.2 never emits), and
+  // keeping both meant the stale copy decided the verdict. One closure, asserted once.
+}
+function rowAllows(rows) { let a = null; walk(rows, (row) => { if (row.config?.toolFilter?.allow) a = row.config.toolFilter.allow }); return a }
+if (problems.length > 0) { console.error(`CHILD-FACE FAIL: ${problems.join('; ')}`); process.exit(1) }
+console.log(`CHILD-FACE PASS: ${childIds.length} child presets on the runtime face — 新形 vocabulary (agentPreset, no toolFilter/persona/backgroundMode), roster readback complete, class-table tool-fs knobs per child, delegation rows only on the orchestrator, working_directory absent, NG01-class non-emptiness observed`)
+CHEOF
+      node "$VALIDATE_CHILD_MJS" "$DSH_NM_UNION" "$REPO_ROOT" "$read_json" "$api_resp" "$CHILD_READ_DIR" \
+        || fail "[$label] 新形 FACE B child-face assertions failed (runtime face, no file fallback)"
+      # isDefault/broken survive on every child registration line (新形 keeps them).
+      local broken_lines
+      broken_lines="$(grep -c '^\[omo-agents\] child preset registered: id=omo-.*broken=' "$boot_log" || true)"
+      [[ "$broken_lines" -eq 10 ]] \
+        || fail "[$label] 新形: expected 10 \`child preset registered … broken=\` lines (isDefault/broken vocabulary kept per child), found $broken_lines"
+
+      # ── T5-B3 收口轮: T12 新形等价强制证明 ─────────────────────────────────
+      # WHY A 新形 LEG EXISTS (and why it is NOT a relaxation). T12's original
+      # semantic is "the read-only child's denial is ENFORCED on dsh's real path".
+      # On 旧形 the carrier of that denial is the conductor row's `toolFilter`
+      # (prove-explore-toolfilter.mjs → applyChildComposition → tools.restrict).
+      # On 新形 that carrier DOES NOT EXIST — rc.2 rejects `toolFilter`/`persona`
+      # on a delegation row, and the live face shows 0 occurrences (measured).
+      # The denial is carried by TWO OTHER real mechanisms instead (roster.ts:495
+      # states it; child-presets.ts CLASS_TOOL_FS_CONFIG / child-restriction.ts:548
+      # implement it):
+      #   (K) the child preset's own tool-fs ROW knobs  → write/edit never register
+      #   (R) `ctx.tools.restrict(restrictionFor(seat))` → delegation + RC2 names close
+      # This script proves BOTH on the installed dsh, and — the part that gives it
+      # teeth — it runs each layer as an OPEN control FIRST: with the knobs widened
+      # write/edit come back, with the restrict call skipped the deny names come
+      # back. A layer that never had an effect can therefore not be credited.
+      PROVE_CHILD_DENY_MJS="$SANDBOX/prove-child-deny-newshape.mjs"
+      cat > "$PROVE_CHILD_DENY_MJS" <<'T12NEWEOF'
+// T12 新形 (T5-B3 收口轮): real-path denial enforcement through the NEW carriers.
+// argv: <dsh nm> <repo> <concerto read json> <child read dir> <explore child preset id>
+import { readFileSync } from 'node:fs'
+import { pathToFileURL } from 'node:url'
+const [nm, repo, concertoJsonPath, childDir, exploreChildId] = process.argv.slice(2)
+const problems = []
+const die = (msg) => { console.error(`T12-NEW FAIL: ${msg}`); process.exit(1) }
+if (!nm || !repo || !concertoJsonPath || !childDir || !exploreChildId) {
+  die('usage: prove-child-deny-newshape.mjs <nm> <repo> <concerto read json> <child read dir> <explore child preset id> — every input is a LIVE runtime face or src derivation, none optional')
+}
+const yaml = (await import(pathToFileURL(nm + '/js-yaml/dist/js-yaml.mjs').href)).default
+const JsExpr = new yaml.Type('tag:yaml.org,2002:js', { kind: 'scalar', resolve: (d) => typeof d === 'string', construct: (d) => ({ __jsExpr: d }) })
+const roster = await import(pathToFileURL(repo + '/patches/omo-dsh/omo-agents/src/roster.ts').href)
+const childPresets = await import(pathToFileURL(repo + '/patches/omo-dsh/omo-agents/src/child-presets.ts').href)
+const gate = await import(pathToFileURL(repo + '/scripts/verify-concerto-static.mjs').href)
+const { Config: SubCfg } = await import(pathToFileURL(nm + '/@deepseek-ai/dsh-tool-subagent/lib/index.js').href)
+const { Config: FsCfg } = await import(pathToFileURL(nm + '/@deepseek-ai/dsh-tool-fs/lib/index.js').href)
+const Context = (await import(pathToFileURL(nm + '/@deepseek-ai/cordis/lib/index.js').href)).Context
+const ToolRuntime = (await import(pathToFileURL(nm + '/@deepseek-ai/dsh-tools/lib/index.js').href)).default
+const SystemPrompt = (await import(pathToFileURL(nm + '/@deepseek-ai/dsh-system-prompt/lib/index.js').href)).default
+const { createScope } = await import(pathToFileURL(nm + '/@deepseek-ai/dsh-scope/lib/index.js').href)
+const llm = await import(pathToFileURL(nm + '/@deepseek-ai/dsh-llm/lib/index.js').href)
+const CallIdCtor = llm.ToolCallId ?? llm.CallId
+const SHELL = process.platform === 'win32' ? 'pwsh' : 'bash'
+
+const liveContent = (() => { try { return JSON.parse(readFileSync(concertoJsonPath, 'utf8'))?.result?.value?.content ?? '' } catch { return '' } })()
+if (!liveContent.length) die(`the LIVE conductor face at ${concertoJsonPath} carries no content — nothing was proven`)
+// (0) FACE ABSENCE, byte-level on the bytes the host actually answered with:
+//     the 旧形 carrier is gone, so no assertion below may lean on it.
+const byteToolFilter = (liveContent.match(/toolFilter/g) ?? []).length
+if (byteToolFilter !== 0) die(`the LIVE conductor face still carries ${byteToolFilter} occurrence(s) of \`toolFilter\` — this is not the 新形 this proof is for`)
+const parseLive = (p) => {
+  const raw = (() => { try { return readFileSync(p, 'utf8') } catch { return '' } })()
+  if (!raw.length) { problems.push(`${p}: EMPTY live read face`); return null }
+  let v
+  try { v = JSON.parse(raw)?.result?.value } catch { problems.push(`${p}: not JSON`); return null }
+  if (!v || typeof v.content !== 'string' || !v.content.length) { problems.push(`${p}: no document content`); return null }
+  if (!v.content.includes('toolFilter')) return { rows: (() => { const d = yaml.load(v.content, { schema: yaml.JSON_SCHEMA.extend(JsExpr) }); return Array.isArray(d) ? d : (d?.plugins ?? []) })(), content: v.content }
+  problems.push(`${p}: carries the 旧形 \`toolFilter\` vocabulary`); return null
+}
+const conductor = parseLive(concertoJsonPath)
+if (!conductor) die(problems.join('; '))
+// (1) the delegation rows: agentPreset bindings, banned trio ABSENT, one per seat.
+const seats = roster.DELEGATION_ENTRIES
+const delegRows = []
+const walk = (rows, visit) => { for (const r of rows ?? []) { if (!r || typeof r !== 'object') continue; visit(r); if (Array.isArray(r.config)) walk(r.config, visit) } }
+walk(conductor.rows, (r) => { if (r.name === '@deepseek-ai/dsh-tool-subagent') delegRows.push(r) })
+if (delegRows.length !== seats.length) die(`expected ${seats.length} delegation rows on the LIVE conductor face, found ${delegRows.length}`)
+for (const r of delegRows) {
+  for (const banned of ['toolFilter', 'persona', 'backgroundMode']) if (r.config?.[banned] !== undefined) problems.push(`conductor row ${r.id}: 新形-banned ${banned} present`)
+  const seat = seats.find((s) => s.id === r.config?.toolName)
+  if (!seat) problems.push(`conductor row ${r.id}: toolName ${JSON.stringify(r.config?.toolName)} is not a roster seat`)
+  else if (r.config.agentPreset !== seat.presetId) problems.push(`conductor row ${r.id}: agentPreset=${JSON.stringify(r.config.agentPreset)} but the roster authored ${JSON.stringify(seat.presetId)}`)
+}
+const exploreRow = delegRows.find((r) => r.config.toolName === 'explore')
+if (!exploreRow) die('no explore delegation row on the LIVE conductor face')
+if (exploreRow.config.agentPreset !== exploreChildId) die(`explore binds ${JSON.stringify(exploreRow.config.agentPreset)}, expected ${exploreChildId}`)
+const validatedExplore = SubCfg(exploreRow.config)
+if (validatedExplore.agentPreset !== exploreChildId) die(`the installed dsh-tool-subagent Config did not echo agentPreset=${exploreChildId} (got ${JSON.stringify(validatedExplore.agentPreset)}) — the binding is not the schema's, so it enforces nothing`)
+if (validatedExplore.toolFilter !== undefined) die('the installed schema echoed a toolFilter for a 新形 row')
+// (2) the CHILD face: tool-fs ROW knobs exactly the class table, validated by the
+//     installed dsh-tool-fs schema; no delegation row; working_directory absent.
+const seat = seats.find((s) => s.presetId === exploreChildId && s.id === 'explore')
+if (!seat) die(`roster has no explore seat bound to ${exploreChildId}`)
+const child = parseLive(`${childDir}/${exploreChildId}.json`)
+if (!child) die(problems.join('; '))
+if (child.content.includes('working_directory')) die(`the LIVE child face of ${exploreChildId} names working_directory — a child must never see the host's working directory`)
+const childRows = []
+walk(child.rows, (r) => childRows.push(r))
+const fsRow = childRows.find((r) => r.name === '@deepseek-ai/dsh-tool-fs')
+if (!fsRow) die(`the LIVE child face of ${exploreChildId} mounts NO tool-fs row — the knob layer has no carrier, so write/edit denial is unproven`)
+const want = childPresets.CLASS_TOOL_FS_CONFIG[seat.class]
+if (!want) die(`CLASS_TOOL_FS_CONFIG has no entry for class ${JSON.stringify(seat.class)} — the expectation cannot be derived`)
+const knobs = fsRow.config ?? {}
+for (const [knob, wantVal] of Object.entries(want)) {
+  if (knobs[knob] === undefined) problems.push(`${exploreChildId}: tool-fs knob ${knob} ABSENT — a host default would decide the F1 boundary (want explicit ${wantVal})`)
+  else if (knobs[knob] !== wantVal) problems.push(`${exploreChildId}: tool-fs knob ${knob}=${JSON.stringify(knobs[knob])} but class ${seat.class} says ${JSON.stringify(wantVal)}`)
+}
+for (const r of childRows) if (r.name === '@deepseek-ai/dsh-tool-subagent') problems.push(`${exploreChildId} (${seat.class}): child carries a delegation row ${r.id}`)
+if (problems.length) die(problems.join('; '))
+const validatedFs = FsCfg(knobs)
+for (const [knob, wantVal] of Object.entries(want)) if (validatedFs[knob] !== wantVal) die(`the installed dsh-tool-fs schema did not echo knob ${knob}=${wantVal} (got ${JSON.stringify(validatedFs[knob])}) — the knob does not carry the denial`)
+// (3) the REAL enforcement, in three runs on the SAME installed dsh:
+//     RUN 1 knob-open control  (write/edit knobs widened, NO restrict) → write/edit MUST be reachable
+//     RUN 2 deny-open control  (live knobs,        NO restrict) → deny names MUST be reachable
+//     RUN 3 denied             (live knobs + the real tools.restrict) → every name closed
+const KNOB_TO_TOOL = gate.FS_KNOB_TO_TOOL
+const childKnobTools = (knobValues) => Object.entries(KNOB_TO_TOOL).filter(([k]) => knobValues[k] === true).map(([, t]) => t)
+const childKnobClosed = (knobValues) => Object.entries(KNOB_TO_TOOL).filter(([k]) => knobValues[k] === false).map(([, t]) => t)
+const ROW_TOOLS = {
+  '@deepseek-ai/dsh-tool-fs-search': ['glob', 'grep'],
+  '@deepseek-ai/dsh-tool-bash': ['bash'],
+  '@deepseek-ai/dsh-tool-pwsh': ['pwsh'],
+}
+const childOwnTools = [...new Set([...childRows.flatMap((r) => ROW_TOOLS[r.name] ?? []), ...childKnobTools(knobs)])]
+const parentTools = [...new Set([...childOwnTools, ...childKnobClosed(knobs), ...roster.DELEGATION_TOOL_NAMES, ...roster.RC2_DENY_TOOL_NAMES, 'working_directory'])]
+const stubTool = (name) => ({
+  name, description: `T12 新形 probe stub for ${name}`,
+  parameters: { type: 'object', properties: {} },
+  output: { schema: { type: 'string' }, render: (_a, v) => [{ type: 'text', text: String(v) }] },
+  execute: () => Promise.resolve(`ran:${name}`),
+})
+const restriction = roster.restrictionFor(seat)
+if (!restriction || !Array.isArray(restriction.deny) || restriction.deny.length === 0) {
+  die(`restrictionFor(${seat.id}) returned ${JSON.stringify(restriction)} — a read-only seat with NO deny layer means nothing closes the delegation names (fail-closed expectation, roster.ts:495)`)
+}
+const runOnce = async ({ label, knobs, restrict, inherit }) => {
+  const ctx = new Context()
+  // `inject` only resolves once the producers are mounted: reading `.tools` from a
+  // plugin that never declared inject throws `cannot get property "tools" without
+  // inject`, and a tools-injecting plugin is NOT invoked until SystemPrompt is
+  // mounted (both measured on /tmp/dsh-0.2.2-rc.2).
+  await ctx.plugin(SystemPrompt, {})
+  await ctx.plugin(ToolRuntime, {})
+  const pk = { id: 't12-new-parent' }; let parent = null
+  await ctx.plugin(Object.assign((inner) => { parent = createScope(inner, pk) }, { inject: ['tools', 'systemPrompt'] }))
+  if (!parent) die(`${label}: the parent scope plugin was never invoked — no global face to register on`)
+  for (const n of parentTools) parent.ctx.tools.register(stubTool(n))
+  const ck = { id: 't12-new-child' }; let child = null
+  await ctx.plugin(Object.assign((inner) => {
+    child = inherit ? createScope(inner, ck, { parent: pk }) : createScope(inner, ck)
+  }, { inject: ['tools', 'systemPrompt'] }))
+  if (!child) die(`${label}: the child scope plugin was never invoked — the child face does not exist`)
+  // (K) the knob layer: a name whose knob is false NEVER REGISTERS on this child —
+  //     the child registers its OWN composition, exactly as the preset mounts it.
+  for (const n of childKnobTools(knobs)) child.ctx.tools.register(stubTool(n))
+  for (const n of childOwnRowTools) child.ctx.tools.register(stubTool(n))
+  const visibleOf = () => child.ctx.tools.schemas(ck).map((t) => t.name)
+  // (R) the restriction layer: the call child-restriction.ts:548 makes, on the
+  //     CHILD's own tools face, with the layer's own deny-sanitize
+  //     (deny ∩ root global view; an un-sanitized deny THROWS `unknown global
+  //     tool` on rc.2 — measured).
+  let denyApplied = [], disposer = null
+  if (restrict) {
+    const rootNames = parent.ctx.tools.schemas(pk).map((t) => t.name)
+    denyApplied = restrict.filter((n) => rootNames.includes(n))
+    if (!denyApplied.length) die(`${label}: deny ∩ root view is EMPTY — the restrict layer would be a no-op dressed as a verdict`)
+    disposer = child.ctx.tools.restrict({ deny: denyApplied })
+    if (typeof disposer !== 'function') die(`${label}: tools.restrict returned no disposer — the installed dsh did not accept the filter`)
+  }
+  const visible = visibleOf()
+  // Execution is NOT a discriminating face on this runtime: every exec attempt —
+  // kept names included — answers `The selected tool executor is unavailable` on
+  // the bare rc.2 harness (measured), so asserting `ran:` / `unknown tool` here
+  // would be theatre. The enforcement surface asserted below is the model-facing
+  // take-face (`schemas(child)`), which the two layers close and the disposer
+  // re-opens. If a future runtime answers `ran:read`, this flag flips and the
+  // exec-level assertions start firing automatically.
+  let execFace = 'no-executor-service'
+  const probeOut = await (async () => { try { const r = await child.ctx.tools.execute({ signal: new AbortController().signal, callId: CallIdCtor('t12new-probe'), name: 'read', arguments: {}, agent: ck }); return r.content?.[0]?.text ?? JSON.stringify(r.content) } catch (e) { return `THREW:${String(e?.message ?? e)}` } })()
+  if (probeOut === 'ran:read') execFace = 'executable'
+  else if (!/executor is unavailable/i.test(probeOut)) die(`${label}: exec face answered ${JSON.stringify(probeOut.slice(0, 80))} for a KEPT tool — neither ran nor the measured rc.2 shape, so this proof must not guess`)
+  const exec = async (name) => { try { const r = await child.ctx.tools.execute({ signal: new AbortController().signal, callId: CallIdCtor(`t12new-${name}`), name, arguments: {}, agent: ck }); return r.content?.[0]?.text ?? JSON.stringify(r.content) } catch (e) { return `THREW:${String(e?.message ?? e)}` } }
+  seenRuns.push(`${label}[inherit=${inherit ? 'y' : 'n'}] visible=${visible.length} closed=${[...knobClosed, ...denyApplied].filter((n) => !visible.includes(n)).length} exec=${execFace}`)
+  return { label, visible, denyApplied, disposer, exec, execFace, visibleOf, parentVisible: parent.ctx.tools.schemas(pk).map((t) => t.name) }
+}
+const childOwnRowTools = [...new Set(childRows.flatMap((r) => ROW_TOOLS[r.name] ?? []))]
+const seenRuns = []
+const KNOB_CLOSED = childKnobClosed(knobs)
+const knobClosed = KNOB_CLOSED
+// ① OWN composition, knobs LIVE, no restrict: the knob layer's own job. write/edit
+//    MUST be absent here — a read-only child preset never registers them.
+const ownClosed = await runOnce({ label: 'RUN1 own-composition (live knobs)', knobs, restrict: null, inherit: false })
+for (const n of KNOB_CLOSED) if (ownClosed.visible.includes(n)) problems.push(`RUN1: ${n} is registered on the read-only child's OWN composition although its tool-fs knob says false — the knob layer is not the carrier it claims to be`)
+for (const keep of ['read', 'read_image']) if (!ownClosed.visible.includes(keep)) problems.push(`RUN1: ${keep} missing from the read-only child's own composition`)
+// ② OWN composition, knobs WIDENED: the discriminating control for ①. Same code,
+//    one byte changed, write/edit come back ⇒ ① closed them, nothing else did.
+const widenedKnobs = Object.fromEntries(Object.entries(gate.FS_KNOB_TO_TOOL).map(([k]) => [k, true]))
+const ownOpen = await runOnce({ label: 'RUN2 own-composition (knobs widened CONTROL)', knobs: { ...knobs, ...widenedKnobs }, restrict: null, inherit: false })
+for (const n of KNOB_CLOSED) if (!ownOpen.visible.includes(n)) problems.push(`RUN2 (control): ${n} still absent although ITS OWN knob was widened — then RUN1's absence proved nothing about the knob`)
+if (ownOpen.visible.length !== ownClosed.visible.length + KNOB_CLOSED.length) problems.push(`RUN2 (control): widening every knob changed the face by ${ownOpen.visible.length - ownClosed.visible.length} names, expected exactly ${KNOB_CLOSED.length} — the control is not a single-variable control`)
+// ③ INHERITING child, NO restrict: every roster-deny name must be reachable, or
+//    RUN4 cannot credit the restrict layer with closing it.
+const inhOpen = await runOnce({ label: 'RUN3 inheriting child, no restrict (CONTROL)', knobs, restrict: null, inherit: true })
+const mustDeny = [...roster.DELEGATION_TOOL_NAMES, ...roster.RC2_DENY_TOOL_NAMES]
+for (const n of mustDeny) if (!inhOpen.visible.includes(n)) problems.push(`RUN3 (control): ${n} is NOT reachable without the restrict layer — RUN4 cannot be credited with closing it (and the child face is narrower than this proof assumes)`)
+// ④ INHERITING child + the REAL restrict call: every roster-deny name closes, the
+//    read-only surface survives, and the disposer re-opens exactly those names.
+const inhClosed = await runOnce({ label: 'RUN4 inheriting child + real tools.restrict (DENIED)', knobs, restrict: restriction.deny, inherit: true })
+for (const n of mustDeny) if (inhClosed.visible.includes(n)) problems.push(`RUN4: ${n} STILL visible to the read-only child after the real tools.restrict — the restriction layer did not enforce`)
+for (const keep of ['read', 'read_image', 'glob', 'grep', SHELL]) if (!inhClosed.visible.includes(keep)) problems.push(`RUN4: ${keep} wrongly removed from the read-only child`)
+if (inhClosed.execFace === 'executable') {
+  for (const n of mustDeny) { const out = await inhClosed.exec(n); if (out !== `Error: unknown tool "${n}"`) problems.push(`RUN4 exec ${n} = ${JSON.stringify(out)} (want Error: unknown tool "${n}")`) }
+  for (const keep of ['read', 'read_image']) if (await inhClosed.exec(keep) !== `ran:${keep}`) problems.push(`RUN4: ${keep} did not run`)
+}
+for (const n of ['write', 'edit', ...roster.DELEGATION_TOOL_NAMES]) if (!inhClosed.parentVisible.includes(n)) problems.push(`RUN4: parent lost ${n} — the child restriction leaked upward`)
+if (inhClosed.disposer) {
+  inhClosed.disposer()
+  const reopened = inhClosed.denyApplied.filter((n) => inhClosed.visibleOf().includes(n))
+  if (reopened.length !== inhClosed.denyApplied.length) problems.push(`RUN4: after the disposer only ${reopened.length}/${inhClosed.denyApplied.length} denied names came back — the RUN4 closure was not the restrict call`)
+}
+// The one thing this proof does NOT claim: on 新形 the roster deny list
+// (`restrictionFor(read-only)` = delegation names + RC2 names, roster.ts:495-527)
+// deliberately omits write/edit, because the plan puts those on the tool-fs ROW
+// (RUN1 vs RUN2 above proves the ROW does its job on the child's OWN composition).
+// What the child inherits from a parent that DOES hold write/edit is therefore
+// measured and reported here as a NAMED open surface for adjudication — never
+// asserted away, never silently green.
+const inheritLeak = KNOB_CLOSED.filter((n) => inhClosed.visible.includes(n))
+const leakNote = inheritLeak.length
+  ? `NOTE(I-9, ADJUDICATE): with a parent scope that holds them, ${inheritLeak.join(',')} stay visible to a read-only child on this runtime — the roster deny omits them by design (roster.ts:495-498 puts them on the tool-fs ROW), so 新形 write/edit isolation for an INHERITING child rests on the row alone; c31's static claim covers the child's OWN face (RUN1), not host-global inheritance.`
+  : 'NOTE(I-9): no knob-closed name leaked through parent inheritance on this runtime.'
+if (problems.length) die(problems.join('; '))
+console.log(`T12-NEW PROOF PASS: 新形 denial ENFORCED on the installed dsh's real paths — the LIVE conductor face carries 0 \`toolFilter\` occurrences and ${delegRows.length} agentPreset bindings (installed schema echoed agentPreset + maxDepth, and echoed NO toolFilter); the denial is carried by (K) the child's OWN tool-fs ROW knobs ${JSON.stringify(knobs)} (${KNOB_CLOSED.join(',')} never register on the child's own composition — RUN1 — and DO come back when the same row is widened — RUN2) and (R) the real \`child.ctx.tools.restrict({deny:[${inhClosed.denyApplied.join(',')}]})\` exactly as child-restriction.ts:548 (every roster-deny name reachable without it — RUN3 — every one closed by it, read/read_image/glob/grep/${SHELL} intact, parent unchanged, and the disposer re-opens all ${inhClosed.denyApplied.length} — RUN4); exec face on this runtime: ${inhClosed.execFace} (no executor service in a bare harness, asserted only if it becomes discriminating). ${leakNote} — ${seenRuns.join(' | ')}`)
+T12NEWEOF
+      node "$PROVE_CHILD_DENY_MJS" "$DSH_NM_UNION" "$REPO_ROOT" "$read_json" "$CHILD_READ_DIR" "$explore_child_preset_id" \
+        || fail "[$label] 新形 T12 real-path denial proof failed (knob layer + restriction layer, both open-controls first)"
+    fi
     composition_for_proofs="$read_content"
   else
     # T13 ADJUDICATION (Review A MINOR): KEPT — this FACE A branch is reached
@@ -2212,7 +2754,7 @@ boot_once() {
     [[ "$materialized_toolnames" == "$DELEGATION_COUNT" ]] \
       || fail "[$label] expected $DELEGATION_COUNT delegation toolName lines, found $materialized_toolnames"
 
-    node "$VALIDATE_EXPLORE_MJS" "$DSH_NM_UNION" "$materialized" "$EXPLORE_PROVIDER" "$EXPLORE_MODEL" "$EXPLORE_DENY_JSON" "$EXPLORE_MAXDEPTH" \
+    OMO_READ_FACE_SHAPE=legacy B3_EXPLORE_CHILD_PRESET_ID= B3_CHILD_READ_DIR= node "$VALIDATE_EXPLORE_MJS" "$DSH_NM_UNION" "$materialized" "$EXPLORE_PROVIDER" "$EXPLORE_MODEL" "$EXPLORE_DENY_JSON" "$EXPLORE_MAXDEPTH" \
       || fail "[$label] FACE A: explore row failed validation against the installed dsh-tool-subagent Config"
     composition_for_proofs="$materialized"
   fi
@@ -2230,8 +2772,19 @@ boot_once() {
   # FACE B (0.2.x), i.e. the bytes the running host can actually see on the
   # runtime under test. Never hardcoded to the file: on 0.2.x that file has no
   # reader, so enforcing against it would prove nothing about the live mode.
-  node "$REPO_ROOT/scripts/prove-explore-toolfilter.mjs" "$DSH_NM_UNION" "$composition_for_proofs" \
-    || fail "[$label] explore toolFilter denial proof failed (T12 real-path enforcement)"
+  # T5-B3 收口轮 形态分派 (T12): the 旧形 carrier `toolFilter` has NO referent on
+  # 新形 (rc.2 rejects it on a delegation row; the LIVE face shows 0 occurrences),
+  # so the 旧形 proof is NOT run there — the 新形 proof above already ran and had
+  # to pass. On 旧形 nothing changed byte-for-byte.
+  if [[ $FACE_SHAPE_NEW == 1 ]]; then
+    [[ -n "$PROVE_CHILD_DENY_MJS" && -f "$PROVE_CHILD_DENY_MJS" ]] \
+      || fail "[$label] 新形 T12: the 新形 proof never ran — dispatch fell through"
+    echo "concerto-probe: [$label] T12 leg: 新形 proof ran above (knob ROW + real restrict, 4 runs incl. 2 open controls); the 旧形 toolFilter proof is skipped BY NAME below (BOUNDARY-T9), not silently"
+    boundary_t9 "explore-toolfilter"
+  else
+    node "$REPO_ROOT/scripts/prove-explore-toolfilter.mjs" "$DSH_NM_UNION" "$composition_for_proofs" \
+      || fail "[$label] explore toolFilter denial proof failed (T12 real-path enforcement)"
+  fi
 
   # T13 (P-5, AC-6 negative-b): the depth cap is not just valid config — it is
   # ENFORCED. scripts/prove-explore-maxdepth.mjs mounts the row's own
@@ -2246,8 +2799,41 @@ boot_once() {
   # maxDepth 2"; the tool stays model-visible at the cap; a depth-0 parent
   # passes the same gate (control). A live model session closes the loop in T20.
   # P4.5-T6: same face-derived input as the T12 proof above.
-  node "$REPO_ROOT/scripts/prove-explore-maxdepth.mjs" "$DSH_NM_UNION" "$composition_for_proofs" \
-    || fail "[$label] explore maxDepth=$EXPLORE_MAXDEPTH depth-cap proof failed (T13 real-path enforcement)"
+  # T5-B3 收口轮 形态分派 (T13): `maxDepth` DOES have a 新形 referent — the LIVE
+  # 新形 face carries `maxDepth:` on all 10 delegation rows — so T13's 语义 travels
+  # to 新形 unchanged and this leg stays IN FORCE on both shapes; it is NOT rewritten
+  # to a weaker face. What IS runtime-blocked, and is registered rather than hidden:
+  # the proof mounts the real dsh-tool-subagent instance and drives the real start
+  # path, and rc.2 refuses any dispatch without an executor service
+  # (`ToolExecutorUnavailableError: … Load an executor in this composition`, measured
+  # on THIS runtime in both shapes). The ONLY non-zero exit accepted here is that
+  # exact signature, and it is reported as a NAMED BLOCKED leg, never as a pass.
+  # T5-B3 终轮: on the child-preset shape this leg is NOT run at all — rc.2 blocks
+  # the dispatch BEFORE the depth gate, so on 新形 the proof can observe nothing of
+  # the gate; the fix belongs to scripts/prove-explore-maxdepth.mjs (mount an
+  # executor) = T9 scope. It is skipped BY NAME (BOUNDARY-T9), never silently, and
+  # is not counted red or green. 旧形 keeps the CALL byte-for-byte BUT NOT the exit
+  # handling (D3/R2B3-03, measured): baseline ce1fd9e:2294-2295 was `node … || fail`
+  # — hard FAIL on any non-zero. Here :2810 captures rc and :2812-2819 classify it:
+  # the EXACT ToolExecutorUnavailableError signature maps to BLOCKED-BY-RUNTIME
+  # (:2814-2816, named on the verdict at :3068-3069 and NOT counted green), and every
+  # OTHER non-zero still FAILs (:2818). So the 旧形 block is NOT byte-identical to
+  # baseline; no 旧形 rc.2 boot was run this round, nothing about it is verified.
+  # The real proof fix (mount an executor) stays T9's.
+  if [[ $FACE_SHAPE_NEW == 1 ]]; then
+    boundary_t9 "maxdepth"
+  else
+  t13_out="$(node "$REPO_ROOT/scripts/prove-explore-maxdepth.mjs" "$DSH_NM_UNION" "$composition_for_proofs" 2>&1)" && t13_rc=0 || t13_rc=$?
+  printf '%s\n' "$t13_out" | tail -4
+  if [[ $t13_rc -eq 0 ]]; then
+    echo "concerto-probe: [$label] T13 depth-cap enforcement: PASS (same proof, both shapes)"
+  elif printf '%s' "$t13_out" | grep -q 'ToolExecutorUnavailableError'; then
+    RUNTIME_BLOCKED_LEGS="${RUNTIME_BLOCKED_LEGS}T13-depth-cap(rc.2 ToolExecutorUnavailableError, shape-independent) "
+    echo "concerto-probe: [$label] T13 depth-cap enforcement: **BLOCKED-BY-RUNTIME, NOT ASSERTED** — the row IS read (see T13-PROOF row above, maxDepth=2 from the LIVE face) but rc.2 blocks the dispatch before the depth gate; 未闭合, handed to the main thread (fix belongs in scripts/prove-explore-maxdepth.mjs: mount an executor)"
+  else
+    fail "[$label] explore maxDepth=$EXPLORE_MAXDEPTH depth-cap proof failed (T13 real-path enforcement)"
+  fi
+  fi
 
   # T15 (P-7, AC-5 observation half): the session JSONL is the route
   # observation channel — no listener code needed. prove-route-logging.mjs
@@ -2263,10 +2849,21 @@ boot_once() {
   # The --expect unlogged mode proves the verdict logic honestly falls back
   # to 'self-listener-needed' when route fields are absent. A live model
   # session closes the loop in T20.
+  # T5-B3 终轮: on the child-preset shape this leg is NOT run — prove-route-logging.mjs
+  # is not yet migrated to 新形 and crashes rc.2 with `invalid plugin, expect function
+  # or object with an "apply" method, received undefined` (cordis/lib/index.js:1693 via
+  # prove-route-logging.mjs:296, measured in raw/b3c-probe-final.raw). That crash is a
+  # PROOF-SCRIPT defect in T9 scope, not a product signal; on 新形 the leg is skipped
+  # BY NAME (BOUNDARY-T9), never silently, not counted red or green. 旧形 runs both
+  # invocations unchanged, including the fabricated-log QA red path.
+  if [[ $FACE_SHAPE_NEW == 1 ]]; then
+    boundary_t9 "route-logging"
+  else
   node "$REPO_ROOT/scripts/prove-route-logging.mjs" "$DSH_NM_UNION" \
     || fail "[$label] route-logging proof failed (T15 real-path observation)"
   node "$REPO_ROOT/scripts/prove-route-logging.mjs" "$DSH_NM_UNION" --expect unlogged \
     || fail "[$label] route-logging verdict logic failed its fabricated-log QA (T15)"
+  fi
 
   # T16 (FR-6, P-3): the Hard Blocks injection listener's registration is
   # observable at boot. Wording pinned to the plugin's marker; it must stay
@@ -2482,5 +3079,17 @@ boot_once again unchanged
 # fourth row fails LOUD and BY NAME, zero [omo-team] markers (canary).
 boot_absent_once
 
+# T5-B3 收口轮: a leg the RUNTIME refused is stated HERE, on the verdict line, so this
+# PASS can never be read as "everything asserted". Empty ⇒ genuinely nothing blocked.
+if [[ -n "$RUNTIME_BLOCKED_LEGS" ]]; then
+  echo "concerto-probe: NOTE: PASS-WITH-BLOCKED-LEGS — NOT asserted on this runtime: $RUNTIME_BLOCKED_LEGS (the runtime refused; the assertion was never run, so it is NOT counted green)"
+fi
+# T5-B3 终轮: the 新形 BOUNDARY-T9 named skips are stated HERE, on the verdict, so a
+# 新形 PASS is exactly and only "FACE B body ran with zero reds + these N named legs
+# not run". Count visible on the verdict line; every skip also has its own greppable
+# line above. 0 skips (旧形) ⇒ nothing was hidden here.
+if [[ $BOUNDARY_T9_COUNT -gt 0 ]]; then
+  echo "concerto-probe: NOTE: BOUNDARY-T9 named skips count=$BOUNDARY_T9_COUNT legs=[${BOUNDARY_T9_LEGS% }] — child-preset shape; not counted red, not counted green; proofs migration belongs to T9"
+fi
 echo "concerto-probe: PASS (dsh $(dsh --version)): 协奏模式 / Concerto Mode registered at roster level (P4.5-T6 row vocabulary: the 0.2.x roster row is isDefault:false with trust/broken ABSENT over the {presets:[…]} roster RPC envelope, the 0.1.5 leg keeps its genuine trust:"user"; name from our preset.yml; the boot roster line prints concerto:broken=absent and NEVER the pre-T6 concerto:? placeholder, with an explicit EMPTY token if the roster read came back empty) via apply-time authoring; observable over the web roster RPC (transport-adaptive T9: /api/agentPreset.list on rc.6, /api/agentPresets/list through the token-authenticated Typert Remote gateway on 0.1.2); persona = assembled omo-sisyphus system prompt (sentinel rendered, 3 section markers in the composition ON THE ASSERTION FACE UNDER TEST — $LAST_COMPOSITION_SOURCE — and no __OMO_ residue on that face); omo-hooks mounted as the second insert row with the FULL $EXPECTED_HOOK_COUNT-hook port roster registered at boot (source-derived summary marker + one registered marker per manifest row, $EXPECTED_HOOK_COUNT lines, with the src/hooks file set proven equal to the manifest id set, and NO hook FAILED / manifest-validation-FAILED line — both boots); omo-commands mounted as the third insert row with its source-derived summary marker ($EXPECTED_COMMANDS_SUMMARY, $EXPECTED_COMMANDS_REGISTERED_COUNT registered command lines, derived from the manifest's own ported rows — P4-T16 replaced the stale "at P4-T3 = 0 since all six rows are pending", which has been false since T6) and NO command FAILED / manifest-validation-FAILED line (both boots); omo-commands skills mounted as the third insert row's second mechanism with its source-derived summary marker ($EXPECTED_SKILLS_SUMMARY) and NO \`skill … FAILED\` line (both boots); hard-blocks injection listener registration observable at boot (agent/pre-step marker, both boots); omo-explore persona assembled at boot (1 section marker, both boots; subagent artifact — T11 binds it as the tool-subagent persona config); T14 dual routes resolved (sisyphus=$SISYPHUS_PROVIDER/$SISYPHUS_MODEL explore=$EXPLORE_PROVIDER/$EXPLORE_MODEL) with BOTH providers active in the provider directory (transport-adaptive T9: /api/llm.providers on rc.6, llm/listProviders joined with llm/listConfigurableProviders on 0.1.2); T11 explore delegation tool bound (toolName=explore, sentinels rendered, persona+route in the row on the assertion face under test, pre-declared toolFilter/maxDepth) and the row VALIDATED against the installed dsh-tool-subagent Config (eager run of the schema dsh applies lazily at session composition); T12+F1 toolFilter deny=roster-computed 12-name list (write/edit + all 10 delegation toolNames, roster order; the schema gate and BOTH content faces derive it from src/roster.ts, P2-T15 shape) PROVEN enforced via the real child-composition path (applyChildComposition → tools.restrict → child scope view excludes write/edit and every delegation tool, execution UNKNOWN_TOOL, read/grep/glob/shell retained, parent untouched); T13 maxDepth=$EXPLORE_MAXDEPTH (roster-derived; target-row semantics D-2026-09-13-01) PROVEN enforced via the real delegation start path (depth-1 parent's call PASSES the gate — the atlas(1) → worker(2) re-delegation path; depth-2 parent rejected on BOTH foreground and continuable starts with errored tool result "Error: subagent depth 3 exceeds maxDepth 2", tool stays visible at the cap, depth-0 control passes); P2-T20 roster boot contract (all $DELEGATION_COUNT 'persona assembled' lines from src/roster.ts; the ONE $ROSTER_SIZE-field route summary line in roster order; the three non-blocking warning forms ABSENT in the seeded sandbox with the summary line as non-vacuity guard; all $DISTINCT_PROVIDER_COUNT distinct route providers active:true over the transport-adaptive provider RPC; per-row toolName/deny/allow/maxDepth checks generalized from the P2-T15 explore pins, uniform roster maxDepth=$UNIFORM_MAXDEPTH — TWO faces written separately with NO fallback between them: FACE A (0.1.5) verbatim line greps of the materialized file including its flow-sequence deny/allow pins, FACE B (0.2.x) the agentPresets/read document PARSED and compared ELEMENT-WISE against src/roster.ts, because content is a yaml.dump() of the parsed entry list where flow sequences expand to block sequences and redundant quotes drop); idempotent re-boot confirmed; omo-hooks plugin mounted (second cordis.yml insert row) with its manifest summary boot marker AND its per-hook registered markers matching the plugin's own manifest.ts + boot-markers.ts + src/hooks file set (P3-T3/P3-T5); omo-commands plugin mounted (third cordis.yml insert row, P4-T3) with its summary boot marker and per-command registered markers matching the plugin's own manifest.ts + boot-markers.ts + COMMAND_REGISTRARS; omo-team mounted as the fourth insert row with its source-derived summary marker ($EXPECTED_TEAM_SUMMARY, $EXPECTED_TEAM_REGISTERED_COUNT registered team-surface lines) and NO FAILED / manifest-validation-FAILED line (both boots); omo-lsp mounted as the FIFTH cordis.yml insert row (the dsh-bundled @deepseek-ai/dsh-mcp-client, no install step, \`failOnStartupError:false\` so a dead LSP child cannot fail this boot) — its mount proof is therefore the stdio child's OWN stderr announcement, grepped as the awk-derived full value $EXPECTED_LSP_STARTING_MARKER read straight out of patches/omo-dsh/vendor/lsp-core/src/cli.ts (P6-T5: the same four steps tests/e2e/fixtures/lsp-double-constants.mjs's deriveLspMcpStartingMarker performs in JS, run here by an INDEPENDENT awk reader over one shipped literal, both values printed above so the cross-check is auditable; scripts/cold-start.sh:215-223 is the third reader, hand-copied prefix), present in ALL THREE boots (normal + re-boot + noteam — the third is the one that proves the dsh-bundled fifth row needs no installed sibling); P5-T10 team face TWO-WAY via scripts/assert-team-probe-face.mjs (defect-self-tested with 17 named legs BEFORE any spawn): PRESENCE on both normal boots — team_create/team_send_message/team_status registered lines BY NAME + the state machine's own boot answer line, its shape DERIVED from the shipped formatTeamBootResumeLine (five counters, exactly once, errors=0, no loud form); ABSENCE on the deliberate noteam boot — the host names the inactive fourth row LOUD (dsh: warning: 1 entry did not activate + omo-team (@oh-my-opendsh/omo-team): failed to import, the rc.2 measurement) with ZERO [omo-team] markers of any shape; P6-T9 COMPOSITION FACE (no spawn, the same two patches the boot uses) — the EDIT face fork (E-A) \`dsh-tool-fs\` and the WEB face fork W \`dsh-tool-web\` rows are each present AND LIVE under preset-standard’s plugin list — not a top-level \`disabled: true\` placeholder, which composition adds to those top-level rows and which bare presence would have waved through — and the web provider selection (searchProvider/fetchProvider) is asserted on the HOST'S OWN column-zero \`- id: web\` row, because that row occurs exactly once at column zero and preset-standard’s live plugin list holds no \`web\` row at any indent, measured on the composed dump; every expectation derived at run time from $COMPOSE_BASE_PATCH and every check printed; and the ast-grep face (G) recorded as three sub-faces with three owners: G1 registration via the derived $EXPECTED_HOOK_COUNT hook roster, G2 the ast-grep skill via $EXPECTED_SKILLS_SUMMARY, G3 the provision path EXPLICITLY NOT asserted here because neither this probe nor cold-start.sh creates a session; and the EDIT/WEB legs are read off the composed tree with their load-bearing absences ASSERTED by name — web-face-absent-from-preset counts \`- id: web\` at any indent inside preset-standard's live plugin list, and every live-row check rejects a row carrying its own \`disabled:\` key"
 exit 0

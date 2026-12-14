@@ -1,0 +1,605 @@
+// tests/e2e/fresh-install-drive.test.ts — P6.5-T11-B2 smoke pins for
+// scripts/fresh-install-drive.mjs (the REAL fresh-install driver). SMOKE level
+// by design: the load-bearing judgment for this task is the RAW run
+// (.omo/evidence/p65t11/b2/fresh-rc2/); this suite only pins that
+// (a) the driver parses and its seams resolve, (b) the shape/leg config cannot
+// drift silently, (c) the MOCKROLE stamping binds to the right anchors and
+// goes LOUD on a missing one, (d) the exit-code convention is the one the
+// header registers. ZERO boot, ZERO network, ZERO sandbox.
+//
+// T12b FLIP RETIREMENT (ACT-B): the fresh-legacy leg retired with the pin flip —
+// its premise (global dsh 0.2.0-rc.2 under TESTED_MAX=0.2.0-rc.2) vanished when
+// compat/TESTED_MAX/global all moved to 0.2.2-rc.2, and a leg that cannot run is
+// retired, never faked. TRADE-OFF REGISTERED here: the legacy-leg seam cases
+// (two-leg exit table, legacy floor, legacy registry victims, legacy→2 mapping)
+// are DELETED with the leg; the driver stays pinned single-leg (rc2→3 kept), the
+// retired 'fresh-legacy' registry is pinned EMPTY (a re-emerged leg must re-open
+// this file), and legacy-SHAPE coverage lives on hermetically in
+// verify-concerto-static's c41 legacy arm (stubbed CLI) + T12b-B1's zero census.
+// Retirement INDEX: .omo/evidence/p65t12b/act-b2/INDEX.md.
+//
+// Precedent: drive.mjs is asserted as TEXT by this repo's suites (it probes at
+// import); this driver is import-SAFE (main() is entry-guarded) so the seams
+// ARE imported — through a child process, so PATH/CLI resolution happens off
+// the vitest worker and the assertion reads structured JSON, not guesses.
+//
+// B2-FIX pins (the four defects the b2 tester registered, anchored WITHOUT booting):
+//   F-1 wireToolName resolves the FLAT Messages row AND the NESTED OpenAI row, and
+//       answers null (→ LOUD) on a nameless row — never `[object Object]`.
+//   F-2 the tautological `refuse-guard-proven-first` + its static "guard passed via
+//       override" detail are GONE, replaced by the five measured refusal-probe ids.
+//   F-3 every WARNING is attributed to its real carrier: raw-install.log (the exact-pin
+//       leg — SILENT about the override since DP-1', F4b) and raw-warning-override-leg.log
+//       (the arm-2 stub install: 0.2.2-rc.1 + override = loud, names version+pin+ceiling).
+//   F-4 every leg owns a registry + count floor, so deleting ONE assertion line
+//       (explore 子会话首轮) yields missing=[that id] and exit 3 — not green.
+//
+// B2-FIX2 pins (closing the R1/R2 review findings, registered per finding):
+//   R1-F-A the registry is EXHAUSTIVE (covers every emitted id per leg; the driver
+//       foot adds leg-emitted-ids-all-registered). Smoke pins deletion of a
+//       PREVIOUSLY-UNREGISTERED class (exact patch-contains:* / prefix @* family)
+//       AND an unregistered emitted id, both LOUD. Raw diff=∅ at
+//       .omo/evidence/p65t11/b2-fix2/raw-registry-diff.txt.
+//   F-B/R2-04 single-leg RED exits BY LEG NAME (rc2→3; 2/4 retired with the
+//       legacy leg at the T12b flip); pinned as pure seam + raw e2e self-test
+//       (--only=fresh-rc2 RED → EXIT=3).
+//   R2-01/R2-02 delegation + child-turn assertions bind persisted session JSONL
+//       EVENTS (tool/call, tool/result), never the tools[] definition face.
+//   R2-03 rc2 asserts the resolve triple on omo-explore AND concerto.
+//   R2-05 PROBE_JS byte-hash + protocol marker counts.
+//   R2-06 probe-service-face-legacy-registered is a NOTE, out of the ledger/floor.
+import { spawnSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { describe, expect, it } from 'vitest'
+
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
+const DRIVER = join(REPO_ROOT, 'scripts', 'fresh-install-drive.mjs')
+
+// CI-TIMEOUT-MARGIN (CITO-1): these suites await REAL async dispatch (settle /
+// claim / release / cold-resume). On the CI runner the same test that runs in
+// hundreds of ms locally stalled past the 5000ms vitest default (push run
+// 48305942456 gate 2: 10 red, 5001-6478ms). The ceiling is raised to 20_000ms
+// = 4x the default on EVERY top-level suite here; ceilings only - no judgement,
+// no assertion, no test name is touched. vitest 4.1.11 propagates a suite
+// option to every test it collects (runner: inherit repeats, retry, timeout
+// from suite), so one option per top-level describe covers the whole file.
+describe('fresh-install-drive (T11-B2) smoke', { timeout: 20_000 }, () => {
+  it('parses (node --check)', () => {
+    const r = spawnSync(process.execPath, ['--check', DRIVER], { encoding: 'utf8' })
+    expect(r.status, r.stderr).toBe(0)
+  })
+
+  it('imports and exposes the registered leg/exit-code seams', () => {
+    const probe = `
+      import { LEGS, exitCodeFor, PROBE_PKG } from ${JSON.stringify(DRIVER)}
+      const out = {
+        legs: LEGS.map((l) => ({ name: l.name, version: l.version, shape: l.shape })),
+        exit: {
+          allGreen: exitCodeFor([{ leg: 'fresh-rc2', pass: true }]),
+          rc2Red: exitCodeFor([{ leg: 'fresh-rc2', pass: false }]),
+        },
+        pkg: PROBE_PKG,
+      }
+      console.log(JSON.stringify(out))
+    `
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e', probe], { encoding: 'utf8', timeout: 30_000 })
+    expect(r.status, r.stderr).toBe(0)
+    const doc = JSON.parse(r.stdout.trim().split('\n').at(-1)!)
+    // SINGLE-LEG since the T12b flip: fresh-legacy retired with the pin (header +
+    // INDEX act-b2/INDEX.md) — the driver must not regrow a leg whose premise is
+    // gone; if it ever does, THIS line is the review door that reopens.
+    expect(doc.legs.map((l: { name: string }) => l.name)).toEqual(['fresh-rc2'])
+    expect(doc.legs[0].version).toBe('0.2.2-rc.2')
+    expect(doc.legs[0].shape).toBe('activation')
+    // The exit-code convention the header registers: 0 green / 3 rc2 RED (2/4
+    // retired with the legacy leg; 1 = infra, handled by main()).
+    expect(doc.exit).toEqual({ allGreen: 0, rc2Red: 3 })
+    expect(doc.pkg).toBe('@omo-e2e/fresh-probe-plugin')
+  })
+
+  it('MOCKROLE stamping binds the right anchors, is idempotent, and goes loud on a miss', () => {
+    const stamp = `
+      import { mkdtempSync, writeFileSync, readFileSync } from 'node:fs'
+      import { join } from 'node:path'
+      import { tmpdir } from 'node:os'
+      import { stampLanes } from ${JSON.stringify(DRIVER)}
+      const dir = mkdtempSync(join(tmpdir(), 'fresh-stamp-'))
+      const p = join(dir, 'cordis.patch.yml')
+      const rc2 = [
+        '- insert:',
+        '    - id: preset-omo-explore',
+        "      name: '@deepseek-ai/dsh-agent-preset'",
+        '      config:',
+        '        plugins:',
+        '          - id: persona',
+        '            config:',
+        '              prefix: |-',
+        '                explore persona body',
+        '    - id: preset-concerto',
+        '      config:',
+        '        plugins:',
+        '          - id: persona',
+        '            config:',
+        '              prefix: |-',
+        '                conductor persona body',
+        '',
+      ].join('\\n')
+      writeFileSync(p, rc2)
+      const pairs = [
+        { sectionAnchor: '- id: preset-concerto', header: 'prefix', lane: 'conductor' },
+        { sectionAnchor: '- id: preset-omo-explore', header: 'prefix', lane: 'explore' },
+      ]
+      const first = stampLanes(p, pairs)
+      const again = stampLanes(p, pairs)
+      const text = readFileSync(p, 'utf8')
+      const lines = text.split('\\n')
+      const condIdx = lines.findIndex((l) => l.includes('MOCKROLE=conductor'))
+      const expIdx = lines.findIndex((l) => l.includes('MOCKROLE=explore'))
+      let loud = 'silent'
+      try { stampLanes(p, [{ sectionAnchor: '- id: no-such-preset', header: 'prefix', lane: 'x' }]) }
+      catch (e) { loud = e.message.slice(0, 40) }
+      console.log(JSON.stringify({ first, again, condIdx, expIdx, condNext: lines[condIdx + 1], loud }))
+    `
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e', stamp], { encoding: 'utf8', timeout: 30_000 })
+    expect(r.status, r.stderr).toBe(0)
+    const doc = JSON.parse(r.stdout.trim().split('\n').at(-1)!)
+    expect(doc.first.some((s: string) => s.startsWith('conductor@'))).toBe(true)
+    expect(doc.first.some((s: string) => s.startsWith('explore@'))).toBe(true)
+    expect(doc.again).toEqual(['conductor:already', 'explore:already'])
+    // The marker must be the FIRST content line under its `prefix: |-` header,
+    // in the CONCERTO section for conductor and the EXPLORE section for explore.
+    expect(doc.condNext).toBe('                conductor persona body')
+    expect(doc.expIdx).toBeLessThan(doc.condIdx) // explore section precedes concerto in the rc2 artifact
+    expect(doc.loud).not.toBe('silent')
+  })
+
+  it('generated PROBE_JS parses standalone (dsh imports it verbatim)', () => {
+    // run4 proof this leg is load-bearing: a non-async `await` slipped into the
+    // probe's agent/created listener and node --check on the DRIVER could never
+    // see it (string content) — dsh's import DID, loudly, in boot.log.
+    const child = `
+      import { mkdtempSync, writeFileSync } from 'node:fs'
+      import { join } from 'node:path'
+      import { tmpdir } from 'node:os'
+      import { spawnSync } from 'node:child_process'
+      import { PROBE_JS } from ${JSON.stringify(DRIVER)}
+      const dir = mkdtempSync(join(tmpdir(), 'fresh-probe-check-'))
+      const p = join(dir, 'index.js')
+      writeFileSync(p, PROBE_JS)
+      const r = spawnSync(process.execPath, ['--check', p], { encoding: 'utf8' })
+      console.log(JSON.stringify({ status: r.status, stderr: (r.stderr ?? '').slice(0, 200) }))
+    `
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e', child], { encoding: 'utf8', timeout: 30_000 })
+    expect(r.status, r.stderr).toBe(0)
+    const doc = JSON.parse(r.stdout.trim().split('\n').at(-1)!)
+    expect(doc.status, doc.stderr).toBe(0)
+  })
+
+  it('registers the honest boundaries: bundle-ON is NOT RUN, mock-only, sandbox discipline', () => {
+    const text = readFileSync(DRIVER, 'utf8')
+    // registered trade-off, stated, not silently missing:
+    expect(text).toContain('NOT RUN')
+    expect(text).toContain('subagent_codex')
+    // zero real routes: the mock server is the ONLY LLM face:
+    expect(text).toContain('startMockLlmServer')
+    expect(text).not.toMatch(/api\.deepseek\.com/)
+    // sandbox discipline: mktemp HOME/DSH_HOME + explicit overrides + cleanup:
+    expect(text).toContain('mkdtempSync')
+    expect(text).toContain('DSH_HOME')
+    expect(text).toContain('rmSync(root')
+    // the guard-first refusal check exists for the rc2 override leg:
+    expect(text).toContain('OMO_ALLOW_UNTESTED_DSH')
+    expect(text).toContain('OMO_INSTALL_FROM_LOCAL')
+  })
+
+  // F-1 (b2 tester): wire tools[] is dialect-shaped. The conductor speaks Messages
+  // (FLAT `name`), the explore children speak OpenAI chat-completions (NESTED
+  // `function.name`). The first revision extracted `String(d?.name ?? d)` and turned
+  // the whole explore lane into `[object Object]`, which made wire-f10/AC-6b
+  // byte-vacuous on both legs. This pins the extraction against BOTH shapes and pins
+  // that an unresolvable row is null (→ LOUD), never a placeholder.
+  it('F-1: wire name extraction resolves both dialects and refuses to launder', () => {
+    const probe = `
+      import { wireToolName } from ${JSON.stringify(DRIVER)}
+      const rows = {
+        messagesFlat: wireToolName({ name: 'read', description: 'd', input_schema: {} }),
+        openaiNested: wireToolName({ type: 'function', function: { name: 'bash', parameters: {} } }),
+        nestedTool: wireToolName({ tool: { name: 'grep' } }),
+        nestedSpec: wireToolName({ spec: { name: 'glob' } }),
+        bareString: wireToolName('call_omo_explore'),
+        viaId: wireToolName({ id: 'working_directory', input_schema: {} }),
+        unnamed: wireToolName({ description: 'no name anywhere' }),
+        unnamedNested: wireToolName({ type: 'function', function: { description: 'x' } }),
+        nestedDeepNull: wireToolName(null),
+      }
+      console.log(JSON.stringify(rows))
+    `
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e', probe], { encoding: 'utf8', timeout: 30_000 })
+    expect(r.status, r.stderr).toBe(0)
+    const doc = JSON.parse(r.stdout.trim().split('\n').at(-1)!)
+    expect(doc.messagesFlat).toBe('read')
+    expect(doc.openaiNested).toBe('bash')
+    expect(doc.nestedTool).toBe('grep')
+    expect(doc.nestedSpec).toBe('glob')
+    expect(doc.bareString).toBe('call_omo_explore')
+    expect(doc.viaId).toBe('working_directory')
+    // The regression itself: the nested row must NOT stringify to a placeholder.
+    expect(doc.openaiNested).not.toBe('[object Object]')
+    // Unresolvable rows answer null so the driver reports them LOUD (unnamed → RED):
+    expect(doc.unnamed).toBeNull()
+    expect(doc.unnamedNested).toBeNull()
+    expect(doc.nestedDeepNull).toBeNull()
+    const text = readFileSync(DRIVER, 'utf8')
+    expect(text).toContain('wire-names-resolved-no-object-object')
+    expect(text).toContain('wire-names-realnames@')
+    expect(text).toContain('wire-explore-carries-read')
+    expect(text).toContain('wire-tools-raw.json')
+  })
+
+  // F-2 (b2 tester; DP-1' sync F4b): the old `refuse-guard-proven-first` was a tautology (the leg
+  // installed WITH the override, then asserted the refusal text was absent) and its
+  // detail statically claimed "guard passed via override". This pins that the fake is
+  // gone and that a REAL refusal probe stands in its place: non-zero rc, the named
+  // refusal line read out of the actual output, the zero-write sentence matched
+  // case-INSENSITIVELY (the installer writes "Nothing has been written."), the
+  // refusal sitting before any `==>` write banner, and the refusal home holding no
+  // patch file. Details are generated from the measurements, not hardcoded.
+  // F4b ARM-3 SYNC: the probe stubs 0.2.3-rc.1 WITH OMO_ALLOW_UNTESTED_DSH=1, so the
+  // refusal is DP-1' arm 3 (override never crosses the ceiling); without the override
+  // the same stub prints arm 4's `unsupported dsh version …` text and mismatches the
+  // `is above TESTED_MAX` grep (F4-R2 MAJOR-1: real driver run RED 61/64).
+  it('F-2: the guard-refusal probe replaced the tautology, with measured detail', () => {
+    const text = readFileSync(DRIVER, 'utf8')
+    expect(text).not.toMatch(/A\.check\(\s*'refuse-guard-proven-first'/)
+    expect(text).not.toContain('guard passed via override')
+    for (const id of ['guard-refuse-rc-nonzero', 'guard-refuse-named-message', 'guard-refuse-zero-write-claim', 'guard-first-before-write-banner', 'guard-refuse-wrote-nothing']) {
+      expect(text, `missing refusal assertion ${id}`).toContain(`A.check('${id}'`)
+    }
+    // case-insensitive zero-write match + the refusal read from real stdout/stderr:
+    expect(text).toContain('/nothing has been written\\./i')
+    expect(text).toContain('is above TESTED_MAX')
+    expect(text).toContain('raw-guard-refuse.log')
+    // F4b: the probe runs WITH the override and the refusal names it; the pre-F4b
+    // arm-4 carrier marker 'NO OMO_ALLOW_UNTESTED_DSH' must have ZERO residue:
+    expect(text).toContain("OMO_ALLOW_UNTESTED_DSH=1 — DP-1' ARM 3")
+    expect(text).not.toContain('NO OMO_ALLOW_UNTESTED_DSH')
+    // a refusal home is its OWN throwaway HOME/DSH_HOME, never the install home:
+    expect(text).toContain('guard-refuse')
+    // T12b flip adaptation + F4b ARM-3 sync: the probe stubs its CLI one rc ABOVE the
+    // ceiling (0.2.3-rc.1 > TESTED_MAX=0.2.2-rc.2) WITH the override, and pins BOTH
+    // version tokens on the refusal line — the arm cannot silently slide back onto rc.2
+    // (the exact pin installs silently) or onto a stale bound:
+    expect(text).toContain('0.2.3-rc.1')
+    expect(text).toMatch(/\/0\\\.2\\\.3-rc\\\.1\/\.test\(refusalLine\) && \/TESTED_MAX=0\\\.2\\\.2-rc\\\.2\//)
+  })
+
+  // F-3 (b2 tester; DP-1' sync F4b): every WARNING lives in the raw log of the spawn
+  // that produced it, NOT in boot.log (which carries only the booted dsh process).
+  // Under DP-1' the carriers SPLIT: raw-install.log is the exact-pin leg and must be
+  // SILENT about the override (pin-install-silent-no-override-warning; the
+  // local-sources WARNING still fires there), while the loud override WARNING is
+  // measured on the arm-2 stub carrier raw-warning-override-leg.log (non-pin
+  // 0.2.2-rc.1 BELOW the ceiling + override: installs rc=0, WARNING names
+  // version + pin + ceiling). The registered text names each carrier.
+  it('F-3: WARNINGs attributed to real carriers (pin leg silent; arm-2 stub leg loud)', () => {
+    const text = readFileSync(DRIVER, 'utf8')
+    expect(text).toContain('carrier=raw-install.log')
+    expect(text).toContain('carrier=raw-warning-override-leg.log')
+    expect(text).toContain("CARRIER TRUTH")
+    expect(text).toMatch(/NOT in boot\.log/)
+    // pin leg binds SILENCE (zero override-WARNING lines with the override SET),
+    // local-sources binds its literal, and the loud override WARNING is now bound to
+    // the stub install rc + the refusal-free arm-2 face + all THREE name tokens
+    // (version + pin + ceiling) — missing lines go RED, never bare /WARNING/ matches:
+    expect(text).toContain("A.check('pin-install-silent-no-override-warning', pinOverrideWarns.length === 0")
+    expect(text).toContain("A.check('warning-local-sources', localWarn !== undefined")
+    expect(text).toContain("A.check('warning-untested-dsh-override', warnRun.status === 0 && wIdx !== -1")
+    expect(text).toContain('/0\\.2\\.2-rc\\.1/.test(wLine) && /npm i -g @deepseek-ai\\/dsh@0\\.2\\.2-rc\\.2/.test(wLine) && /TESTED_MAX=0\\.2\\.2-rc\\.2/.test(wLine)')
+    expect(text).toContain('WARNING: OMO_INSTALL_FROM_LOCAL=1')
+    // ZERO residue of the pre-F4b shape (the override WARNING was pinned on the pin leg):
+    expect(text).not.toContain("A.check('warning-untested-dsh-override', overrideWarn !== undefined")
+    const warnIdx = text.indexOf('WARNING')
+    expect(warnIdx).toBeGreaterThan(-1)
+  })
+
+  // F-4 (b2 tester): deleting the `explore-child-ran-first-turn` line left BOTH legs
+  // green (only a shared 76<78 count tripwire noticed). Each leg now carries its own
+  // registry + count floor + SUMMARY line, so a single-point deletion turns THAT leg
+  // RED and the driver exits non-zero. Anchored here as pure seams (zero boot).
+  it('F-4: deleting one rc2 assertion line turns THAT leg red (registry + floor)', () => {
+    const probe = `
+      import { requiredCheckIdsFor, missingRequiredIds, exitCodeFor, LEG_CHECK_COUNT_FLOOR } from ${JSON.stringify(DRIVER)}
+      const req = requiredCheckIdsFor('fresh-rc2')
+      const presentAll = req.map((r) => (r.endsWith('*') ? r.slice(0, -1) + 'uuid-tag' : r))
+      const withoutChild = presentAll.filter((id) => id !== 'explore-child-ran-first-turn')
+      console.log(JSON.stringify({
+        reqLen: req.length,
+        legacyRegistryLen: requiredCheckIdsFor('fresh-legacy').length,
+        intactMissing: missingRequiredIds(req, presentAll),
+        deletedMissing: missingRequiredIds(req, withoutChild),
+        floors: LEG_CHECK_COUNT_FLOOR,
+        rc2DeletedExit: exitCodeFor([{ leg: 'fresh-rc2', pass: false }]),
+      }))
+    `
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e', probe], { encoding: 'utf8', timeout: 30_000 })
+    expect(r.status, r.stderr).toBe(0)
+    const doc = JSON.parse(r.stdout.trim().split('\n').at(-1)!)
+    expect(doc.reqLen).toBeGreaterThan(20)
+    expect(doc.intactMissing).toEqual([])
+    // the deletion the tester proved silent is now a named, leg-local RED:
+    expect(doc.deletedMissing).toEqual(['explore-child-ran-first-turn'])
+    expect(doc.rc2DeletedExit).toBe(3)
+    // the retired legacy registry is pinned EMPTY — the leg is gone, a re-added
+    // entry must reopen this smoke (T12b flip retirement):
+    expect(doc.legacyRegistryLen).toBe(0)
+    // floors are leg-local tripwires kept BELOW the RAW-measured total (rc2 63 —
+    // b2-fix2 raw run) and UNCHANGED by the exhaustive registry (task book: floor
+    // 不动 — required now binds assertion IDENTITY at full 57; the floor is the
+    // redundant count trip under it; the legacy floor retired with the leg):
+    expect(Object.keys(doc.floors)).toEqual(['fresh-rc2'])
+    expect(doc.floors['fresh-rc2']).toBe(50)
+    expect(doc.floors['fresh-rc2']).toBeLessThan(doc.reqLen)
+    expect(doc.floors['fresh-rc2']).toBeLessThan(58)
+    const text = readFileSync(DRIVER, 'utf8')
+    expect(text).toContain('leg-required-checks-complete')
+    expect(text).toContain('leg-check-count-floor')
+    expect(text).toContain('rc2-child-first-turn-anchor-count')
+    expect(text).toContain('SUMMARY checks=')
+  })
+
+  // R1-F-A (MAJOR): the registry must cover EVERY emitted id, and an emitted id
+  // that matches NO rule must be LOUD (the old uncovered classes — patch-contains:*,
+  // patch-absent:*, plugin-add:<pkg>, resolve-*, wire-*@*, f11/bundle @TAG — used
+  // to delete silently inside the floor budget). Pure seams, zero boot; the RAW
+  // diff-vs-emitted = ∅ proof lives in .omo/evidence/p65t11/b2-fix2/.
+  it('R1-F-A: exhaustive registry — deleting a formerly-uncovered id turns the leg red, unregistered emission is loud', () => {
+    const probe = `
+      import { requiredCheckIdsFor, missingRequiredIds, unregisteredIds, FOOT_CHECK_IDS } from ${JSON.stringify(DRIVER)}
+      const out = {}
+      const exactVictims = { 'fresh-rc2': 'patch-contains:disabled_true' }
+      for (const leg of ['fresh-rc2']) {
+        const req = requiredCheckIdsFor(leg)
+        const preFoot = req.filter((r) => !FOOT_CHECK_IDS.includes(r))
+        // expand the registry into the id set the leg emits (uuid tags included):
+        const presentAll = preFoot.map((r) => (r.endsWith('*') ? r.slice(0, -1) + 'uuid-tag' : r))
+        out[leg] = {
+          reqLen: req.length,
+          intactMissing: missingRequiredIds(preFoot, presentAll),
+          intactUnregistered: unregisteredIds(preFoot, presentAll),
+          // delete one EXACT id from a formerly-uncovered class (leg-specific):
+          deletedExact: missingRequiredIds(preFoot, presentAll.filter((id) => id !== exactVictims[leg])),
+          // delete the WHOLE prefix family (both lanes) — the rule must go missing:
+          deletedPrefix: missingRequiredIds(preFoot, presentAll.filter((id) => !id.startsWith('wire-bundle-off@'))),
+          // a NEW emitted id with no registry rule → LOUD unregistered RED:
+          foreign: unregisteredIds(preFoot, [...presentAll, 'wire-brand-new-check@conductor']),
+        }
+      }
+      console.log(JSON.stringify(out))
+    `
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e', probe], { encoding: 'utf8', timeout: 30_000 })
+    expect(r.status, r.stderr).toBe(0)
+    const doc = JSON.parse(r.stdout.trim().split('\n').at(-1)!)
+    for (const leg of ['fresh-rc2']) {
+      expect(doc[leg].intactMissing, `${leg}: intact registry must miss nothing`).toEqual([])
+      expect(doc[leg].intactUnregistered, `${leg}: every emitted id must be covered`).toEqual([])
+      expect(doc[leg].deletedExact.length).toBe(1)
+      expect(doc[leg].deletedPrefix).toContain('wire-bundle-off@*')
+      expect(doc[leg].foreign).toEqual(['wire-brand-new-check@conductor'])
+    }
+    expect(doc['fresh-rc2'].deletedExact).toEqual(['patch-contains:disabled_true'])
+    const text = readFileSync(DRIVER, 'utf8')
+    expect(text).toContain('leg-emitted-ids-all-registered')
+    expect(text).toContain('unregisteredIds')
+  })
+
+  // F-B / R2-04 (MINOR), single-leg caliber since the T12b flip: RED exits BY
+  // LEG NAME (rc2→3 kept; legacy→2 and both→4 retire with the leg) — the blanket
+  // `: 2` fallback that made an rc2 --only RED exit 2 (b2-tester2 raw-RF4) is
+  // gone; main() delegates to exitCodeFor (pinned in text, so the smoke seam IS
+  // the main path). Raw e2e proof: b2-fix2 raw-only-rc2-red.
+  it('F-B/R2-04: single-leg red exits by leg name (rc2→3); legacy codes retired', () => {
+    const probe = `
+      import { exitCodeFor } from ${JSON.stringify(DRIVER)}
+      console.log(JSON.stringify({
+        rc2OnlyRed: exitCodeFor([{ leg: 'fresh-rc2', pass: false }]),
+        rc2OnlyGreen: exitCodeFor([{ leg: 'fresh-rc2', pass: true }]),
+        emptyVerdicts: exitCodeFor([]),
+      }))
+    `
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e', probe], { encoding: 'utf8', timeout: 30_000 })
+    expect(r.status, r.stderr).toBe(0)
+    const doc = JSON.parse(r.stdout.trim().split('\n').at(-1)!)
+    expect(doc.rc2OnlyRed).toBe(3)
+    expect(doc.rc2OnlyGreen).toBe(0)
+    expect(doc.emptyVerdicts).toBe(0)
+    const text = readFileSync(DRIVER, 'utf8')
+    // main() shares the SAME function, and exitCodeFor is the retired single-leg
+    // form — no legacy verdict may re-enter the table:
+    expect(text).toMatch(/return exitCodeFor\(verdicts\)/)
+    expect(text).toMatch(/const red = verdicts\.find\(\(v\) => !v\.pass\)\s*\n\s*return red \? 3 : 0/)
+    expect(text).not.toMatch(/verdicts\.find\(\(v\) => v\.leg === 'fresh-legacy'\)/)
+  })
+
+  // R2-01/R2-02 (MINOR): delegation + child-turn assertions bind the PERSISTED
+  // session JSONL events, never the tools[] definition face (R2 attacks A1/A2).
+  it('R2-01/R2-02: invocation-event-bound delegation + child read execution', () => {
+    const text = readFileSync(DRIVER, 'utf8')
+    // the definition-entailed check is gone, the event-bound one stands in:
+    expect(text).not.toMatch(/A\.check\(\s*'delegation-tool-call-on-wire'/)
+    expect(text).toContain("A.check('delegation-tool-call-invoked', delegInvokes.length >= 1")
+    expect(text).toContain('sessionToolCallEvents')
+    expect(text).toContain('"type":"tool/call"')
+    // R2-02 + T12a D-02: child read PAIRED strictly — explicit isError:false only:
+    expect(text).toContain('childReadExecutions')
+    expect(text).toContain('"type":"tool/result"')
+    expect(text).toContain('isError')
+    expect(text).toContain("A.check('explore-child-executed-read', satisfiedExecs.length >= 1")
+    expect(text).toContain('e.hasResult && e.isError === false')
+    // the old laundered weak form is GONE (missing flag passed as success):
+    expect(text).not.toMatch(/A\.check\(\s*'explore-child-executed-read',[^)]*isError !== true/)
+    // the ids are registered on the single surviving leg (rc2):
+    const probe = `
+      import { requiredCheckIdsFor } from ${JSON.stringify(DRIVER)}
+      console.log(JSON.stringify({
+        rc2: ['delegation-tool-call-invoked', 'explore-child-executed-read', 'child-read-scope-partition'].map((id) => requiredCheckIdsFor('fresh-rc2').includes(id)),
+      }))
+    `
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e', probe], { encoding: 'utf8', timeout: 30_000 })
+    expect(r.status, r.stderr).toBe(0)
+    const doc = JSON.parse(r.stdout.trim().split('\n').at(-1)!)
+    expect(doc.rc2).toEqual([true, true, true])
+  })
+
+  // T12a D-01/D-02 (B2-R2-delta closure): the pairing NEGATIVES the loose T11 form
+  // passed. Cases mirror p65t11/b2-r2-delta/raw-probe-r2-02-pairing.json (B/C/D/E
+  // GREEN there — each must now be UNPAIRED/UNSATISFIED here), plus the axes the
+  // review noted in text (id-mismatch, missing seq = order unproven) and the D-01
+  // partition itself. Fixture bytes follow the durable v4 layout (first line
+  // `type:"session"` header; child carries origin:"subagent", parent carries none).
+  it('T12a D-01/D-02: pairing negatives (B/C/D/E + mismatch + no-seq) stay RED, A stays satisfied', () => {
+    const probe = `
+      import { mkdtempSync, writeFileSync } from 'node:fs'
+      import { join } from 'node:path'
+      import { tmpdir } from 'node:os'
+      import { childReadExecutions, childSessionLogFiles } from ${JSON.stringify(DRIVER)}
+      const dir = mkdtempSync(join(tmpdir(), 'fresh-pair-neg-'))
+      const w = (name, lines) => { const p = join(dir, name); writeFileSync(p, lines.join('\\n') + '\\n'); return p }
+      const childHeader = '{"type":"session","version":4,"id":"child-1","cwd":"/x","parentSession":"session-p","origin":"subagent","delegationDepth":1,"agentPreset":"omo-explore"}'
+      const parentHeader = '{"type":"session","version":4,"id":"session-p","cwd":"/x","delegationDepth":0,"agentPreset":"concerto"}'
+      const call = (seq, id) => JSON.stringify({ type: 'tool/call', seq, data: { name: 'read', callId: id } })
+      const result = (seq, id, withFlag = true, isError = false) => JSON.stringify({ type: 'tool/result', seq, data: { message: { toolCallId: id, ...(withFlag ? { isError } : {}) } } })
+      const files = {
+        A: w('a.jsonl', [childHeader, call(2, 'c1'), result(3, 'c1')]),
+        B_parent: w('b-parent.jsonl', [parentHeader, call(2, 'p1'), result(3, 'p1')]),
+        C_noid: w('c-noid.jsonl', [childHeader, call(2, null), result(3, null)]),
+        D_noiserror: w('d-noiserror.jsonl', [childHeader, call(2, 'd1'), result(3, 'd1', false)]),
+        E_order: w('e-order.jsonl', [childHeader, result(2, 'e1'), call(3, 'e1')]),
+        F_error: w('f-error.jsonl', [childHeader, call(2, 'f1'), result(3, 'f1', true, true)]),
+        G_mismatch: w('g-mismatch.jsonl', [childHeader, call(2, 'g-call'), result(3, 'g-other')]),
+        H_noseq: w('h-noseq.jsonl', [childHeader, JSON.stringify({ type: 'tool/call', data: { name: 'read', callId: 'h1' } }), result(3, 'h1')]),
+      }
+      const sat = (f) => childReadExecutions([f]).some((e) => e.hasResult && e.isError === false)
+      const row = (f) => childReadExecutions([f])[0] ?? null
+      const scope = childSessionLogFiles([files.A, files.B_parent, files.C_noid])
+      const mixed = childReadExecutions([files.A, files.B_parent])
+      console.log(JSON.stringify({
+        satisfied: { A: sat(files.A), B: sat(files.B_parent), C: sat(files.C_noid), D: sat(files.D_noiserror), E: sat(files.E_order), F: sat(files.F_error), G: sat(files.G_mismatch), H: sat(files.H_noseq) },
+        cRow: row(files.C_noid) && { hasResult: row(files.C_noid).hasResult, callId: row(files.C_noid).callId },
+        dRow: row(files.D_noiserror) && { hasResult: row(files.D_noiserror).hasResult, isError: row(files.D_noiserror).isError },
+        eRow: row(files.E_order) && { hasResult: row(files.E_order).hasResult },
+        fRow: row(files.F_error) && { isError: row(files.F_error).isError },
+        scopeChildren: scope.map((f) => f.split('/').pop()),
+        mixedFiles: mixed.map((e) => e.file.split('/').pop()),
+        mixedSatisfiedCount: mixed.filter((e) => e.hasResult && e.isError === false).length,
+      }))
+    `
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e', probe], { encoding: 'utf8', timeout: 30_000 })
+    expect(r.status, r.stderr).toBe(0)
+    const doc = JSON.parse(r.stdout.trim().split('\n').at(-1)!)
+    // A GOOD: a real child read, strictly paired, explicit isError:false — satisfied.
+    expect(doc.satisfied.A).toBe(true)
+    // B (D-01): a fully-paired PARENT read never satisfies the child claim.
+    expect(doc.satisfied.B).toBe(false)
+    // C (D-02a): id-less call + unrelated id-less result — null===null launder gone.
+    expect(doc.satisfied.C).toBe(false)
+    expect(doc.cRow).toEqual({ hasResult: false, callId: null })
+    // D (D-02c): paired (id+order hold) but NO isError flag — the pair EXISTS but
+    // success is UNPROVEN: isError stays null, and `isError === false` never holds.
+    expect(doc.satisfied.D).toBe(false)
+    expect(doc.dRow).toEqual({ hasResult: true, isError: null })
+    // E (D-02b): result BEFORE the call — order proven wrong, unpaired.
+    expect(doc.satisfied.E).toBe(false)
+    expect(doc.eRow).toEqual({ hasResult: false })
+    // F (control): explicit isError:true — paired but errored, unsatisfied.
+    expect(doc.satisfied.F).toBe(false)
+    expect(doc.fRow).toEqual({ isError: true })
+    // G: id mismatch; H: call WITHOUT seq = order unproven — both unpaired.
+    expect(doc.satisfied.G).toBe(false)
+    expect(doc.satisfied.H).toBe(false)
+    // D-01 partition: ONLY the two child-scoped files are in scope; the parent log
+    // is excluded, and mixed parent+child pairs yield EXACTLY ONE satisfied pair
+    // (from the child log).
+    expect(doc.scopeChildren).toEqual(['a.jsonl', 'c-noid.jsonl'])
+    expect(doc.mixedFiles).toEqual(['a.jsonl'])
+    expect(doc.mixedSatisfiedCount).toBe(1)
+  })
+
+  // R2-03 (MINOR): rc2 asserts the resolve triple on BOTH probed targets
+  // (omo-explore AND concerto); the legacy concerto-only registry retired with
+  // the leg at the T12b flip (pinned gone below).
+  it('R2-03: rc2 registry covers resolve-concerto-* and the driver asserts every resolved target', () => {
+    const probe = `
+      import { requiredCheckIdsFor } from ${JSON.stringify(DRIVER)}
+      const rc2 = requiredCheckIdsFor('fresh-rc2')
+      const legacy = requiredCheckIdsFor('fresh-legacy')
+      const triple = (t) => ['resolve-' + t + '-not-threw', 'resolve-' + t + '-not-broken', 'resolve-' + t + '-present']
+      console.log(JSON.stringify({
+        rc2Concerto: triple('concerto').filter((id) => !rc2.includes(id)),
+        rc2Explore: triple('omo-explore').filter((id) => !rc2.includes(id)),
+        legacyRegistryLen: legacy.length,
+      }))
+    `
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e', probe], { encoding: 'utf8', timeout: 30_000 })
+    expect(r.status, r.stderr).toBe(0)
+    const doc = JSON.parse(r.stdout.trim().split('\n').at(-1)!)
+    expect(doc.rc2Concerto).toEqual([])
+    expect(doc.rc2Explore).toEqual([])
+    expect(doc.legacyRegistryLen).toBe(0)
+    const text = readFileSync(DRIVER, 'utf8')
+    // every row the probe answered gets the triple (no resolved-but-unasserted target):
+    expect(text).toContain('resolve-${targetId}-not-threw')
+    expect(text).toContain('resolved.map((r) => String(r.targetId))')
+  })
+
+  // R2-05 (INFO): PROBE_JS byte-hash anchor + protocol marker counts — semantic
+  // rewrites of the probe (parse-clean but different) now trip this smoke pin;
+  // any intentional change MUST re-register the hash + rerun both RAW legs.
+  it('R2-05: PROBE_JS carries its registered byte-hash and protocol markers', () => {
+    const probe = `
+      import { createHash } from 'node:crypto'
+      import { PROBE_JS } from ${JSON.stringify(DRIVER)}
+      const count = (s) => PROBE_JS.split(s).length - 1
+      console.log(JSON.stringify({
+        sha256: createHash('sha256').update(PROBE_JS).digest('hex'),
+        markers: {
+          mark: count('FRESH-PROBE-JSON='),
+          postSettle: count('postSettle'),
+          resolveTargets: count('resolveTargets'),
+          agentCreated: count('agent/created'),
+        },
+      }))
+    `
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e', probe], { encoding: 'utf8', timeout: 30_000 })
+    expect(r.status, r.stderr).toBe(0)
+    const doc = JSON.parse(r.stdout.trim().split('\n').at(-1)!)
+    // byte-exact anchor (b2-fix2 registration; measured 2025-11-16):
+    expect(doc.sha256).toBe('d4e055b5770098d5be568ae98ed4ebc9ff0b1c852c6ff863af6b4585123a9707')
+    expect(doc.markers.mark).toBeGreaterThanOrEqual(1)
+    expect(doc.markers.postSettle).toBeGreaterThanOrEqual(2)
+    expect(doc.markers.resolveTargets).toBeGreaterThanOrEqual(2)
+    expect(doc.markers.agentCreated).toBeGreaterThanOrEqual(2)
+  })
+
+  // R2-06 (INFO): probe-service-face-legacy-registered was a tautological
+  // registration check COUNTED in the 37; it is now a NOTE printed outside the
+  // ledger (never counted in checks/floor/registry).
+  it('R2-06: the retired service-face probe registration stays a NOTE, out of ledger+registry', () => {
+    const text = readFileSync(DRIVER, 'utf8')
+    expect(text).not.toMatch(/A\.check\(\s*'probe-service-face-legacy-registered'/)
+    expect(text).toContain('NOTE probe-service-face-legacy-registered')
+    const probe = `
+      import { requiredCheckIdsFor } from ${JSON.stringify(DRIVER)}
+      console.log(JSON.stringify({
+        legacyHasOldId: requiredCheckIdsFor('fresh-legacy').includes('probe-service-face-legacy-registered'),
+        rc2HasOldId: requiredCheckIdsFor('fresh-rc2').includes('probe-service-face-legacy-registered'),
+      }))
+    `
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e', probe], { encoding: 'utf8', timeout: 30_000 })
+    expect(r.status, r.stderr).toBe(0)
+    const doc = JSON.parse(r.stdout.trim().split('\n').at(-1)!)
+    expect(doc.legacyHasOldId).toBe(false)
+    expect(doc.rc2HasOldId).toBe(false)
+  })
+})

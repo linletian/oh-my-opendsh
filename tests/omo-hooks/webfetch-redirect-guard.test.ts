@@ -37,6 +37,7 @@ import {
   WEBFETCH_REDIRECT_STATUSES,
   WebFetchRedirectPolicyError,
   buildNativePolicyPassthrough,
+  buildPolicyDenyReason,
   buildRedirectDenyReason,
   buildRedirectLimitMessage,
   createPinnedDispatcher,
@@ -389,18 +390,23 @@ describe('P3-T16 webfetch-redirect-guard — the public-destination gate (review
     'http://[2001:100::1]/start', // the reserved 2001::/23 superset
   ]
 
-  it('① a non-public LITERAL destination costs ZERO fetch calls and ZERO DNS lookups', async () => {
+  it('① a non-public LITERAL destination costs ZERO fetch calls and ZERO DNS lookups, and DENIES by name (F2)', async () => {
     for (const url of NON_PUBLIC_TARGETS) {
       const { fetchImpl, calls } = fetchDouble(() => ({ status: 200 }))
       // NEVER_RESOLVE throws if consulted: a literal needs no lookup, and a
       // lookup here would itself be a (tiny) network touch.
       const decision = await decideWebFetchRedirectDeny(webFetchExec(url), fetchImpl, NEVER_RESOLVE)
-      expect(decision, url).toBeUndefined()
+      // F2 (ARB-4 C1): the fail-open arm is retired — a gate verdict is a
+      // NAMED deny (marker + URL + the non-public fact), never a hand-back.
+      expect((decision as PreDecision | undefined)?.kind, url).toBe('deny')
+      expect(decision?.reason, url).toContain(WEBFETCH_REDIRECT_GUARD_MARKER)
+      expect(decision?.reason, url).toContain(url)
+      expect(decision?.reason, url).toContain('non-public IP address')
       expect(calls, url).toHaveLength(0)
     }
   })
 
-  it('① a hostname that RESOLVES to a private address costs ZERO fetch calls', async () => {
+  it('① a hostname that RESOLVES to a private address costs ZERO fetch calls and DENIES (F2)', async () => {
     const answers: ReadonlyArray<readonly { address: string; family: number }[]> = [
       [{ address: '10.0.0.5', family: 4 }],
       [{ address: '192.168.1.10', family: 4 }],
@@ -415,7 +421,12 @@ describe('P3-T16 webfetch-redirect-guard — the public-destination gate (review
         fetchImpl,
         scriptedResolver(() => answer),
       )
-      expect(decision).toBeUndefined()
+      // F2: the mixed answer set is refused too — the whole-set rule now lands
+      // as a deny instead of handing the call to the unguarded native provider.
+      expect((decision as PreDecision | undefined)?.kind).toBe('deny')
+      expect(decision?.reason).toContain(WEBFETCH_REDIRECT_GUARD_MARKER)
+      expect(decision?.reason).toContain('http://internal.example/start')
+      expect(decision?.reason).toContain('non-public IP address')
       expect(calls).toHaveLength(0)
     }
   })
@@ -579,7 +590,7 @@ describe('P3-T16 webfetch-redirect-guard — the public-destination gate (review
       .resolves.toEqual([{ address: '93.184.216.34', family: 4 }])
   })
 
-  it('② the gate REJECTS with the native code instead of dialling, and the B half fails open', async () => {
+  it('② the gate REJECTS with the native code and the B half DENIES by name (F2)', async () => {
     const { fetchImpl, calls } = fetchDouble(() => ({ status: 200 }))
     const thrown = await resolveWebFetchRedirects(
       { url: 'http://169.254.169.254/latest/meta-data' },
@@ -590,16 +601,24 @@ describe('P3-T16 webfetch-redirect-guard — the public-destination gate (review
     expect(thrown).toBeInstanceOf(WebFetchRedirectPolicyError)
     expect((thrown as WebFetchRedirectPolicyError).code).toBe('WEB_BLOCKED_URL')
     expect(calls).toHaveLength(0)
-    // The denial the model may see stays the NATIVE provider's; the guard only
-    // refuses to probe first.
-    expect(await decideWebFetchRedirectDeny(
+    // F2 (ARB-4 C1): the guard speaks FIRST. The old expectation here was
+    // `undefined` — fail open so "the native provider renders the refusal" —
+    // and on rc.2, where the fetch provider has no address policy, that hand-
+    // back WAS the private-network request (the final-head e2e answered
+    // `/redirect-me` + `/plain` + `/final` on the loopback fixture).
+    const decision = await decideWebFetchRedirectDeny(
       webFetchExec('http://169.254.169.254/latest/meta-data'),
       fetchImpl,
       NEVER_RESOLVE,
-    )).toBeUndefined()
+    )
+    expect((decision as PreDecision | undefined)?.kind).toBe('deny')
+    expect(decision?.reason).toContain(WEBFETCH_REDIRECT_GUARD_MARKER)
+    expect(decision?.reason).toContain('http://169.254.169.254/latest/meta-data')
+    expect(decision?.reason).toContain('non-public IP address')
+    expect(calls).toHaveLength(0)
   })
 
-  it('② a public first hop whose Location goes private does NOT request the second hop', async () => {
+  it('② a public first hop whose Location goes private never requests the second hop and DENIES (F2)', async () => {
     const { fetchImpl, calls } = fetchDouble((index) =>
       index === 0 ? { status: 302, location: 'http://127.0.0.1/final' } : { status: 200 })
     const decision = await decideWebFetchRedirectDeny(
@@ -607,12 +626,17 @@ describe('P3-T16 webfetch-redirect-guard — the public-destination gate (review
       fetchImpl,
       PUBLIC_DNS,
     )
-    expect(decision).toBeUndefined()
+    // The offending hop is zero-request (calls[0] is the validated PUBLIC hop
+    // only), and the refusal reaches the model as a named deny — the old
+    // `undefined` here let the unguarded native provider dial 127.0.0.1.
+    expect((decision as PreDecision | undefined)?.kind).toBe('deny')
+    expect(decision?.reason).toContain('cross-origin redirect to http://127.0.0.1')
+    expect(decision?.reason).toContain('WEB_REDIRECT_BLOCKED')
     expect(calls).toHaveLength(1)
     expect(calls[0]!.url).toBe('https://example.com/start')
   })
 
-  it('② a SAME-ORIGIN hop that resolves private on its own lookup is never requested', async () => {
+  it('② a SAME-ORIGIN hop that resolves private on its own lookup is never requested and DENIES (F2)', async () => {
     const resolver = scriptedResolver((index) =>
       index === 0 ? PUBLIC_DNS_ANSWER : [{ address: '10.0.0.7', family: 4 }])
     const { fetchImpl, calls } = fetchDouble((index) =>
@@ -622,7 +646,8 @@ describe('P3-T16 webfetch-redirect-guard — the public-destination gate (review
       fetchImpl,
       resolver,
     )
-    expect(decision).toBeUndefined()
+    expect((decision as PreDecision | undefined)?.kind).toBe('deny')
+    expect(decision?.reason).toContain(WEBFETCH_REDIRECT_GUARD_MARKER)
     expect(calls).toHaveLength(1)
   })
 
@@ -1014,18 +1039,83 @@ describe('P3-T16 webfetch-redirect-guard — the B deny decision', () => {
     expect(readWebFetchUrl({ url: 7 })).toBeUndefined()
   })
 
-  it('③ FAILS OPEN when the pre-resolution itself fails (upstream’s catch arm)', async () => {
+  it('③ FAILS OPEN only on POST-GATE transport noise — the probe of a PUBLIC hop threw (F2 boundary)', async () => {
+    // The fail-open arm is now NARROW by construction: PUBLIC_DNS validated the
+    // destination before the probe, so the throwing fetch here is a public hop's
+    // transport failure — failing open hands native a VALIDATED-public URL, not
+    // an adjudicated-private one. (The rebinding residual stays registered in
+    // the header; it is not this arm's making.)
     const fetchImpl: RedirectFetchLike = async () => {
-      throw new Error('ENOTFOUND')
+      throw new Error('ECONNRESET')
     }
     expect(await decideWebFetchRedirectDeny(webFetchExec('https://e/x'), fetchImpl, PUBLIC_DNS))
       .toBeUndefined()
   })
 
-  it('③ FAILS OPEN when the Location header cannot be resolved', async () => {
+  it('③ FAILS CLOSED when DNS itself fails — an unverified hostname is refused (F2 取舍)', async () => {
+    // F2 (ARB-4 C1): a lookup FAILURE used to fail open, handing an UNVERIFIED
+    // URL to a native provider that performs no address policy on rc.2 — the
+    // resolver may answer differently there, private included. The registered
+    // trade-off: a public hostname whose lookup transiently fails is denied at
+    // pre-execute (retry is the remedy); zero requests went out either way.
+    const resolver = scriptedResolver(() => {
+      throw Object.assign(new Error('query A ENOTFOUND'), { code: 'ENOTFOUND' })
+    })
+    const { fetchImpl, calls } = fetchDouble(() => ({ status: 200 }))
+    const decision = await decideWebFetchRedirectDeny(
+      webFetchExec('https://flaky.example/page'), fetchImpl, resolver,
+    )
+    expect((decision as PreDecision | undefined)?.kind).toBe('deny')
+    expect(decision?.reason).toContain(WEBFETCH_REDIRECT_GUARD_MARKER)
+    expect(decision?.reason).toContain('https://flaky.example/page')
+    expect(decision?.reason).toContain('WEB_PROVIDER_ERROR')
+    expect(calls).toHaveLength(0)
+  })
+
+  it('③ a malformed redirect Location DENIES instead of failing open (F2)', async () => {
     const { fetchImpl } = fetchDouble(() => ({ status: 302, location: 'http://[' }))
-    expect(await decideWebFetchRedirectDeny(webFetchExec('https://e/x'), fetchImpl, PUBLIC_DNS))
-      .toBeUndefined()
+    const decision = await decideWebFetchRedirectDeny(webFetchExec('https://e/x'), fetchImpl, PUBLIC_DNS)
+    expect((decision as PreDecision | undefined)?.kind).toBe('deny')
+    expect(decision?.reason).toContain('WEB_INVALID_URL')
+  })
+
+  it('③ buildPolicyDenyReason names policy + target + fact + remedy, no Error prefix (F2)', () => {
+    const reason = buildPolicyDenyReason(
+      'http://127.0.0.1:8080/plain',
+      new WebFetchRedirectPolicyError(
+        'WEB_BLOCKED_URL',
+        'URL hostname "127.0.0.1" resolves to a non-public IP address',
+      ),
+    )
+    expect(reason).toContain(WEBFETCH_REDIRECT_GUARD_MARKER)
+    expect(reason).toContain('http://127.0.0.1:8080/plain')
+    expect(reason).toContain('non-public IP address')
+    expect(reason).toContain('WEB_BLOCKED_URL')
+    // DSH adds the `Error: ` lead-in (dsh-tools/lib/index.js:3134) — never here.
+    expect(reason.startsWith('Error: ')).toBe(false)
+  })
+
+  it('③ a PRIVATE target through the FULL listener: deny, next() zero, pairing set (F2 e2e mirror)', async () => {
+    const pending = pendingMap()
+    const exec = webFetchExec('http://127.0.0.1:9/plain', { callId: 'c-1', token: 't-1' })
+    const next = nextDouble()
+    const { fetchImpl, calls } = fetchDouble(() => ({ status: 200 }))
+    const result = await handleWebFetchPreExecute(exec, next.next, pending, fetchImpl, NEVER_RESOLVE)
+    expect((result as PreDecision | undefined)?.kind).toBe('deny')
+    expect((result as PreDecision).reason).toContain(WEBFETCH_REDIRECT_GUARD_MARKER)
+    // The whole point: NO native dispatch — the waterfall never got `next()`.
+    expect(next.calls()).toBe(0)
+    expect(calls).toHaveLength(0)
+    expect(pending.has(exec)).toBe(true)
+    // The D half leaves our own deny alone (pairing consumes the entry).
+    const post = await handleWebFetchPostExecute(
+      exec,
+      { isError: true, content: [{ type: 'text', text: `Error: ${(result as PreDecision).reason}` }] },
+      next.next,
+      pending,
+    )
+    expect(post).toBe(NEXT_RESULT)
+    expect(pending.has(exec)).toBe(false)
   })
 
   it('③ the reason text lists N redirects for a multi-hop chain', async () => {

@@ -48,17 +48,17 @@ jobs:
       # strictly between the pinned family's MAX publish instant and the
       # successor family's MIN publish instant, picked by PUBLISH TIME from the
       # registry time map. Since the D17 cutover the sentinel rides the SAME pin
-      # as ci.yml (0.2.0-rc.2; 0.1.x compatibility is dropped): the committed
-      # 2026-10-01T07:24:55.067Z is the midpoint between 0.2.0-rc.2
-      # (2026-09-29T09:56:27.792Z) and its earliest-later version 0.2.1-alpha.1
-      # (2026-10-03T04:53:22.343Z), verified by a real lockfile-only resolution:
-      # 278/278 @deepseek-ai/dsh* entries at 0.2.0-rc.2, any depth. REVISIT on
+      # as ci.yml (now 0.2.2-rc.2; 0.1.x compatibility is dropped): the committed
+      # 2026-11-12T17:10:58.765Z is the midpoint between 0.2.2-rc.2
+      # (2026-11-12T02:16:12.076Z) and its earliest-later version 0.2.2-rc.3
+      # (2026-11-13T08:05:45.455Z), verified by a real lockfile-only resolution:
+      # 327/327 @deepseek-ai/dsh* entries at 0.2.2-rc.2, any depth. REVISIT on
       # every dsh bump: scripts/bump-dsh.sh computes and verifies the safe point,
       # then rewrites the quoted version AND both cutoffs — never hand-edit
       # either. Gate 7 (check-docs-consistency d09) asserts ci.yml and this file
       # carry the same cutoff.
       - name: install dsh (parser provider)
-        run: npm install --global "@deepseek-ai/dsh@0.2.0-rc.2" --before=2026-10-01T07:24:55.067Z
+        run: npm install --global "@deepseek-ai/dsh@0.2.2-rc.2" --before=2026-11-12T17:10:58.765Z
 
       - name: ensure the compat-probe label exists
         # The sentinel files issues under --label compat-probe, but the label

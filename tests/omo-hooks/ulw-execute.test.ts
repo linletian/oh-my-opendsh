@@ -58,8 +58,12 @@ import {
   readTaskText,
   readWorkLabel,
   registerUlwExecute,
+  resolveEffectiveCwd,
+  WORKING_DIRECTORY_MISSING_NOTE,
   type PreStepListener,
+  type WorkingDirectorySurface,
   type UlwExecuteDeps,
+  IDENTITY_PRESET_PROJECTIONS_MISSING_NOTE,
 } from '../../patches/omo-dsh/omo-hooks/src/hooks/ulw-execute.ts'
 // The SHARED identity marker — imported, never reimplemented in this suite.
 import { dshRuntimeShape } from '../../patches/omo-dsh/omo-hooks/src/dsh-runtime-shape.ts'
@@ -86,9 +90,13 @@ import {
 import {
   ATLAS_PERSONA_ANCHOR,
   ATLAS_PERSONA_FILE,
+  isAtlasIdentity,
   isAtlasPersona,
+  readAtlasIdentity,
   readDescriptorIdentity,
+  ULW_KNOWN_CHILD_PRESET_IDS,
 } from '../../patches/omo-dsh/omo-hooks/src/hooks/ulw-execute/identity.ts'
+import type { PresetProjectionsLike } from '../../patches/omo-dsh/omo-hooks/src/child-identity.ts'
 import {
   EMPTY_PLAN_PROGRESS,
   buildAutoSelectedPlanContextInfoOnly,
@@ -153,6 +161,10 @@ function fakeContext(options: {
   /** When true, `ctx.get('jobs')` returns undefined (the P3-T13 concurrent-loader race). */
   hideJobsFromGet?: boolean
   withInject?: boolean
+  /** T6-B2: the effective-preset face served through `ctx.get` at registration. */
+  agentPresets?: unknown
+  /** T6-B2: serve `agentPresets` ONLY through a late (microtask) inject callback. */
+  deferAgentPresetsToInject?: boolean
 } = {}): { ctx: HooksRegistrationContext; onCalls: OnCall[]; logs: string[] } {
   const onCalls: OnCall[] = []
   const logs: string[] = []
@@ -161,7 +173,11 @@ function fakeContext(options: {
       onCalls.push({ event, listener })
       return () => {}
     },
-    get: (name) => (name === 'jobs' && options.hideJobsFromGet !== true ? options.jobs : undefined),
+    get: (name) => (name === 'jobs' && options.hideJobsFromGet !== true
+      ? options.jobs
+      // T6-B2: the strict read. `deferAgentPresetsToInject` models the loader race
+      // the hardening fixes: ACTIVE LATER, therefore invisible to `get` NOW.
+      : (name === 'agentPresets' && options.deferAgentPresetsToInject !== true ? options.agentPresets : undefined)),
     ...(options.withInject === true
       ? {
         inject: (_deps: readonly string[], callback: (injected: Record<string, unknown>) => unknown) => {
@@ -169,6 +185,10 @@ function fakeContext(options: {
           // available. This fake has no loader, so it invokes the callback with
           // the (possibly absent) jobs surface exactly once — that is the
           // "deferred acquisition resolved with nothing" branch.
+          if (options.deferAgentPresetsToInject === true && options.agentPresets !== undefined) {
+            queueMicrotask(() => { callback({ agentPresets: options.agentPresets }) })
+            return () => {}
+          }
           callback(options.jobs === undefined ? {} : { jobs: options.jobs })
           return () => {}
         },
@@ -196,6 +216,8 @@ function fakeSession(options: {
   persona?: string
   label?: string
   withDescriptor?: boolean
+  /** T6-B2: `false` = a TOP-LEVEL session (no `header.origin` ⇒ `child:false`). */
+  child?: boolean
   extraEvents?: readonly unknown[]
 } = {}): Record<string, unknown> {
   const events: unknown[] = [...(options.extraEvents ?? [])]
@@ -213,7 +235,17 @@ function fakeSession(options: {
   }
   events.push({ type: 'turn/start', data: {} })
   return {
-    header: { cwd: options.cwd ?? '/workspace', id: options.id ?? 'ses_atlas' },
+    header: {
+      cwd: options.cwd ?? '/workspace',
+      id: options.id ?? 'ses_atlas',
+      // T6-B2: every fake here is a DELEGATION CHILD (the fixture's own doc says
+      // "a top-level conductor session" is the `withDescriptor:false` case, which
+      // the suite spells out separately). After T6-B2 the child criterion is
+      // `header.origin === 'subagent'` — the fixture must carry the fact the real
+      // `childSessionMeta` writes at `agents.create()` (filters.ts:49-55), or the
+      // listener short-circuits on a fixture that lies about being a child.
+      ...(options.child === false ? {} : { origin: 'subagent' }),
+    },
     ownEvents: () => events,
   }
 }
@@ -2629,5 +2661,455 @@ describe('P4.5-T4 F1 — 真实 registrar 链路上的降级日志（ulw-execute
     expect(warns.join('\n')).not.toContain('jobs service absent')
     expect(logs.join('\n')).not.toContain('NOTE: jobs service never appeared')
     expect(owners).toEqual(['ses_atlas'])
+  })
+})
+
+// ═══════════════════════════════════════════════════════════════════════════
+// T2a-B2 — 有效工作目录（rc.2 `workingDirectory.ensure`）与缓存键迁移
+//
+// 语义锚：`.omo/evidence/p65t1/q9-workingdir-probe.md` §(a)/(d)——读 **ensure 的
+// 返回值**，不等 `working-directory/change` 事件；`set` 之后 ensure 即新值。
+// 本组全部是纯夹具（fake service + 真实 tmpdir），零 boot、零网络。
+// ═══════════════════════════════════════════════════════════════════════════
+
+describe('T2a-B2 ulw-execute — effective cwd（ensure 优先 / header.cwd 回退）', () => {
+  /** A live-agent double the shape `workingDirectory.ensure` accepts on rc.2. */
+  function agentPayload(session: unknown, signal?: AbortSignal): Record<string, unknown> {
+    return {
+      agent: { id: 'agent-1', session, inject: () => {}, ctx: { fiber: { assertActive: () => {} } } },
+      messages: [userMessage('start work on the plan')],
+      turn: 1,
+      step: 1,
+      ...(signal === undefined ? {} : { signal }),
+    }
+  }
+
+  /** A `workingDirectory` double: `ensure` returns the CURRENT value of `state.cwd`. */
+  function fakeWorkingDirectory(state: { cwd: string; failure?: string }): {
+    surface: WorkingDirectorySurface
+    calls: Array<{ signal: AbortSignal }>
+  } {
+    const calls: Array<{ signal: AbortSignal }> = []
+    return {
+      surface: {
+        ensure: (_agent: unknown, signal: AbortSignal) => {
+          calls.push({ signal })
+          if (state.failure !== undefined) return Promise.reject(new Error(state.failure))
+          return Promise.resolve(state.cwd)
+        },
+      },
+      calls,
+    }
+  }
+
+  it('① ensure 返回初值（=header.cwd）→ 行为与现状一致，且 signal 非 undefined', async () => {
+    const session = atlasSession('/workspace')
+    const state = { cwd: '/workspace' }
+    const wd = fakeWorkingDirectory(state)
+    const notes: string[] = []
+    const cwd = await resolveEffectiveCwd(
+      agentPayload(session, new AbortController().signal),
+      readPreStepAgent(agentPayload(session)),
+      session,
+      { readWorkingDirectory: () => wd.surface },
+      (line) => notes.push(line),
+    )
+    expect(cwd).toBe('/workspace')
+    expect(wd.calls).toHaveLength(1)
+    expect(wd.calls[0].signal).toBeInstanceOf(AbortSignal)
+    expect(notes).toHaveLength(0)
+  })
+
+  it('② set 后 ensure 返回新 cwd → 消费点读到新值（不等 change 事件）', async () => {
+    const session = atlasSession('/workspace')
+    const state = { cwd: '/workspace' }
+    const wd = fakeWorkingDirectory(state)
+    const args = { readWorkingDirectory: () => wd.surface }
+    const payload = agentPayload(session)
+    const before = await resolveEffectiveCwd(payload, readPreStepAgent(payload), session, args, () => {})
+    state.cwd = '/workspace/subdir' // `working_directory({cd:'subdir'})` 之后
+    const after = await resolveEffectiveCwd(payload, readPreStepAgent(payload), session, args, () => {})
+    expect(before).toBe('/workspace')
+    expect(after).toBe('/workspace/subdir')
+  })
+
+  it('③ 服务缺席 → 回退 session.header.cwd（0.2.0-rc.2 现状）', async () => {
+    const session = atlasSession('/workspace')
+    const payload = agentPayload(session)
+    const cwd = await resolveEffectiveCwd(payload, readPreStepAgent(payload), session, {}, () => {})
+    expect(cwd).toBe('/workspace')
+  })
+
+  it('④ ensure 抛错 → fail-open 回退 header.cwd 并打一行 NOTE（纪律②）', async () => {
+    const session = atlasSession('/workspace')
+    const wd = fakeWorkingDirectory({ cwd: '/ignored', failure: 'WORKING_DIRECTORY_UNAVAILABLE' })
+    const notes: string[] = []
+    const payload = agentPayload(session)
+    const cwd = await resolveEffectiveCwd(
+      payload,
+      readPreStepAgent(payload),
+      session,
+      { readWorkingDirectory: () => wd.surface },
+      (line) => notes.push(line),
+    )
+    expect(cwd).toBe('/workspace')
+    expect(notes.filter((line) => line.includes('workingDirectory.ensure failed'))).toHaveLength(1)
+  })
+
+  // R1-M2（失败路径收口）：abort 类抛错＝fiber teardown 瞬间，回退 header.cwd 等于
+  // 拿陈旧根做决策 → 返回 undefined 走「cwd 不可得」短路；非 abort 错误保持④的回退。
+  it('④c abort 类抛错（AbortError / 已 abort signal）→ undefined，绝无 header.cwd 回退', async () => {
+    const session = atlasSession('/workspace')
+    const notes: string[] = []
+    // 形态一：`AbortError` 名字的拒绝（signal 本身未 abort）。
+    const abortErr = new Error('The operation was aborted')
+    abortErr.name = 'AbortError'
+    const wdA: WorkingDirectorySurface = { ensure: async () => { throw abortErr } }
+    const payloadA = agentPayload(session, new AbortController().signal)
+    expect(await resolveEffectiveCwd(payloadA, readPreStepAgent(payloadA), session, {
+      readWorkingDirectory: () => wdA,
+    }, (line) => notes.push(line))).toBeUndefined()
+    // 形态二：任意错误 + 使用的 signal 已 abort（teardown 瞬间）。
+    const aborted = AbortSignal.abort()
+    const payloadB = agentPayload(session, aborted)
+    expect(await resolveEffectiveCwd(payloadB, readPreStepAgent(payloadB), session, {
+      readWorkingDirectory: () => ({ ensure: async () => { throw new Error('fiber gone') } }),
+    }, (line) => notes.push(line))).toBeUndefined()
+    expect(notes.filter((line) => line.includes('workingDirectory.ensure aborted'))).toHaveLength(2)
+    expect(notes.filter((line) => line.includes('falling back to session.header.cwd'))).toHaveLength(0)
+  })
+
+  it('④b 载荷无 signal → 用注册期 fallbackSignal，绝不裸传 undefined', async () => {
+    const session = atlasSession('/workspace')
+    const fallback = new AbortController().signal
+    const wd = fakeWorkingDirectory({ cwd: '/workspace' })
+    const payload = agentPayload(session)
+    await resolveEffectiveCwd(payload, readPreStepAgent(payload), session, {
+      readWorkingDirectory: () => wd.surface,
+      fallbackSignal: fallback,
+    }, () => {})
+    expect(wd.calls[0].signal).toBe(fallback)
+  })
+
+  it('⑤ 缓存键迁移：cd 后 inventoryFor 以新目录为键；dispose 逐键失效；他会话不丢', async () => {
+    const dirA = join(tmpdir(), `t2a-a-${randomUUID()}`)
+    const dirB = join(tmpdir(), `t2a-b-${randomUUID()}`)
+    const dirC = join(tmpdir(), `t2a-c-${randomUUID()}`)
+    for (const [dir, plan] of [[dirA, 'alpha.md'], [dirB, 'beta.md'], [dirC, 'beta.md']] as const) {
+      mkdirSync(join(dir, '.omo', 'plans'), { recursive: true })
+      writeFileSync(join(dir, '.omo', 'plans', plan), '## TODOs\n- [ ] 1. First\n')
+    }
+    const warnings: string[] = []
+    const originalWarn = console.warn
+    console.warn = (line: unknown) => { warnings.push(String(line)) }
+    try {
+      const onCalls: OnCall[] = []
+      const state = { cwd: dirA }
+      const wd = fakeWorkingDirectory(state)
+      let disposal: AbortController | undefined
+      const ctx: HooksRegistrationContext = {
+        on(event, listener) { onCalls.push({ event, listener }); return () => {} },
+        get: (name: string) => (name === 'workingDirectory' ? wd.surface : undefined),
+        effect: (execute: () => unknown) => { const d = execute(); disposal = new AbortController(); return typeof d === 'function' ? d : undefined },
+      }
+      registerUlwExecute(ctx, ulwExecuteRow())
+      const pre = onCalls.find((c) => c.event === 'agent/pre-step')
+      const disposed = onCalls.find((c) => c.event === 'session/disposed')
+      if (pre === undefined || disposed === undefined) throw new Error('registrar wiring incomplete')
+
+      const loads = () => warnings.filter((line) => line.includes('inventory loaded'))
+      const keys = () => loads().map((line) => (line.match(/inventory loaded for ([^:\s]+)/) ?? [])[1])
+      const activate = async (session: unknown, signal?: AbortSignal): Promise<void> => {
+        await pre.listener(agentPayload(session, signal), nextDouble().next)
+      }
+
+      // ① header.cwd=dirB，但 `cd` 已把 effective cwd 移到 dirA：键必须是 dirA
+      //    （旧实现读 header.cwd，会永久停在 dirB＝陈旧读）。
+      const sessionA = atlasSession(dirB)
+      await activate(sessionA)
+      expect(keys()).toEqual([dirA])
+
+      // ② `cd` 回 dirB → 新键新清单（另一个 atlas 会话，注入守卫每会话一次）。
+      state.cwd = dirB
+      const sessionB = atlasSession(dirC)
+      await activate(sessionB)
+      expect(keys()).toEqual([dirA, dirB])
+
+      // ③ 同 cwd 跨会话复用仍成立：header 不同的第三个会话落在 dirB → 不再触盘。
+      await activate(atlasSession('/somewhere-else'))
+      expect(keys()).toEqual([dirA, dirB])
+
+      // ④ 别的会话 dispose **不**动这两个键（它会动自己用过的键，这里它没用过）。
+      const stranger = atlasSession(dirC)
+      disposed.listener(stranger)
+      await activate(atlasSession(dirC))
+      expect(keys()).toEqual([dirA, dirB])
+
+      // ⑤ sessionA dispose → 它用过的 dirA 失效；dirB 仍然是热的（别的会话没丢）。
+      disposed.listener(sessionA)
+      state.cwd = dirA
+      await activate(atlasSession(dirB))
+      expect(keys()).toEqual([dirA, dirB, dirA])
+      state.cwd = dirB
+      await activate(atlasSession(dirB))
+      expect(keys()).toEqual([dirA, dirB, dirA])
+
+      // ⑥ sessionB dispose → 它用过的 dirB 也逐键清掉，下一次重新触盘。
+      disposed.listener(sessionB)
+      await activate(atlasSession(dirC))
+      expect(keys()).toEqual([dirA, dirB, dirA, dirB])
+
+      expect(() => disposed.listener(undefined)).not.toThrow()
+      expect(() => disposed.listener({ header: {} })).not.toThrow()
+    } finally {
+      console.warn = originalWarn
+      console.warn = originalWarn
+      rmSync(dirA, { recursive: true, force: true })
+      rmSync(dirB, { recursive: true, force: true })
+      rmSync(dirC, { recursive: true, force: true })
+    }
+  })
+
+  it('⑦ 非 atlas / 已注入的 pre-step 不调用 ensure（热路径不多打服务调用）', async () => {
+    const wd = fakeWorkingDirectory({ cwd: '/workspace' })
+    const logs: string[] = []
+    const listener = createUlwExecuteListener({
+      blocks: buildStaticTextBlocks(),
+      inventoryFor: () => EMPTY_PLAN_INVENTORY,
+      readJobs: () => undefined,
+      readWorkingDirectory: () => wd.surface,
+      log: (line) => logs.push(line),
+      now: () => '2026-01-01T00:00:00.000Z',
+    })
+    const sibling = siblingSession('/workspace')
+    await listener(preStepPayload(sibling, ['start work on the plan']), nextDouble().next)
+    expect(wd.calls).toHaveLength(0)
+  })
+
+  // R1-M1（注记收窄的钉）：「每次 pre-step 重新 ensure」只对**未注入会话**成立。
+  // 已注入会话经 needsContext 短路（`needsContext = !alreadyInjected && …`），同
+  // 会话 `cd` 后第二次 pre-step：不再 ensure、不产生新 inventory 键、不重触盘。
+  // 这钉的是注入幂等守卫的**既有登记语义**（同会话不二次注入），不是新行为。
+  it('⑧ 同会话二步：注入后模拟 cd → 第二次 pre-step 不 ensure / 无新键 / 不重触盘（R1-M1 登记语义）', async () => {
+    const dirA = join(tmpdir(), `t2a-same-a-${randomUUID()}`)
+    const dirB = join(tmpdir(), `t2a-same-b-${randomUUID()}`)
+    mkdirSync(join(dirA, '.omo', 'plans'), { recursive: true })
+    writeFileSync(join(dirA, '.omo', 'plans', 'alpha.md'), '## TODOs\n- [ ] 1. First\n')
+    mkdirSync(join(dirB, '.omo', 'plans'), { recursive: true })
+    writeFileSync(join(dirB, '.omo', 'plans', 'beta.md'), '## TODOs\n- [ ] 1. First\n')
+    const warnings: string[] = []
+    const originalWarn = console.warn
+    console.warn = (line: unknown) => { warnings.push(String(line)) }
+    try {
+      const onCalls: OnCall[] = []
+      const state = { cwd: dirA }
+      const wd = fakeWorkingDirectory(state)
+      const ctx: HooksRegistrationContext = {
+        on(event, listener) { onCalls.push({ event, listener }); return () => {} },
+        get: (name: string) => (name === 'workingDirectory' ? wd.surface : undefined),
+        effect: () => () => {},
+      }
+      registerUlwExecute(ctx, ulwExecuteRow())
+      const pre = onCalls.find((c) => c.event === 'agent/pre-step')
+      if (pre === undefined) throw new Error('registrar wiring incomplete')
+      const loads = () => warnings.filter((line) => line.includes('inventory loaded'))
+      const keys = () => loads().map((line) => (line.match(/inventory loaded for ([^:\s]+)/) ?? [])[1])
+      // 注册期 deps.log 走 console.warn 通道（:1363），注入行同通道。
+      const injectedLines = () => warnings.filter((line) => line.includes('context injected'))
+      const activate = async (session: unknown): Promise<void> => {
+        await pre.listener(agentPayload(session), nextDouble().next)
+      }
+
+      // 前提核验：未注入的首次 pre-step 走 ensure，键=dirA，注入落地。
+      const sessionA = atlasSession(dirB)
+      await activate(sessionA)
+      expect(keys()).toEqual([dirA])
+      expect(wd.calls).toHaveLength(1)
+      expect(injectedLines()).toHaveLength(1)
+
+      // 模拟同会话 `working_directory({cd})`：服务投影已移到 dirB。
+      state.cwd = dirB
+      await activate(sessionA)
+
+      // 登记语义：会话已注入 → needsContext 短路 → 第二次既不 ensure、dirB 也
+      // 不成为新缓存键（不触盘）、更不二次注入。
+      expect(wd.calls).toHaveLength(1)
+      expect(keys()).toEqual([dirA])
+      expect(injectedLines()).toHaveLength(1)
+    } finally {
+      console.warn = originalWarn
+      rmSync(dirA, { recursive: true, force: true })
+      rmSync(dirB, { recursive: true, force: true })
+    }
+  })
+})
+
+// ═══════════════════ D-T2aB2-T1 — the absent-service registration NOTE ═══════
+// never-fires 形态（0.2.0-rc.2 实测，raw
+// .omo/evidence/p65t2a/b2/inject-absence-probe.out.txt）下注册末尾必须恰好一行
+// WORKING_DIRECTORY_MISSING_NOTE；后续回调与每次 pre-step 都不许刷屏。
+describe('D-T2aB2-T1 ulw-execute — workingDirectory absent NOTE (exactly once)', () => {
+  it('never-fires inject → registration emits exactly one WORKING_DIRECTORY_MISSING_NOTE; later callbacks and pre-steps add none', async () => {
+    const warnings: string[] = []
+    const originalWarn = console.warn
+    console.warn = (line: unknown) => { warnings.push(String(line)) }
+    const injectCallbacks: Array<(injected: { readonly [name: string]: unknown }) => unknown> = []
+    const onCalls: OnCall[] = []
+    const ctx: HooksRegistrationContext = {
+      on(event, listener) {
+        onCalls.push({ event, listener })
+        return () => {}
+      },
+      get: () => undefined,
+      // NEVER-FIRES: the pinned cordis never runs this callback for an absent
+      // service (probe FACT(2b): fired=false after ≥1000ms). Both the
+      // workingDirectory and the jobs arm stay pending here.
+      inject: (_deps, callback) => {
+        injectCallbacks.push(callback)
+        return () => {}
+      },
+      effect: () => () => {},
+    }
+    try {
+      registerUlwExecute(ctx, ulwExecuteRow())
+      const hits = () => warnings.filter((line) => line.includes(WORKING_DIRECTORY_MISSING_NOTE)).length
+      expect(hits()).toBe(1)
+      // A LATER fires-but-absent callback must not add a second line.
+      for (const callback of injectCallbacks) callback({})
+      expect(hits()).toBe(1)
+      // A pre-step must not spam: without the wd service the step falls back
+      // to header.cwd inside the listener — delegate, still one line.
+      const pre = onCalls.find((call) => call.event === 'agent/pre-step')
+      if (pre === undefined) throw new Error('registrar did not wire agent/pre-step')
+      expect(await pre.listener({
+        agent: { session: { header: { cwd: '/wd-absent-probe' } } },
+      }, async () => 'NEXT')).toBe('NEXT')
+      expect(hits()).toBe(1)
+    } finally {
+      console.warn = originalWarn
+    }
+  })
+})
+
+// ═══════════════════════════════════════════════════════════════════════════
+// ⑰ T6-B2 — atlas 身份迁移到 readChildIdentity（preset 正判 + legacy 回退 + 反例）
+// ═══════════════════════════════════════════════════════════════════════════
+
+describe('P6.5-T6-B2 ulw-execute — 身份源 = readChildIdentity（preset 优先，legacy persona 回退）', () => {
+  /** rc.2 registry 读面 fake：投影回答传入的 effective preset。 */
+  const registryFace = (presetFor: (session: unknown) => unknown): PresetProjectionsLike => ({
+    presetForSession: (session: unknown) => presetFor(session),
+  })
+  /** 0.2.0 projections 读面 fake：`stateOf(session, 'agentPreset')`。 */
+  const projectionsFace = (preset: string | undefined): PresetProjectionsLike => ({
+    stateOf: (_session: unknown, key: string) => (key === 'agentPreset' ? preset : undefined),
+  })
+  const read = (session: unknown, projections?: PresetProjectionsLike) => readAtlasIdentity(session, {
+    knownChildPresetIds: ULW_KNOWN_CHILD_PRESET_IDS,
+    projections,
+  })
+
+  it('⑰ 新形正例：rc.2 child（descriptor **无 persona**）经 preset 腿正判 atlas', () => {
+    // Q-4 §a/F-5 的真实形状：descriptor 只有 version/mode/provider/label。旧单腿
+    // （`isAtlasPersona(readDescriptorIdentity(...))`）在这里必然判不出——迁移的理由。
+    const session = fakeSession({ label: 'start work on the plan' })
+    const identity = read(session, registryFace(() => 'omo-atlas'))
+    expect(identity.found).toBe(true)
+    expect(identity.presetId).toBe(ATLAS_PERSONA_ANCHOR)
+    expect(identity.legacyPersona).toBeUndefined()
+    expect(isAtlasIdentity(identity)).toBe(true)
+    expect(readDescriptorIdentity(session).persona).toBeUndefined()
+    expect(isAtlasPersona(readDescriptorIdentity(session).persona)).toBe(false)
+  })
+
+  it('⑰ 反例：oracle / worker / concerto / omo-atlas-fork 的 preset 形**不是** atlas', () => {
+    const session = fakeSession({ label: 'review the plan' })
+    for (const preset of ['omo-oracle', 'omo-worker', 'concerto', 'omo-atlas-fork']) {
+      const identity = read(session, registryFace(() => preset))
+      expect(isAtlasIdentity(identity), preset).toBe(false)
+    }
+    // oracle 是 roster 席位（presetId 有值）但不是 atlas：正判另一席位不放宽本门。
+    const oracle = read(session, registryFace(() => 'omo-oracle'))
+    expect(oracle.presetId).toBe('omo-oracle')
+    expect(isAtlasIdentity(oracle)).toBe(false)
+  })
+
+  it('⑰ legacy 正例（真实形状）：header=父 concerto + descriptor.persona 含锚 ⇒ 仍正判', () => {
+    const session = fakeSession({
+      persona: `# Atlas: Master Orchestrator\nYou are **${ATLAS_PERSONA_ANCHOR}**, the master orchestrator.\n`,
+    })
+    const identity = read(session, projectionsFace('concerto'))
+    expect(identity.found).toBe(true)
+    expect(identity.presetId).toBeUndefined()
+    expect(isAtlasIdentity(identity)).toBe(true)
+  })
+
+  it('⑰ 顶层会话手选 atlas preset **不是** child（H-2 反例；静默早退语义保持）', () => {
+    const session = fakeSession({ child: false, label: 'start work on the plan' })
+    expect(read(session, registryFace(() => 'omo-atlas'))).toEqual({
+      found: false, persona: undefined, label: undefined, presetId: undefined, legacyPersona: undefined,
+    })
+  })
+
+  it('⑰ 读面缺席＝legacy only（fail-open）；晚到的面把新形捞回来（registrar NOTE 的动机）', () => {
+    const session = fakeSession({ label: 'start work on the plan' })
+    expect(read(session).found).toBe(false)
+    expect(read(session, registryFace(() => 'omo-atlas')).found).toBe(true)
+  })
+
+  it('⑰ 端到端：新形 atlas（无 persona）注入一次；同 registrar 下的 oracle 子会话零注入', async () => {
+    const directory = join(tmpdir(), `ulw-execute-t6b2-${randomUUID()}`)
+    mkdirSync(join(directory, '.omo', 'plans'), { recursive: true })
+    writeFileSync(join(directory, '.omo', 'plans', 'alpha.md'), '## TODOS\n- [x] 1. First\n- [ ] 2. Second\n')
+    const atlasNew = fakeSession({ cwd: directory, id: 'ses_atlas_new', label: 't6b2-atlas' })
+    const oracleNew = fakeSession({ cwd: directory, id: 'ses_oracle_new', label: 't6b2-oracle' })
+    const { ctx, onCalls } = fakeContext({
+      agentPresets: registryFace((s) => (s === oracleNew ? 'omo-oracle' : 'omo-atlas')),
+    })
+    registerUlwExecute(ctx, ulwExecuteRow())
+    const pre = onCalls.find((c) => c.event === 'agent/pre-step')
+    if (pre === undefined) throw new Error('registrar wiring incomplete')
+    const listener = pre.listener as PreStepListener
+    try {
+      const a = injectingPayload(atlasNew, ["ulw alpha"])
+      await listener(a.payload, nextDouble().next)
+      expect(a.injected).toHaveLength(1)
+      const b = injectingPayload(oracleNew, ["ulw alpha"])
+      await listener(b.payload, nextDouble().next)
+      expect(b.injected).toHaveLength(0)
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
+  it('⑰ registrar 加固：preset 面**晚到**（get 未命中 + inject 晚回调）仍能正判，且 NOTE 恰好一次', async () => {
+    const directory = join(tmpdir(), `ulw-execute-t6b2-late-${randomUUID()}`)
+    mkdirSync(join(directory, '.omo', 'plans'), { recursive: true })
+    writeFileSync(join(directory, '.omo', 'plans', 'alpha.md'), '## TODOS\n- [x] 1. First\n- [ ] 2. Second\n')
+    const atlasNew = fakeSession({ cwd: directory, label: 't6b2-late' })
+    const warns: string[] = []
+    const originalWarn = console.warn
+    console.warn = (line: unknown) => { warns.push(String(line)) }
+    try {
+      const { ctx, onCalls } = fakeContext({
+        withInject: true,
+        deferAgentPresetsToInject: true,
+        agentPresets: registryFace(() => 'omo-atlas'),
+      })
+      registerUlwExecute(ctx, ulwExecuteRow())
+      // 注册末尾：face 尚未可见 ⇒ 恰好一行具名 NOTE（不是静默降级）。
+      const noteHits = () => warns.filter((l) => l.includes(IDENTITY_PRESET_PROJECTIONS_MISSING_NOTE)).length
+      expect(noteHits()).toBe(1)
+      await Promise.resolve()  // 让晚到的 inject 回调落地
+      const pre = onCalls.find((c) => c.event === 'agent/pre-step')
+      if (pre === undefined) throw new Error('registrar wiring incomplete')
+      const { payload, injected } = injectingPayload(atlasNew, ["ulw alpha"])
+      await (pre.listener as PreStepListener)(payload, nextDouble().next)
+      expect(injected).toHaveLength(1)
+      expect(noteHits()).toBe(1)
+    } finally {
+      console.warn = originalWarn
+      rmSync(directory, { recursive: true, force: true })
+    }
   })
 })

@@ -1,0 +1,11 @@
+{
+  "name": "@omo-e2e/host-global-probe-plugin",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "T7-B7 round-7 sandbox probe: read-only Host global tool census (restrict-oracle face), root definitions() view, and per-agent visible layers at agent/created. Mounted only into the host-global-restriction scenario via an overlay insert row; never leaves the sandbox.",
+  "license": "MIT OR SUL-1.0",
+  "exports": {
+    ".": "./index.js"
+  }
+}

@@ -53,8 +53,37 @@
 > 旧模型 id）。发版前移别名之前，请用**方式 C**——仓库 checkout 里的才是本页描述的声明式
 > 安装器。（PR #12 评审；别名内容由 release.sh step 7b 硬门把关、周哨兵盯梢。）
 
-三种方式跑的是同一个 `scripts/install-concerto.sh`，它在动手前先跑 `dsh --version` 分流：**dsh ≥ 0.2**
-把 preset 渲染成**一条声明行**写进 `${DSH_HOME:-$HOME/.dsh}/profiles/web/cordis.patch.yml`；
+> 🧪 **Phase 6.5 激活翻转（2026-12-07）；DP-1' 精确 pin 门（2026-12-10，ARB-4 D1-A）。** compat `tested` 行——
+> 如今也是安装器**唯一受支持版本**——是 **0.2.2-rc.2**。DP-1' 取代了旧的已测试区间门：默认路径**只装精确的
+> `0.2.2-rc.2`**，其余一切版本——`0.2.0-rc.1`、`0.2.0-rc.2`、`0.2.1-*`、`0.2.2-rc.1`、stable `0.2.2`、
+> 以及任何更高的版本——都在任何下载、目录或写盘之前被**具名拒绝**，拒绝文案打印升级命令
+> `npm i -g @deepseek-ai/dsh@0.2.2-rc.2`。「界内但实际不兼容仍放行」正是 ARB-4 R1-2 阻断点：当前单形
+> child-preset 的 HEAD 在这些宿主上根本跑不起来，而旧守卫曾让 0.2.0-rc.x 成功写盘。npm
+> **`next`** 与 **`latest`**（2026-12-07 实测，raw 见 `.omo/evidence/p65t12b/flip-fix/`）均为
+> **`0.2.2-rc.5`**（`alpha` = `0.2.3-alpha.4`）：在 pin 之上，即使带 override 也被具名拒绝。
+> dist-tag 漂移由周哨兵 `check-compat-probes` 登记。
+> `v0.2` 别名保持冻结（业主裁定 F-8）。全局 dsh 自本翻转起**就是** `0.2.2-rc.2`
+> （`npm i -g @deepseek-ai/dsh@0.2.2-rc.2`，`dsh --version` 亲验）。任何双运行时测试工作仍须
+> 使用独立的 `DSH_HOME`、profile、session store 路径。
+ >
+> **版本门（DP-1'）。** checkout 安装器携带 `NEW_SHAPE_PIN_EXACT="0.2.2-rc.2"`（支持 pin；只与 compat
+> `tested` 行同步移动）与 `TESTED_MAX="0.2.2-rc.2"`——后者的旧「已测试上界守卫」职责已**退役**，现在只作
+> **dev override 的上界**。真值表（由 T33 `tests/omo-agents/installer-declaration-face.test.ts` 钉死，
+> c41/c41.1 `scripts/verify-concerto-static.mjs` 镜像）：
+> - `0.2.2-rc.2`（原始字符串精确匹配，容忍 banner 前缀）→ 以 child-preset 形安装，**无声**。
+> - 其余任何版本、无 override → **具名拒绝**（版本 + 支持版本 + 升级命令），零写盘。
+> - `OMO_ALLOW_UNTESTED_DSH=1` + 版本**不高于 `TESTED_MAX`** → 安装 child-preset 形并打印**响亮 WARNING**
+>   （开发实验；该组合不被任何 compat `tested` 行覆盖，支持声明仍只有 `0.2.2-rc.2`）。旧的界内/越界二分已
+>   退役——override 只有一条开发臂与一个上界问题。
+> - `OMO_ALLOW_UNTESTED_DSH=1` + 版本**高于 `TESTED_MAX`** → **具名拒绝**——上界是绝对的，override 也从不
+>   把版本带过 `0.2.2-rc.2`。
+> - `dsh < 0.2` / 版本不可读 → 下界门的职责，不变（见下方）。
+> **legacy 形已不存在**——legacy 形在 rc.2 族已被证坏（T4-B2b），并在 T12b 删除，安装器从此只渲染
+> child-preset 一种形；override 也从不选择其他形态。
+
+三种方式跑的是同一个 `scripts/install-concerto.sh`，它在动手前先跑 `dsh --version` 分流：**精确的 dsh
+`0.2.2-rc.2`** 把 preset 渲染成**一条声明行**写进 `${DSH_HOME:-$HOME/.dsh}/profiles/web/cordis.patch.yml`；
+其余每一个版本都被具名拒绝（DP-1'，见上方）。
 ~~**dsh 0.1.x** 才按老样子把两个 YAML 落到 `.agent-presets/concerto/`。~~
 **dsh < 0.2 会被具名拒绝**——`error: unsupported dsh version '<ver>' — dsh < 0.2 is NOT supported:
 0.1.x compatibility was dropped by ruling D17 …`，退出码 1，零写盘*（P4.5-T13；老形态已删除，

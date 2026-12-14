@@ -183,6 +183,22 @@ describe('buildAgentPersona — the two structural guards (P2-T4 / T16 boundary)
     expect(() => buildAgentPersonaFromText('oracle', 'advisor {{x}}')).toThrow(/\{\{/)
   })
 
+  it('T2a negative: a {{cwd}} child persona still throws the unknown-prompt-variable guard', () => {
+    // Child agents get the cwd fact from the runtime context, never from a
+    // template variable — the legacy suffix whitelist (R3-M-4) is scoped to
+    // the conductor persona CONFIG VALUE, not to persona text. The guard
+    // message anchor is the existing 'unknown prompt variable' wording.
+    const error = captureError(
+      () => buildAgentPersonaFromText('explore', 'Your working directory is {{cwd}}.'),
+    )
+    expect(error.message).toMatch(/\{\{/)
+    expect(error.message).toContain('unknown prompt variable')
+    const dir = makeTempSectionsDir({
+      [personaFileFor('explore')]: 'Your working directory is {{cwd}}.',
+    })
+    expect(() => buildAgentPersona('explore', dir)).toThrow(/unknown prompt variable/)
+  })
+
   it('guard b: rejects injected text carrying a runtime-injected heading', () => {
     expect(() =>
       buildAgentPersonaFromText('explore', 'role text\n\n## Hard Blocks\n\n- Never X'),

@@ -35,7 +35,7 @@
 //      列 → upstreamSources；「处置（终态）」列 → disposition；「fork (B) 实现
 //      面」列 → nativeFace。§3 表四行 → 接盘组。
 //   ③ FORK.md（fork = (B) 裁定书）——§3.3 vendor 子集闭包 → vendor 组 7 行；
-//      §3.2 成员创建 = startContinuable、§3.4 协调 = 原生 sendMessage 相邻投递，
+//      §3.2 成员创建 = startActivation（T12b-B1a 单形；旧臂 startContinuable 已删）、§3.4 协调 = 原生 sendMessage 相邻投递，
 //      是 (B) 形态 nativeFace 的定形依据。**闭包经 T2 双评审 32 文件 import 全
 //      分析更正（原 Q1b N6 三件闭包不完整）**——FORK.md §3.3 与计划书 §4.1 已按
 //      终态更正（verbatim 补 session-client.ts；排除 reservation-reconciliation.ts；
@@ -208,7 +208,7 @@ const MANIFEST_ROWS = [
       'packages/omo-opencode/src/features/team-mode/tools/lifecycle-create-tool.ts',
       'packages/omo-opencode/src/hooks/team-tool-gating/hook.ts',
     ],
-    nativeFace: 'omo-team 工具层 → ctx.subagents.startContinuable 逐成员三件套（名册席值，Q-3 对照组实证 descriptor 全承载）',
+    nativeFace: 'omo-team 工具层 → ctx.subagents.startActivation 逐成员扁平 activation（agentPreset 引用名册席，T12b-B1a 单形）',
     disposition: 'ported',
     e2eScenario: 'team-create-and-message',
     // P5-T5 翻行（pending→ported，交付面 = src/tools/team-create.ts +

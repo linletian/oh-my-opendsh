@@ -683,6 +683,42 @@ export function shouldNotifyForJob(snapshot: JobSnapshotLike): boolean {
   return TERMINAL_JOB_STATUSES.includes(snapshot.status)
 }
 
+// ═══════════ F1 (ARB-4 C2) — THE SINGLE-FORM NOTIFY GATE (rc.2 / bash-only) ═══════════
+// The T8-B1 双形 dispatch over `consumedRuntimeShape` is RETIRED here: the
+// three plugins snapshotted the shape holder at apply time and nobody re-notified
+// after the probe settled (ARB-4 `default-path-team-run2` 实锤), and in the
+// single-form world there is exactly one face to dispatch on. What stays is the
+// `child-preset` rule itself, now unconditional:
+//
+//   * a delegation is an activation whose completion the parent receives
+//     AUTOMATICALLY: Q-5 §51 measured `delivery:'parent'` delivering EXACTLY
+//     ONE name-ified notice, and Q-7 §a.1 quotes its bytes — the host's own
+//     sentence already teaches the same receiver to `send it more`. A second,
+//     id-flavoured OS notification for the same settlement would be a duplicate
+//     of a native delivery, not coverage. So the `subagent` kind never notifies.
+//   * `bash` jobs keep notifying — the branch every form of this row shares.
+//
+// No reader slot, no wiring function, no shape parameter: the hook is
+// constructible in isolation and the rule lives in ONE place.
+
+/** The job kind whose notification the single activation face retires. */
+export const SUBAGENT_JOB_KIND = 'subagent'
+
+/**
+ * The single-form notify gate: {@link shouldNotifyForJob} PLUS the retired
+ * branch — `true` for `bash` jobs, `false` for the `subagent` kind (the parent
+ * receives the native name-ified completion notice; native delivery owns it).
+ */
+export function shouldNotifyForJobChildPreset(snapshot: JobSnapshotLike): boolean {
+  if (!shouldNotifyForJob(snapshot)) return false
+  if (snapshot.kind === SUBAGENT_JOB_KIND) return false
+  return true
+}
+
+/** The NOTE naming the retired branch, so the suppression is said, not silent. */
+export const BACKGROUND_NOTE_SUBAGENT_NATIVE_DELIVERY =
+  'subagent settlement not notified: the parent receives the native name-ified completion notice'
+
 /**
  * **[0.2.x]** `true` for a `settled` JobEvent, `false` for every other member of
  * the union — defensively, so any shape (including a non-object) answers rather
@@ -828,6 +864,13 @@ export function createBackgroundNotificationListener(
   // judged by ITS push member; the shape fork lives in one place.
   let hasPush = hasPushFace(deps.jobs)
   const notifiedJobIds = new Set<string>()
+  /**
+   * T8-B1: the one-note-per-id dedup for the `child-preset` suppression line.
+   * Deliberately SEPARATE from {@link notifiedJobIds} — a suppressed id was never
+   * notified, and claiming it there would let a later UNRESOLVED settlement of
+   * the same id pass silently (see `notifyForJob`).
+   */
+  const subagentSuppressedJobIds = new Set<string>()
 
   function reportFailure(what: string, err: unknown): void {
     const line = formatBackgroundNotificationFailureLine(what, err)
@@ -848,13 +891,26 @@ export function createBackgroundNotificationListener(
   }
 
   /**
-   * The one dispatch: gate, content, ANCHOR, backend. The anchor precedes the
-   * command for the same reason as the sibling module's (a CI box with no
+   * The one dispatch: gate, SHAPE, content, ANCHOR, backend. The anchor precedes
+   * the command for the same reason as the sibling module's (a CI box with no
    * notification daemon must still yield the probe/e2e anchor), and it claims
    * nothing when there is no backend.
+   *
+   * F1 (ARB-4 C2): the single-form gate sits AFTER {@link shouldNotifyForJob}
+   * and BEFORE the dedup claim, so a settlement retired by the activation face
+   * never consumes its id — the same suppression is decided from the snapshot's
+   * own kind, no verdict race, no re-notification layer.
    */
   async function notifyForJob(snapshot: JobSnapshotLike): Promise<void> {
     if (!shouldNotifyForJob(snapshot)) return
+    if (!shouldNotifyForJobChildPreset(snapshot)) {
+      // Said, not silent (the retired branch names itself once per settled id).
+      if (!subagentSuppressedJobIds.has(snapshot.id)) {
+        subagentSuppressedJobIds.add(snapshot.id)
+        logSafely(formatBackgroundNotificationNoteLine(BACKGROUND_NOTE_SUBAGENT_NATIVE_DELIVERY))
+      }
+      return
+    }
     if (notifiedJobIds.has(snapshot.id)) return
     notifiedJobIds.add(snapshot.id)
     const backend = deps.backend

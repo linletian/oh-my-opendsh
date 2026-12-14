@@ -16,6 +16,20 @@
 import { readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 const [nm, contentPath, expectPath, expectedProvider, expectedModel, expectedJsCountRaw] = process.argv.slice(2)
+// T5-B3 真机腿 — SHAPE argument (7th argv: child-preset; ABSENT = legacy, so every existing
+// caller keeps byte-identical behaviour). Declared HERE because the text anchors at :70+ run
+// before the comparison block; a const declared further down would sit in its own TDZ.
+// Measured on a real 0.2.2-rc.2 boot: the 新形 conductor document binds each seat with
+// `agentPreset:` and carries NO delegation `persona:`, NO `toolFilter`, NO `backgroundMode`
+// (rc.2 rejects the first two; the third is statically banned — child-presets.ts:252-260).
+// The shape arrives through the ENVIRONMENT (OMO_READ_FACE_SHAPE), the same variable that
+// selects the shape at boot — c23 pins one argv arity across every consumer of this file, so a
+// trailing optional argv here would silently break the OTHER consumer (drive.mjs). T12b-B1d
+// SINGLE-FORM default flip: ABSENT = child-preset (the only live face since the T12b flip);
+// `OMO_READ_FACE_SHAPE=legacy` is still ACCEPTED for the probe's FACE A legacy leg
+// (concerto-mode-probe.sh:2754 names it explicitly), but it is no longer the default — a
+// caller that forgot to name the shape audits the LIVE face, not the retired one.
+const READ_FACE_SHAPE = process.env.OMO_READ_FACE_SHAPE === 'legacy' ? 'legacy' : 'child-preset'
 // The expected number of `!!js` gates comes from OUTSIDE this face — the
 // probe passes the count it greps off the materialized file, which both faces
 // are rendered from. Self-counting cannot catch silent degradation: dropping a
@@ -69,13 +83,37 @@ if (text.includes('__OMO_')) {
 if (!/^    prefix: \|[-+]?$/m.test(text)) {
   problems.push('read content has no `prefix: |-` block scalar for the conductor persona')
 }
-if (!/^        persona: \|[-+]?$/m.test(text)) {
-  problems.push('read content has no `persona: |-` block scalar on a delegation row')
+if (READ_FACE_SHAPE === 'legacy') {
+  if (!/^        persona: \|[-+]?$/m.test(text)) {
+    problems.push('read content has no `persona: |-` block scalar on a delegation row')
+  }
+} else {
+  // 新形 (measured on a real 0.2.2-rc.2 boot): the conductor document holds NO delegation
+  // `persona:` block scalar at all — every seat BINDS a child preset instead. The anchor
+  // moves to the binding and stays a COUNT, one per roster delegation row, and the 旧形
+  // vocabulary must be absent from this document. The explore persona did not disappear: it
+  // lives on the bound child document, asserted below through B3_CHILD_READ_DIR.
+  const bound = (text.match(/^ +agentPreset: \S+/gm) ?? []).length
+  if (bound !== expectations.rows.length) {
+    problems.push('新形 read face: ' + bound + ' agentPreset bindings, expected one per roster delegation row (' + expectations.rows.length + ')')
+  }
+  for (const gone of ['toolFilter', 'backgroundMode']) {
+    if (text.includes(gone)) problems.push('新形 read face carries the banned 旧形 vocabulary: ' + gone)
+  }
+  const childDir = process.env.B3_CHILD_READ_DIR
+  if (!childDir) problems.push('新形 read face: B3_CHILD_READ_DIR is unset — the explore persona has no assertion location on this shape')
+  else {
+    let childText = ''
+    try { childText = JSON.parse(readFileSync(childDir + '/omo-explore.json', 'utf8'))?.result?.value?.content ?? '' }
+    catch (e) { problems.push('新形 read face: the explore CHILD document could not be read: ' + e.name) }
+    if (!childText.includes('# Explore: Read-Only Retrieval Agent')) problems.push('新形 read face: the explore child document is missing the explore persona heading')
+    if (/__OMO_/.test(childText)) problems.push('新形 read face: the explore child document carries unrendered __OMO_ sentinel residue')
+  }
 }
 for (const marker of ['      # Orchestrator Role', '      # Delegation Discipline', '      ## Hard Blocks']) {
   if (!text.includes(marker)) problems.push(`read content missing conductor persona section: ${marker}`)
 }
-if (!text.includes('          # Explore: Read-Only Retrieval Agent')) {
+if (READ_FACE_SHAPE === 'legacy' && !text.includes('          # Explore: Read-Only Retrieval Agent')) {
   problems.push('read content missing the explore persona heading')
 }
 // `!!js` must still be a REAL tag on this face, not a stringified one — the
@@ -258,7 +296,43 @@ const getPath = (obj, path) => {
 }
 // The keys this validator owns. A declaration naming anything else is either
 // junk or a key nobody asserts; both must be loud, never silently ignored.
+// T5-B3 真机腿 — the SHAPE argument (7th argv: `child-preset`; ABSENT = legacy,
+// byte-identical behaviour for every existing caller). Measured on a real
+// 0.2.2-rc.2 boot: on the 新形 the concerto document's delegation rows carry
+// `provider/toolName/agentOptions{provider,model}/agentPreset/maxDepth` and NO
+// `toolFilter`/`persona`/`backgroundMode` (rc.2 rejects the first two; the third
+// is statically banned — child-presets.ts:255-260). So `toolFilter.deny` and
+// `toolFilter.allow` have NO referent on this document: keeping them here made
+// the whole FACE B block red before the child-face validator could even run.
+// The tool-face closure does not disappear — it MOVES to the child documents,
+// where scripts/concerto-mode-probe.sh's child-face validator asserts it
+// element-wise (class-table tool-fs knobs per child, row-absence closure for the
+// allowlist seat, delegation rows only on the orchestrator). What THIS face keeps
+// on 新形: every other compared key (toolName/maxDepth), the `!!js` tally, the
+// persona section markers, plus the 新形 vocabulary asserted below BY NAME.
+// The gate scripts/verify-concerto-static.mjs c24 parses the LITERAL array declaration of
+// COMPARED_KEY_PATHS, so the full vocabulary stays spelled out here and the 新形 narrowing
+// happens in a second, explicitly named list — the narrowing is visible, not hidden inside
+// a ternary on the declaration the gate reads.
 const COMPARED_KEY_PATHS = ['toolName', 'maxDepth', 'toolFilter.deny', 'toolFilter.allow']
+// 新形 (measured): the conductor document carries NO `toolFilter` at all (0 occurrences in
+// the read bytes), so its two paths have no referent here; the tool-face closure lives on
+// the CHILD documents and the probe's child-face validator judges it there, per class.
+const COMPARED_KEY_PATHS_ON_FACE = READ_FACE_SHAPE === 'child-preset'
+  ? ['toolName', 'maxDepth']
+  : COMPARED_KEY_PATHS
+if (READ_FACE_SHAPE === 'child-preset') {
+  walk(rows, (row) => {
+    if (row?.name !== '@deepseek-ai/dsh-tool-subagent') return
+    const cfg = row.config ?? {}
+    if (typeof cfg.agentPreset !== 'string' || cfg.agentPreset.length === 0) {
+      problems.push(`新形 read face: delegation row ${row.id} carries NO \`agentPreset\` binding`)
+    }
+    for (const banned of ['toolFilter', 'persona', 'backgroundMode']) {
+      if (cfg[banned] !== undefined) problems.push(`新形 read face: delegation row ${row.id} carries the banned 旧形 key \`${banned}\``)
+    }
+  })
+}
 const DECLARED_NOT_COMPARED_KEYS = ['backgroundMode']
 // LEAF PATHS ONLY. A container declaration (`toolFilter`) is rejected: one
 // container edit exempts EVERY key beneath it, so a single sloppy `after`
@@ -279,6 +353,24 @@ const DECLARED_NOT_COMPARED_KEYS = ['backgroundMode']
 // roster value is non-null, and only that one.
 const DECLARATION_KEYS = [...COMPARED_KEY_PATHS, ...DECLARED_NOT_COMPARED_KEYS]
 const governs = (editKey, keyPath) => editKey === keyPath
+// T12a-B2FIX-C — 新形 DENY 语义的真实载体（0.2.2-rc.2 活体 read 字节实测，
+// .omo/evidence/p65t12a/b2fix-c/repro-prometheus-red.log + 留档沙箱
+// /tmp/omo-dsh-e2e-Dr2qAJ/read-face/child-read/omo-prometheus.json）：conductor
+// 文档没有 `toolFilter`（上方 banned-vocabulary 检查亲验），roster 的
+// `toolFilter.deny` 在这个面上没有指涉物——`COMPARED_KEY_PATHS_ON_FACE` 只剩
+// toolName/maxDepth，任何诚实的 deny-lift 声明都因 `governed=∅` 被判 vacuous
+// （轮 B INDEX #10 的精确红文）。deny 语义在 child-preset 形搬进了每个被绑定
+// child preset 的 `tool-fs` 行 knobs（patches/.../child-presets.ts:180
+// CLASS_TOOL_FS_CONFIG：read-only ⇒ `write:false, edit:false`，与 roster
+// denyToolNamesFor 的 ['write','edit'] 逐名同值）。下面的检查把 deny 断言搬到
+// 那个指涉物上：roster deny ⇒ knob 必须 false；fixture 声明过 lift
+// （after:null）⇒ knob 必须 true；未声明而 true = 静默扩权，红。
+const MUTATION_DENY_TO_CHILD_TOOL_FS_KNOB = { write: 'write', edit: 'edit' }
+const childDenyKnobNames = (deny) => (Array.isArray(deny)
+  ? [...new Set(deny
+    .map((name) => MUTATION_DENY_TO_CHILD_TOOL_FS_KNOB[name])
+    .filter((knob) => typeof knob === 'string'))]
+  : [])
 // The value a declaration puts on the compared path it names. `after: null`
 // means the key is gone from the face.
 const declaredValueFor = (edit, keyPath) => (edit.key === keyPath ? norm(edit.after) : ABSENT)
@@ -320,8 +412,20 @@ for (const [index, edit] of sandboxEdits.entries()) {
     continue
   }
   const want = expectations.rows.find((entry) => entry.id === edit.row)
-  const governed = COMPARED_KEY_PATHS.filter((keyPath) => governs(edit.key, keyPath))
-  const differsFromRoster = governed.some((keyPath) => !sameNorm(declaredValueFor(edit, keyPath), norm(rosterValueFor(want, keyPath))))
+  // T12a-B2FIX-C — 新形下 `toolFilter.deny` 声明的 governed 词汇 = 被绑定 child
+  // 文档的 tool-fs knobs（见上方 MUTATION_DENY_TO_CHILD_TOOL_FS_KNOB 的实测注）。
+  // 判据不放松：lift 声明的诚实 after 是 ABSENT/null（键没了），roster 侧这些
+  // knob 必须是 false，post-edit 侧必须是 true——'identical to the roster' 依旧
+  // vacuous 红；roster 没给这张行任何可映射 deny 名时 ALSO 红（无指涉物）。
+  const childDenyGoverned = READ_FACE_SHAPE === 'child-preset' && edit.key === 'toolFilter.deny'
+    ? childDenyKnobNames(want.deny)
+    : null
+  const governed = childDenyGoverned !== null
+    ? childDenyGoverned.map((knob) => `tool-fs.${knob}`)
+    : COMPARED_KEY_PATHS_ON_FACE.filter((keyPath) => governs(edit.key, keyPath))
+  const differsFromRoster = childDenyGoverned !== null
+    ? childDenyGoverned.length > 0 && norm(edit.after) === ABSENT
+    : governed.some((keyPath) => !sameNorm(declaredValueFor(edit, keyPath), norm(rosterValueFor(want, keyPath))))
   if (!differsFromRoster) {
     problems.push(
       `${where} declares an edit whose value(s) on every key it governs (${governed.map((keyPath) => renderVal(declaredValueFor(edit, keyPath))).join(' / ')}) are IDENTICAL to the roster expectation — `
@@ -363,7 +467,7 @@ for (const want of expectations.rows) {
   // roster gives NO filter — orchestrator `atlas`, allowlist
   // `multimodal-looker` — now fails if the key APPEARS on the face; measured
   // green before this round with `toolFilter.deny: [read]` injected into atlas).
-  for (const keyPath of COMPARED_KEY_PATHS) {
+  for (const keyPath of COMPARED_KEY_PATHS_ON_FACE) {
     const wantValue = norm(rosterValueFor(want, keyPath))
     const got = getPath(config, keyPath)
     const governingEdits = sandboxEdits.filter((edit) => edit.row === want.id && governs(edit.key, keyPath))
@@ -394,11 +498,86 @@ for (const want of expectations.rows) {
     const seat = config.agentOptions ?? {}
     if (seat.provider !== expectedProvider) problems.push(`explore: parsed agentOptions.provider=${JSON.stringify(seat.provider)} want ${expectedProvider}`)
     if (seat.model !== expectedModel) problems.push(`explore: parsed agentOptions.model=${JSON.stringify(seat.model)} want ${expectedModel}`)
-    if (typeof config.persona !== 'string' || !config.persona.includes('# Explore: Read-Only Retrieval Agent')) {
+    if (READ_FACE_SHAPE === 'child-preset') {
+      // 新形: the explore persona is NOT on the conductor row — it lives on the child the
+      // binding points at (asserted above, through B3_CHILD_READ_DIR, on the same face).
+      if (config.persona !== undefined) problems.push('explore: 新形 conductor row carries a persona (banned; the persona belongs to the bound child preset)')
+    } else if (typeof config.persona !== 'string' || !config.persona.includes('# Explore: Read-Only Retrieval Agent')) {
       problems.push('explore: parsed persona missing the heading')
     }
   }
 }
+// T12a-B2FIX-C — 新形 DENY 的逐元素活体检查（断言面=被绑定 child 文档，
+// B3_CHILD_READ_DIR 由 drive.mjs/concerto-mode-probe.sh 经同一 read RPC 归档）。
+// 每行 roster deny 里能映射到 tool-fs knob 的每个名字都在这里被真实字节判定：
+//   · roster deny ⇒ 该 knob 必须存在且为 false；
+//   · 该 (row,key='toolFilter.deny') 声明过 lift（after:null）⇒ 接受 true，
+//     并在 banner 里点名哪个 knob 是对着声明的 edit 落地的；
+//   · 未被本面捕获（本场景没读这份 child 文档）⇒ 如实列出，不假断言。
+let childComparisons = 0
+const childEditMatches = []
+const childDenyNotAsserted = []
+if (READ_FACE_SHAPE === 'child-preset') {
+  const denyChildDir = process.env.B3_CHILD_READ_DIR
+  for (const want of expectations.rows) {
+    const knobs = childDenyKnobNames(want.deny)
+    if (knobs.length === 0) continue
+    const presetId = typeof want.presetId === 'string' && want.presetId.length > 0 ? want.presetId : null
+    if (presetId === null) {
+      problems.push(`新形 deny face: row ${want.id} carries roster deny ${JSON.stringify(want.deny)} but the expectation names no \`presetId\` — the deny face has no location; consumers must pass the bound preset id`)
+      continue
+    }
+    let childDocContent = null
+    try {
+      childDocContent = JSON.parse(readFileSync(`${denyChildDir}/${presetId}.json`, 'utf8'))?.result?.value?.content ?? null
+    } catch (e) {
+      if (e.code === 'ENOENT') {
+        childDenyNotAsserted.push(`${want.id} (${presetId}: document not captured on this face)`)
+        continue
+      }
+      problems.push(`新形 deny face: ${presetId}.json could not be read/parsed: ${e.name}`)
+      continue
+    }
+    if (typeof childDocContent !== 'string') {
+      problems.push(`新形 deny face: ${presetId}.json carries no \`result.value.content\` string`)
+      continue
+    }
+    let fsRow = null
+    walk(yaml.load(childDocContent, { schema: yaml.JSON_SCHEMA.extend(JsExpr) }) ?? [], (row) => {
+      if (row?.name === '@deepseek-ai/dsh-tool-fs') fsRow = row
+    })
+    if (fsRow === null) {
+      problems.push(`新形 deny face: ${presetId}'s captured child document carries NO \`tool-fs\` row — the deny semantics have no referent where the roster expects them`)
+      continue
+    }
+    const liftEdits = sandboxEdits.filter((edit) => edit.row === want.id && edit.key === 'toolFilter.deny')
+    const lifted = liftEdits.length > 0 && norm(liftEdits[0].after) === ABSENT
+    for (const knob of knobs) {
+      const got = norm(fsRow.config?.[knob])
+      // NEG-1 tighten: a DECLARED lift means the knob MUST have moved to true.
+      // Accepting the pristine false under a declared lift is exactly the
+      // 'declaration changed nothing' vacuity this block exists to catch, so
+      // when lifted the accepted set is TRUE-only; when not lifted it is the
+      // read-only roster deny's pristine FALSE.
+      const accepted = lifted
+        ? [{ source: `declared sandbox lift ${liftEdits[0].row}.toolFilter.deny`, value: norm(true) }]
+        : [{ source: 'roster deny', value: norm(false) }]
+      const hit = accepted.find((entry) => sameNorm(entry.value, got))
+      if (hit === undefined) {
+        problems.push(
+          `新形 deny face: ${presetId}.tool-fs.${knob} = ${renderVal(got)} matches NEITHER `
+            + (lifted
+              ? 'the declared sandbox lift (after:null ⇒ MUST be true — the deny lift did not land on the bound child)'
+              : `the roster deny (deny contains '${knob}' ⇒ must be false; no sandbox lift declared)`),
+        )
+        continue
+      }
+      childComparisons += 1
+      if (lifted) childEditMatches.push(`${presetId}.tool-fs.${knob}=true`)
+    }
+  }
+}
+
 const depths = expectations.rows.map(() => expectations.uniformMaxDepth)
 const gotDepths = expectations.rows
   .map((want) => byRowId.get(want.id)?.config?.maxDepth)
@@ -428,12 +607,15 @@ if (problems.length > 0) {
 // file owns is the one named in the header comment above.
 console.log(
   `READ-FACE PASS: ${expectations.rows.length} delegation rows compared element-wise against src/roster.ts `
-    + `(${comparisons} row-key comparisons over ${COMPARED_KEY_PATHS.join('/')}, expectations consumed AS HANDED IN on \`expectations.rows\` — this file cannot see their provenance and so asserts no absolute like "never derived from these bytes"; its two real consumers do derive them from src/roster.ts (drive.mjs DELEGATION_ENTRIES.map over denyToolNamesFor/allowToolNamesFor, the probe's roster \`node -e\`), which is a fact about them and not a fact this gate verifies), `
+    + `(${comparisons} row-key comparisons over ${COMPARED_KEY_PATHS_ON_FACE.join('/')}, expectations consumed AS HANDED IN on \`expectations.rows\` — this file cannot see their provenance and so asserts no absolute like "never derived from these bytes"; its two real consumers do derive them from src/roster.ts (drive.mjs DELEGATION_ENTRIES.map over denyToolNamesFor/allowToolNamesFor, the probe's roster \`node -e\`), which is a fact about them and not a fact this gate verifies), `
     + `${editMatches.length} of them resolved against a DECLARED sandbox edit [${editMatches.join(', ') || 'none'}]`
     + (editMatches.length > 0
       ? ' — on this runtime agentPresets/read is FILE-supplied, i.e. the sandbox copy the scenario edited'
       : ' — on this runtime no declared sandbox edit reached the read face (register()/template-supplied)')
     + (editsInvisibleOnThisFace.length > 0 ? `; declared edits invisible here [${editsInvisibleOnThisFace.join(', ')}]` : '')
     + (editsNotCompared.length > 0 ? `; declared OUTSIDE this validator's compared vocabulary, asserted by nothing here [${editsNotCompared.join(', ')}]` : '')
+    + (READ_FACE_SHAPE === 'child-preset'
+      ? `; 新形 deny-face: ${childComparisons} bound-child tool-fs knob comparison(s)${childEditMatches.length > 0 ? `, ${childEditMatches.length} resolved against a DECLARED sandbox lift [${childEditMatches.join(', ')}]` : ''}${childDenyNotAsserted.length > 0 ? `; roster rows whose deny is NOT asserted here (document not captured on this face) [${childDenyNotAsserted.join(', ')}]` : ''}`
+      : '')
     + `, conductor persona + explore persona block scalars present, ${jsExprNodes} parsed expression node(s) [${jsNodeKeys.join(', ')}] == ${expectedJsCount} \`!!js\` gate(s) declared by the materialized face, no sentinel residue`,
 )

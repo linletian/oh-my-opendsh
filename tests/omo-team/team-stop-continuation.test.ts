@@ -29,14 +29,14 @@ function providerCtx(provided: Map<string, unknown>): TeamRegistrationContext {
   return {
     on: (_event, _listener) => () => {},
     subagents: {
-      startContinuable: async () => {
+      startActivation: async () => {
         throw new Error('registrar test: the channel must not be touched by the query surface')
       },
       interrupt: () => {
         throw new Error('registrar test: interrupt belongs to the guard, not to this row')
       },
-      drainContinuableChildren: async () => {
-        throw new Error('registrar test: drain belongs to the guard, not to this row')
+      drainDescendants: async () => {
+        throw new Error('registrar test: drain belongs to the guard, not to this row (the legacy drainContinuableChildren arm was deleted at T12b)')
       },
       sendMessage: async () => undefined,
     },
@@ -50,7 +50,15 @@ function providerCtx(provided: Map<string, unknown>): TeamRegistrationContext {
   }
 }
 
-describe('P5-T9 registerTeamStopContinuationQuerySurface — the publish half of row ⑰', () => {
+// CI-TIMEOUT-MARGIN (CITO-1): these suites await REAL async dispatch (settle /
+// claim / release / cold-resume). On the CI runner the same test that runs in
+// hundreds of ms locally stalled past the 5000ms vitest default (push run
+// 48305942456 gate 2: 10 red, 5001-6478ms). The ceiling is raised to 20_000ms
+// = 4x the default on EVERY top-level suite here; ceilings only - no judgement,
+// no assertion, no test name is touched. vitest 4.1.11 propagates a suite
+// option to every test it collects (runner: inherit repeats, retry, timeout
+// from suite), so one option per top-level describe covers the whole file.
+describe('P5-T9 registerTeamStopContinuationQuerySurface — the publish half of row ⑰', { timeout: 20_000 }, () => {
   it('publishes the query surface under the shared name, and the published face reads the live run', async () => {
     const store = makeStore()
     const state = await store.create({

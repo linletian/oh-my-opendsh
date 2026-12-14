@@ -104,8 +104,7 @@
 import {
   CONCERTO_TEMPLATE_DIR,
   concertoPresetDir,
-  formatConcertoRosterLine,
-  registerConcertoPreset,
+  formatConcertoRegisterFailedLine,
   syncConcertoPreset,
   type ConcertoSyncOutcome,
   type PresetDisposer,
@@ -128,6 +127,23 @@ import {
   registerHardBlocksInjection,
   type PreStepRegistrationContext,
 } from './hard-blocks-injection.ts'
+import {
+  CHILD_RESTRICTION_EVENTS,
+  registerChildRestrictionLayer,
+  type ChildRestrictionLayer,
+  type RootToolsViewLike,
+} from './child-restriction.ts'
+import {
+  RUNTIME_SHAPE_FAILED,
+  RUNTIME_SHAPE_LEGACY_REJECTED_LINE,
+  RUNTIME_SHAPE_PENDING,
+  RUNTIME_SHAPE_SERVICE,
+  createShapeRegistrationOrchestrator,
+  explicitLegacyRequested,
+  resolveExplicitRuntimeShape,
+  type RuntimeShapeService,
+  type ShapeOrchestrator,
+} from './runtime-shape.ts'
 
 export const name = 'omo-agents'
 
@@ -192,6 +208,27 @@ interface InjectingContext extends PreStepRegistrationContext {
     deps: readonly ['llm'],
     cb: (injected: LlmInjection) => unknown,
   ): void
+  /**
+   * T3-B2: the tools service for the per-child restriction layer. `tools` is
+   * declared as `RootToolsViewLike` because the layer reads exactly ONE face
+   * off it — `definitions()` with no scope, the ROOT GLOBAL view Q-13 §c/§e
+   * requires for sanitize (never the child's visible union).
+   */
+  inject(
+    deps: readonly ['tools'],
+    cb: (injected: { tools: RootToolsViewLike }) => unknown,
+  ): void
+  /**
+   * T4-B1b (q15): `provide` publishes the `omoRuntimeShape` service — this
+   * plugin is its PRODUCER. The value is the orchestrator's MUTABLE holder
+   * (shape/source mutated at resolution); `ctx.set` re-firing inject
+   * callbacks is NOT assumed (q15 measured: it does not re-fire), consumers
+   * re-read. `get` is the post-settle discrimination read of `subagents`
+   * (unreachable in apply()'s synchronous stretch — T1-B2a ④ — so it is
+   * only ever called from the settled probe timer).
+   */
+  provide(name: typeof RUNTIME_SHAPE_SERVICE, value: RuntimeShapeService): unknown
+  get(name: string): unknown
 }
 
 /**
@@ -205,8 +242,70 @@ interface LlmInjection {
   on(event: string, listener: () => void): unknown
 }
 
-export function apply(ctx: InjectingContext): void {
+export function apply(ctx: InjectingContext, config?: unknown): void {
   console.log('[omo-agents] loaded')
+
+  // T4-B1b (plan §4.3 R2-H-4, q15): the ONE shape resolution point. The
+  // service value is provided synchronously as a MUTABLE holder (pending);
+  // an explicit `runtimeShape` (plugin config / OMO_RUNTIME_SHAPE) resolves
+  // immediately (source='explicit', NO probe); otherwise the settled probe
+  // (bounded, ROUTE_PROVIDER_CHECK_SETTLE_MS precedent) reads the
+  // `subagents` face post-settle and discriminates startActivation ↔
+  // startContinuable. Discrimination failure / unreachable face = loud FAILED
+  // marker and ZERO registration — a wrong shape is never registered. The
+  // inject(['agentPresets']) callback below hands the handle over; the
+  // orchestration runs only once shape AND handle are both present.
+  let shapeOrchestrator: ShapeOrchestrator
+  try {
+    // T12b-B1a (DP-2 ruling 2026-12-08): a host WITHOUT the provide/get
+    // faces can no longer express ANY mountable form — the legacy fallback
+    // that used to live here is DELETED. Such a host (and an explicit
+    // deleted-'legacy' statement, and this catch branch) is born FAILED:
+    // loud marker, zero registration, never a silent default.
+    const serviceFaceAvailable =
+      typeof ctx.get === 'function' && typeof ctx.provide === 'function'
+    if (explicitLegacyRequested(config)) {
+      console.log(RUNTIME_SHAPE_LEGACY_REJECTED_LINE)
+      shapeOrchestrator = createShapeRegistrationOrchestrator({
+        log: console.log,
+        readSubagents: () => undefined,
+        initialFailureReason: RUNTIME_SHAPE_LEGACY_REJECTED_LINE,
+      })
+    } else if (!serviceFaceAvailable) {
+      shapeOrchestrator = createShapeRegistrationOrchestrator({
+        log: console.log,
+        readSubagents: () => undefined,
+        initialFailureReason: 'host without provide/get faces — no probe is possible '
+          + '(the legacy fallback was deleted at T12b; zero registration)',
+      })
+    } else {
+      shapeOrchestrator = createShapeRegistrationOrchestrator({
+        log: console.log,
+        readSubagents: () => ctx.get('subagents'),
+        explicitShape: resolveExplicitRuntimeShape(config),
+      })
+    }
+    if (typeof ctx.provide === 'function') {
+      ctx.provide(RUNTIME_SHAPE_SERVICE, shapeOrchestrator.service)
+    }
+    if (shapeOrchestrator.service.source === 'explicit') {
+      console.log(
+        `[omo-agents] runtime shape=${shapeOrchestrator.service.shape} (source=explicit)`,
+      )
+    }
+    shapeOrchestrator.arm()
+  } catch (err) {
+    // Loud-but-non-fatal for the BOOT; loud-and-terminal for the shape:
+    // shape undetermined = zero registration (the old 'legacy' fallback in
+    // this branch is DELETED — DP-2), the SKIPPED line below names it.
+    console.log(`[omo-agents] runtime shape service FAILED: ${describeError(err)}`)
+    shapeOrchestrator = createShapeRegistrationOrchestrator({
+      log: console.log,
+      readSubagents: () => undefined,
+      initialFailureReason: `runtime shape service FAILED: ${describeError(err)} `
+        + '(shape undetermined = zero registration)',
+    })
+  }
 
   // T16 first: the listener is independent of preset sync, so a sync throw
   // must never take the registration down with it.
@@ -217,6 +316,39 @@ export function apply(ctx: InjectingContext): void {
     )
   } catch (err) {
     console.log(`[omo-agents] hard-blocks injection FAILED: ${describeError(err)}`)
+  }
+
+  // T3-B2 (plan §4.3 H-3/R2-H-3): the per-child restriction layer. Host-global
+  // tools (`working_directory`, conditional `team_task_*`, bundle delegation
+  // tools) are NOT removed by a child preset omitting a row, so every child
+  // whose preset resolves to a roster seat gets `ctx.tools.restrict()` applied
+  // on its OWN scoped tools face at `agent/created` @mode serial — the exact
+  // window Q-13 pinned (see child-restriction.ts for the line-by-line citations
+  // of the mechanism, the allow-is-the-closure choice, the root-global sanitize,
+  // the per-agent disposer, the reentry guard and the fail-closed ladder).
+  // Registered EARLY, before the preset blocks, because a registration failure
+  // must never take the boot down with it and the listener has to exist before
+  // the first child is created. `inject(['tools'])` never fires without the
+  // tools service, in which case no listener exists and no line prints — the
+  // same shape-inertness the P2-T16(D) llm check documents.
+  try {
+    ctx.inject(['tools'], (injected) => {
+      const layer: ChildRestrictionLayer = registerChildRestrictionLayer(
+        ctx,
+        injected.tools,
+        console.log,
+      )
+      console.log(
+        `[omo-agents] child restriction layer registered on ${CHILD_RESTRICTION_EVENTS.created}`
+        + ` + ${CHILD_RESTRICTION_EVENTS.toolsChange} + ${CHILD_RESTRICTION_EVENTS.disposed}`,
+      )
+      // Return the disposer so cordis disposes it with the injected child
+      // fiber — same cost-registered convention arbitration #4 documents
+      // above; idempotent, so no once guard.
+      return () => layer.dispose()
+    })
+  } catch (err) {
+    console.log(`[omo-agents] child restriction register FAILED: ${describeError(err)}`)
   }
 
   // T14 → P2-T16(B/C): resolve + validate all 11 roster routes at apply() time
@@ -291,72 +423,44 @@ export function apply(ctx: InjectingContext): void {
 
   try {
     ctx.inject(['agentPresets'], async (injected) => {
-      // P4.5-T5: the registration outlet runs INSIDE this inject callback —
-      // the ONLY call site where the agentPresets handle is measured present
-      // (apply()'s synchronous stretch reads `undefined` 100% of the time,
-      // T1 Q-3 §3.1; registry :126-127 forbids register() inside a Host
-      // row's own activation, and the structural invariant that keeps that
-      // safe is `omo-agents` NOT being a row of the composition it
-      // registers — it is the host insert row cordis.yml:36-38). The
-      // callback RETURNS the disposer so cordis collects it as the injected
-      // child fiber's disposal (fiber.ts:373-374); it is idempotent, so no
-      // once guard is added. If the face probe ever answers no — a runtime
-      // outside the pinned 0.2.x line (0.1.x support is dropped by ruling D17;
-      // this branch is the probe's defensive answer, kept per the P4.5-T13
-      // ruling, not a supported leg) — the marker names it and the host keeps
-      // booting; on the pinned runtime the probe answers yes and register()
-      // owns the registration.
-      //
-      // ⚠️ COST REGISTERED (arbitration #4, 2026-10-04): `inject`'s official
-      // signature is `Plugin.Function<void>` (vendor/cordis/src/registry.ts:300
-      // @ dsh-v0.2.0-rc.2) — the callback is TYPED to return void. Returning
-      // the disposer is RUNTIME-EFFECTIVE but TYPE-LAYER OVER REACH: it rides
-      // cordis's implementation convention that a function plugin's return
-      // value is treated as an effect (fiber.ts:366, :373-374 → safeCollect
-      // :359-361 → collect :230-232 → child-fiber disposal :265-297, chain
-      // one-hand verifiable), NOT its API contract. A cordis upgrade that
-      // stops collecting function returns silently un-holds this disposer —
-      // that is the price of the convention, kept visible here. The local
-      // `let disposer` + return REPLACES the plan's original "module-level
-      // slot" wording (arbitration: cordis collection is automatic; a slot
-      // would be human-memory burden instead).
-      let disposer: PresetDisposer | undefined
-      try {
-        disposer = await registerConcertoPreset(
-          injected.agentPresets,
-          console.log,
-          CONCERTO_TEMPLATE_DIR,
-        )
-      } catch (err) {
-        // registerConcertoPreset is loud-but-non-fatal by contract; reaching
-        // here means something outside its catch surfaced — same discipline.
-        console.log(`[omo-agents] concerto preset register FAILED: ${describeError(err)}`)
+      // T4-B1b (主线程裁定②): the shape decides the FORM before anything
+      // registers. 'child-preset' runs the ordered orchestration (10 leaf in
+      // roster order → atlas → concerto, one disposer per preset, released
+      // in REVERSE — runtime-shape.ts); 'legacy' — including the explicit
+      // fallback on hosts without the provide/get faces, which can only
+      // mount the legacy form (q12/q15) — keeps the pre-T4-B1b byte path
+      // untouched below. An UNRESOLVED shape registers NOTHING: the probe's
+      // FAILED marker already fired (R2-H-2/⑤).
+      let shape: string = shapeOrchestrator.service.shape
+      if (shape === RUNTIME_SHAPE_PENDING) {
+        shape = await shapeOrchestrator.waitShape() ?? RUNTIME_SHAPE_FAILED
       }
-      try {
-        // P4.5-T6. A first `list()` can come back EMPTY at the instant the
-        // inject callback fires (T1 Q-3 §1.4, reproduced twice: rows land on
-        // the next microtask). Printing that as a roster line would hand the
-        // probe a prefix-only match on `concerto roster: ` with no rows —
-        // exactly the vacuity the arbitration assigned to T6 — so read once
-        // more after a tick before declaring it empty, and print an explicit
-        // EMPTY token when it really is empty. No wait/retry loop: one
-        // settle re-read, then the honest token (arbitration: 不得设计等待).
-        let roster = await injected.agentPresets.list()
-        if (roster.length === 0) {
-          await new Promise((resolve) => setTimeout(resolve, 0))
-          roster = await injected.agentPresets.list()
+      if (shape === 'child-preset') {
+        // F5/ARB-4 D2 atomic composition: the orchestration is all-or-nothing
+        // — a seat that fails rolls the already-registered children back in
+        // REVERSE order and the Concerto never registers (runtime-shape.ts
+        // `child composition rollback:` names the seat and the reason). The
+        // carrier below therefore releases NOTHING extra on a rolled-back
+        // boot (held list empty; idempotent disposers) and releases all 11
+        // in REVERSE on a healthy one.
+        try {
+          await shapeOrchestrator.attachAgentPresets(injected.agentPresets)
+        } catch (err) {
+          // Unreachable by construction (orchestrate never throws — its
+          // outermost guard rolls back and names the crash); last-resort
+          // marker, never a silent swallow.
+          console.log(formatConcertoRegisterFailedLine(describeError(err)))
         }
-        // Vocabulary: the pre-T6 line printed `${id}:${trust ?? '?'}`, and
-        // `trust` is not a 0.2.x roster key at all, so EVERY row printed a
-        // naked `?` (`concerto:?`) — a placeholder dressed as a verdict. The
-        // shipped helper now prints the field the registry really produces
-        // (`broken`, absent on a healthy row) and refuses to invent
-        // `isDefault`, which only `remoteExportList()` returns.
-        console.log(formatConcertoRosterLine(roster))
-      } catch (err) {
-        console.log(`[omo-agents] concerto roster FAILED: ${describeError(err)}`)
+        return () => shapeOrchestrator.releaseAllRegistrations()
       }
-      return disposer
+      // T12b-B1a: this is now the ONLY non-child exit — the legacy byte
+      // path (single concerto register + roster readback) is DELETED. Any
+      // unresolved shape registers NOTHING and says so by name (DP-2).
+      console.log(
+        '[omo-agents] concerto preset register SKIPPED: runtime shape unresolved '
+        + '(zero registration — configure runtimeShape explicitly, plan §4.3)',
+      )
+      return undefined
     })
   } catch (err) {
     console.log(`[omo-agents] agentPresets inject FAILED: ${describeError(err)}`)

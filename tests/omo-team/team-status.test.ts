@@ -59,7 +59,15 @@ async function rejectionOf(promise: Promise<unknown>): Promise<TeamStatusError> 
   throw new Error('expected a rejection, the promise resolved')
 }
 
-describe('P5-T7 executeTeamStatus — 聚合形状（tasks 段的诚实空值）', async () => {
+// CI-TIMEOUT-MARGIN (CITO-1): these suites await REAL async dispatch (settle /
+// claim / release / cold-resume). On the CI runner the same test that runs in
+// hundreds of ms locally stalled past the 5000ms vitest default (push run
+// 48305942456 gate 2: 10 red, 5001-6478ms). The ceiling is raised to 20_000ms
+// = 4x the default on EVERY top-level suite here; ceilings only - no judgement,
+// no assertion, no test name is touched. vitest 4.1.11 propagates a suite
+// option to every test it collects (runner: inherit repeats, retry, timeout
+// from suite), so one option per top-level describe covers the whole file.
+describe('P5-T7 executeTeamStatus — 聚合形状（tasks 段的诚实空值）', { timeout: 20_000 }, async () => {
   it('lead queries an active team: full aggregate, handshakes none, tasks empty because the board has no task files yet', async () => {
     const { deps, teamRunId } = await makeFixture()
     const result = await executeTeamStatus({ teamRunId }, { agent: makeAgent(LEAD) }, deps)
@@ -143,7 +151,7 @@ describe('P5-T7 executeTeamStatus — 聚合形状（tasks 段的诚实空值）
   })
 })
 
-describe('P5-T7 team_status surface & definition', async () => {
+describe('P5-T7 team_status surface & definition', { timeout: 20_000 }, async () => {
   it('lead face YES, member face YES (UNIVERSAL), foreign child NOTHING', async () => {
     const { deps, teamRunId } = await makeFixture()
     void teamRunId
@@ -176,7 +184,7 @@ describe('P5-T7 team_status surface & definition', async () => {
   })
 })
 
-describe('P5-T16 (MINOR-5) 成员活体观测面 — phase 是账面、resident 是活性', async () => {
+describe('P5-T16 (MINOR-5) 成员活体观测面 — phase 是账面、resident 是活性', { timeout: 20_000 }, async () => {
   it('resident 反映活体注册表；phase 读法有说明（模型可见面）', async () => {
     const { deps, teamRunId, store } = await makeFixture()
     // 一枚活体成员（analyst）+ 一枚冷成员（builder）。

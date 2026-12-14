@@ -126,6 +126,265 @@
 
 import { createServer } from "node:http";
 
+// ─────────────────────────────────────────────────────────────────────────────
+// T7-B1 — DELEGATION-SHAPE INFRASTRUCTURE (通道, not assertions)
+//
+// Two shapes, selected by ONE explicit value, never probed (T5 ruling ④
+// carried forward: an explicit input is honoured, a missing input falls back —
+// nothing inspects the runtime to guess). `drive.mjs` resolves `OMO_E2E_SHAPE`
+// once and passes the resolved value in as `shape`; this module never reads
+// process.env, so the mock and the driver can never disagree by reading two
+// different sources.
+//
+//   legacy     = the shipped 0.2.0-rc.2 face (CI's default; byte-identical).
+//   activation = the 0.2.2-rc.2 face pinned by T1 Q-5/Q-17.
+//
+// FIELD FACTS the activation branch is built on (all read out of the installed
+// trees, no invention):
+//   * model-tool-face output schema = `{kind: "activation", name: string}` with
+//     `additionalProperties:false` and `kind` a `const` — installed
+//     /tmp/dsh-0.2.2-rc.2/node_modules/@deepseek-ai/dsh-tool-subagent/lib/index.js
+//     :408-423; `execute()` returns exactly that pair (:466-473) and delegates
+//     through `ctx.subagents.startActivation({provider,label,name?,…,
+//     delivery:"parent"})` (:468-473);
+//   * the tool RESULT text is `started subagent ${value.name}` (:424-426) and
+//     `presentationMeta` is `{kind,name}` (:427-430) — the name, never an id;
+//   * the legacy contrast leg is installed 0.2.0-rc.2's own render
+//     `started subagent ${value.subagentId}`
+//     (~/.npm-global/lib/node_modules/@deepseek-ai/dsh-tool-subagent/lib/index.js
+//     :486) — that is why the legacy branch keeps ids and keeps working;
+//   * the parent completion notice is `${subject} finished and will do no
+//     further work unless you send it more.` where subject is `Background
+//     subagent ${NAME}` — the prefix is part of the host's sentence
+//     (installed 0.2.2-rc.2 @deepseek-ai/dsh-subagent/lib/index.js:434 and
+//     :436, T1 Q-5:
+//     "parent 完成通知恰 1 条 name 化" + real wake turn);
+//   * default names are `agent-N`; a reused name THREW `DUPLICATE_AGENT_NAME`
+//     (T1 Q-5), and `list_agents` rows carry keys ⊆ {name,status,description}
+//     with name = the root-absolute tree path, identical for every caller
+//     (T1 Q-17).
+//
+// SCOPE DISCIPLINE (T7-B1): this section only LAYS the channels. No scenario's
+// assertion semantics change here (B2 onward).
+// T12b-B1e MONOMORPH: the legacy token, its acceptance, and every legacy frame /
+// notice / args arm are PHYSICALLY DELETED — the mock answers the activation face
+// and nothing else. A caller passing any other token hits a named throw.
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** The single accepted shape token (T12b-B1e monomorph). Anything else is author error, not a fallback. */
+export const E2E_SHAPE_ACTIVATION = "activation";
+/** The env var the DRIVER (not this module) reads; named here so both files cite one spelling. */
+export const E2E_SHAPE_ENV = "OMO_E2E_SHAPE";
+
+/**
+ * Resolve the delegation shape LOUDLY. T12b-B1e MONOMORPH: `activation` is the
+ * only accepted value — the legacy token is refused BY NAME, because the legacy
+ * templates, trios, frames and notice arms are physically deleted and a run under
+ * that token could mount no face at all. An absent value means activation; any
+ * unrecognised value THROWS rather than silently defaulting — the T5-B2
+ * fail-loud dispatch precedent: a typo must not quietly run the suite against a
+ * face nobody can serve and print green.
+ *
+ * @param {Record<string, string | undefined>} env the env map to read (passed IN —
+ *   this function never touches process.env, so it is unit-testable and cannot be
+ *   fed a different environment than its caller asserts about)
+ * @returns {"activation"}
+ */
+export function resolveE2eShape(env) {
+  const raw = env?.[E2E_SHAPE_ENV];
+  if (raw === undefined || raw === "") return E2E_SHAPE_ACTIVATION;
+  if (raw === E2E_SHAPE_ACTIVATION) return raw;
+  throw new Error(
+    `${E2E_SHAPE_ENV}=${JSON.stringify(raw)} is not a valid delegation shape — the ONLY accepted value is `
+    + `${JSON.stringify(E2E_SHAPE_ACTIVATION)} (the 0.2.2-rc.2 activation face; T12b-B1e monomorph). `
+    + `${JSON.stringify("legacy")} is retired WITH its 0.2.0 face: no face descends from that token any more, `
+    + `so refusing it is the only honest verdict — accepting it would print green for a runtime nothing can mount.`,
+  );
+}
+
+/**
+ * The delegation tool-call's ARGUMENTS seam (T12b-B1e monomorph: the legacy
+ * same-reference arm is deleted — authors no longer spell the retired
+ * `run_in_background` switch on delegation calls).
+ *
+ *  * activation: `run_in_background` is DROPPED, because the rc.2 delegation
+ *    face has no such parameter (`dsh-tool-subagent/lib/index.js:408-423 fixes
+ *    the child face; there is no foreground/background switch to send) and a
+ *    leftover key is a schema violation at the real boundary. Everything else
+ *    rides through untouched — this is a shape seam for B2's migrated scripts,
+ *    not a rewriting engine.
+ *
+ * @param {Record<string, unknown>} args
+ * @param {"activation"} shape
+ * @param {string} [toolName] the tool the args belong to. When GIVEN, the drop
+ *   applies ONLY to {@link ACTIVATION_DELEGATION_TOOL_NAMES}: `bash`'s own
+ *   `run_in_background` is a different tool's schema and SURVIVES on rc.2
+ *   (T8-B2, `dsh-tool-bash/lib/index.js:539`). When ABSENT the caller named no
+ *   tool, and the historical drop-everywhere behaviour stands unchanged.
+ * @returns {Record<string, unknown>}
+ */
+export function shapeDelegationToolArgs(args, shape = E2E_SHAPE_ACTIVATION, toolName) {
+  if (shape !== E2E_SHAPE_ACTIVATION) {
+    throw new Error(`shapeDelegationToolArgs: unknown shape ${JSON.stringify(shape)} — activation is the only face (T12b-B1e monomorph)`);
+  }
+  if (toolName !== undefined && !ACTIVATION_DELEGATION_TOOL_NAMES.includes(toolName)) return args;
+  if (args === null || typeof args !== "object" || !("run_in_background" in args)) return args;
+  const { run_in_background: _dropped, ...rest } = args;
+  return rest;
+}
+
+/**
+ * The delegation RESULT of ONE delegation (T12b-B1e monomorph — the legacy
+ * id-frame arm is deleted).
+ *
+ * activation: `{kind:"activation", name}` + `started subagent <name>` — the
+ *   pinned rc.2 pair; there is NO foreground result and NO id on the model face
+ *   (rc.2 `execute()` returns the pair only, :466-473).
+ *
+ * @param {object} input
+ * @param {"activation"} input.shape
+ * @param {string} input.name the rc.2 activation name (root-absolute tree path)
+ */
+export function delegationResultFrame({ shape = E2E_SHAPE_ACTIVATION, name }) {
+  if (shape !== E2E_SHAPE_ACTIVATION) {
+    throw new Error(`delegationResultFrame: unknown shape ${JSON.stringify(shape)}`);
+  }
+  if (typeof name !== "string" || name.length === 0) {
+    throw new Error("delegationResultFrame(activation): a name is required — the rc.2 model face carries no id");
+  }
+  return {
+    kind: "activation",
+    name,
+    text: `started subagent ${name}`,
+  };
+}
+
+/**
+ * The notice SUBJECT prefix, read off BOTH installed trees — the prefix is the
+ * SAME bytes on both shapes; only the SUBJECT differs.
+ * rc.2 0.2.2: `grep -rn "Background subagent" /tmp/dsh-0.2.2-rc.2/node_modules/
+ * @deepseek-ai/dsh-subagent` hits EXACTLY two places, both spelled with
+ * ${childName} — lib/index.js:434 (`settlementSummary(childName, …)`, completed+
+ * continuable arm at :436) and lib/types/continuation-messages.js:57.
+ * legacy 0.2.0: the same grep hits the same two files, spelled with ${childId} —
+ * lib/index.js:613-616 (`function settlementSummary(childId, stopReason)` /
+ * \`const subject = \`Background subagent ${childId}\`\` / the completed arm) and
+ * lib/types/continuation-messages.js:58.
+ * So there is no variant prefix to hedge against, and this constant is the whole
+ * difference between the host's sentence and the tail-only string B1 shipped.
+ */
+export const NOTICE_SUBJECT_PREFIX = "Background subagent ";
+
+/** The predicate the host appends to its subject on the completed arm. VERBATIM
+ * identical on both installed trees: rc.2 dsh-subagent/lib/index.js:436 (the
+ * continuable arm) and legacy 0.2.0 dsh-subagent/lib/index.js:616. Split out so
+ * the two shapes cannot drift apart in the PREDICATE while they differ —
+ * legitimately — in the SUBJECT. */
+const NOTICE_COMPLETED_TAIL = " finished and will do no further work unless you send it more.";
+
+/**
+ * The parent completion NOTICE, in both shapes.
+ * activation: exactly one name-ified row — VERBATIM the rc.2 model-facing whole
+ *   sentence `Background subagent <name> finished and will do no further work
+ *   unless you send it more.` (installed rc.2
+ *   @deepseek-ai/dsh-subagent/lib/index.js:434 `const subject = \`Background
+ *   subagent ${childName}\`` + :436 `case "completed": return continuable ?
+ *   \`${subject} finished and will do no further work unless you send it more.\``;
+ *   same form in lib/types/continuation-messages.js:57; T1 Q-5 counts exactly one
+ *   and asserts the subject is the NAME, not a session id).
+ *   T7B1-T-01 (tester, major) — the `Background subagent ` prefix belongs to the
+ *   host's sentence, it is not prose around it. Emitting the tail alone was a
+ *   helper invention: a B2 scenario pinning this helper against a real rc.2
+ *   capture would go FALSELY RED, and relaxing such a pin to `contains` would
+ *   quietly destroy T1 Q-5's "exactly one name-ified row" discriminative power.
+ *   Fixed at the single source so every consumer inherits the host's bytes.
+ * T12b-B1e MONOMORPH: the legacy ID-subject arm (installed 0.2.0
+ * @deepseek-ai/dsh-subagent/lib/index.js:613-616's ${childId} sentence) is
+ * deleted with the 0.2.0 face — the name-ified subject above is the only
+ * sentence the suite authors or asserts.
+ */
+export function completionNoticeText({ shape = E2E_SHAPE_ACTIVATION, name }) {
+  if (shape !== E2E_SHAPE_ACTIVATION) {
+    throw new Error(`completionNoticeText: unknown shape ${JSON.stringify(shape)}`);
+  }
+  if (typeof name !== "string" || name.length === 0) {
+    throw new Error("completionNoticeText(activation): the notice is keyed by name");
+  }
+  // rc.2 dsh-subagent/lib/index.js:434 — the host builds the subject line from
+  // this exact prefix; the notice is NOT the bare tail (T7B1-T-01).
+  return `${NOTICE_SUBJECT_PREFIX}${name}${NOTICE_COMPLETED_TAIL}`;
+}
+
+/**
+ * NEGATIVE-INJECTION CHANNEL (T7-B1 item 4) — the generalized form of the team
+ * precedent at drive.mjs:22641-22647 (`row.data.mode = 'foreground'` /
+ * `descriptor.data.mode = 'foreground'`), lifted out of the team cluster so ANY
+ * scenario can forge the same thing.
+ *
+ * It MUTATES `events` in place (same discipline as the precedent: a mutant is a
+ * fact about the captured log, not a re-authored fixture) and returns how many
+ * frames it hit, so a caller can assert the forgery actually landed — a helper
+ * that forged nothing would make every downstream "must be red" claim vacuous.
+ *
+ * @param {Array<{type: string, data?: {mode?: string}}>} events
+ * @param {{types?: string[], match?: (event: object) => boolean}} [options]
+ * @returns {number} frames forged
+ */
+export function forgeForegroundMode(events, options = {}) {
+  const types = options.types ?? ["subagent/descriptor", "subagent/catalog"];
+  let forged = 0;
+  for (const event of events ?? []) {
+    if (!types.includes(event?.type)) continue;
+    if (options.match !== undefined && !options.match(event)) continue;
+    event.data = { ...(event.data ?? {}), mode: "foreground" };
+    forged += 1;
+  }
+  return forged;
+}
+
+/**
+ * THE NEGATIVE ASSERTION SKELETON (B1 lays the logic; B2 wires it into the 49
+ * scenarios). Under `activation` a foreground surface is a LIE: rc.2 has no
+ * foreground delegation, so any `mode:"foreground"` frame, any id-bearing
+ * delegation result, or any non-`activation` tool-face kind must turn the run
+ * T12b-B1e MONOMORPH: the legacy 对照 arm is deleted — every forged
+ * foreground/id surface is a named problem, because there is no retired face
+ * left to tolerate one.
+ *
+ * @param {object} input
+ * @param {"activation"} input.shape
+ * @param {Array<object>} [input.events] session events (descriptor/catalog rows)
+ * @param {object} [input.toolResult] a `delegationResultFrame()` product
+ * @param {string} [input.noticeText] the parent completion notice text
+ * @returns {string[]} named problems; empty = nothing to report
+ */
+export function activationShapeProblems({ shape = E2E_SHAPE_ACTIVATION, events = [], toolResult, noticeText }) {
+  if (shape !== E2E_SHAPE_ACTIVATION) {
+    throw new Error(`activationShapeProblems: unknown shape ${JSON.stringify(shape)} — activation is the only face (T12b-B1e monomorph)`);
+  }
+  const problems = [];
+  for (const event of events) {
+    if (event?.data?.mode === "foreground") {
+      problems.push(`forged-foreground-frame: a ${event.type} row carries mode:"foreground" — rc.2 has no foreground delegation (T7 negative-injection red)`);
+    }
+  }
+  if (toolResult !== undefined) {
+    if (toolResult.kind !== "activation") {
+      problems.push(`tool-face-kind: delegation result kind is ${JSON.stringify(toolResult.kind)}, rc.2 fixes it to "activation"`);
+    }
+    if (typeof toolResult.childId === "string" && toolResult.childId.length > 0) {
+      problems.push(`tool-face-id: delegation result still carries childId ${JSON.stringify(toolResult.childId)} — the rc.2 model face carries name only`);
+    }
+    if (typeof toolResult.name !== "string" || toolResult.name.length === 0) {
+      problems.push("tool-face-name: the rc.2 delegation result must name the activation");
+    }
+  }
+  if (typeof noticeText === "string" && /subagent\/|ses[-_]/.test(noticeText)) {
+    problems.push(`notice-id: the completion notice names an id, rc.2 names the activation: ${noticeText.slice(0, 80)}`);
+  }
+  return problems;
+}
+
 const TOOL_CALL_ID_PREFIX = "mock-llm-tool-";
 const ROLE_MARKER = /MOCKROLE=([A-Za-z0-9_-]+)/;
 const CREATED = 0;
@@ -139,9 +398,18 @@ const STOP_TOOL_USE = "tool_use";
 
 /**
  * @typedef {{ type: "text", text: string }}
- *        | {{ type: "tool_call", name: string, arguments: Record<string, unknown>, id?: string }}
- *        | {{ type: "tool_calls", calls: Array<{ name: string, arguments: Record<string, unknown>, id?: string }> }}
+ *        | {{ type: "tool_call", name: string, arguments: Record<string, unknown>, id?: string, anchorText?: string, anchorTexts?: string[], holdText?: string }}
+ *        | {{ type: "tool_calls", calls: Array<{ name: string, arguments: Record<string, unknown>, id?: string }>, anchorText?: string, anchorTexts?: string[], holdText?: string }}
  *        | {{ type: "hang" }} MockStep
+ *
+ * `anchorText` (P6.5-T12b-D6, opt-in) parks a scripted turn: the step replays
+ * ONLY once its verbatim text is already in the request body it is answering;
+ * until then the lane replays its own `holdText` (a text turn) and the cursor
+ * does NOT advance. It exists because a positional cursor hands a spurious wake
+ * turn the scenario's NEXT scripted turn (measured red: the team messaging send
+ * batch replayed 372ms before the recipient member's spawn turn ended, so the
+ * lead's frame became a mid-turn steer instead of a cold wake). A step without
+ * `anchorText` replays exactly as it always has.
  *
  * `tool_calls` (plural, P2-T18) is the PARALLEL-batch primitive: every call is
  * emitted inside ONE assistant delta with the OpenAI-mandated increasing
@@ -154,19 +422,34 @@ const STOP_TOOL_USE = "tool_use";
 
 /**
  * Start the mock server.
- * @param {{ script: Record<string, MockStep[]>, host?: string }} options
+ * @param {{ script: Record<string, MockStep[]>, host?: string,
+ *   shape?: "legacy"|"activation" }} options
+ *   `shape` (T7-B1) is the resolved delegation shape the CALLER already decided —
+ *   this module never reads the environment to find out. Default `legacy`, which
+ *   replays every authored step EXACTLY as before (zero bytes on the wire).
+ *   `activation` routes delegation tool-call arguments through
+ *   `shapeDelegationToolArgs()`, which drops the legacy `run_in_background`
+ *   switch that the rc.2 delegation schema does not accept.
  * @returns {Promise<{ baseUrl: string, port: number,
  *   requests: Array<{ role: string, body: Record<string, unknown>, receivedAt: number }>,
  *   modeCounts: { openai: number, messages: number },
+ *   shape: "activation",
  *   close: () => Promise<void> }>}
  */
-export async function startMockLlmServer({ script, host = "127.0.0.1" }) {
+export async function startMockLlmServer({ script, host = "127.0.0.1", shape = E2E_SHAPE_ACTIVATION }) {
   if (script === null || typeof script !== "object" || Array.isArray(script)) {
     throw new TypeError("mock-llm: script must be a Record<role, MockStep[]>");
+  }
+  if (shape !== E2E_SHAPE_ACTIVATION) {
+    throw new TypeError(`mock-llm: shape must be ${JSON.stringify(E2E_SHAPE_ACTIVATION)} (monomorph, T12b-B1e), got ${JSON.stringify(shape)}`);
   }
   assertScriptShape(script);
   const cursors = new Map(); // role -> next step index (see SESSION MODEL above)
   const requests = []; // observation channel: T18/T20 assert on recorded payloads
+  // T7-B5: refused requests (400s). A SEPARATE ledger by design — `requests` is
+  // the accepted-call channel every pre-existing count assertion reads.
+  const rejections = [];
+  const startedAt = Date.now(); // mock-lifetime origin for `atMs`
   // Observation channel for T8c: how many requests each dialect path served.
   // Mutable and shared by reference, like `requests`, so a caller can read it
   // after the scenario to prove the Messages branch is not dead code.
@@ -181,14 +464,24 @@ export async function startMockLlmServer({ script, host = "127.0.0.1" }) {
     request.on("data", (chunk) => chunks.push(chunk));
     request.on("end", () => {
       let body;
+      const rawText = Buffer.concat(chunks).toString("utf8");
       try {
-        body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+        body = JSON.parse(rawText);
       } catch {
         sendError(response, 400, "mock-llm: request body is not valid JSON", "mock_bad_json");
         return;
       }
       const role = detectRole(body);
       if (role === undefined) {
+        // T7-B5 OBSERVATION CHANNEL (activation diagnosis): a request the mock
+        // refuses is NOT a request that never happened. `requests` stays exactly
+        // what it always was (accepted, role-resolved calls — every pre-existing
+        // count assertion reads it unchanged), and refusals land in a SEPARATE
+        // ledger so a scenario can tell "the child never asked" from "the child
+        // asked and the mock could not route it". Without this the two are
+        // indistinguishable from the driver's side, which is what made the rc.2
+        // child-session REDs ambiguous for two rounds.
+        rejections.push({ reason: "mock_role_missing", path: request.url ?? null, model: body.model ?? null, atMs: Date.now() - startedAt, systemPreview: systemPreviewOf(body) });
         sendError(
           response,
           400,
@@ -201,6 +494,7 @@ export async function startMockLlmServer({ script, host = "127.0.0.1" }) {
       const steps = script[role];
       if (!Array.isArray(steps) || steps.length === 0) {
         const known = Object.keys(script).join(", ") || "<none>";
+        rejections.push({ reason: "mock_role_unknown", role, path: request.url ?? null, model: body.model ?? null, atMs: Date.now() - startedAt });
         sendError(
           response,
           400,
@@ -210,8 +504,63 @@ export async function startMockLlmServer({ script, host = "127.0.0.1" }) {
         return;
       }
       const index = cursors.get(role) ?? 0;
-      cursors.set(role, index + 1);
       const rawStep = steps[Math.min(index, steps.length - 1)];
+      // T12b-D6 ANCHOR GATE — a lane step may carry `anchorText`: the verbatim
+      // text that MUST already be in the request body before that step may
+      // replay. While the anchor is missing the lane answers with its own inert
+      // `holdText` and the cursor DOES NOT ADVANCE — the scripted turn stays
+      // parked until the scenario really asks for it.
+      // WHY (measured red, ACT-D5 gate 3 run-2, sandbox /tmp/omo-dsh-e2e-3riTFd
+      // kept on red): `team-create-and-message` parks its lead with an `await`
+      // action, but a spurious lead wake — a member ack spliced into the lead's
+      // log 15ms after the lead's create turn closed — runs a lead turn BEFORE
+      // the park returns, and the positional cursor hands that turn the scripted
+      // SEND batch. The message then reaches a still-resident member as a
+      // mid-turn steer (`residentAtSend:true`; builder's spawn turn/end was
+      // 372ms in the future), so the scenario's cold-wake shape is never born:
+      // offlineWakeCanaryBuilder / builderWakeFrameOnChatSurface /
+      // awaitTeamMessagingSettled all three went RED together, and the same
+      // scenario PASSed 3/3 unloaded (and in run-1) — a load-only ordering flake,
+      // the same family the lead-turn settle anchor fixed at T12a b2fix-e. The
+      // anchor makes the order durable instead of lucky: the send replays only on
+      // the turn whose own context carries the prompt that ASKS for it.
+      // Scope: opt-in per step. Every step without `anchorText` replays EXACTLY
+      // as before (no field read, no cursor change, byte-identical wire) — no
+      // global default moved. A held step never fabricates a tool call: the
+      // replay is a text turn, and the anchor's absence is reported on stderr so
+      // a hold that never releases is loud in the log, not silent.
+      const anchorText = typeof rawStep.anchorText === "string" ? rawStep.anchorText : undefined;
+      // ARB-3 §Q2 ALL-OF ANCHOR (`anchorTexts`, opt-in, P6.5-T12b RP-FIX): a step
+      // may ALSO carry a LIST of verbatim needles that must ALL be in the request
+      // body before it may replay — the roster-parade summary must not release until
+      // every child's native settlement notice subject has entered the conductor's
+      // context (one short by CI load = the summary speaks with a child still
+      // running). This is ADDITIVE: `anchorText` keeps its EXACT single-needle
+      // meaning (the team/keyword lanes are untouched byte-for-byte), and a step may
+      // carry either, or both — when both are present BOTH must hold to release. A
+      // step with neither replays exactly as it always has (no field read, no cursor
+      // change). This is a scenario-scoped opt-in, NOT a changed default.
+      const anchorTexts = Array.isArray(rawStep.anchorTexts) ? rawStep.anchorTexts : undefined;
+      const heldByAnchorText = anchorText !== undefined && !rawText.includes(anchorText);
+      const heldByAnchorTexts = anchorTexts !== undefined
+        && anchorTexts.some((needle) => !rawText.includes(needle));
+      const held = heldByAnchorText || heldByAnchorTexts;
+      if (held) {
+        const missing = anchorTexts !== undefined
+          ? anchorTexts.filter((needle) => !rawText.includes(needle)).length
+          : 1;
+        process.stderr.write(
+          `mock-llm: anchor-held role=${role} step=${index} anchor=${JSON.stringify((anchorText ?? "").slice(0, 48))}`
+          + (anchorTexts !== undefined
+            ? ` all-of missing=${missing}/${anchorTexts.length}`
+            : '')
+          + ` (cursor unmoved)\n`,
+        );
+      } else {
+        cursors.set(role, index + 1);
+      }
+      const gatedStep = held ? { type: "text", text: rawStep.holdText } : rawStep;
+
       // P5-T6 context capture: a lane step may spell a runtime value the
       // scenario cannot know at script-authoring time (team_run_ids are born
       // at runtime inside team_create) as {{teamRunId}}; the value is read
@@ -221,7 +570,13 @@ export async function startMockLlmServer({ script, host = "127.0.0.1" }) {
       // (500): a silently-unreplaced token would replay nonsense arguments.
       let step;
       try {
-        step = materializeStep(rawStep, body);
+        step = materializeStep(gatedStep, body);
+        // T7-B1 shape seam: the activation face re-shapes delegation ARGUMENTS
+        // only (legacy returns the same reference — the wire bytes below are
+        // byte-identical to every pre-existing run, which is gate 3's
+        // non-regression floor). A bad shape surfaced here is a 500, never a
+        // silently mis-shaped replay.
+        if (shape === E2E_SHAPE_ACTIVATION) step = reshapeStepForActivationShape(step);
       } catch (captureErr) {
         sendError(response, 500, `mock-llm: ${captureErr.message}`, "mock_capture_failed");
         return;
@@ -259,7 +614,11 @@ export async function startMockLlmServer({ script, host = "127.0.0.1" }) {
     baseUrl,
     port: server.address().port,
     requests,
+    // T7-B5: 400-ledger (see the handler). The driver archives it so a scenario
+    // that saw zero child requests can name the reason instead of speculating.
+    rejections,
     modeCounts,
+    shape,
     close: () =>
       new Promise((resolve) => {
         if (closed) {
@@ -363,6 +722,45 @@ function materializeStep(step, body) {
 }
 
 /**
+ * The tool NAMES whose `run_in_background` the activation face does not carry —
+ * the DELEGATION surface only (`dsh-tool-subagent/lib/index.js:408-423` fixes the
+ * child face; there is no foreground/background switch to send). `bash` is NOT a
+ * member and must never be reshaped: its OWN schema still carries the switch on
+ * rc.2 (`dsh-tool-bash/lib/index.js:539`, `enableRunInBackground:
+ * z.boolean().default(true)` at `:239`, `jobs.start({kind:'bash'})` at
+ * `:408-418`), and T8-B2's background-notification leg rides exactly that
+ * parameter. T7-B2's own comment already stated this boundary ("bash's OWN
+ * `run_in_background` parameter is a different tool's schema and is deliberately
+ * NOT part of this face"); T8-B2 is where the code catches up with it.
+ */
+export const ACTIVATION_DELEGATION_TOOL_NAMES = Object.freeze([
+  'explore', 'hephaestus', 'oracle', 'librarian', 'plan-consultant',
+  'plan-reviewer', 'atlas', 'multimodal-looker', 'sisyphus-junior', 'prometheus',
+  'subagent', 'subagent_fork',
+]);
+
+/**
+ * T7-B1 activation reshaping of ONE replayed step (see `shapeDelegationToolArgs`
+ * for the field-level rule and its citation). Delegation calls are identified by
+ * their TOOL NAME against {@link ACTIVATION_DELEGATION_TOOL_NAMES} — the face
+ * disagreement is a property of the delegation tool, not of any step that happens
+ * to carry a boolean — so a `bash` call (and every other non-delegation tool)
+ * passes through by reference. Never called on the legacy lane.
+ *
+ * @param {object} step the materialized step
+ * @returns {object} the step to replay on the activation face
+ */
+function reshapeStepForActivationShape(step) {
+  if (step.type !== "tool_call" && step.type !== "tool_calls") return step;
+  const shapeCall = (call) => ({
+    ...call,
+    arguments: shapeDelegationToolArgs(call.arguments ?? {}, E2E_SHAPE_ACTIVATION, call.name),
+  });
+  if (step.type === "tool_calls") return { ...step, calls: step.calls.map(shapeCall) };
+  return shapeCall(step);
+}
+
+/**
  * Fail LOUD at startup on a malformed script step (P2-T18): a bad step is
  * author error in the scenario definition, and discovering it mid-stream would
  * either crash the request handler or replay a nonsense frame. An empty
@@ -395,6 +793,40 @@ function assertScriptShape(script) {
       } else if (step.type !== "text" && step.type !== "hang") {
         throw new TypeError(`mock-llm: ${where} has unknown step type '${String(step.type)}'`);
       }
+      // T12b-D6 anchor gate validation — LOUD at startup, never at replay time:
+      // an `anchorText` without its own `holdText` would make the held replay an
+      // empty turn, and an `anchorText` with nothing to anchor on (empty string)
+      // would hold nothing. Both are authoring mistakes, so they throw here.
+      if (step.anchorText !== undefined) {
+        if (typeof step.anchorText !== "string" || step.anchorText.length === 0) {
+          throw new TypeError(`mock-llm: ${where}.anchorText must be a non-empty string`);
+        }
+        if (typeof step.holdText !== "string" || step.holdText.length === 0) {
+          throw new TypeError(`mock-llm: ${where}.anchorText needs a non-empty holdText to replay while held`);
+        }
+      }
+      // ARB-3 §Q2 all-of anchor — LOUD at startup, same discipline as `anchorText`:
+      // a non-empty array of non-empty needles, each needing the held replay to carry
+      // its own `holdText` (an empty needle would hold nothing, a missing holdText
+      // would make the held turn an empty turn). An EMPTY array is author error too:
+      // "wait for all zero of these" never parks a step — it would release instantly
+      // and pretend the all-of gate exists.
+      if (step.anchorTexts !== undefined) {
+        if (!Array.isArray(step.anchorTexts) || step.anchorTexts.length === 0) {
+          throw new TypeError(`mock-llm: ${where}.anchorTexts must be a non-empty array of non-empty strings`);
+        }
+        for (const [needleIndex, needle] of step.anchorTexts.entries()) {
+          if (typeof needle !== "string" || needle.length === 0) {
+            throw new TypeError(`mock-llm: ${where}.anchorTexts[${needleIndex}] must be a non-empty string`);
+          }
+        }
+        if (typeof step.holdText !== "string" || step.holdText.length === 0) {
+          throw new TypeError(`mock-llm: ${where}.anchorTexts needs a non-empty holdText to replay while held`);
+        }
+      }
+      if (step.anchorText === undefined && step.anchorTexts === undefined && step.holdText !== undefined) {
+        throw new TypeError(`mock-llm: ${where}.holdText is only meaningful together with anchorText`);
+      }
     }
   }
 }
@@ -412,6 +844,33 @@ function assertScriptShape(script) {
  * Same single ROLE_MARKER rule, no second rule. A request with neither still
  * returns undefined and is 400'd with the pre-existing message.
  */
+/**
+ * T7-B5 — WHY a request was unroutable, in bytes. Archived into the rejection
+ * ledger only (never on the accepted path), so no pre-existing behaviour moves.
+ * It answers the question a `mock_role_missing` 400 cannot answer alone: did the
+ * persona ride a top-level `system`, an in-history `system` row, a `developer`
+ * row (which detectRole deliberately does NOT scan), or nothing at all?
+ */
+function systemPreviewOf(body) {
+  const flatten = (value) => (typeof value === "string"
+    ? value
+    : Array.isArray(value)
+      ? value.map((block) => (typeof block === "string" ? block : block?.text ?? "")).join(" ")
+      : "");
+  const parts = [];
+  if (body?.system !== undefined) parts.push(flatten(body.system));
+  const messages = Array.isArray(body?.messages) ? body.messages : [];
+  const systemish = messages.filter((m) => m?.role === "system" || m?.role === "developer");
+  for (const message of systemish) parts.push(flatten(message.content));
+  const text = parts.join(" ␤ ");
+  return {
+    hasSystemField: body?.system !== undefined,
+    systemishRows: systemish.length,
+    messageRoles: [...new Set(messages.map((m) => m?.role))].join(","),
+    preview: text.slice(0, 240),
+  };
+}
+
 function detectRole(body) {
   const messages = body !== null && typeof body === "object" ? body.messages : undefined;
   if (Array.isArray(messages)) {

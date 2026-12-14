@@ -150,7 +150,11 @@ export interface WorkContextParams {
   readonly blocks: StaticTextBlocks
   readonly sessionId: string
   readonly timestamp: string
-  /** 会话的工作区根（上游 `ctx.directory`；DSH = `session.header.cwd`）。 */
+  /**
+   * 会话的工作区根（上游 `ctx.directory`）。**由调用方传入**，本模块不读会话身份：
+   * T2a 之后调用方给的是 effective cwd（0.2.2-rc.2 = `workingDirectory.ensure(agent,
+   * signal)` 的返回值；当前 pin 的 0.2.0-rc.2 无该服务 = `session.header.cwd` 回退）。
+   */
   readonly directory: string
   /** 上游 `activeAgent`：本移植恒为 `'atlas'`（激活目标）。 */
   readonly activeAgent: string

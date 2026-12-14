@@ -38,8 +38,14 @@
 // `maxMembers`：可选；给了就必须是 1..MAX_TEAM_MEMBERS 的整数（收紧臂）。
 // 0 / 负数 / 非整数 / >8 / 非 number / config 不是 plain object——全部具名
 // issue，不静默回落默认值（回落 = 把坏配置洗成好挂载）。
+// `runtimeShape`（F1 · ARB-4 C2 裁定删除）：消费面 shape 判定退役后 row 上
+// 不再有显式 shape 声明面——单形世界无二义可声明。给了 `runtimeShape` 现在
+// 落进下面的 unknown-token 拒绝臂（"v1 knows only 'maxMembers'"），坏配置照旧
+// 具名 issue，不放行、不静默吞。
 
 import { MAX_TEAM_MEMBERS } from './team-spec.ts'
+
+// F1 (ARB-4 C2)：`TeamRowRuntimeShape` 随消费面 shape 声明面退役。
 
 /** row Config 的校验后形状（apply 之后全进程唯一）。 */
 export interface TeamRowConfig {
@@ -77,6 +83,9 @@ export function validateTeamRowConfig(config: unknown): ValidateOutcome {
       })
     }
   }
+  // F1 (ARB-4 C2)：'runtimeShape' 不再是合法域——上面的 unknown-token 臂
+  // 统一具名拒（含 'child-preset'/'legacy' 任何值）；把坏配置洗成好挂载
+  // 是这类 schema 的第一反模式。
   if (issues.length > 0) return { ok: false, issues }
   return {
     ok: true,

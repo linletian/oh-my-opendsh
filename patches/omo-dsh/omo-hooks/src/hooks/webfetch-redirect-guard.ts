@@ -163,12 +163,29 @@
 // model-chosen private endpoint is never contacted by this listener (the
 // regression suite pins "zero fetch calls" for loopback / RFC1918 / link-local).
 //
-// The refusal is deliberately NOT rendered as a deny. DSH's own provider is the
-// authority that refuses such a URL (`WEB_BLOCKED_URL`, `WEB_REDIRECT_BLOCKED`)
-// with a message this port has no business paraphrasing; the B half therefore
-// fails OPEN on a policy refusal and lets that authority speak. The security
-// property is not "the model is told no" — native already does that — it is
-// "this listener never reaches the destination first".
+// The refusal IS rendered as a deny now (F2, ARB-4 C1 — this paragraph used to
+// promise the opposite). The old text kept native as "the authority that refuses
+// such a URL" and failed OPEN on every policy refusal; that premise was
+// overturned by the rc.2 fetch provider, which performs NO destination-address
+// policy at all — its README states the tools can reach private networks and
+// points policy authors at `tools/pre-execute`. The swallowed refusal was
+// therefore a LIVE private request: the e2e fixture really answered
+// `/redirect-me`, `/plain` and `/final` (final-head verdict, three red legs).
+// The B half now DENIES any gate verdict before native dispatch: reason text =
+// marker + requested URL + the gate's own sentence (`non-public IP address`
+// included) + remedy (`buildPolicyDenyReason`), and the pairing WeakMap works
+// the same way as the redirect deny's. The gate throws BEFORE the offending
+// request, so the deny is zero-request by construction. A resolution FAILURE is
+// fail-CLOSED too (unverified = refused; trade-off registered on
+// {@link resolvePublicAddresses}). What still fails open, and ONLY this: raw
+// TRANSPORT noise out of the probe, which is reachable only AFTER the hop was
+// validated PUBLIC — no adjudicated-private target is ever handed to native.
+// RESIDUAL, registered not hidden: on that arm (and on every PASS of a public
+// hostname) native re-resolves the hostname with its own unpinned lookup, so a
+// public→private DNS rebinding is NOT closed by this fix; it needs upstream's
+// pinned-connect policy or a controlled provider. This fix pins the measured
+// class — a target already adjudicated non-public receives ZERO requests —
+// and claims nothing beyond it.
 //
 // RESIDUALS, recorded rather than hidden:
 //   * DNS re-resolution (TOCTOU) — CLOSED for this listener's own probe
@@ -183,11 +200,18 @@
 //     per probe.
 //     WHAT REMAINS REGISTERED after this fix:
 //       (i) site-custom NAT64 prefixes, still unmirrored — see the next bullet;
-//       (ii) the tool fetch itself still resolves independently through the
-//            NATIVE provider's own pinned lookup (unchanged by this port), so
-//            the guard's probe and the real fetch remain two separate
-//            resolutions. That is by design: native is the authority for the
-//            model's fate, and this listener only ever adds advisory depth.
+//       (ii) THE NATIVE SECOND RESOLUTION (F2's honest boundary): when a
+//            PUBLIC hostname passes the gate, the native fetch still resolves
+//            that hostname AGAIN with its own unpinned rc.2 lookup — so a
+//            public→private DNS REBINDING between the guard's gate and the
+//            native connect is NOT closed by this fix. Nor is the pass-through
+//            transport-error arm (see `decideWebFetchRedirectDeny`). What F2
+//            DOES close, mechanically: a target the gate has ALREADY
+//            adjudicated non-public (literal, DNS answer, mixed set, blocked
+//            hop) now DENIES pre-execute — zero native dispatch, zero requests.
+//            Full rebinding closure needs upstream's pinned-connect policy or a
+//            controlled provider; this file's fix claims the adjudicated class
+//            and nothing beyond it.
 //   * Proxy environment configuration is NOT mirrored. The probe transport is
 //     undici's own `fetch` with an explicit per-hop pinned `Agent`, so it ignores
 //     `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` and also `NODE_USE_ENV_PROXY=1`
@@ -627,10 +651,11 @@ export async function createPinnedDispatcher(
  * the origin. `code` reuses the native `WebError` vocabulary
  * (dsh-web-fetch-http/lib/index.js) so the correspondence stays greppable.
  *
- * The B half catches this exactly like any other pre-resolution failure and
- * fails open (see the header): the native provider remains the single authority
- * that renders the refusal, and the guard's only job is to never reach the
- * destination first.
+ * The B half DENIES on this (F2, ARB-4 C1): the guard's gate has adjudicated
+ * the call, so the guard speaks — marker + URL + this sentence + remedy
+ * ({@link buildPolicyDenyReason}); native gets no dispatch. The old text kept
+ * native as "the single authority that renders the refusal", which rc.2's
+ * unrestricted fetch provider overturned.
  */
 export class WebFetchRedirectPolicyError extends Error {
   readonly code: WebFetchRedirectPolicyErrorCode
@@ -973,9 +998,29 @@ export async function resolvePublicAddresses(
 ): Promise<readonly PublicRedirectAddress[]> {
   const unbracketed = stripIpv6Brackets(hostname)
   const literalFamily = isIP(unbracketed)
-  const resolved = literalFamily === 0
-    ? await raceWithSignal(resolver(unbracketed, { all: true, order: 'verbatim' }), signal)
-    : [{ address: unbracketed, family: literalFamily }]
+  let resolved: readonly { address: string; family: number }[]
+  if (literalFamily === 0) {
+    // F2 (ARB-4 C1): a FAILED lookup is fail-CLOSED here, not raw transport
+    // noise. An unresolvable hostname is an UNVERIFIED destination, and the
+    // listener that fails open on it hands an unverified URL back to a native
+    // provider that (rc.2) performs NO address policy of its own — its README
+    // says so. Registering the trade-off (deliberate): a public hostname whose
+    // lookup transiently fails is denied at pre-execute instead of reaching the
+    // native provider's own error text; retry is the remedy, and no request
+    // ever went out either way — the deny costs an attempt, not a socket.
+    try {
+      resolved = await raceWithSignal(resolver(unbracketed, { all: true, order: 'verbatim' }), signal)
+    } catch (error) {
+      if (error instanceof WebFetchRedirectPolicyError) throw error // WEB_ABORTED keeps its own code
+      throw new WebFetchRedirectPolicyError(
+        'WEB_PROVIDER_ERROR',
+        `hostname "${hostname}" could not be resolved: ${error instanceof Error ? error.message : String(error)}`,
+        { cause: error },
+      )
+    }
+  } else {
+    resolved = [{ address: unbracketed, family: literalFamily }]
+  }
 
   if (resolved.length === 0) {
     throw new WebFetchRedirectPolicyError(
@@ -1067,8 +1112,11 @@ export function isSameOriginUrl(a: URL, b: URL): boolean {
  *
  * A policy refusal (non-public destination / cross-origin target / invalid URL)
  * REJECTS with {@link WebFetchRedirectPolicyError} BEFORE the offending request
- * is issued; the B half fails open on it (see the header), so the native
- * provider stays the authority that refuses the URL to the model.
+ * is issued; since F2 (ARB-4 C1) the B half DENIES on it (see
+ * {@link decideWebFetchRedirectDeny}) — the plugin names the refusal and the call
+ * ends BEFORE native dispatch, zero-request by construction. Only the post-gate
+ * transport-error arm still fails open; the rebinding residual sits on the
+ * header's RESIDUALS (ii).
  *
  * @param params - the URL, plus upstream's `timeoutSeconds` knob when a caller
  *   sets it. `RedirectResolutionParams` has NO `format` knob (the format was
@@ -1164,7 +1212,22 @@ export async function resolveWebFetchRedirects(
     // then require the SAME origin as the hop that produced it. Both checks run
     // BEFORE the next request, so a cross-origin or malformed Location is never
     // dialled. The next iteration's address gate covers the same-origin target.
-    const target = validateRedirectUrl(resolveRedirectLocation(currentUrlText, location))
+    // A Location that will not even PARSE is a gate verdict too (F2: the
+    // fail-closed direction turns the raw WHATWG throw into a policy code so
+    // the B half denies it instead of failing open on what is not transport
+    // noise — the offending next-hop is still zero-request: the throw happens
+    // before the loop's next iteration, hence before any dial of the target).
+    let target: URL
+    try {
+      target = validateRedirectUrl(resolveRedirectLocation(currentUrlText, location))
+    } catch (error) {
+      if (error instanceof WebFetchRedirectPolicyError) throw error
+      throw new WebFetchRedirectPolicyError(
+        'WEB_INVALID_URL',
+        `redirect Location "${location}" is not a resolvable URL`,
+        { cause: error },
+      )
+    }
     if (!isSameOriginUrl(target, currentUrl)) {
       throw new WebFetchRedirectPolicyError(
         'WEB_REDIRECT_BLOCKED',
@@ -1306,9 +1369,31 @@ export function buildNativePolicyPassthrough(nativeText: string, url?: string): 
 }
 
 /**
+ * The F2 (ARB-4 C1) NON-PUBLIC-TARGET deny reason. The old fail-open premise —
+ * "native is the authority that refuses such a URL" — was overturned by the
+ * rc.2 provider, which performs no destination-address policy at all; a swallowed
+ * policy error therefore became a LIVE private request (the e2e fixture really
+ * answered `/redirect-me`, `/plain` and `/final`). This reason is the guard
+ * speaking FIRST: it carries {@link WEBFETCH_REDIRECT_GUARD_MARKER}, the
+ * original requested URL (the same guidance discipline
+ * {@link buildRedirectDenyReason} exists for), and the gate's own verdict
+ * verbatim — including native's mirrored `non-public IP address` sentence — so
+ * the refusal is NAMED (policy + target + remedy) in the transcript. No `Error:
+ * ` lead-in: DSH materializes a deny as ``Error: ${reason}`` (dsh-tools/lib/
+ * index.js:3134) — the prefix discipline of {@link buildRedirectDenyReason}.
+ */
+export function buildPolicyDenyReason(url: string, error: WebFetchRedirectPolicyError): string {
+  return `${WEBFETCH_REDIRECT_GUARD_MARKER}: refusing "${url}" before any request — `
+    + `${error.message} (policy code ${error.code}). This harness only permits `
+    + `web_fetch against globally reachable public addresses; re-issue web_fetch `
+    + `with a public URL, or read a local path with the file tools.`
+}
+
+/**
  * The B half's pure decision CORE: pre-resolve, then decide. `undefined` means
- * "not our call / no redirect / pre-resolution unavailable → let the waterfall
- * continue"; a decision means "refuse with a reason that names the final URL".
+ * "not our call / no redirect / post-gate transport noise → let the waterfall
+ * continue"; a decision means "refuse with a reason that names the final URL
+ * or the refused target".
  *
  * The three outcomes mirror upstream's before-half exactly:
  *   * `resolved` to the SAME url (no redirect)  → upstream returned without
@@ -1317,12 +1402,28 @@ export function buildNativePolicyPassthrough(nativeText: string, url?: string): 
  *   * `exceeded`                                → upstream stored a pending
  *     failure and let the call run, then rewrote the after-result; here DENY.
  *
- * A pre-resolution FAILURE (network error, invalid URL, aborted signal, or a
- * {@link WebFetchRedirectPolicyError}) is upstream's `catch { log(...) }` arm:
- * it must never block a legitimate fetch, so it is reported as `undefined`
- * (fail open). The policy refusal belongs in that arm on purpose — the guard
- * refuses to PROBE a non-public / cross-origin target, but the user-visible
- * refusal stays the native provider's (see the header).
+ * A {@link WebFetchRedirectPolicyError} is now DENIED, not swallowed (F2,
+ * ARB-4 C1): the old catch returned `undefined` on every refusal and handed the
+ * call to the native provider — sound only while native enforced the same
+ * address policy. rc.2's fetch provider does not (its README: no destination
+ * restriction; `tools/pre-execute` is where the provider points policy
+ * authors), so the swallowed refusal was a private-network fetch. Any verdict
+ * the gate renders — non-public destination, blocked credentials, invalid URL,
+ * unresolvable hostname (fail-closed, see {@link resolvePublicAddresses}),
+ * blocked cross-origin hop, aborted resolution — therefore ends the call
+ * BEFORE native dispatch; the gate throws before the offending request, so the
+ * deny is zero-request by construction.
+ *
+ * What still fails open, and only this: a TRANSPORT error out of the probe
+ * (raw fetch/dispatcher noise). A post-gate transport error means the hop it
+ * failed on had already been validated PUBLIC — no adjudicated-private target
+ * is handed to native by this arm. RESIDUAL, registered not hidden: on that
+ * arm native resolves the hostname AGAIN with its own unpinned lookup, so a
+ * public→private DNS rebinding between this gate and the native fetch is NOT
+ * closed by this fix; closing it needs upstream's pinned-connect policy or a
+ * controlled provider/network isolation. This makes no claim that every SSRF
+ * class is closed — it pins the measured one: a target ALREADY adjudicated
+ * non-public receives zero requests.
  *
  * @param exec - the live execution object the waterfall handed over.
  * @param fetchImpl - the pre-resolution transport; defaults to
@@ -1349,9 +1450,20 @@ export async function decideWebFetchRedirectDeny(
   let resolution: RedirectResolutionResult
   try {
     resolution = await resolveWebFetchRedirects({ url }, fetchImpl, signal, resolver)
-  } catch {
-    // Fail open: an unreachable/invalid/non-public URL is the tool's business,
-    // not ours — and the guard has already NOT probed it.
+  } catch (error) {
+    if (error instanceof WebFetchRedirectPolicyError) {
+      // F2 (ARB-4 C1): the gate SPOKE — deny, naming the target and the fact.
+      // The old `return undefined` on this arm was the fail-open that made the
+      // private-target e2e red; its premise ("native refuses this URL anyway")
+      // no longer holds on rc.2. (Negative proof 2026-12-10: neutering THIS
+      // line reproduces the original red exactly — fixtureHits answer
+      // `/redirect-me` + `/plain` + `/final`; see
+      // .omo/evidence/p65t12b/f2/e2e-negative-proof-mutated.log.)
+      return { kind: 'deny', reason: buildPolicyDenyReason(url, error) }
+    }
+    // Fail open — but ONLY for post-gate transport noise, and ONLY because the
+    // hop that failed had already been validated public by the gate; the
+    // rebinding residual is registered above and in the header's RESIDUALS.
     return undefined
   }
 

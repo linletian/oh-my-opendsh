@@ -129,6 +129,9 @@ export interface CommandsRegistrationContext extends SkillRegistrationContext {
   }
   /** cordis's fiber-scoped effect collector — used only to adopt a returned disposer. */
   readonly effect?: (execute: () => CommandDisposer | void) => unknown
+  // F1 (ARB-4 C2): the OPTIONAL `inject(['omoRuntimeShape'])` face RETIRED —
+  // in the single-form world omo-commands consumes no shape service; the skill
+  // sweep always serves the rewritten activation copy (skills.ts).
   /**
    * Cordis's OPTIONAL service lookup (`Context#get`), used by `/stop-continuation`
    * to reach the `omoStopContinuation` guard published by the omo-hooks plugin
@@ -398,6 +401,12 @@ export function runCommandRegistrations(
  * the bodies are then served from memory by `ctx.skills.get`, which is why the
  * command path never reads the vendor tree itself.
  */
+// F1 (ARB-4 C2) · 消费面退役：`consumedRuntimeShape` stash 与
+// `inject(['omoRuntimeShape'])` 回调（含 `runtime shape degraded` / NOTE
+// 话术）整体删除——三插件在 apply 期快照 shape holder、probe settle 后无人
+// 再消费（ARB-4 `default-path-team-run2` 实锤）；单形世界的技能注册恒为
+// activation 形文案（skills.ts），本文件不再读 shape 服务。
+
 export function apply(ctx: CommandsRegistrationContext): void {
   const log = (line: string): void => {
     console.log(line)

@@ -124,3 +124,30 @@ describe('P5-T14 row Config — the live consumption chain', () => {
     if (!nine.ok) expect(nine.message).toContain('exceeds max 8 members.')
   })
 })
+
+// ── F1 (ARB-4 C2) · runtimeShape 声明面退役 ─────────────────────────────────
+describe('F1 (ARB-4 C2) team row Config runtimeShape — 声明面已删（单形无二义）', () => {
+  it('every runtimeShape value is now an UNKNOWN token, named and rejected', () => {
+    // 消费面退役后 row 不再认识 runtimeShape——任何值（含曾经的唯一合法
+    // token）都落进 unknown-token 臂，具名 issue，不放行、不静默吞。
+    for (const bad of ['child-preset', 'auto', 'pending', 'failed', 'legacy', 'LEGACY', 'Child-Preset', '', 1, null, true, {}]) {
+      const out = validateTeamRowConfig({ runtimeShape: bad })
+      expect(out.ok, `token ${JSON.stringify(bad)} must be rejected`).toBe(false)
+      if (!out.ok) expect(out.issues[0]!.message).toContain("unknown team row config field 'runtimeShape'")
+    }
+    // 构造面同判（doctor-lite 臂）：unknown token 构造即 TypeError。
+    expect(() => new Config({ runtimeShape: 'child-preset' })).toThrow(TypeError)
+    // ~standard 面同判（cordis 宿主臂）：三臂一个判定核。
+    const std = Config['~standard'].validate({ runtimeShape: 'child-preset' })
+    expect('issues' in std).toBe(true)
+  })
+
+  it('maxMembers survives unchanged and the singleton never carries a shape key', () => {
+    const ok = validateTeamRowConfig({ maxMembers: 3 })
+    expect(ok).toEqual({ ok: true, value: { maxMembers: 3 } })
+    setTeamRowConfig({ maxMembers: 3 })
+    expect(currentTeamRowConfig().maxMembers).toBe(3)
+    expect('runtimeShape' in currentTeamRowConfig()).toBe(false)
+    expect(() => setTeamRowConfig({ runtimeShape: 'child-preset' })).toThrow(TypeError)
+  })
+})

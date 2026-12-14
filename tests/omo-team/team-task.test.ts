@@ -72,7 +72,15 @@ async function activeTeam(): Promise<{ store: TeamStateStore; teamRunId: string 
   return { store, teamRunId: state.teamRunId }
 }
 
-describe('P5-T8b team_task_create — 薄壳写入与闸', async () => {
+// CI-TIMEOUT-MARGIN (CITO-1): these suites await REAL async dispatch (settle /
+// claim / release / cold-resume). On the CI runner the same test that runs in
+// hundreds of ms locally stalled past the 5000ms vitest default (push run
+// 48305942456 gate 2: 10 red, 5001-6478ms). The ceiling is raised to 20_000ms
+// = 4x the default on EVERY top-level suite here; ceilings only - no judgement,
+// no assertion, no test name is touched. vitest 4.1.11 propagates a suite
+// option to every test it collects (runner: inherit repeats, retry, timeout
+// from suite), so one option per top-level describe covers the whole file.
+describe('P5-T8b team_task_create — 薄壳写入与闸', { timeout: 20_000 }, async () => {
   it('lead creates: pending/blocks=[] verbatim, task file lands under the run dir', async () => {
     const { store, teamRunId } = await activeTeam()
     const task = await executeTeamTaskCreate(
@@ -130,7 +138,7 @@ describe('P5-T8b team_task_create — 薄壳写入与闸', async () => {
   })
 })
 
-describe('P5-T8b team_task_list / get — 读面直通上游形', async () => {
+describe('P5-T8b team_task_list / get — 读面直通上游形', { timeout: 20_000 }, async () => {
   it('list is id-ascending, filters by status/owner ONLY (no ready), skips malformed leniently', async () => {
     const { store, teamRunId } = await activeTeam()
     await executeTeamTaskCreate({ teamRunId, subject: 'a', description: 'a' }, { agent: makeAgent(LEAD) }, { store })
@@ -169,7 +177,7 @@ describe('P5-T8b team_task_list / get — 读面直通上游形', async () => {
   })
 })
 
-describe('P5-T8b team_task_update — claimed 岔口与错误族冒泡', async () => {
+describe('P5-T8b team_task_update — claimed 岔口与错误族冒泡', { timeout: 20_000 }, async () => {
   it('status claimed routes to vendored claimTask (owner=sender, claimedAt set; lead claims as sentinel)', async () => {
     const { store, teamRunId } = await activeTeam()
     await executeTeamTaskCreate({ teamRunId, subject: 'x', description: 'y' }, { agent: makeAgent(LEAD) }, { store })
@@ -254,7 +262,7 @@ describe('P5-T8b team_task_update — claimed 岔口与错误族冒泡', async (
   })
 })
 
-describe('P5-T8b registerTeamTaskSurface — 四件双面安装', async () => {
+describe('P5-T8b registerTeamTaskSurface — 四件双面安装', { timeout: 20_000 }, async () => {
   function makeCtx() {
     const listeners: Array<(payload: { agent: unknown }) => unknown> = []
     const ctx = {

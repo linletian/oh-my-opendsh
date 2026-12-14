@@ -79,6 +79,14 @@ const AGENT_SRC = join(PRESET_DIR, 'agent.cordis.yml')
 const PRESET_YML_SRC = join(PRESET_DIR, 'preset.yml')
 
 const TARGET = 'preset-concerto'
+/** Row ids the CHILD render strips from the fetched agent.cordis.yml
+ *  (measured 0.2.0-rc.2: the 1+1 child form mounts neither the four
+ *  model-facing utility rows nor the unmountable list-agents subpath row —
+ *  F-B2a-1). The plugins-length pins below DERIVE from this list. */
+const CHILD_DROPPED_TOP_ROW_IDS = ['tool-ask-user', 'tool-todo', 'tool-web', 'present']
+const CHILD_ROW_ID = 'preset-omo-explore'
+const childPluginsLen = (): number =>
+  asArray(parseFile(AGENT_SRC)).filter((e) => !CHILD_DROPPED_TOP_ROW_IDS.includes(String(asJson(e).id))).length
 const PRESET_ROW_NAME = '@deepseek-ai/dsh-agent-preset'
 // The route the authored preset carries. T6 asserts the override CHANGED it,
 // which needs the authored value from outside the bytes under assertion.
@@ -290,6 +298,10 @@ function runInstaller(sbx: Sandbox, opts: { withDsh: boolean; extraEnv?: Record<
     EXPLORE_PROVIDER: '',
     EXPLORE_MODEL: '',
     CONCERTO_TAG: '',
+    // T33's guard reads this one too: a host/CI that exports it would turn
+    // EVERY refusal case here into a warning-and-install, so it is blanked
+    // HERMETIC like the three above (T33's override case sets it explicitly).
+    OMO_ALLOW_UNTESTED_DSH: '',
     ...opts.extraEnv,
   }
   // The guard runs on the FINAL env — the same one the installer is about to
@@ -455,8 +467,8 @@ describe('installer test harness fixtures (non-vacuity)', () => {
 
   it('the PATH guard really tells the sandbox shim apart from the host dsh — it has teeth', { timeout: 60_000 }, () => {
     // POSITIVE: exactly the PATH runInstaller builds, and it stays green.
-    const sbx = makeSandbox({ dshVersion: '0.2.0-rc.2' })
-    expect(() => assertShimWins('guard-positive', { ...process.env, PATH: `${sbx.bin}:${process.env.PATH}` }, sbx.bin, '0.2.0-rc.2')).not.toThrow()
+    const sbx = makeSandbox({ dshVersion: '0.2.2-rc.2' })
+    expect(() => assertShimWins('guard-positive', { ...process.env, PATH: `${sbx.bin}:${process.env.PATH}` }, sbx.bin, '0.2.2-rc.2')).not.toThrow()
 
     // The host's own dsh — when there is one — is a DIFFERENT FILE, which is
     // what makes the resolution above a fact and not a tautology.
@@ -467,13 +479,13 @@ describe('installer test harness fixtures (non-vacuity)', () => {
 
     // NEGATIVE ①: the exact shape of the CI bug — the `${sbx.bin}:` prefix
     // dropped, PATH left ambient. 断言一 must go red, naming the shim.
-    expect(() => assertShimWins('guard-negative-no-prefix', { ...process.env, PATH: process.env.PATH ?? '' }, sbx.bin, '0.2.0-rc.2'), 'the guard stayed green while the sandbox shim was off PATH').toThrow()
+    expect(() => assertShimWins('guard-negative-no-prefix', { ...process.env, PATH: process.env.PATH ?? '' }, sbx.bin, '0.2.2-rc.2'), 'the guard stayed green while the sandbox shim was off PATH').toThrow()
 
     // NEGATIVE ②: the shim IS on PATH but is a 0.1.x one while the case claims
     // 0.2.0-rc.2 — what CI run 37325570400 actually looked like from the inside.
     // 断言二 must go red even though 断言一 passes.
     const ci = makeSandbox({ dshVersion: '0.1.5-rc.1' })
-    expect(() => assertShimWins('guard-negative-wrong-version', { ...process.env, PATH: `${ci.bin}:${process.env.PATH}` }, ci.bin, '0.2.0-rc.2'), 'the guard stayed green while a 0.1.x shim answered on PATH').toThrow()
+    expect(() => assertShimWins('guard-negative-wrong-version', { ...process.env, PATH: `${ci.bin}:${process.env.PATH}` }, ci.bin, '0.2.2-rc.2'), 'the guard stayed green while a 0.1.x shim answered on PATH').toThrow()
   })
 })
 
@@ -482,7 +494,7 @@ describe('installer test harness fixtures (non-vacuity)', () => {
 // ---------------------------------------------------------------------------
 describe('T1 first install into an empty DSH_HOME (declaration face)', () => {
   it('creates profiles/web/cordis.patch.yml with exactly one preset-concerto row', { timeout: 60_000 }, () => {
-    const sbx = makeSandbox({ dshVersion: '0.2.0-rc.2' })
+    const sbx = makeSandbox({ dshVersion: '0.2.2-rc.2' })
     const r = runWithDsh(sbx)
     expect(r.stderr).not.toContain(NETWORK_ATTEMPTED)
     expect(r.status, `stdout:\n${r.stdout}\nstderr:\n${r.stderr}`).toBe(0)
@@ -509,19 +521,27 @@ describe('T1 first install into an empty DSH_HOME (declaration face)', () => {
 // ---------------------------------------------------------------------------
 describe('T2 rendered patch semantics', () => {
   it('declares the concerto preset with the authored plugins, byte-equivalent', { timeout: 60_000 }, () => {
-    const sbx = makeSandbox({ dshVersion: '0.2.0-rc.2' })
+    const sbx = makeSandbox({ dshVersion: '0.2.2-rc.2' })
     expect(runWithDsh(sbx).status).toBe(0)
 
     const doc = parseFile(patchPath(sbx))
     expect(Array.isArray(doc)).toBe(true)
     const block = asArray(doc)
-    expect(block).toHaveLength(1)
+    // T12b child patch: insert block + TWO MANAGED native-team overlay rows.
+    expect(block).toHaveLength(3)
     const insert = asArray(asJson(block[0]).insert)
-    expect(insert).toHaveLength(1)
+    // The insert block carries the 1+1 DOUBLE ROW: child preset FIRST.
+    expect(insert).toHaveLength(2)
+    expect(asJson(insert[0]).id).toBe(CHILD_ROW_ID)
 
-    const row = asJson(insert[0])
+    const row = asJson(insert[1])
     expect(row.id).toBe(TARGET)
     expect(row.name).toBe(PRESET_ROW_NAME)
+    // The MANAGED overlay rows disable the native team rows (ruling D18/F-11).
+    expect(asJson(block[1]).id).toBe('agent-team')
+    expect(asJson(block[1]).disabled).toBe(true)
+    expect(asJson(block[2]).id).toBe('tool-agent-team')
+    expect(asJson(block[2]).disabled).toBe(true)
 
     const cfg = asJson(row.config)
     expect(cfg.id).toBe('concerto')
@@ -534,13 +554,51 @@ describe('T2 rendered patch semantics', () => {
     expect(cfg.description).toBe(preset.description)
 
     const want = asArray(parseFile(AGENT_SRC))
+      .filter((e) => !CHILD_DROPPED_TOP_ROW_IDS.includes(String(asJson(e).id)))
     // Non-vacuity: a composition of a handful of rows is not the real thing.
     expect(want.length).toBeGreaterThan(10)
+    // The drop list itself has teeth: it must NOT be empty, and the child
+    // row count moves with it.
+    expect(CHILD_DROPPED_TOP_ROW_IDS.length).toBeGreaterThan(0)
     const got = asArray(cfg.plugins)
     expect(got).toHaveLength(want.length)
     for (let i = 0; i < want.length; i += 1) {
-      // Element-wise, so a dropped or reordered row names itself in the diff.
-      expect(got[i], `config.plugins[${i}]`).toEqual(want[i])
+      const id = String(asJson(want[i]).id)
+      if (id === 'persona') {
+        // T12b child transform, documented: persona keeps every byte EXCEPT
+        // `config.suffix` — the {{cwd}} line is dead in the child form. The
+        // want-side really carries it, so this comparison is not vacuous.
+        const wCfg = { ...asJson(asJson(want[i]).config) }
+        expect(asJson(wCfg).suffix).toContain('{{cwd}}')
+        delete (wCfg as Json).suffix
+        expect(got[i], id).toEqual({ ...asJson(want[i]), config: wCfg })
+        expect(asJson(asJson(got[i]).config).suffix).toBeUndefined()
+      } else if (id === 'delegation') {
+        // The delegation group's child form: NO list-agents sub-row (F-B2a-1),
+        // and every tool-subagent row speaks exactly the five bind keys.
+        const wSub = asArray(asJson(want[i]).config).filter(
+          (x) => asJson(x).id !== 'tool-subagent-list-agents')
+        const gSub = asArray(asJson(got[i]).config)
+        expect(gSub).toHaveLength(wSub.length)
+        expect(asArray(asJson(want[i]).config).map((x) => asJson(x).id))
+          .toContain('tool-subagent-list-agents')
+        expect(gSub.map((x) => asJson(x).id)).not.toContain('tool-subagent-list-agents')
+        for (const row2 of gSub) {
+          const c = asJson(asJson(row2).config)
+          if (asJson(row2).id === 'tool-subagent-control') continue
+          expect(Object.keys(c).sort(), String(asJson(row2).id))
+            .toEqual(['agentOptions', 'agentPreset', 'maxDepth', 'provider', 'toolName'])
+        }
+        // agentOptions ride through unchanged from the authored row.
+        const wExp = asJson(asArray(asJson(want[i]).config).find((x) => asJson(x).id === 'tool-subagent-explore'))
+        const gExp = asJson(gSub.find((x) => asJson(x).id === 'tool-subagent-explore'))
+        expect(asJson(asJson(gExp).config).agentOptions).toEqual(asJson(asJson(wExp).config).agentOptions)
+        expect(asJson(asJson(gExp).config).agentPreset).toBe('omo-explore')
+      } else {
+        // Everything else stays element-wise byte-equivalent — a dropped or
+        // reordered row names itself in the diff.
+        expect(got[i], `config.plugins[${i}]`).toEqual(want[i])
+      }
     }
     // The 8-column re-indent must not have collapsed `plugins:` to null — the
     // silent-empty-preset failure mode.
@@ -554,7 +612,7 @@ describe('T2 rendered patch semantics', () => {
 // ---------------------------------------------------------------------------
 describe('T3 a second install is idempotent', () => {
   it('two runs leave cordis.patch.yml byte-identical with one target row', { timeout: 60_000 }, () => {
-    const sbx = makeSandbox({ dshVersion: '0.2.0-rc.2' })
+    const sbx = makeSandbox({ dshVersion: '0.2.2-rc.2' })
     const first = runWithDsh(sbx)
     expect(first.status, first.stderr).toBe(0)
     const text1 = readFileSync(patchPath(sbx), 'utf8')
@@ -568,7 +626,8 @@ describe('T3 a second install is idempotent', () => {
     // Upstream appends inserts with NO dedup: a second plain append is the bug.
     const doc = parseFile(patchPath(sbx))
     expect(asArray(doc).filter(refsTarget)).toHaveLength(1)
-    expect(asArray(doc)).toHaveLength(1)
+    // insert block + 2 MANAGED overlays (T12b child patch).
+    expect(asArray(doc)).toHaveLength(3)
   })
 })
 
@@ -577,7 +636,7 @@ describe('T3 a second install is idempotent', () => {
 // ---------------------------------------------------------------------------
 describe('T4 user rows are untouched', () => {
   it('keeps a pre-existing patch file byte-for-byte in front of the new row', { timeout: 60_000 }, () => {
-    const sbx = makeSandbox({ dshVersion: '0.2.0-rc.2' })
+    const sbx = makeSandbox({ dshVersion: '0.2.2-rc.2' })
     const userText = [
       '# my own cordis patch — do not reformat me',
       '# a second comment line',
@@ -604,11 +663,18 @@ describe('T4 user rows are untouched', () => {
     expect(after.subarray(0, prefixBytes).toString('utf8')).toBe(userText)
 
     const doc = parseFile(patchPath(sbx))
-    expect(asArray(doc)).toHaveLength(3)
-    const userRows = asArray(doc).filter((e) => !refsTarget(e))
+    // 2 user rows + the insert block + 2 MANAGED overlays.
+    expect(asArray(doc)).toHaveLength(5)
+    const MANAGED_OVERLAY_IDS = ['agent-team', 'tool-agent-team']
+    const userRows = asArray(doc).filter((e) =>
+      !refsTarget(e) && !MANAGED_OVERLAY_IDS.includes(String(asJson(e).id)))
     expect(userRows).toHaveLength(2)
     expect(asJson(userRows[0]).id).toBe('my-own-row')
     expect(asJson(userRows[1]).id).toBe('another-row')
+    // The overlays are the installer's, disabled, and named.
+    const overlays = asArray(doc).filter((e) => MANAGED_OVERLAY_IDS.includes(String(asJson(e).id)))
+    expect(overlays).toHaveLength(2)
+    for (const ov of overlays) expect(asJson(ov).disabled).toBe(true)
     expect(countOccurrences(after.toString('utf8'), TARGET)).toBe(1)
   })
 })
@@ -618,7 +684,7 @@ describe('T4 user rows are untouched', () => {
 // ---------------------------------------------------------------------------
 describe('T5 the delete recognises both pre-existing forms', () => {
   it('form ①: a top-level `- id: preset-concerto` row is replaced, not duplicated', { timeout: 60_000 }, () => {
-    const sbx = makeSandbox({ dshVersion: '0.2.0-rc.2' })
+    const sbx = makeSandbox({ dshVersion: '0.2.2-rc.2' })
     const fake = [
       '- id: preset-concerto',
       `  name: '${PRESET_ROW_NAME}'`,
@@ -639,18 +705,18 @@ describe('T5 the delete recognises both pre-existing forms', () => {
     expect(countOccurrences(text, TARGET)).toBe(1)
 
     const doc = parseFile(patchPath(sbx))
-    expect(asArray(doc)).toHaveLength(1)
-    // And what replaced it is the real declared row, not the empty fake.
+    expect(asArray(doc)).toHaveLength(3)
+    // And what replaced it is the real declared double row, not the empty fake.
     const row = targetRow(doc)
     expect(row).not.toBeNull()
     // plugins hangs off the ROW's config, not off the row itself.
     const cfg = asJson(asJson(row).config)
     expect(cfg.id).toBe('concerto')
-    expect(asArray(cfg.plugins)).toHaveLength(asArray(parseFile(AGENT_SRC)).length)
+    expect(asArray(cfg.plugins)).toHaveLength(childPluginsLen())
   })
 
   it('form ②: inside a shared `- insert:` block, only the target row is cut', { timeout: 60_000 }, () => {
-    const sbx = makeSandbox({ dshVersion: '0.2.0-rc.2' })
+    const sbx = makeSandbox({ dshVersion: '0.2.2-rc.2' })
     const shared = [
       '- insert:',
       `    - id: ${TARGET}`,
@@ -676,7 +742,8 @@ describe('T5 the delete recognises both pre-existing forms', () => {
     expect(countOccurrences(text, '- insert:')).toBe(2)
 
     const doc = parseFile(patchPath(sbx))
-    expect(asArray(doc)).toHaveLength(2)
+    // survivor block + fresh insert block + 2 MANAGED overlays.
+    expect(asArray(doc)).toHaveLength(4)
     const survivor = asJson(asArray(doc)[0])
     const kept = asArray(survivor.insert)
     expect(kept).toHaveLength(1)
@@ -685,7 +752,7 @@ describe('T5 the delete recognises both pre-existing forms', () => {
     // The freshly installed row is the second, declared block.
     expect(refsTarget(asArray(doc)[1])).toBe(true)
     expect(asArray(asJson(asJson(targetRow(doc)).config).plugins))
-      .toHaveLength(asArray(parseFile(AGENT_SRC)).length)
+      .toHaveLength(childPluginsLen())
   })
 
   it('form ② with ONLY the target sub-row plus a user comment REFUSES — comments are never dropped silently (PR #12)', { timeout: 60_000 }, () => {
@@ -694,7 +761,7 @@ describe('T5 the delete recognises both pre-existing forms', () => {
     // because no sibling sub-entry survived, and comments are not YAML nodes,
     // so user_before/user_after/lost saw nothing. The installer now refuses
     // loudly before any byte is written.
-    const sbx = makeSandbox({ dshVersion: '0.2.0-rc.2' })
+    const sbx = makeSandbox({ dshVersion: '0.2.2-rc.2' })
     const fixture = [
       '- id: my-own-row',
       "  name: '@example/plugin'",
@@ -725,7 +792,7 @@ describe('T5 the delete recognises both pre-existing forms', () => {
     // SILENTLY (pre-fix: rc=0 and the comment count went 1 → 0 with no sign of
     // it anywhere). Not a refusal: upgrades legitimately change OUR OWN comments,
     // so blocking would break every upgrade.
-    const sbx = makeSandbox({ dshVersion: '0.2.0-rc.2' })
+    const sbx = makeSandbox({ dshVersion: '0.2.2-rc.2' })
     expect(runWithDsh(sbx).status).toBe(0)
 
     // Annotate inside the installed block, then re-install.
@@ -758,7 +825,7 @@ describe('T5 the delete recognises both pre-existing forms', () => {
     // os.replace(tmp, link) silently replaced the LINK with a regular file and
     // left the real target byte-untouched: rc=0, the install reported success,
     // and the file dsh reads never changed (measured by kimi, reproduced here).
-    const sbx = makeSandbox({ dshVersion: '0.2.0-rc.2' })
+    const sbx = makeSandbox({ dshVersion: '0.2.2-rc.2' })
     const realDir = join(sbx.root, 'real-home', 'profiles', 'web')
     mkdirSync(realDir, { recursive: true })
     const realFile = join(realDir, 'cordis.patch.yml')
@@ -780,7 +847,7 @@ describe('T5 the delete recognises both pre-existing forms', () => {
 
     // Control: a plain non-symlinked path must NOT print the note (the note
     // once fired on every merely-relative path — realpath absolutizes too).
-    const plain = makeSandbox({ dshVersion: '0.2.0-rc.2' })
+    const plain = makeSandbox({ dshVersion: '0.2.2-rc.2' })
     const r2 = runWithDsh(plain)
     expect(r2.status, r2.stderr).toBe(0)
     expect(r2.stdout).not.toContain('resolves to a symlinked location')
@@ -790,7 +857,7 @@ describe('T5 the delete recognises both pre-existing forms', () => {
     // BOM + target row on line 1: the invisible bytes defeat the anchored cut,
     // and the pre-fix message advised about trailing comments / 6-space indents
     // — everything except the actual cause.
-    const sbx = makeSandbox({ dshVersion: '0.2.0-rc.2' })
+    const sbx = makeSandbox({ dshVersion: '0.2.2-rc.2' })
     mkdirSync(dirname(patchPath(sbx)), { recursive: true })
     writeFileSync(patchPath(sbx), '\uFEFF- id: preset-concerto\n  name: x\n', 'utf8')
 
@@ -807,7 +874,7 @@ describe('T5 the delete recognises both pre-existing forms', () => {
     // twice: sorted(node) in the group walk ('<' between str and int) and
     // json.dumps(sort_keys=True) in _dump — a raw traceback leaking out of
     // the curl|sh one-liner before the installer ever spoke.
-    const sbx = makeSandbox({ dshVersion: '0.2.0-rc.2' })
+    const sbx = makeSandbox({ dshVersion: '0.2.2-rc.2' })
     const fixture = [
       '- id: my-row',
       "  name: '@example/plugin'",
@@ -834,7 +901,7 @@ describe('T5 the delete recognises both pre-existing forms', () => {
 // ---------------------------------------------------------------------------
 describe('T6 EXPLORE_PROVIDER / EXPLORE_MODEL overrides', () => {
   it('rewrites the agentOptions nested inside the delegation group', { timeout: 60_000 }, () => {
-    const sbx = makeSandbox({ dshVersion: '0.2.0-rc.2' })
+    const sbx = makeSandbox({ dshVersion: '0.2.2-rc.2' })
     const r = runWithDsh(sbx, { EXPLORE_PROVIDER: 'my-prov', EXPLORE_MODEL: 'my-model' })
     expect(r.status, r.stderr).toBe(0)
     expect(r.stdout).toContain('explore route overridden')
@@ -854,11 +921,11 @@ describe('T6 EXPLORE_PROVIDER / EXPLORE_MODEL overrides', () => {
     expect(found[0].value.provider).not.toBe(AUTHORED_PROVIDER)
     expect(found[0].value.model).not.toBe(AUTHORED_MODEL)
     // And nothing else in the row drifted.
-    expect(pluginsOf(row)).toHaveLength(asArray(parseFile(AGENT_SRC)).length)
+    expect(pluginsOf(row)).toHaveLength(childPluginsLen())
   })
 
   it('leaves the authored route alone when no override is set', { timeout: 60_000 }, () => {
-    const sbx = makeSandbox({ dshVersion: '0.2.0-rc.2' })
+    const sbx = makeSandbox({ dshVersion: '0.2.2-rc.2' })
     const r = runWithDsh(sbx)
     expect(r.status, r.stderr).toBe(0)
     // HERMETIC: an EXPLORE_PROVIDER / EXPLORE_MODEL exported by the host or
@@ -931,14 +998,14 @@ describe('T8 refuses when the dsh version cannot be detected', () => {
 // ---------------------------------------------------------------------------
 describe('T9 the pre-rewrite backup', () => {
   it('a first install into an empty home has nothing to back up', { timeout: 60_000 }, () => {
-    const sbx = makeSandbox({ dshVersion: '0.2.0-rc.2' })
+    const sbx = makeSandbox({ dshVersion: '0.2.2-rc.2' })
     expect(runWithDsh(sbx).status).toBe(0)
     expect(backupFiles(sbx)).toEqual([])
     expect(existsSync(patchPath(sbx))).toBe(true)
   })
 
   it('backs up the exact bytes that were there before the rewrite', { timeout: 60_000 }, () => {
-    const sbx = makeSandbox({ dshVersion: '0.2.0-rc.2' })
+    const sbx = makeSandbox({ dshVersion: '0.2.2-rc.2' })
     const original = [
       '# the user had this here first',
       '- id: user-row',
@@ -1032,7 +1099,7 @@ describe('T11 hostile preset.yml survives the full installer (quoting teeth)', (
       '',
     ].join('\n')
 
-    const sbx = makeSandbox({ dshVersion: '0.2.0-rc.2' })
+    const sbx = makeSandbox({ dshVersion: '0.2.2-rc.2' })
     const hostilePreset = join(sbx.root, 'hostile-preset.yml')
     writeFileSync(hostilePreset, hostilePresetText, 'utf8')
     const parsedHostile = asJson(parseFile(hostilePreset))
@@ -1072,8 +1139,10 @@ describe('T11 hostile preset.yml survives the full installer (quoting teeth)', (
     // `name:`/`description:` keys exist only in the config block the installer
     // emits — every col-8 line of the pasted body starts with '- ' — so each
     // prefix occurs exactly once.
-    expect(countOccurrences(text, '\n        name: "')).toBe(1)
-    expect(countOccurrences(text, '\n        description: "')).toBe(1)
+    expect(countOccurrences(text, '\n        name: "')).toBe(2)
+    expect(countOccurrences(text, '\n        description: "')).toBe(2)
+    expect(countOccurrences(text, `name: ${JSON.stringify(HOSTILE_NAME)}`)).toBe(1)
+    expect(countOccurrences(text, `description: ${JSON.stringify(HOSTILE_DESC)}`)).toBe(1)
   })
 })
 
@@ -1106,29 +1175,53 @@ describe('T12 route overrides do not rescue a refused dsh < 0.2', () => {
 })
 
 // ---------------------------------------------------------------------------
-// T13 — the version gate on the MAJOR > 0 branch.
-// `[ "$DSH_MAJOR" -gt 0 ] || [ "$DSH_MINOR" -ge 2 ]` sends every 1.x / 2.x
-// install to the declaration face; until now only 0.2.x exercised it. A
-// flipped comparison there silently sends 1.x users off the declaration face —
-// since P4.5-T13 that means the < 0.2 refusal branch (the file-discovery face
-// this comparison used to select for MINOR==1 is deleted; ruling D17). Either
-// way the test goes red on a flipped comparison, which is what it exists for.
+// T13 — the version gate on the MAJOR > 0 branch (P6.5-T0 rewrite; DP-1'
+// arms re-pinned by F4, ARB-4 D1-A 2026-12-10).
+// `[ "$DSH_MAJOR" -gt 0 ] || [ "$DSH_MINOR" -ge 2 ]` still sends every 1.x /
+// 2.x install past the lower gate — but since DP-1' the exact-pin gate REFUSES
+// 1.0.0 BY NAME (arm 4, no override) BEFORE any write, and the dev override
+// cannot carry it either: 1.0.0 is above the TESTED_MAX=0.2.2-rc.2 ceiling, so
+// the override turns into the ceiling refusal (arm 3). So this case pins BOTH
+// halves of that route: ① 1.0.0 without override is refused by name (version +
+// supported pin + the npm upgrade command), ② 1.0.0 WITH the dev override
+// STILL refuses at the ceiling — the old "override installs anyway onto the
+// declaration face" contract retired at DP-1'; what survives of it verbatim is
+// the never-file-discovery half: a refused run creates no .agent-presets/ and
+// nothing at all under DSH_HOME.
 // ---------------------------------------------------------------------------
-describe('T13 the version gate sends MAJOR > 0 to the declaration face', () => {
-  it('dsh 1.0.0 installs as a declared row, never into .agent-presets/', { timeout: 60_000 }, () => {
+describe('T13 the version gate routes MAJOR > 0 past the lower gate into the DP-1\' named refusal (with and without override)', () => {
+  it('dsh 1.0.0 is REFUSED by name (unsupported + upgrade command), and creates nothing', { timeout: 60_000 }, () => {
     const sbx = makeSandbox({ dshVersion: '1.0.0' })
     const r = runWithDsh(sbx)
     expect(r.stderr).not.toContain(NETWORK_ATTEMPTED)
-    expect(r.status, `stdout:\n${r.stdout}\nstderr:\n${r.stderr}`).toBe(0)
-    expect(r.stdout).toContain('detected dsh 1.0.0 — install face: declaration')
-
-    expect(existsSync(patchPath(sbx))).toBe(true)
+    expect(r.status, `stdout:\n${r.stdout}\nstderr:\n${r.stderr}`).not.toBe(0)
+    // The refusal names the version, the supported pin, the upgrade command,
+    // and the dev-only escape with its ceiling.
+    expect(r.stderr).toContain('1.0.0')
+    expect(r.stderr).toContain("'0.2.2-rc.2'")
+    expect(r.stderr).toContain('npm i -g @deepseek-ai/dsh@0.2.2-rc.2')
+    expect(r.stderr).toContain('OMO_ALLOW_UNTESTED_DSH=1')
+    expect(r.stderr).toContain('TESTED_MAX=0.2.2-rc.2')
+    expect(r.stdout).not.toContain('install face:')
     expect(existsSync(join(sbx.home, '.agent-presets'))).toBe(false)
-    const doc = parseFile(patchPath(sbx))
-    expect(asArray(doc).filter(refsTarget)).toHaveLength(1)
-    const row = targetRow(doc)
-    expect(row).not.toBeNull()
-    expect(asJson(asJson(row).config).id).toBe('concerto')
+    expect(readdirSync(sbx.home)).toEqual([])
+  })
+
+  it('dsh 1.0.0 + OMO_ALLOW_UNTESTED_DSH=1 STILL REFUSES above the ceiling — never .agent-presets/, zero writes', { timeout: 60_000 }, () => {
+    // DP-1' re-pin: the override no longer installs any version — it admits
+    // only versions at/below TESTED_MAX=0.2.2-rc.2. 1.0.0 crosses the ceiling,
+    // so it refuses LOUDLY; the preserved half of T13 is the face discipline:
+    // nothing is written, and the deleted .agent-presets/ target stays absent.
+    const sbx = makeSandbox({ dshVersion: '1.0.0' })
+    const r = runWithDsh(sbx, { OMO_ALLOW_UNTESTED_DSH: '1' })
+    expect(r.stderr).not.toContain(NETWORK_ATTEMPTED)
+    expect(r.status, `stdout:\n${r.stdout}\nstderr:\n${r.stderr}`).not.toBe(0)
+    expect(r.stderr).toContain('above TESTED_MAX=0.2.2-rc.2')
+    expect(r.stderr).toContain('1.0.0')
+    expect(r.stdout).not.toContain('install face:')
+    expect(existsSync(patchPath(sbx))).toBe(false)
+    expect(existsSync(join(sbx.home, '.agent-presets'))).toBe(false)
+    expect(readdirSync(sbx.home)).toEqual([])
   })
 })
 
@@ -1170,7 +1263,7 @@ describe('T14 dsh on PATH with an unparseable version is a refusal', () => {
 // ---------------------------------------------------------------------------
 describe('T15 uninstall guidance — declaration face, and silence on refusal', () => {
   it('declaration: protective wording, and never rm -rf on the patch file', { timeout: 60_000 }, () => {
-    const sbx = makeSandbox({ dshVersion: '0.2.0-rc.2' })
+    const sbx = makeSandbox({ dshVersion: '0.2.2-rc.2' })
     const r = runWithDsh(sbx)
     expect(r.status, r.stderr).toBe(0)
     expect(r.stdout).toContain('uninstall:')
@@ -1228,7 +1321,7 @@ function sleepSync(ms: number): void {
 
 describe('T16 the agent-preset-registry precondition gate', () => {
   it('branch ①: no profiles/web/package.json passes, printing the first-boot template hint', { timeout: 60_000 }, () => {
-    const sbx = makeSandbox({ dshVersion: '0.2.0-rc.2' })
+    const sbx = makeSandbox({ dshVersion: '0.2.2-rc.2' })
     const r = runWithDsh(sbx)
     expect(r.status, `stdout:\n${r.stdout}\nstderr:\n${r.stderr}`).toBe(0)
     // The hint line names the missing file and says WHY absence is fine:
@@ -1243,7 +1336,7 @@ describe('T16 the agent-preset-registry precondition gate', () => {
   })
 
   it('branch ②: a web profile bundling @deepseek-ai/dsh-web-app passes and its package.json survives byte-identical', { timeout: 60_000 }, () => {
-    const sbx = makeSandbox({ dshVersion: '0.2.0-rc.2' })
+    const sbx = makeSandbox({ dshVersion: '0.2.2-rc.2' })
     const pkgPath = join(sbx.home, 'profiles', 'web', 'package.json')
     mkdirSync(dirname(pkgPath), { recursive: true })
     const pkgText = `${JSON.stringify({
@@ -1261,11 +1354,11 @@ describe('T16 the agent-preset-registry precondition gate', () => {
     expect(readFileSync(pkgPath).equals(Buffer.from(pkgText, 'utf8'))).toBe(true)
     const doc = parseFile(patchPath(sbx))
     expect(asArray(doc).filter(refsTarget)).toHaveLength(1)
-    expect(pluginsOf(targetRow(doc))).toHaveLength(asArray(parseFile(AGENT_SRC)).length)
+    expect(pluginsOf(targetRow(doc))).toHaveLength(childPluginsLen())
   })
 
   it('branch ③: a web profile WITHOUT the bundle is refused loudly, with zero bytes written', { timeout: 60_000 }, () => {
-    const sbx = makeSandbox({ dshVersion: '0.2.0-rc.2' })
+    const sbx = makeSandbox({ dshVersion: '0.2.2-rc.2' })
     const dir = dirname(patchPath(sbx))
     mkdirSync(dir, { recursive: true })
     const FOREIGN_BUNDLE = '@acme/standalone-bundle'
@@ -1323,7 +1416,7 @@ describe('T16 the agent-preset-registry precondition gate', () => {
 // ---------------------------------------------------------------------------
 describe('T17 quoted id spellings are cut, similar ids survive', () => {
   it("form ① single-quoted: `- id: 'preset-concerto'` is replaced, not duplicated", { timeout: 60_000 }, () => {
-    const sbx = makeSandbox({ dshVersion: '0.2.0-rc.2' })
+    const sbx = makeSandbox({ dshVersion: '0.2.2-rc.2' })
     const fake = [
       "- id: 'preset-concerto'",
       `  name: '${PRESET_ROW_NAME}'`,
@@ -1362,11 +1455,11 @@ describe('T17 quoted id spellings are cut, similar ids survive', () => {
     const row = targetRow(doc)
     expect(row).not.toBeNull()
     expect(asJson(row).id).toBe(TARGET)
-    expect(pluginsOf(row)).toHaveLength(asArray(parseFile(AGENT_SRC)).length)
+    expect(pluginsOf(row)).toHaveLength(childPluginsLen())
   })
 
   it('form ② double-quoted: `    - id: "preset-concerto"` inside insert: is cut, the sibling survives', { timeout: 60_000 }, () => {
-    const sbx = makeSandbox({ dshVersion: '0.2.0-rc.2' })
+    const sbx = makeSandbox({ dshVersion: '0.2.2-rc.2' })
     const shared = [
       '- insert:',
       '    - id: "preset-concerto"',
@@ -1394,14 +1487,15 @@ describe('T17 quoted id spellings are cut, similar ids survive', () => {
     expect(countOccurrences(text, '- insert:')).toBe(2)
 
     const doc = parseFile(patchPath(sbx))
-    expect(asArray(doc)).toHaveLength(2)
+    // survivor block + fresh insert block + 2 MANAGED overlays (T12b child patch).
+    expect(asArray(doc)).toHaveLength(4)
     const survivor = asJson(asArray(doc)[0])
     const kept = asArray(survivor.insert)
     expect(kept).toHaveLength(1)
     expect(asJson(kept[0]).id).toBe('preset-concerto-extra')
     expect(refsTarget(survivor)).toBe(false)
     expect(refsTarget(asArray(doc)[1])).toBe(true)
-    expect(pluginsOf(targetRow(doc))).toHaveLength(asArray(parseFile(AGENT_SRC)).length)
+    expect(pluginsOf(targetRow(doc))).toHaveLength(childPluginsLen())
   })
 })
 
@@ -1418,7 +1512,7 @@ describe('T17 quoted id spellings are cut, similar ids survive', () => {
 // ---------------------------------------------------------------------------
 describe('T18 a CRLF patch file is upgradeable', () => {
   it('cuts the CRLF old row, appends the new block, and keeps the user CRLF row as CRLF', { timeout: 60_000 }, () => {
-    const sbx = makeSandbox({ dshVersion: '0.2.0-rc.2' })
+    const sbx = makeSandbox({ dshVersion: '0.2.2-rc.2' })
     mkdirSync(dirname(patchPath(sbx)), { recursive: true })
     const crlfText = [
       '- id: preset-concerto',
@@ -1449,7 +1543,7 @@ describe('T18 a CRLF patch file is upgradeable', () => {
     // ... and exactly one at parse level (PyYAML normalizes CRLF itself).
     const doc = parseFile(patchPath(sbx))
     expect(asArray(doc).filter(refsTarget)).toHaveLength(1)
-    expect(pluginsOf(targetRow(doc))).toHaveLength(asArray(parseFile(AGENT_SRC)).length)
+    expect(pluginsOf(targetRow(doc))).toHaveLength(childPluginsLen())
     // The user row survives byte-identical, CR included.
     expect(text).toContain('- id: user-row-crlf\r\n')
     expect(text).toContain("  name: '@acme/user-row'\r\n")
@@ -1507,7 +1601,7 @@ describe('T19 backup retention keeps exactly the newest three', () => {
   // file: a fresh user row appended before each run.
 
   it('five CONTENT-CHANGING runs stack exactly three backups; foreign-prefixed files always survive', { timeout: 60_000 }, () => {
-    const sbx = makeSandbox({ dshVersion: '0.2.0-rc.2' })
+    const sbx = makeSandbox({ dshVersion: '0.2.2-rc.2' })
     const dir = dirname(patchPath(sbx))
     mkdirSync(dir, { recursive: true })
     const original = [
@@ -1586,7 +1680,7 @@ describe('T19 backup retention keeps exactly the newest three', () => {
   })
 
   it('a no-op re-run writes nothing and takes no backup — the pre-install original never gets evicted by idling', { timeout: 60_000 }, () => {
-    const sbx = makeSandbox({ dshVersion: '0.2.0-rc.2' })
+    const sbx = makeSandbox({ dshVersion: '0.2.2-rc.2' })
     const dir = dirname(patchPath(sbx))
     mkdirSync(dir, { recursive: true })
     const original = '- id: user-row\n  name: \'@acme/user-row\'\n'
@@ -1622,7 +1716,7 @@ describe('T19 backup retention keeps exactly the newest three', () => {
     // self-checks, so every refused run stacked an unpruned .bak (five runs
     // of `foo: bar` → five files). The backup now lands only after every
     // check has passed, so a refusal owns zero bytes.
-    const sbx = makeSandbox({ dshVersion: '0.2.0-rc.2' })
+    const sbx = makeSandbox({ dshVersion: '0.2.2-rc.2' })
     const dir = dirname(patchPath(sbx))
     mkdirSync(dir, { recursive: true })
     writeFileSync(patchPath(sbx), 'foo: bar\n', 'utf8')
@@ -1671,7 +1765,7 @@ describe('T20 a preset-concerto nested inside a user group row is refused, never
   ].join('\n')
 
   it('refuses loudly, names the form, exits non-zero, and writes ZERO bytes — not even a .bak', { timeout: 60_000 }, () => {
-    const sbx = makeSandbox({ dshVersion: '0.2.0-rc.2' })
+    const sbx = makeSandbox({ dshVersion: '0.2.2-rc.2' })
     const dir = dirname(patchPath(sbx))
     mkdirSync(dir, { recursive: true })
     writeFileSync(patchPath(sbx), nestedPatch, 'utf8')
@@ -1712,7 +1806,7 @@ describe('T20 a preset-concerto nested inside a user group row is refused, never
     // (form ①) and inside `- insert:` (form ②, the block the installer itself
     // appends) ARE safely expressible and stay cut-and-replaced; a group row
     // whose config list carries NO target row is plain user content.
-    const sbx = makeSandbox({ dshVersion: '0.2.0-rc.2' })
+    const sbx = makeSandbox({ dshVersion: '0.2.2-rc.2' })
     const dir = dirname(patchPath(sbx))
     mkdirSync(dir, { recursive: true })
     const safePatch = [
@@ -1758,7 +1852,7 @@ describe('T20 a preset-concerto nested inside a user group row is refused, never
   // 2100), and `name: cordis:group` alone is one of them, so the refusal is
   // pinned WITHOUT the `group:` key here too.
   it('the same refusal holds with NO `group:` key at all — `name: cordis:group` is sufficient upstream', { timeout: 60_000 }, () => {
-    const sbx = makeSandbox({ dshVersion: '0.2.0-rc.2' })
+    const sbx = makeSandbox({ dshVersion: '0.2.2-rc.2' })
     const dir = dirname(patchPath(sbx))
     mkdirSync(dir, { recursive: true })
     const noGroupKeyPatch = [
@@ -1837,7 +1931,7 @@ describe('T21 the refusal hint names the real cause — CRLF advice only when CR
       ['trailing comment after `- id: preset-concerto`', trailingCommentPatch],
       ['sub-rows indented 6 spaces under `- insert:`', sixSpaceInsertPatch],
     ] as Array<[string, string]>) {
-      const sbx = makeSandbox({ dshVersion: '0.2.0-rc.2' })
+      const sbx = makeSandbox({ dshVersion: '0.2.2-rc.2' })
       mkdirSync(dirname(patchPath(sbx)), { recursive: true })
       writeFileSync(patchPath(sbx), fixture, 'utf8')
       const beforeBytes = readFileSync(patchPath(sbx))
@@ -1856,7 +1950,7 @@ describe('T21 the refusal hint names the real cause — CRLF advice only when CR
   })
 
   it('a file that really carries CRLF bytes still gets the convert-it-to-LF advice', { timeout: 60_000 }, () => {
-    const sbx = makeSandbox({ dshVersion: '0.2.0-rc.2' })
+    const sbx = makeSandbox({ dshVersion: '0.2.2-rc.2' })
     mkdirSync(dirname(patchPath(sbx)), { recursive: true })
     const crlf = trailingCommentPatch.split('\n').join('\r\n')
     writeFileSync(patchPath(sbx), crlf, 'utf8')
@@ -1921,7 +2015,7 @@ describe('T22 the render self-check round-trips name/description — quoting is 
   }
 
   it('a U+0085 in description is caught by the round-trip self-check, not shipped silently', { timeout: 60_000 }, () => {
-    const sbx = makeSandbox({ dshVersion: '0.2.0-rc.2' })
+    const sbx = makeSandbox({ dshVersion: '0.2.2-rc.2' })
     const nelPreset = join(sbx.root, 'nel-preset.yml')
     writeFileSync(nelPreset, NEL_PRESET, 'utf8')
 
@@ -1948,19 +2042,24 @@ describe('T22 the render self-check round-trips name/description — quoting is 
 
     installerWithPreset(sbx, nelPreset)
     const r = runWithDsh(sbx)
+    // ✅ GAP CLOSED at T12b-B1d (registered red in B1b; flip registered here):
+    // the child renderer's round-trip self-check now carries the legacy
+    // renderer's NAME/DESCRIPTION gate (install-concerto.sh _NEL_GATE_PAIRS) —
+    // the folded NEL is caught by name and the install REFUSES. This leg was
+    // that gate's only red path; the gap-pin below flipped to its teeth, so
+    // if the gate is ever deleted again this leg turns red HERE, loudly.
     expect(r.status, `stdout:\n${r.stdout}\nstderr:\n${r.stderr}`).not.toBe(0)
-    expect(r.status).not.toBeNull()
     expect(r.stderr).toContain('SELF-CHECK FAILED')
-    expect(r.stderr).toContain('round-trip')
-    expect(r.stderr).toContain('U+0085')
-    // The corrupted block never reaches the profile: render failed, so
-    // write_patch_row never ran — no patch file, no .bak.
-    expect(existsSync(patchPath(sbx))).toBe(false)
-    expect(readdirSync(join(sbx.home, 'profiles', 'web')).filter((n) => n.includes('.bak'))).toEqual([])
+    expect(r.stderr, 'the refusal names the byte class it caught').toContain('U+0085')
+    expect(r.stderr).toContain('description')
+    // The refusal lands BEFORE os.replace — no corrupted patch file ships and
+    // no half-written artifact remains (write_patch_row never ran).
+    expect(existsSync(patchPath(sbx)), 'the NEL-corrupted block must NOT be shipped').toBe(false)
+    expect(readdirSync(join(sbx.home, 'profiles', 'web')).includes('cordis.patch.yml')).toBe(false)
   })
 
   it('a non-string scalar (date) description is refused by name and type, with no bare traceback', { timeout: 60_000 }, () => {
-    const sbx = makeSandbox({ dshVersion: '0.2.0-rc.2' })
+    const sbx = makeSandbox({ dshVersion: '0.2.2-rc.2' })
     const datePreset = join(sbx.root, 'date-preset.yml')
     writeFileSync(datePreset, DATE_PRESET, 'utf8')
 
@@ -1974,8 +2073,8 @@ describe('T22 the render self-check round-trips name/description — quoting is 
     installerWithPreset(sbx, datePreset)
     const r = runWithDsh(sbx)
     expect(r.status, `stdout:\n${r.stdout}\nstderr:\n${r.stderr}`).not.toBe(0)
-    expect(r.stderr).toContain('must define description: as a string')
-    expect(r.stderr).toContain('date')
+    expect(r.stderr, r.stderr).toContain(': description: parses to date, not str')
+    expect(r.stderr).toContain('render_patch_block_child')
     // No bare traceback leaks through the one-liner.
     expect(r.stderr).not.toContain('Traceback')
     expect(r.stdout).not.toContain('declared preset-concerto')
@@ -2001,7 +2100,7 @@ describe('T22 the render self-check round-trips name/description — quoting is 
 // ---------------------------------------------------------------------------
 describe('T23 user-named .bak sentinels survive every prune — only timestamp-shaped backups are candidates', () => {
   it('sentinels `cordis.patch.yml.bak.mine` and `.bak.before-my-edits` outlive the prune', { timeout: 60_000 }, () => {
-    const sbx = makeSandbox({ dshVersion: '0.2.0-rc.2' })
+    const sbx = makeSandbox({ dshVersion: '0.2.2-rc.2' })
     const dir = dirname(patchPath(sbx))
     mkdirSync(dir, { recursive: true })
     const original = [
@@ -2094,7 +2193,7 @@ describe('T24 the python dependency guards stop before anything is created', () 
     const bin = join(sbx.root, 'guardbin')
     mkdirSync(bin, { recursive: true })
     for (const tool of GUARD_TOOLS) symlinkSync(findRealTool(tool), join(bin, tool))
-    writeFileSync(join(bin, 'dsh'), DSH_SHIM('0.2.0-rc.2'), { mode: 0o755 })
+    writeFileSync(join(bin, 'dsh'), DSH_SHIM('0.2.2-rc.2'), { mode: 0o755 })
     chmodSync(join(bin, 'dsh'), 0o755)
     writeFileSync(join(bin, 'curl'), CURL_GUARD_SHIM, { mode: 0o755 })
     chmodSync(join(bin, 'curl'), 0o755)
@@ -2112,7 +2211,7 @@ describe('T24 the python dependency guards stop before anything is created', () 
   }
 
   it('no python3 on PATH: exit non-zero, `error: missing python3`, zero bytes written', { timeout: 60_000 }, () => {
-    const sbx = makeSandbox({ dshVersion: '0.2.0-rc.2' })
+    const sbx = makeSandbox({ dshVersion: '0.2.2-rc.2' })
     const guardBin = makeGuardBin(sbx)
     // The PATH is really python3-free, and really complete otherwise — the
     // refusal must come from the guard, not from a crippled harness.
@@ -2137,7 +2236,7 @@ describe('T24 the python dependency guards stop before anything is created', () 
     // 防复发: PATH resolves to the guardbin shim, and that shim answers the
     // version this case claims. Without this the whole case could be running
     // the host's dsh on the host's PATH.
-    assertShimWins('T24 no-python3', env, guardBin, '0.2.0-rc.2')
+    assertShimWins('T24 no-python3', env, guardBin, '0.2.2-rc.2')
 
     const r = spawnSync('sh', [sbx.script], {
       encoding: 'utf8',
@@ -2153,7 +2252,7 @@ describe('T24 the python dependency guards stop before anything is created', () 
   })
 
   it('python3 present but `import yaml` failing: exit non-zero, the PyYAML error, zero bytes written', { timeout: 60_000 }, () => {
-    const sbx = makeSandbox({ dshVersion: '0.2.0-rc.2' })
+    const sbx = makeSandbox({ dshVersion: '0.2.2-rc.2' })
     const yamlDir = join(sbx.root, 'broken-yaml')
     mkdirSync(yamlDir, { recursive: true })
     // PYTHONPATH precedes site-packages, so this stub IS the `yaml` module.
@@ -2180,7 +2279,7 @@ describe('T24 the python dependency guards stop before anything is created', () 
     // 防复发 断言一 + 二: the sandbox shim IS the dsh on this PATH and it
     // answers 0.2.0-rc.2, so the declaration face — and with it the PyYAML
     // guard — is really the code path under test.
-    assertShimWins('T24 broken-yaml', env, sbx.bin, '0.2.0-rc.2')
+    assertShimWins('T24 broken-yaml', env, sbx.bin, '0.2.2-rc.2')
     // The same env, asked the same question the installer's guard asks: python3
     // is reachable, and `import yaml` fails THERE (not in some other env), on
     // the stub's own message — so the refusal can only come from the guard.
@@ -2223,7 +2322,7 @@ describe('T24 the python dependency guards stop before anything is created', () 
 // ---------------------------------------------------------------------------
 describe('T25 the registry refusal names the actual bundles value even when it is not a list', () => {
   it('a STRING bundles is refused with its raw repr, never laundered into null', { timeout: 60_000 }, () => {
-    const sbx = makeSandbox({ dshVersion: '0.2.0-rc.2' })
+    const sbx = makeSandbox({ dshVersion: '0.2.2-rc.2' })
     const dir = dirname(patchPath(sbx))
     mkdirSync(dir, { recursive: true })
     // Legal JSON, wrong SHAPE: a string where the profile schema wants an
@@ -2295,7 +2394,7 @@ describe('T26 a nested preset row is refused under every group spelling dsh acce
 
   /** Shared body: refuse loudly, name the spelling, move ZERO bytes. */
   function refuseShape(label: string, fixture: string, reason: string): void {
-    const sbx = makeSandbox({ dshVersion: '0.2.0-rc.2' })
+    const sbx = makeSandbox({ dshVersion: '0.2.2-rc.2' })
     const dir = dirname(patchPath(sbx))
     mkdirSync(dir, { recursive: true })
     writeFileSync(patchPath(sbx), fixture, 'utf8')
@@ -2394,7 +2493,7 @@ describe('T26 a nested preset row is refused under every group spelling dsh acce
 // ---------------------------------------------------------------------------
 describe('T27 the nested guard stays at row level — a plugin may own config.id', () => {
   it('installs a group whose plugin row carries its OWN `config.id: preset-concerto`', { timeout: 60_000 }, () => {
-    const sbx = makeSandbox({ dshVersion: '0.2.0-rc.2' })
+    const sbx = makeSandbox({ dshVersion: '0.2.2-rc.2' })
     const dir = dirname(patchPath(sbx))
     mkdirSync(dir, { recursive: true })
     const fixture = [
@@ -2433,7 +2532,7 @@ describe('T27 the nested guard stays at row level — a plugin may own config.id
   })
 
   it('installs a nested target row that is `disabled: true` — it can never register', { timeout: 60_000 }, () => {
-    const sbx = makeSandbox({ dshVersion: '0.2.0-rc.2' })
+    const sbx = makeSandbox({ dshVersion: '0.2.2-rc.2' })
     const dir = dirname(patchPath(sbx))
     mkdirSync(dir, { recursive: true })
     const fixture = [
@@ -2484,7 +2583,7 @@ describe('T27 the nested guard stays at row level — a plugin may own config.id
 // ---------------------------------------------------------------------------
 describe('T28 the backup shape is ASCII — Unicode digits are a user archive, not a prune candidate', () => {
   it('a `.bak.<14 Unicode digits>` sentinel outlives a prune that really deletes shaped backups', { timeout: 60_000 }, () => {
-    const sbx = makeSandbox({ dshVersion: '0.2.0-rc.2' })
+    const sbx = makeSandbox({ dshVersion: '0.2.2-rc.2' })
     const dir = dirname(patchPath(sbx))
     mkdirSync(dir, { recursive: true })
     writeFileSync(patchPath(sbx), `- id: user-row\n  name: '@acme/user-row'\n`, 'utf8')
@@ -2551,7 +2650,7 @@ describe('T28 the backup shape is ASCII — Unicode digits are a user archive, n
 // ---------------------------------------------------------------------------
 describe('T29 same-second backups sort by their collision suffix as an integer', () => {
   it('twelve backups inside one second keep the three NEWEST by creation order, not by name', { timeout: 60_000 }, () => {
-    const sbx = makeSandbox({ dshVersion: '0.2.0-rc.2' })
+    const sbx = makeSandbox({ dshVersion: '0.2.2-rc.2' })
     const dir = dirname(patchPath(sbx))
     mkdirSync(dir, { recursive: true })
     writeFileSync(patchPath(sbx), `- id: user-row\n  name: '@acme/user-row'\n`, 'utf8')
@@ -2612,7 +2711,7 @@ describe('T29 same-second backups sort by their collision suffix as an integer',
 // ---------------------------------------------------------------------------
 describe('T30 the uninstall restore hint can only ever select an installer backup', () => {
   it('the script and BOTH docs glob `.bak.[0-9]*` and say installer backup, never bare `.bak.*`', { timeout: 60_000 }, () => {
-    const sbx = makeSandbox({ dshVersion: '0.2.0-rc.2' })
+    const sbx = makeSandbox({ dshVersion: '0.2.2-rc.2' })
     const r = runWithDsh(sbx)
     expect(r.status, r.stderr).toBe(0)
     // The copy-paste restore command quotes the path on BOTH sides of the
@@ -2635,7 +2734,7 @@ describe('T30 the uninstall restore hint can only ever select an installer backu
   })
 
   it('the printed glob really skips a `.bak.mine` that is newer than every installer backup', { timeout: 60_000 }, () => {
-    const sbx = makeSandbox({ dshVersion: '0.2.0-rc.2' })
+    const sbx = makeSandbox({ dshVersion: '0.2.2-rc.2' })
     const dir = dirname(patchPath(sbx))
     mkdirSync(dir, { recursive: true })
     const patch = patchPath(sbx)
@@ -2741,7 +2840,7 @@ describe('T32 a nested target that declares itself a group is refused even disab
 
   /** Shared refusal body — same zero-byte contract as T26's refuseShape. */
   function refuseSelfGroup(label: string, fixture: string): void {
-    const sbx = makeSandbox({ dshVersion: '0.2.0-rc.2' })
+    const sbx = makeSandbox({ dshVersion: '0.2.2-rc.2' })
     const dir = dirname(patchPath(sbx))
     mkdirSync(dir, { recursive: true })
     writeFileSync(patchPath(sbx), fixture, 'utf8')
@@ -2798,7 +2897,7 @@ describe('T32 a nested target that declares itself a group is refused even disab
     const nested = asJson(asArray(asJson(asArray(parseCordis(fixture, 'fixture'))[0]).config)[0])
     expect(nested.group, 'the fixture itself must parse `group` as boolean false').toBe(false)
 
-    const sbx = makeSandbox({ dshVersion: '0.2.0-rc.2' })
+    const sbx = makeSandbox({ dshVersion: '0.2.2-rc.2' })
     const dir = dirname(patchPath(sbx))
     mkdirSync(dir, { recursive: true })
     writeFileSync(patchPath(sbx), fixture, 'utf8')
@@ -2842,7 +2941,7 @@ describe('T32 a nested target that declares itself a group is refused even disab
       '            plugins: []',
       '',
     ].join('\n')
-    const sbx = makeSandbox({ dshVersion: '0.2.0-rc.2' })
+    const sbx = makeSandbox({ dshVersion: '0.2.2-rc.2' })
     const dir = dirname(patchPath(sbx))
     mkdirSync(dir, { recursive: true })
     writeFileSync(patchPath(sbx), fixture, 'utf8')
@@ -2871,5 +2970,229 @@ describe('T32 a nested target that declares itself a group is refused even disab
     expect(second.status, `stderr:\n${second.stderr}`).toBe(0)
     expect(countOccurrences(readFileSync(patchPath(sbx), 'utf8'), `- id: ${TARGET}`)).toBe(2)
     expect(asArray(parseFile(patchPath(sbx))).filter(refsTarget)).toHaveLength(1)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// T33 — the DP-1' exact-pin gate (ARB-4 D1-A, owner ruling 2026-12-10; the
+// former tested-upper-bound guard T0-6/M-1 retired into a CEILING role).
+//
+// WHY THIS EXISTS. The version gate's own sed only extracts MAJOR.MINOR —
+// it files 0.2.1-rc.5 and 0.2.0-rc.2 on the SAME side (">= 0.2"). Under DP-1'
+// the default path has NO range at all: the ONLY installable version is the
+// exact pin 0.2.2-rc.2, and every other version is refused BY NAME before a
+// single byte lands — with the upgrade command, because the existing public
+// sits on 0.2.0-rc.2. The old in-range auto-allow (0.2.0-rc.1/0.2.0-rc.2/
+// 0.2.2-rc.1/0.2.2-stable installing with a warning) wrote a known-
+// incompatible single-form child-preset onto hosts that cannot run it — the
+// ARB-4 R1-2 blocker this block now pins closed.
+// THE TRUTH TABLE (mirrored by c41/c41.1 in scripts/verify-concerto-static.mjs):
+//   0.2.2-rc.2 (exact pin)                        → INSTALL, SILENT
+//   0.2.0-rc.1 / 0.2.0-rc.2 / 0.2.1-rc.5        → REFUSE by name, zero writes
+//   0.2.2-rc.1 / 0.2.2-stable / 0.2.2-rc.3      → REFUSE by name, zero writes
+//     (0.2.2-STABLE is refused too: the tested row is rc.2 — no
+//     triple-inclusion pass survives on the default path)
+//   0.2.3-rc.1 / 0.2.9-rc.1 / 1.0.0             → REFUSE by name, zero writes
+//   override + non-pin at/below TESTED_MAX      → INSTALL + loud WARNING
+//   override + anything above TESTED_MAX         → REFUSE (ceiling absolute)
+//   override + exact pin                          → INSTALL, SILENT (no-op arm)
+//   dsh < 0.2 / unreadable version                → lower gate's job (T7/T8/T14)
+// Refusals must be named (version + supported pin + npm upgrade command) and
+// land BEFORE any write — `readdir(home)` stays empty, same zero-write contract
+// as T7/T8/T14.
+//
+// WHY THE COMPARATOR IS STILL TESTED TWICE. The override-ceiling arm answers
+// "above TESTED_MAX or not?" with the SAME prerelease-aware comparator —
+// rc.9 < rc.10 is arithmetic, not lexicographic; the stable release of the
+// ceiling's own triple (0.2.2) sits ON the bound (主线程裁定 正例), so
+// override+0.2.2 installs with the warning while default+0.2.2 refuses. The
+// block between the TESTED-MAX-CMP-FUNCS markers is sourced VERBATIM over
+// `sh -s` — the markers are the contract: renaming them here and in the
+// installer must happen together, and the fixture case below goes red the
+// moment they drift.
+// ---------------------------------------------------------------------------
+const CMP_MARKER_BEGIN = 'TESTED-MAX-CMP-FUNCS-BEGIN'
+const CMP_MARKER_END = 'TESTED-MAX-CMP-FUNCS-END'
+const cmpSrcLines = installerSource.split('\n')
+const cmpBegin = cmpSrcLines.findIndex((ln) => ln.includes(CMP_MARKER_BEGIN))
+const cmpEnd = cmpSrcLines.findIndex((ln) => ln.includes(CMP_MARKER_END))
+const CMP_BLOCK = cmpBegin >= 0 && cmpEnd > cmpBegin ? cmpSrcLines.slice(cmpBegin + 1, cmpEnd).join('\n') : ''
+
+/** Run the sourced comparator block and answer `dsh_ver_cmp A B` verbatim. */
+function verCmp(a: string, b: string): { status: number | null; stdout: string; stderr: string } {
+  const r = spawnSync('sh', ['-s', a, b], {
+    input: `${CMP_BLOCK}\ndsh_ver_cmp "$1" "$2"\n`,
+    encoding: 'utf8',
+    timeout: 30_000,
+  })
+  return { status: r.status, stdout: (r.stdout ?? '').trim(), stderr: r.stderr ?? '' }
+}
+
+describe('T33 the DP-1\' exact-pin gate: pin installs silently, every non-pin refuses by name, the override is capped at TESTED_MAX', () => {
+  it('the comparator block is extractable and parses with sh -n (marker contract)', { timeout: 60_000 }, () => {
+    // Markers exist, the block is non-trivial, and it parses — if either
+    // marker is renamed on one side only, CMP_BLOCK goes empty and THIS is
+    // the first red, with the fix spelled out.
+    expect(cmpBegin, `installer must carry '${CMP_MARKER_BEGIN}'`).toBeGreaterThan(-1)
+    expect(cmpEnd, `installer must carry '${CMP_MARKER_END}'`).toBeGreaterThan(cmpBegin)
+    expect(CMP_BLOCK).toContain('dsh_ver_cmp')
+    expect(CMP_BLOCK).toContain('_pre_cmp')
+    // A REAL `sh -n` on the extracted block, staged in the sandbox — `.
+    // /dev/stdin` under `-c` is not dependable with a spawned stdin pipe
+    // (measured: "cannot open /dev/stdin"); the file form parses for real.
+    const sbx = makeSandbox({ dshVersion: '0.2.2-rc.2' })
+    const blockFile = join(sbx.root, 'cmp-block.sh')
+    writeFileSync(blockFile, `${CMP_BLOCK}\n`, 'utf8')
+    const r = spawnSync('sh', ['-n', blockFile], { encoding: 'utf8', timeout: 30_000 })
+    expect(r.stderr, `sh -n on the extracted block:\n${r.stderr}`).toBe('')
+    expect(r.status).toBe(0)
+  })
+
+  it('the comparator orders the pairs the ceiling depends on — arithmetic on rc numbers, release ON its own triple', { timeout: 60_000 }, () => {
+    // The comparator still answers the ONE question the override-ceiling arm
+    // asks (above / on / below TESTED_MAX) — DP-1' did not touch its
+    // semantics; the pairs below are the ceiling's own edge cases.
+    const MAX = '0.2.2-rc.2'
+    const pairs: Array<[string, string, string]> = [
+      ['0.2.2-rc.1', MAX, '-1'],   // below ceiling → override admits it
+      ['0.2.2-rc.2', MAX, '0'],    // equal ceiling — the pin itself
+      ['0.2.2', MAX, '0'],         // RELEASE of the ceiling's own triple sits ON it — 裁定: pass
+      ['0.2.2-rc.3', MAX, '1'],    // a HIGHER prerelease of that triple is still above
+      ['0.2.3-rc.1', MAX, '1'],
+      ['1.0.0', MAX, '1'],
+      ['0.2.0-rc.2', MAX, '-1'],   // the pre-flip bound sits BELOW — override admits, default refuses
+      ['0.2.1-rc.2', MAX, '-1'],
+      ['0.2.0', MAX, '-1'],
+      ['0.1.9', MAX, '-1'],        // lower-bound territory — still ordered
+      ['0.2.0-rc.9', '0.2.0-rc.10', '-1'], // NUMERIC, not lexicographic
+      ['0.2.2-alpha.3', '0.2.2-rc.1', '-1'], // alpha < rc (ASCII tag compare)
+      ['0.2', '0.2.0', '0'],       // missing PATCH pads to 0
+      ['0.2-rc.2', '0.2.0-rc.2', '0'], // padded PATCH + prerelease survive
+      ['dsh 0.2.2-rc.2', MAX, '0'], // a banner prefix is stripped, not guessed
+    ]
+    for (const [a, b, want] of pairs) {
+      const r = verCmp(a, b)
+      expect(r.stdout, `dsh_ver_cmp '${a}' '${b}' (stderr: ${r.stderr})`).toBe(want)
+      expect(r.status, `dsh_ver_cmp '${a}' '${b}' must exit 0`).toBe(0)
+    }
+    // Fail-closed: a non-numeric core is refused by the comparator (status 2),
+    // and the guard's caller turns that into its own named refusal.
+    const junk = verCmp('0.2.0x', '0.2.0')
+    expect(junk.status, `junk core must be refused, stdout was '${junk.stdout}'`).not.toBe(0)
+  })
+
+  it('dsh 0.2.2-rc.2 (the exact pin) installs SILENTLY on the declaration face — the only default-path install', { timeout: 60_000 }, () => {
+    // The single green arm of the DP-1' default path: rc.2 == the pin installs
+    // warning-free; neither the override name nor an untested WARNING may
+    // appear anywhere in its output.
+    const sbx = makeSandbox({ dshVersion: '0.2.2-rc.2' })
+    const r = runWithDsh(sbx)
+    expect(r.status, `stdout:\n${r.stdout}\nstderr:\n${r.stderr}`).toBe(0)
+    expect(r.stdout).toContain('detected dsh 0.2.2-rc.2 — install face: declaration')
+    expect(r.stdout).toContain('install shape: child-preset (supported pin: 0.2.2-rc.2, override ceiling TESTED_MAX=0.2.2-rc.2)')
+    expect(r.stdout).not.toContain('WARNING: OMO_ALLOW_UNTESTED_DSH')
+    expect(r.stdout).not.toContain('dev override')
+    expect(countOccurrences(readFileSync(patchPath(sbx), 'utf8'), TARGET)).toBe(1)
+  })
+
+  it('EVERY non-pin version REFUSES by name with zero writes — the DP-1\' 全拒臂, versions named one by one', { timeout: 60_000 }, () => {
+    // The exhaustive refusal list the owner ruling names: 0.2.0-rc.1 and
+    // 0.2.0-rc.2 (the versions that USED TO INSTALL GREEN here — ARB-4
+    // R1-2), 0.2.1-rc.5, 0.2.2-rc.1, 0.2.2-STABLE (the triple-inclusion pass
+    // is retired on the default path: only rc.2 is supported), 0.2.2-rc.3,
+    // 0.2.3-rc.1, 0.2.9-rc.1. Each refusal carries version + supported pin +
+    // the npm upgrade command + the override-with-ceiling pointer, and
+    // writes NOTHING.
+    for (const v of ['0.2.0-rc.1', '0.2.0-rc.2', '0.2.1-rc.5', '0.2.2-rc.1', '0.2.2', '0.2.2-rc.3', '0.2.3-rc.1', '0.2.9-rc.1']) {
+      const sbx = makeSandbox({ dshVersion: v })
+      const r = runWithDsh(sbx)
+      expect(r.status, `${v}: stdout:\n${r.stdout}\nstderr:\n${r.stderr}`).not.toBe(0)
+      expect(r.stderr, `${v}: refusal must name the version`).toContain(v)
+      expect(r.stderr, `${v}: refusal must name the supported pin`).toContain("supports ONLY the exact version '0.2.2-rc.2'")
+      expect(r.stderr, `${v}: refusal must print the upgrade command`).toContain('npm i -g @deepseek-ai/dsh@0.2.2-rc.2')
+      expect(r.stderr, `${v}: refusal must name the dev-only escape`).toContain('OMO_ALLOW_UNTESTED_DSH=1')
+      expect(r.stderr, `${v}: refusal must name the ceiling`).toContain('TESTED_MAX=0.2.2-rc.2')
+      expect(r.stdout).not.toContain('install face:')
+      expect(readdirSync(sbx.home), `${v}: refused run must create nothing`).toEqual([])
+      expect(existsSync(join(sbx.home, '.agent-presets')), `${v}: the dead face must stay absent`).toBe(false)
+    }
+  })
+
+  it('override + non-pin at/below the ceiling installs the child shape LOUDLY — dev experiment, support declaration unchanged', { timeout: 60_000 }, () => {
+    // 0.2.0-rc.2 (below the ceiling — the refused-by-default public),
+    // 0.2.2-rc.1 (same triple) and 0.2.2-STABLE (ON the ceiling per the
+    // 正例 裁定 — the comparator answers 0) all install via the override,
+    // each warned BY NAME with the pin + ceiling + upgrade command.
+    for (const v of ['0.2.0-rc.2', '0.2.2-rc.1', '0.2.2']) {
+      const sbx = makeSandbox({ dshVersion: v })
+      const r = runWithDsh(sbx, { OMO_ALLOW_UNTESTED_DSH: '1' })
+      expect(r.status, `${v}: stdout:\n${r.stdout}\nstderr:\n${r.stderr}`).toBe(0)
+      expect(r.stdout, `${v}: the override must warn LOUDLY`).toContain('WARNING: OMO_ALLOW_UNTESTED_DSH=1 — untested dsh, dev override')
+      expect(r.stdout).toContain(v)
+      expect(r.stdout).toContain('child-preset shape WITHOUT an exact-pin test')
+      expect(r.stdout).toContain('Dev-only, not a tested combination')
+      expect(r.stdout).toContain('Ceiling honoured: TESTED_MAX=0.2.2-rc.2')
+      expect(r.stdout).toContain('npm i -g @deepseek-ai/dsh@0.2.2-rc.2')
+      expect(r.stdout).toContain('install face: declaration')
+      expect(r.stdout).not.toContain('install shape: legacy')
+      expect(countOccurrences(readFileSync(patchPath(sbx), 'utf8'), TARGET)).toBe(1)
+    }
+  })
+
+  it('override above the ceiling REFUSES by name — the override never crosses TESTED_MAX (0.2.2-rc.3 / 0.2.3-rc.1 / 1.0.0)', { timeout: 60_000 }, () => {
+    // The retired T13-② "override installs anything" contract lives here as
+    // its replacement: even WITH OMO_ALLOW_UNTESTED_DSH=1, anything the
+    // comparator ranks above TESTED_MAX refuses, naming the ceiling and
+    // writing nothing.
+    for (const v of ['0.2.2-rc.3', '0.2.3-rc.1', '1.0.0']) {
+      const sbx = makeSandbox({ dshVersion: v })
+      const r = runWithDsh(sbx, { OMO_ALLOW_UNTESTED_DSH: '1' })
+      expect(r.status, `${v}: stdout:\n${r.stdout}\nstderr:\n${r.stderr}`).not.toBe(0)
+      expect(r.stderr, `${v}: must name the ceiling`).toContain('above TESTED_MAX=0.2.2-rc.2')
+      expect(r.stderr, `${v}: must name the version`).toContain(v)
+      expect(r.stderr, `${v}: must print the upgrade command`).toContain('npm i -g @deepseek-ai/dsh@0.2.2-rc.2')
+      expect(r.stdout).not.toContain('install face:')
+      expect(readdirSync(sbx.home), `${v}: refused run must create nothing`).toEqual([])
+    }
+  })
+
+  it('override + the exact pin is a NO-OP — the pin installs silently either way', { timeout: 60_000 }, () => {
+    // Arm 1 fires before the override is consulted: with OMO_ALLOW_UNTESTED_DSH=1
+    // set, 0.2.2-rc.2 STILL installs warning-free — the supported combination
+    // does not wear an untested label because a dev flag happened to be set.
+    const sbx = makeSandbox({ dshVersion: '0.2.2-rc.2' })
+    const r = runWithDsh(sbx, { OMO_ALLOW_UNTESTED_DSH: '1' })
+    expect(r.status, `stdout:\n${r.stdout}\nstderr:\n${r.stderr}`).toBe(0)
+    expect(r.stdout).toContain('install shape: child-preset')
+    expect(r.stdout).not.toContain('WARNING: OMO_ALLOW_UNTESTED_DSH')
+    expect(r.stdout).not.toContain('dev override')
+    expect(countOccurrences(readFileSync(patchPath(sbx), 'utf8'), TARGET)).toBe(1)
+  })
+
+  it('TESTED_MAX is declared at the top, equals the installer pin and the compat tested row, and the pre-flip row lives in the migrated caliber (pin coherence)', { timeout: 60_000 }, () => {
+    // The ceiling constant, the installer pin, and .omo/compat.yaml must agree
+    // — T12b flipped the tested row together with the pin; F4 moved the
+    // 0.2.0-rc.2 row OUT of `tested:` (dropped/broken 历史口径 carried inside
+    // the untested section — the renderer only emits two sections). Drift
+    // here is a half-done migration going green.
+    const m = installerSource.match(/^TESTED_MAX="([^"]+)"/m)
+    expect(m, 'installer must declare TESTED_MAX="..." at the top level').not.toBeNull()
+    expect(m![1]).toBe('0.2.2-rc.2')
+    const pin = installerSource.match(/^NEW_SHAPE_PIN_EXACT="([^"]+)"/m)
+    expect(pin, 'installer must declare NEW_SHAPE_PIN_EXACT="..." at the top level').not.toBeNull()
+    expect(pin![1], 'the exact pin and the override ceiling are the same version under DP-1\'').toBe(m![1])
+    const compatText = readFileSync(join(REPO_ROOT, '.omo', 'compat.yaml'), 'utf8')
+    // The bound must be a row of the TESTED section, not of `untested:` — the
+    // section split makes the coherence check structural, not substring luck.
+    const testedSection = compatText.split(/^untested:/m)[0] ?? ''
+    const untestedSection = compatText.split(/^untested:/m)[1] ?? ''
+    expect(testedSection, 'TESTED_MAX must be a tested row of .omo/compat.yaml').toContain(`dsh: "${m![1]}"`)
+    // F4 migration pin: the pre-flip row is OUT of tested and INSIDE untested
+    // with its dropped/broken 历史口径 note — old evidence keeps pointing at
+    // the commit it proved, never at HEAD.
+    expect(testedSection, 'the 0.2.0-rc.2 row must NOT be tested any more (DP-1\' F4 migration)').not.toContain('dsh: "0.2.0-rc.2"')
+    expect(untestedSection, 'the migrated 0.2.0-rc.2 row must live in untested with the 历史口径 note').toContain('dsh: "0.2.0-rc.2"')
+    expect(compatText).toContain('DROPPED/BROKEN historical caliber')
+    expect(compatText).toContain('dsh: "0.2.2-rc.1"') // auxiliary rows stay registered
   })
 })

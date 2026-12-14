@@ -38,8 +38,8 @@
 // index.js:843-855 的 lineage 校验 + `cancel({kind:'parent'},
 // { keepInbox: true })`——**保 inbox** 是这条原生边的固有语义（keepInbox
 // 由宿主在 index.js:855 写死，本仓不传也不改），成员已收的询问帧/消息帧
-// 不随 interrupt 抹除）+ 一把 `drainContinuableChildren(lead, childIds)`
-// 释放驻留句柄（index.js:2957）。
+// 不随 interrupt 抹除）+ 一把 `drainDescendants([lead])`
+// 释放驻留句柄（rc.2 面；T12b-B1a 删 drainContinuableChildren 旧臂）。
 // 调用序钉死（单测）：**逐成员 interrupt → 一次 drain**（与 T5 回滚同序——
 // 先停火再收柄，反序会让 drain 等一个还在烧的会话）。
 //
@@ -75,10 +75,185 @@
 //
 // strip-only 纪律（T5 NOTES-6）：本文件不用参数属性；零 @deepseek-ai
 // import（TeamContinuableChannel/TeamLiveAgents/TeamAgent 复用既有声明）。
+//
+// ── P6.5-T12b-B1a · 拆除单形（T10-B2 双形只剩 activation 臂）────────────────
+// 本文件的 ④ 段（资源拆除）自 T12b 起只有 **activation 臂**（0.2.2-rc.2）：
+// 逐成员 interrupt（**成功开火集**才进 `interruptedSessionIds`——清单要精确，
+// 冒报不留）→ **逐成员精确 dispose**（清单唯一来源 =
+// `store.retainedActivationHandles(teamRunId)`，B1 的进程内句柄账；`dispose()`
+// 只释放该枚 activation 的驻留 epoch，Q-6 幂等，绝不指后续 resume）。
+// **F3 / ARB-4 C3 改判——精确 dispose 为主，整树 drain 不再是固定尾步**：
+// rc.2 `drainDescendants(root)` 会先把 root 加进 closingRoots 再 dispose 整树
+// （dsh-subagent manager.ts:289-298），root 还在 = 该会话一切后续委派永久
+// DRAINING（assertAdmitting :693-706），且连坐非本队孩子——旧版"每次 delete
+// 都整树兜底一把"与此契约冲突（R2-M1 实证：team_create→team_delete→explore
+// 抛 DRAINING）。正常路径（无 GAP、dispose 全成功）**零整树 drain**，
+// 拆完可再组队（:68 契约）自此可兑现；整树兜底只在 **ledger GAP**
+//（activationName 在册而句柄账缺位，精确面覆盖不到）时开火一次，
+// 且开火即**明示** DRAINING（NOTE 行 + 工具返回 note）；deleted 重删是
+// 真正幂等 no-op（入口态 deleted = 已收摊退账，不得误判 GAP，C3-⑤）；
+// 普通 dispose fault 走**留账具名重试**（MU-1），不自动扩大成整树关停。
+// **T12b-F9b（ARB-5 Q3-B）冷恢复甄别 → F9d 换面（F9C-1）→ F9f 换真 residency
+// 面（ARB-5 F9-FINAL 唯一阻断）**：GAP 的第四把尺子是**成员的当前 residency**，
+// 读宿主公开面 `subagents.listDescendants(lead)` 的 `activity` 列。
+//   * F9b 用 root Agent registry（`deps.agents.get`）当尺子——rc.2 activation
+//     child **不在**那里（`.omo/evidence/p65t9/r2-review/raw/r2-inspect.log:10`
+//     实测活体未 dispose 的 child `get(childId)=false,false`），活体缺句柄被误
+//     判 cold、真 GAP 被吞；
+//   * F9d 改用「catalog 里有没有这枚 child 行」，**并把 `activity` 列弃用**——
+//     这是错的：catalog 是 append-only 持久投影（catalog.ts:134-137），dispose
+//     后行仍在（`inactive`）、重启 adopt 后旧行重投影（`inactive`），于是
+//     「行在场」被当成「本进程起过」⇒ 真冷恢复被误判 GAP ⇒ 整树 drain ⇒ root
+//     永久 DRAINING（ARB-5 两反例）；
+//   * F9f 起判据 = `activity === 'running'`（list-children.ts:122 逐字：
+//     `sessions.get(entry.id) === undefined ? 'inactive' : 'running'`，即**这一刻**
+//     宿主进程里有没有这枚会话对象）：有 running 行 = 活体缺句柄 = 真 GAP ⇒
+//     兜底 drain + 明示 DRAINING；只有 inactive 行 / 无行 = 历史行或冷恢复 ⇒
+//     只清账 + tombstone + 明示 `cold-recovery: … ledger closed without drain`。
+//     面缺席 / 遍历抛错 / 同 id 行形状不可判活（diagnostic、activity 缺失或未知）
+//     = 不可观测（F9g 边界修正）⇒ **不猜冷**，继续按 GAP 处理。
+// 见 `TeamDescendantRow` / `TeamSubagentFace` / `classifySubagentLiveness`。
+// legacy 臂（`drainContinuableChildren` + 尝试全集 interrupt 语义）已随 0.2.0
+// 旧通道整体删除。
+// 形态判定（钉死裁定 T10-B2-①b 的单形延续 + F1/ARB-4 C2 消费面退役：
+// **run 自带的 durable 标记为准**）：`member.activationName`（B1 落 sidecar 的
+// 持久标记）在场 = activation 拆除；缺席 = legacy lineage 的回落拆除已随 T12b
+// 删除——**具名 fail-loud**，不猜、不回落（DP-2 裁定 2026-12-08）。全局 shape
+// reader（`deps.runtimeShape`）随消费面退役删除——单形世界不再有跨形冲突可核对。
+// **OBS-1 落地（B1 遗留验收条目：违约句柄不入账）**：activation 臂里凡是有
+// sessionId、账上应有 activation（activationName 在册）却在句柄账中缺席的成员
+// = 违约句柄——它没有任何精确 dispose 覆盖，因此整树兜底 `drainDescendants
+// ([lead])` **无条件开火一次**（不受"全部 dispose 成功"门约束），并打一行具名
+// GAP 行（token `activation ledger GAP`，单测/e2e 取证）。
+// dispose fault 纪律与 B1 回滚同构（MU-1）：**任一 dispose 失败 ⇒ 句柄账
+// 不退账**（未收的 epoch 留在账上让重试腿可见），fault 进 `TEARDOWN_FAULT`
+// 全集，账停在 `deleting`。
 
 import { TEAM_DELETABLE_MEMBER_PHASES, type TeamStateStore } from '../team/team-state.ts'
 import type { TeamAgent, TeamContinuableChannel } from './team-create.ts'
 import type { TeamLiveAgents } from './team-message.ts'
+
+/**
+ * T12b-F9f（ARB-5 F9-FINAL 唯一阻断）· 宿主子代理存活面的**结构化子集**：
+ * `ctx.subagents.listDescendants(rootSessionId, signal)` 返回的行（rc.2
+ * dsh-subagent/src/list-children.ts:67-132 / lib/index.js:2471-2535）。
+ *
+ * **三列全读，`activity` 是唯一的活体判据**（F9d 读 `kind`+`id` 而弃用
+ * `activity` 是错的，理由见下面 `TeamSubagentFace` 与甄别段的一手事实）：
+ *   * `kind` = 'child'（真会话行）/ 'diagnostic'（坏分支，**不构成**存活证明）；
+ *   * `id`   = 该 child 的 durable 会话 id（与成员的 `member.sessionId` 同词汇）；
+ *   * `activity` = 宿主**活体观测**，rc.2 原文逐字为
+ *     `sessions.get(entry.id) === undefined ? 'inactive' : 'running'`
+ *     （list-children.ts:122），即「这一刻宿主进程里有这枚会话对象」。
+ *
+ * 一手事实（本文件改判的全部依据）：
+ *   1. child 行来自 lead 的**持久会话投影** `subagentCatalog`
+ *      （list-children.ts:46-56，catalog.ts:130-140）；
+ *   2. catalog 是 **append-only**（catalog.ts:134-137 `apply` 只 append，
+ *      全文件无移除事件）——dispose 之后行**仍在**，以 `inactive` 形态留下；
+ *   3. 进程重启 adopt 同一 lead 后，**旧行原样重投影**（同一持久投影 + 同一
+ *      SessionStore 读法），`inactive` 同样是旧行的形态；
+ *   4. 因此「行在场」≠ 活体（F9d 的判据把 dispose 后的死行与重启后的历史行
+ *      都当成「本进程起过」，真冷恢复被误判成 GAP → 整树 drain → root 永久
+ *      DRAINING）；「行缺席」也≠ 冷（catalog 尚不可读时同样缺席）。
+ *    ⇒ 唯一可用的真面是 `activity === 'running'` 对应的宿主活体观测。
+ */
+export interface TeamDescendantRow {
+  readonly kind?: string
+  readonly id?: string
+  readonly activity?: 'running' | 'inactive'
+}
+
+/**
+ * T12b-F9f · **宿主子代理存活/活体查询面**（`ctx.subagents` 的结构化子集）。
+ *
+ * rc.2 能力账（为什么只有这一面、没能问出更强的 process/boot-epoch 面）：
+ *   * `SubagentManager.resident`（src/manager.ts:141，`Map<SessionId,
+ *     Activation>`）是 process-local 的 residency 真账——`startActivation`
+ *     落账（manager.ts:1129 附近的 `this.resident.set`）、dispose/rollback 退账
+ *     （manager.ts:1056/1060/:940 的 `this.resident.delete`）；**但它不在任何
+ *     公开服务面上**（index.ts 无 accessor，control.ts 无 RPC），插件拿不到；
+ *   * `ctx.agents`（root Agent registry）不是它：activation child 从不入册
+ *     （`.omo/evidence/p65t9/r2-review/raw/r2-inspect.log:10`：活体未 dispose
+ *     的 child `get(childId)=false`）——team-status.ts:239 的 `member.resident`
+ *     用的是 root registry，对 team 成员**恒 false**，不是可用的成员活体面；
+ *   * `listDescendants` 是公开面上**唯一**带宿主活体观测的一行（list-children.ts:122）。
+ * 故冷恢复判据 = 该成员在存活面上「**没有 `activity==='running'` 的行**」。
+ */
+export interface TeamSubagentFace extends TeamContinuableChannel {
+  /**
+   * 可选：rc.2 公开服务面（typert.host.js：`listDescendants(rootSessionId,
+   * signal?)`）。缺席 = 存活面不可观测 ⇒ **不得**宣称冷恢复，继续按 GAP 处理。
+   */
+  listDescendants?(rootSessionId: string, signal: AbortSignal): Promise<readonly unknown[]>
+}
+
+/** T12b-F9f · 一次存活面读的结果（structured，便于单测逐字段钉）。 */
+export type TeamLivenessVerdict =
+  /** 面上有一枚 `activity==='running'` 的 child 行 = 本进程活体。 */
+  | { readonly kind: 'resident' }
+  /**
+   * 面读到、遍历成功、该 id **可观测且确定不活**（只有 `inactive` 行 / 一行都没有）
+   * → 冷。`rowPresent` 区分「append-only 历史行仍在」与「行也没有」。
+   */
+  | { readonly kind: 'cold'; readonly rowPresent: boolean }
+  /**
+   * 面缺席 / 遍历抛错 / 该成员**行形状不可判活**（同 id 的 diagnostic 行、或 child
+   * 行 activity 缺失/非 running|inactive）= 不可观测，**不猜冷**（按 GAP 兜底）。
+   */
+  | { readonly kind: 'unobservable'; readonly reason: string }
+
+/**
+ * T12b-F9f（边界修正 F9F-EDGE-1）· 把存活面读结果压成
+ * **resident | cold | unobservable** 三态。
+ *
+ * 判据（ARB-5 F9-FINAL 第 1 条：不得把 durable 行在场当作 resident 证明）：
+ *   * 只有 `kind==='child'` 且 `activity==='running'` 的行才算活体证据；
+ *   * `activity==='inactive'` 的行 = append-only 历史行（disposed / 重启前旧行），
+ *     **不构成**活体，但如实记 `rowPresent`（断言面要看得见「行还在」）；
+ *   * `kind==='diagnostic'` 的行（宿主 list-children.ts:105-118 在子 catalog 读
+ *     失败 / mode='unknown' 时为**同一 id** 发出的行，不携带 activity）⇒ 该成员
+ *     的**活体部分不可观测**：不得落 cold（F9F-EDGE-1 的 fail-open 吞活体），
+ *     一律 unobservable；
+ *   * 同 id 的 child 行 `activity` 缺失 / 非 `running|inactive` ⇒ 同上，行形状
+ *     不可判活 = unobservable（`TeamLivenessVerdict.unobservable` 的自我声明）；
+ *   * 整个遍历抛错（catalog 读不出来）由调用方压成 undefined ⇒ unobservable。
+ *
+ * 扫描**全量**：resident（任一 running 行）> unobservable（任一行不可判活）>
+ * cold（其余）。`rowPresent` 只在确定 cold 时有意义——不可判活的行**不计入**
+ * 「确定冷证据」。
+ */
+export function classifySubagentLiveness(
+  rows: readonly unknown[],
+  sessionId: string,
+): TeamLivenessVerdict {
+  let rowPresent = false
+  let unobservableReason: string | undefined
+  // 非对象行（null/数字/字符串/函数）是**面上任何** id 都无信息的噪声行，
+  // 与「同 id 的行形状不对」不同：它们不为任何成员承担证据，跳过即可。
+  for (const raw of rows) {
+    if (raw === null || typeof raw !== 'object') continue
+    const row = raw as TeamDescendantRow
+    if (row.id !== sessionId) continue
+    if (row.kind === 'diagnostic') {
+      // 坏分支（同 id）：该成员子树读不出来 ⇒ 活体不可观测，方向必须是 GAP。
+      unobservableReason ??= `diagnostic row for ${sessionId} (reason=${String((row as { reason?: unknown }).reason ?? 'unknown')})`
+      continue
+    }
+    if (row.kind !== 'child') {
+      unobservableReason ??= `row shape for ${sessionId} is not a child row (kind=${String(row.kind)})`
+      continue
+    }
+    if (row.activity === 'running') return { kind: 'resident' }
+    if (row.activity === 'inactive') {
+      rowPresent = true
+      continue
+    }
+    unobservableReason ??= `child row for ${sessionId} carries no decidable activity (activity=${String(row.activity)})`
+  }
+  if (unobservableReason !== undefined) return { kind: 'unobservable', reason: unobservableReason }
+  return { kind: 'cold', rowPresent }
+}
 
 /** 工具名（manifest.ts team_delete 行的 id 同一词汇）。 */
 export const TEAM_DELETE_TOOL_NAME = 'team_delete'
@@ -116,9 +291,53 @@ export class TeamDeleteError extends Error {
 
 /** 工具层装配依赖（interrupt + drain 通道、活体注册表取 lead、状态骨架）。 */
 export interface TeamDeleteDeps {
-  readonly subagents: TeamContinuableChannel
+  /**
+   * T12b-F9f：通道面即 `TeamSubagentFace`——冷恢复甄别只经公开面
+   * `listDescendants`（见 `TeamSubagentFace` 的 rc.2 能力账）；`TeamContinuableChannel`
+   * 是它的超集，既有装配点（index.ts:357 `ctx.subagents`）零改动。
+   */
+  readonly subagents: TeamSubagentFace
   readonly agents: TeamLiveAgents
   readonly store: TeamStateStore
+  // F1 (ARB-4 C2)：`runtimeShape` 交叉核对 reader 退役——拆除臂的权威判据是
+  // run 自身的 durable 标记（`activationName`）+ 通道必选件在场，单形世界
+  // 不再读全局 shape 服务。
+}
+
+/**
+ * 拆除形态（T10-B2-①b 单形延续 + F1/ARB-4 C2）。判据顺序钉死：durable
+ * （`activationName` / 句柄账在场）→ 通道必选件在场；durable 缺席 =
+ * `TEARDOWN_SHAPE_UNRESOLVED` 具名 fail-loud。全局 shape reader 已退役，
+ * 不再有 durable-vs-global 的冲突面。
+ */
+export interface TeamTeardownShape {
+  readonly teardownShape: 'activation'
+}
+
+/** 形态判定核（纯函数，单测直钉 durable 在场/缺席 + 通道缺臂三条腿）。 */
+export function resolveTeamTeardownShape(
+  run: { members: readonly { sessionId?: string; activationName?: string }[] },
+  // OPTIONAL 入参保持：判定的对象正是"这面 face 有没有这条收摊路"，
+  // 声明成必填就等于把待测的缺席预先补上（那才是假绿的温床）。
+  channel: { drainDescendants?: TeamContinuableChannel['drainDescendants'] },
+): TeamTeardownShape {
+  const durableActivation = run.members.some((member) => member.activationName !== undefined)
+  const hasActivationArm = typeof channel.drainDescendants === 'function'
+  if (durableActivation) {
+    if (!hasActivationArm) {
+      throw new TeamDeleteError(
+        `${TEAM_DELETE_TOOL_NAME}: team run carries activation names (child-preset lineage) but the subagents channel has no drainDescendants arm — the channel is misassembled for the only supported form; the run stays in 'deleting'`,
+        'TEARDOWN_SHAPE_UNRESOLVED',
+      )
+    }
+    return { teardownShape: 'activation' }
+  }
+  // durable 缺席（T12b-B1a，DP-2）：legacy lineage 的回落拆除臂已删——
+  // 具名 fail-loud，不猜、不回落。
+  throw new TeamDeleteError(
+    `${TEAM_DELETE_TOOL_NAME}: no member of this run carries an activationName — the legacy-lineage teardown (drainContinuableChildren) was deleted at T12b; this run cannot be torn down by the retained activation arm and nothing was interrupted`,
+    'TEARDOWN_SHAPE_UNRESOLVED',
+  )
 }
 
 /** execute 的第二参（同族工具同一形状）。 */
@@ -213,9 +432,8 @@ export async function executeTeamDelete(
   }
   // deleting/deleted：同态放行（幂等重删入口，上游 :126 同一早判）。
 
-  // ④ 资源拆除：interrupt 逐成员（保 inbox 的原生 cancel）→ drain 一把。
-  // lead 活体 = ancestor authority 的载体；lead 不在场 = 响亮具名拒
-  // （账已入 deleting，重试的下一拍 lead 若在，路径可续）。
+  // ④ 资源拆除：双形分派（T10-B2-①）。lead 活体 = ancestor authority 的载体；
+  // lead 不在场 = 响亮具名拒（账已入 deleting，重试的下一拍 lead 若在，路径可续）。
   const lead = deps.agents.get(state.leadSessionId ?? callerSessionId)
   const interruptAgent = state.leadSessionId === undefined || state.leadSessionId === callerSessionId ? caller : lead
   if (interruptAgent === undefined) {
@@ -224,24 +442,203 @@ export async function executeTeamDelete(
       'LEAD_NOT_LIVE',
     )
   }
+  const current = deps.store.get(teamRunId) ?? state
+  // 形态判定在任何开火**之前**（fail-loud 的牙齿：判不出形就不碰树、不碰账）。
+  const teardown = resolveTeamTeardownShape(current, deps.subagents)
   const interruptedSessionIds: string[] = []
   const interruptFaults: string[] = []
-  const current = deps.store.get(teamRunId) ?? state
+  // ── activation 单臂（T12b-B1a）：逐成员 interrupt（成功开火集）───────────
+  // 集合语义如实分账：只有 interrupt 成功签发的成员进 `interruptedSessionIds`
+  // ——返回清单要给精确事实，不冒报未停的成员（失败者进 fault 桶并随
+  // TEARDOWN_FAULT 一起点名）。
   for (const member of current.members) {
     if (member.sessionId === undefined) continue
-    interruptedSessionIds.push(member.sessionId)
     try {
       deps.subagents.interrupt(member.sessionId, { kind: 'ancestor', agent: interruptAgent })
+      interruptedSessionIds.push(member.sessionId)
     } catch (err) {
-      // 响亮不吞（T5 回滚同纪律）：fault 进错误文本，其余成员继续拆。
       interruptFaults.push(`${member.name}: ${err instanceof Error ? err.message : String(err)}`)
     }
   }
+  // ── 精确 dispose 为主 + GAP 才兜底（F3 / ARB-4 C3）────────────────────────
+  // rc.2 宿主事实（manager.ts:289-298 / :693-706）：`drainDescendants(root)`
+  // 把 root 加进 closingRoots 后**整树永久关准入**——root 还在时该会话的后续
+  // 一切委派（explore/atlas/再次 team_create）都抛 DRAINING，整树还连坐非本队
+  // 孩子。因此整树 drain **不再是拆除的固定尾步**：正常路径逐 activation 精确
+  // dispose 就收摊完毕，会话对后续委派保持开放（"拆完可再组队" :68 的成文
+  // 契约自此可兑现）。
+  let disposeFaults: string[] = []
+  let disposedMemberNames: string[] = []
+  let gapMemberNames: string[] = []
+  // T12b-F9b（ARB-5 Q3-B）：**冷恢复**成员（进程重启后句柄账空 + 宿主侧会话
+  // 已非 resident）单列一份账——他们不是 GAP，也没有可 dispose 的 epoch。
+  let coldRecoveryMemberNames: string[] = []
+  // T12b-F9f：冷成员的 catalog 行**仍在**（append-only，`inactive` 形态）的名单
+  //——如实取证：冷 ≠ 行消失了，冷 = 行在但不活。
+  let coldRowsStillPresent: string[] = []
+  // T12b-F9g（F9F-EDGE-1）：判不出活体的 GAP 成员 → 理由（进 NOTE 行 + 返回）。
+  const unobservableGapReasons = new Map<string, string>()
   let drainFault: string | undefined
-  try {
-    await deps.subagents.drainContinuableChildren(interruptAgent, interruptedSessionIds)
-  } catch (err) {
-    drainFault = err instanceof Error ? err.message : String(err)
+  let backstopFired = false
+  // deleted 重删真正幂等（ARB-4 C3-⑤）：入口态已是 deleted = 上一轮已精确
+  // 收摊并 forgetActivationHandles 退账——句柄账空是**已收摊**的事实，不是
+  // GAP。把历史成员误判成 GAP 再开整树兜底，就是本批要拆掉的永久闭闸。
+  const alreadyDeletedAtEntry = state.status === 'deleted'
+  {
+    const retained = deps.store.retainedActivationHandles(teamRunId)
+    // OBS-1（B1 遗留验收条目）：账上应有 activation（activationName 在册）、
+    // 会话可寻址，句柄账里却没有这枚句柄 = 违约句柄——精确 dispose 覆盖不到
+    // 它，兜底闸只为它开。点名，不静默。
+    //
+    // **T12b-F9b 冷恢复甄别（ARB-5 Q3-B，实锤见 arb-5/cold-delete-probe.log）**：
+    // 上面的三条件**不足以**判定违约。宿主事实（team-state.ts:1393-1397）：
+    // `activationName` 是 durable sidecar 标记（跨 boot 在册），而
+    // `activationHandles` 是**进程内**表——`rebuildIndexes()`（:863-869）在
+    // boot 时**无条件 clear**，注释原文即「boot 重建 = 新进程，旧进程的
+    // activation 句柄全部失效」。于是进程一重启，每个成员都同时满足
+    // 「activationName 在册 + 会话 id 可寻址 + 句柄账无此名」——旧判据把整队
+    // 冷恢复成员一律误判 GAP，随即整树 drainDescendants 把 root 永久塞进
+    // closingRoots（后续一切委派抛 DRAINING、连坐非本队孩子），而**根本没有任何
+    // 可 dispose 的 epoch 可收**。冷恢复探针实测 drainCalls=1 / 0 precise dispose。
+    //
+    // 甄别条件（第四把尺子，与前三条件同读）：该成员会话此刻在宿主活体注册表里
+    // **非 resident**（`agents.get(sessionId) === undefined`，team-status.ts:239 /
+    // team-message.ts:562 的同一活体事实面）= 宿主重启后子会话已不存在。此时
+    // 「句柄账缺位」不是违约，而是**句柄账与活体现实一致**：无可 dispose、
+    // 无需 drain。反例（真正的 GAP）方向不变：只要成员有**能应答 interrupt**
+    // 的活体会话（drain 只可能发生在活体树上），句柄缺位就仍是违约 → 兜底。
+    //
+    // **T12b-F9d（ARB-5 自查 F9C-1）——第四把尺子换面**：`deps.agents.get` 是
+    // **root Agent registry**，而 rc.2 activation child 根本不住在那里。宿主
+    // 铁证 `.omo/evidence/p65t9/r2-review/raw/r2-inspect.log:10`：两枚 activation
+    // child 已启动且**尚未 dispose** 时 `registryAgentIds=t15-parent`、
+    // `get(childId)=false,false`——用 root registry 判 cold，就是把**活体缺句柄**
+    // 一律误判成冷恢复（真 GAP 被吞、账照删、tombstone 照立，活体成员/子树
+    // 遗留）。弃用该面，换**宿主自己的子代理存活面**：
+    // `deps.subagents.listDescendants(lead, signal)`（rc.2
+    // dsh-subagent/lib/index.js:3152 → :2471，逐行 `activity: sessions.get(id)
+    // === undefined ? 'inactive' : 'running'`，:2530）——它走 SessionStore +
+    // subagent/catalog，与 manager 自己判活是同一面，**与 root registry 无关**，
+    // 且 settled/idle 的活体 child 在 catalog 里仍是 `running` 行（T15 实锤：
+    // `roster children already settled → inactive rows` 仅在 dispose 之后）。
+    // 反向的**行在场**同样算活体：catalog 里有这枚 child 的行（哪怕 active 场
+    // 说 inactive）= 本进程曾把它起成 child ⇒ 不是「重启后消失」⇒ 仍是 GAP。
+    // 只有「whole-tree 遍历成功 + 该会话 id **无任何 child 行**」才允许宣称
+    // 冷恢复；遍历失败 / 面缺席 = **不敢宣称冷**，继续按 GAP 处理（宁可兜底
+    // 也不吞活体——F9b 的不猜边界原样保留）。
+    //
+    // **T12b-F9f（ARB-5 F9-FINAL 唯一阻断）——判据从「行在不在」换成
+    // 「行是不是活的」**：F9d 读 `kind`+`id` 而**弃用** `activity`，宣称「有行
+    // = 本进程起过 = 活体」「无行 = 重启后消失 = 冷」。宿主一手事实逐条反驳
+    // （label 行号见 `TeamDescendantRow` 注释）：catalog 是 append-only 持久
+    // 投影（catalog.ts:134-137），dispose 之后**行仍在**以 `inactive` 留下
+    //（tests/e2e/probes/team-probe-plugin/index.js:48-50 与
+    // drive.mjs:23142-23146 的拆除断言本身就是「全 inactive 行仍在」），重启
+    // 同 id adopt 之后**旧行原样重投影**（同一持久投影）。于是两个反例都被
+    // F9d 判成 GAP：① 成员 dispose 后行仍在（`inactive`）→ 真 GAP 兜底 → root
+    // 永久 DRAINING；② 重启 adopt 后旧行重投影（`inactive` 直到真 adopt）→
+    // 同一误判。唯一能区分「活」与「历史行」的列是 `activity`——它的语义逐字
+    // 是 `sessions.get(id) === undefined ? 'inactive' : 'running'`
+    //（list-children.ts:122），即**这一刻**宿主进程里有没有这枚会话对象。
+    // 甄别（三态，见 `classifySubagentLiveness`）：
+    //   * `resident`（面上有一枚 `activity==='running'` 的同 id child 行）⇒
+    //     活体缺句柄 = 真 GAP ⇒ 兜底 drain + 明示 DRAINING；
+    //   * `cold`（遍历成功，面上同 id 行**可观测且确定不活**——只在 `inactive`
+    //     形态 / 一行都没有）⇒ 历史行 / 冷恢复：无可 dispose、无可 drain ⇒
+    //     只清账 + tombstone + 明示；
+    //   * `unobservable`（面缺席 / 遍历抛错 / **同 id 的 diagnostic 行** /
+    //     activity 缺失或非 running|inactive 的畸形 child 行）⇒ **不猜冷**，
+    //     按 GAP 兜底开火（F9g 边界修正 F9F-EDGE-1：行形状判不出活体 ≠ 已证明
+    //     不活；`diagnostic` 行恰恰是宿主对**同一 id** 的「子树读不出来」通报）。
+    const livenessRows: readonly unknown[] | undefined = await (async () => {
+      if (typeof deps.subagents.listDescendants !== 'function') return undefined
+      const rootSessionId = state.leadSessionId ?? callerSessionId
+      try {
+        const rows = await deps.subagents.listDescendants(rootSessionId, new AbortController().signal)
+        return Array.isArray(rows) ? rows as readonly unknown[] : undefined
+      } catch {
+        // 遍历失败 = 存活面不可观测 ⇒ 返回 undefined（下面的 cold 恒 false：
+        // 不猜冷，按 GAP 走）。静默但**方向安全**：错的代价是多一次可恢复的
+        // 兜底，不是把活体当成重启残留。
+        return undefined
+      }
+    })()
+    // T12b-F9f 取证行（真机腿的诊断面）：成员面 / 存活面 / 判词逐成员一行。
+    // 前几轮的真机诊断在没有这行时只能靠猜（`gapCandidates` 空 ⇒ 两条分支都
+    // 不写 NOTE，note 看起来像"正常收摊"）。
+    console.log(
+      `${LOG_PREFIX} team ${teamRunId} residency probe: members=${JSON.stringify(current.members.map((member) => ({ name: member.name, sessionId: member.sessionId ?? null, activationName: member.activationName ?? null, phase: member.phase })))}, retainedHandles=${JSON.stringify([...retained.keys()])}, status=${current.status}, face=${livenessRows === undefined ? 'absent' : `${livenessRows.length} rows`}`,
+    )
+    // 逐成员三态判定（每次调一次纯函数，测试可直接钉这一枚）。
+    const livenessOf = (member: { name: string; sessionId?: string }): TeamLivenessVerdict =>
+      member.sessionId === undefined || livenessRows === undefined
+        ? { kind: 'unobservable', reason: member.sessionId === undefined ? 'member has no sessionId' : 'survival face absent or threw' }
+        : classifySubagentLiveness(livenessRows, member.sessionId)
+    const coldRecovery = (member: { name: string; sessionId?: string }): boolean =>
+      livenessOf(member).kind === 'cold'
+    // F9g：`unobservable` 成员**不进** cold 名单（只清账跳过兜底的那条路只对
+    // 确定冷开放），于是它们留在下面的 GAP 候选里 = 兜底开火的那一侧。
+    // 取证：不可观测的 GAP 成员单独一行点名（reason 逐成员如实），避免
+    // 「GAP 行在场但看不出为什么判 GAP」。
+    const gapCandidates = alreadyDeletedAtEntry ? [] : current.members
+      .filter((member) => member.sessionId !== undefined
+        && member.activationName !== undefined
+        && !retained.has(member.name))
+    gapMemberNames = gapCandidates.filter((member) => !coldRecovery(member)).map((member) => member.name)
+    for (const member of gapCandidates) {
+      const verdict = livenessOf(member)
+      if (verdict.kind === 'unobservable') unobservableGapReasons.set(member.name, verdict.reason)
+    }
+    coldRecoveryMemberNames = gapCandidates.filter((member) => coldRecovery(member)).map((member) => member.name)
+    // 取证用：冷成员的 catalog 行是否仍在（append-only 事实），进 cold NOTE 行。
+    coldRowsStillPresent = coldRecoveryMemberNames.filter((name) => {
+      const member = gapCandidates.find((candidate) => candidate.name === name)
+      const verdict = member === undefined ? undefined : livenessOf(member)
+      return verdict?.kind === 'cold' && verdict.rowPresent
+    })
+    // 逐成员精确 dispose：清单唯一 = 句柄账（B1 的进程内账，Q-6 epoch 身份）。
+    for (const [memberName, activation] of retained) {
+      try {
+        await activation.dispose()
+        disposedMemberNames.push(memberName)
+      } catch (err) {
+        // MU-1 同构纪律：dispose 失败**不退账**（下面的 forget 由无 fault 全
+        // 成功门控），未收的 epoch 留在账上，重试腿看得见。**也不自动扩大成
+        // 整树关停**（ARB-4 C3-③）：普通 dispose fault 走留账具名重试，
+        // 整树兜底只属于 GAP——留账重试是这条纪律的执行面。
+        disposeFaults.push(`${memberName}: ${err instanceof Error ? err.message : String(err)}`)
+      }
+    }
+    // 整树兜底 drainDescendants([lead]) **仅当 ledger GAP**（F3/ARB-4 C3-③）：
+    // GAP 成员没有任何精确覆盖，兜底是他们唯一的收摊面；zero-GAP 的正常路径
+    // 一次都不调。开火即明示（NOTE + 下面的工具返回 note）：本会话委派自此
+    // 进入 DRAINING/关闭，同树非本队孩子一并受影响。
+    if (gapMemberNames.length > 0) {
+      backstopFired = true
+      try {
+        await deps.subagents.drainDescendants([interruptAgent])
+      } catch (err) {
+        drainFault = err instanceof Error ? err.message : String(err)
+      }
+      if (unobservableGapReasons.size > 0) {
+        const named = gapMemberNames
+          .filter((name) => unobservableGapReasons.has(name))
+          .map((name) => `${name} [${unobservableGapReasons.get(name)}]`)
+          .join('; ')
+        console.log(
+          `${LOG_PREFIX} NOTE team ${teamRunId}: survival face UNOBSERVABLE for ${unobservableGapReasons.size} member(s) — ${named}; a row shape that cannot decide liveness is NOT proof of cold (F9F-EDGE-1), so those members were judged by the safe direction: GAP (backstop fires, ledger close never swallows them)`,
+        )
+      }
+      console.log(
+        `${LOG_PREFIX} NOTE team ${teamRunId}: activation ledger GAP — member(s) ${gapMemberNames.join(', ')} carry an activationName but have NO retained handle in the ledger (违约句柄不入账, OBS-1); precise dispose could not cover them, the whole-tree backstop drainDescendants([lead]) fired once to collect them (loud-but-checked) — EXPLICIT: this lead session's delegation is now DRAINING/CLOSED, further delegation on this root throws DRAINING until the root session disposes, and non-team children of the same tree were drained too`,
+      )
+    }
+    // 退账门（F3 收紧）：**任一 fault（interrupt/dispose/drain）都不退账**——
+    // 账不收口时句柄留在账上，重试腿逐枚精确重放（dispose Q-6 幂等），
+    // 永远不需要靠整树兜底来找未收的 epoch。
+    if (interruptFaults.length === 0 && disposeFaults.length === 0 && drainFault === undefined) {
+      deps.store.forgetActivationHandles(teamRunId)
+    }
   }
 
   // P5-T16（评审 MAJOR-1 更正）：**任一拆解 fault ⇒ 账不收口**。
@@ -265,13 +662,17 @@ export async function executeTeamDelete(
   // 清扫（STALE_DELETING_TTL_MS）负责。
   const faults = [
     ...interruptFaults,
+    ...disposeFaults.map((fault) => `dispose: ${fault}`),
     ...(drainFault === undefined ? [] : [`drain: ${drainFault}`]),
   ]
   if (faults.length > 0) {
     throw new TeamDeleteError(
       `${TEAM_DELETE_TOOL_NAME}: teardown faults for team ${teamRunId}: ${faults.join('; ')} — `
       + `the ledger is NOT closed and the run stays in 'deleting' (a member may still be resident and running, so closing the ledger would orphan it); `
-      + `re-run ${TEAM_DELETE_TOOL_NAME} for the same teamRunId to finish the teardown (interrupts and drains are idempotent)`,
+      // GAP 兜底一旦开火，即便 drain 抛错 root 也已入 closingRoots（rc.2
+      // manager.ts:289-298 先入集再 dispose）——抛出的错误同样必须明示（C3-④）。
+      + (backstopFired ? `NOTE: the whole-tree backstop drainDescendants([lead]) FIRED for the activation ledger GAP — this lead session's delegation is DRAINING/CLOSED until the root session disposes (non-team children of the same tree were drained too); ` : '')
+      + `re-run ${TEAM_DELETE_TOOL_NAME} for the same teamRunId to finish the teardown (interrupts and dispose are idempotent)`,
       'TEARDOWN_FAULT',
     )
   }
@@ -285,8 +686,28 @@ export async function executeTeamDelete(
     await deps.store.transition(teamRunId, 'deleted')
   }
   deps.store.retireRunIndexes(teamRunId)
+  // 返回面必须如实分账三种拆除形态（ARB-4 C3-④ + T12b-F9b/ARB-5 Q3-B）：
+  // 正常=零整树 drain、会话仍可委派；冷恢复=零 drain + 明示「成员会话已非
+  // resident、账已收口」；GAP 兜底开火=DRAINING 明示，不得再冒报"可再组队"。
+  const coldRecoveryClause = coldRecoveryMemberNames.length > 0
+    ? `cold-recovery: member sessions (${coldRecoveryMemberNames.join(', ')}) are NOT resident on the host's live subagent face (listDescendants: no child row with activity='running'${coldRowsStillPresent.length > 0 ? `; their append-only catalog row is still present as activity='inactive' for ${coldRowsStillPresent.join(', ')}` : ''}) — the activation handles died with the previous process (or were already disposed), so there was NO handle to dispose and NO whole-tree drain was needed; the ledger is closed`
+    : undefined
+  // 三态在返回面同形分账（F9g）：unobservable 成员**不得**进 cold 措辞——它们
+  // 是「判不出」而不是「已证明不活」，与 GAP 同一侧（兜底已开火那批），
+  // 逐成员点名 + reason 如实，避免把「不猜」讲成「确认冷」。
+  const unobservableClause = unobservableGapReasons.size > 0 && backstopFired
+    ? `; additionally the survival face was UNOBSERVABLE for ${[...unobservableGapReasons].map(([name, reason]) => `${name} [${reason}]`).join('; ')} — an undecidable row is NOT proof of a cold member (F9F-EDGE-1), so those members were treated as GAP, were NOT claimed as cold and their ledger close never swallowed them`
+    : ''
+  const teardownClause = backstopFired
+    ? `activation arm: ${interruptedSessionIds.length} interrupted + ${disposedMemberNames.length} activation(s) disposed precisely + whole-tree drainDescendants([lead]) backstop FIRED ONCE for the activation-ledger GAP (${gapMemberNames.join(', ')})${unobservableClause} — this lead session is now DRAINING: further delegation on this root throws DRAINING until the root session disposes, non-team children of the same tree drained too`
+    : coldRecoveryClause !== undefined
+      ? `activation arm: ${interruptedSessionIds.length} interrupted + ${disposedMemberNames.length} activation(s) disposed precisely — ${coldRecoveryClause}`
+      : `activation arm: ${interruptedSessionIds.length} interrupted + ${disposedMemberNames.length} activation(s) disposed precisely, NO whole-tree drain (precise-dispose-only; this lead session stays open for new delegation)`
+  if (coldRecoveryClause !== undefined && !backstopFired) {
+    console.log(`${LOG_PREFIX} NOTE team ${teamRunId}: cold-recovery mutation — member(s) ${coldRecoveryMemberNames.join(', ')} carry a durable activationName but are NOT resident on the host's live subagent face (listDescendants of the lead: no child row with activity='running'; the catalog is append-only, so a disposed or pre-restart row can still be present as activity='inactive'${coldRowsStillPresent.length > 0 ? ` — still present: ${coldRowsStillPresent.join(', ')}` : ' — no row at all'}) and the in-process handle ledger is empty by construction (team-state.ts rebuildIndexes clears it at boot); there is nothing to dispose and nothing to drain — ledger closed without drain (ARB-5 Q3-B / F9f live-residency face)`)
+  }
   console.log(
-    `${LOG_PREFIX} team ${teamRunId} deleted (${interruptedSessionIds.length} member session(s) interrupted + drained, forced=${forced}${forceCompletedMembers.length > 0 ? `, force-completed: ${forceCompletedMembers.join(', ')}` : ''})`,
+    `${LOG_PREFIX} team ${teamRunId} deleted (${teardownClause}, forced=${forced}${forceCompletedMembers.length > 0 ? `, force-completed: ${forceCompletedMembers.join(', ')}` : ''})`,
   )
   return {
     teamRunId,
@@ -294,7 +715,13 @@ export async function executeTeamDelete(
     forced,
     forceCompletedMembers,
     interruptedSessionIds,
-    note: `team ${teamRunId} deleted — member sessions interrupted with inbox preserved (native keepInbox); the teamRunId is now retired`,
+    note: backstopFired
+      ? `team ${teamRunId} deleted — WARNING: activation ledger GAP (${gapMemberNames.join(', ')}) forced the whole-tree backstop drainDescendants([lead])${unobservableClause}; this lead session's delegation is NOW DRAINING/CLOSED — further delegation on this root session throws DRAINING until the root session disposes, and non-team children of the same tree were drained too; the teamRunId is now retired`
+      : alreadyDeletedAtEntry
+        ? `team ${teamRunId} re-deleted — idempotent re-delete of an already-deleted run: the handles were retired by the earlier delete, nothing was disposed or drained again; the teamRunId stays retired`
+        : coldRecoveryClause !== undefined
+          ? `team ${teamRunId} deleted — cold-recovery: member sessions (${coldRecoveryMemberNames.join(', ')}) are not resident on the host's live subagent face (listDescendants: no child row with activity='running'), ledger closed without drain (no activation handle survived the process restart, so there was nothing to dispose and no whole-tree drain was needed); this session stays open for new delegation; the teamRunId is now retired`
+          : `team ${teamRunId} deleted — member sessions interrupted with inbox preserved (native keepInbox); activations disposed precisely with NO whole-tree drain, this session stays open for new delegation; the teamRunId is now retired`,
   }
 }
 

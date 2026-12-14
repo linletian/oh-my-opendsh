@@ -4,7 +4,7 @@
 // WHAT THIS PLUGIN IS: the OMO **team 面** (team surface) reborn as a DSH
 // cordis plugin on the fork-(B) footing (裁定书 .omo/evidence/p5t1/FORK.md,
 // 2026-10-09): omo-team self-owns the team state machine and creates members
-// through `ctx.subagents.startContinuable` — the experimental team bundle is
+// through `ctx.subagents.startActivation` (T12b-B1a 单形；旧臂 startContinuable 已删) — the experimental team bundle is
 // NOT mounted (no `ctx.agentTeams`, no scoped team tools), because the Q-3
 // triple-seal chain proved per-member roster routing cannot close on the
 // native spawn path. Each ported / vendored / recorded team surface — the 12
@@ -230,12 +230,15 @@ export type TeamDisposer = () => void
 export interface TeamRegistrationContext {
   /**
    * Cordis's OPTIONAL service lookup (`Context#get`). Team coordination runs
-   * through the native `subagents` service (`startContinuable` / `sendMessage`,
+   * through the native `subagents` service (`startActivation` / `sendMessage`,
    * FORK.md §3.2/§3.4); the consumer reads it per invocation, never caches it
    * at apply time. Typed `unknown` on purpose — the loop's real demand shapes
    * this when the first registrar lands (T5).
    */
   readonly get?: (name: string) => unknown
+  // F1 (ARB-4 C2): the OPTIONAL `inject(['omoRuntimeShape'])` face RETIRED —
+  // in the single-form world omo-team consumes no shape service; team_create
+  // admits on the host-face presence checks of tools/team-create.ts.
   /** cordis's fiber-scoped effect collector — used only to adopt a returned disposer. */
   readonly effect?: (execute: () => TeamDisposer | void) => unknown
   /**
@@ -252,8 +255,8 @@ export interface TeamRegistrationContext {
   /**
    * The native subagents service — PROMOTED TO REQUIRED AT P5-T5, declared in
    * `inject` in the same commit. The team_create registrar closes over this
-   * channel and calls `startContinuable` / `interrupt` /
-   * `drainContinuableChildren` per tools/team-create.ts's execution chain;
+   * channel and calls `startActivation` / `interrupt` /
+   * `drainDescendants` per tools/team-create.ts's execution chain;
    * the channel is NOT cached beyond the registrar's closure (the T3 note's
    * per-invocation reading discipline holds — the closure reads through the
    * service object on every call).
@@ -333,11 +336,24 @@ export type TeamRegistrar = (
  * in MANIFEST ROSTER ORDER (manifest.ts's row order is the coverage baseline's
  * read order); the order is pinned by tests/omo-team/boot-markers.test.ts.
  */
+
+// F1 (ARB-4 C2) · 消费面退役：`readTeamCreateRuntimeShape` 连同其
+// `consumedRuntimeShape` stash 与 row Config `runtimeShape` 声明一并删除。
+// 单形世界里 team_create 不再做 shape 判定——准入判据是 tools/team-create.ts
+// 既有的宿主能力在场检查（startActivation / drainDescendants 具名核对），
+// 主持有面的健康仍由 producer（omo-agents）的注册编排负责。
+
 export const TEAM_REGISTRARS: Record<string, TeamRegistrar> = {
   // P5-T5 · ① §1 行 1（manifest.ts 行序 = 本表读序，boot-markers.test.ts 钉）。
+  // T10-B1/T12b/F1（ARB-4 C2）：单形通道——ctx.subagents 原样喂入
+  // （activation 接口，单形执行在 executeTeamCreate）；shape 判定已退役，
+  // 准入 = 通道必选件在场检查（team-create.ts 3.5 段）。
   team_create: (ctx) => registerTeamCreateSurface(ctx, { subagents: ctx.subagents, store: teamStateStore, maxMembers: currentTeamRowConfig().maxMembers }),
   // P5-T7 · ② §1 行 2：拆除面——interrupt（保 inbox）+ drain 走 subagents
   // 的 T5 臂，lead 活体经 agents 注册表取，状态迁移/清账走同一骨架。
+  // T10-B2/T12b/F1（ARB-4 C2）：拆除单形——分派权威是 run 自身的 durable
+  // `activationName` 账；全局 shape reader 已随消费面退役（缺席不改变语义——
+  // 见 tools/team-delete.ts 头注 T10-B2-①b）。
   team_delete: (ctx) => registerTeamDeleteSurface(ctx, { subagents: ctx.subagents, agents: ctx.agents, store: teamStateStore }),
   // P5-T7 · ③④⑤ §1 行 3/4/5：关停握手三件——询问/结果帧走 sendMessage
   // 臂（Q-8 B1 原生 kind），握手账走 team-state.ts 的三段账法。
@@ -538,6 +554,12 @@ export function runTeamRegistrations(
  * the defaults — maxMembers = MAX_TEAM_MEMBERS, the vendored hard cap, i.e.
  * today's behavior byte-for-byte.
  */
+// F1 (ARB-4 C2) · 消费面退役：`consumedRuntimeShape` stash 与
+// `reportConsumedRuntimeShape`（含 `runtime shape degraded` / NOTE 话术）
+// 整体删除。三插件在 apply 期快照 shape holder 导致 probe settle 后无人
+// 再消费（ARB-4 `default-path-team-run2` 实锤）；单形世界无 shape 可消，
+// omo-team 不再读 `omoRuntimeShape` 服务，也不发布 degraded 话术。
+
 export function apply(ctx: TeamRegistrationContext, config?: unknown): void {
   // Row config first: the registration loop must not register a surface that
   // would read a stale config (there is exactly one write, right here).

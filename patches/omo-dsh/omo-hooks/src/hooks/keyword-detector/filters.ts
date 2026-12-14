@@ -66,6 +66,14 @@
 // The `.ts` extension is load-bearing (Node 24 type-stripping; see index.ts).
 
 import {
+  CHILD_PRESET_ID_PREFIX,
+  deriveChildPresetIds,
+  readChildIdentity,
+  type ChildIdentityDeps,
+  type ChildIdentityVerdict,
+  type PresetProjectionsLike,
+} from '../../child-identity.ts'
+import {
   OMO_ROSTER_AGENT_IDS,
   SYSTEM_DIRECTIVE_LEADING_KEYWORD_PATTERN,
   SYSTEM_DIRECTIVE_PREFIX,
@@ -215,6 +223,75 @@ export function resolveRosterSeat(persona: string | undefined): string | undefin
     if (matcher.test(persona)) return id
   }
   return undefined
+}
+
+// ── T6-B2：席位判定的新身份源（effective preset 优先，legacy persona 回退）─────────
+//
+// 上面的 persona 反查在 rc.2 上对**新形 child 恒失明**：rc.2 的 activation descriptor
+// 不带 persona（Q-4 钉测 `.omo/evidence/p65t1/q4-identity-probe.md` §a：keys 只含
+// version/mode/provider/label/agentProvider/agentModel）。新形 child 的席位身份住在
+// **effective preset**（`omo-<seat>`），由 B1 的唯一数据层 `readChildIdentity` 读出
+// （child 判定 → preset → ∈已知 child preset ids → 否则 legacy persona → undecidable）。
+// 所以下面三件东西是同一道闸的两条腿 + 一个保守兜底，**语义与旧的 persona 反查逐条
+// 对齐**：`omo-<seat>` 全等 ↔ `omo-<seat>(?![a-z0-9-])` 的 persona 反查；
+// `concerto` 不在派生集内（`deriveChildPresetIds` 排除指挥席位）⇒ 不是席位。
+
+/** roster 派生的已知 child preset id 集（派生结果，不是第二份名单）。 */
+export const ROSTER_CHILD_PRESET_IDS: ReadonlySet<string>
+  = new Set(deriveChildPresetIds(OMO_ROSTER_AGENT_IDS))
+
+/**
+ * 一条 child 身份 verdict 的席位结论（两条腿）：
+ *   * `presetId` 命中 {@link ROSTER_CHILD_PRESET_IDS} ⇒ 席位正判（新形）；
+ *   * 否则回退 `legacyPersona` 的 persona 反查（旧形，语义逐字保留）；
+ *   * 都不是 ⇒ undefined（外来到此已被 ④ 拦掉，这里是「席位未知」）。
+ */
+export function resolveRosterSeatByIdentity(
+  verdict: ChildIdentityVerdict | undefined,
+  legacyPersona: string | undefined,
+): string | undefined {
+  // **非 child 一律没有席位**（H-2）：顶层会话手工选中内部 child preset、甚至自带
+  // 一份 persona 文本，都不构成席位——child 判定在 `readChildIdentity` 的第 ①② 步
+  // 已经完成，这里不许翻案。`verdict === undefined`（消费点没读到身份面）才退到
+  // 纯 persona 反查＝T6 之前的口径。
+  if (verdict !== undefined && verdict.child !== true) return undefined
+  if (verdict !== undefined && verdict.child === true) {
+    if ('presetId' in verdict && ROSTER_CHILD_PRESET_IDS.has(verdict.presetId)) {
+      return verdict.presetId.slice(CHILD_PRESET_ID_PREFIX.length)
+    }
+    if ('legacyPersona' in verdict) return resolveRosterSeat(verdict.legacyPersona)
+  }
+  return resolveRosterSeat(legacyPersona)
+}
+
+/**
+ * T6-B2 的 seat 身份读（消费点用它，不再自己扫 descriptor 判席位）。
+ * deps 缺席（服务不可观测）⇒ `projections` 缺席 ⇒ `readChildIdentity` 的 ③ 读不到
+ * preset ⇒ 只剩 legacy persona 腿 ⇒ **等同 T6 之前的行为**（fail-open，且由调用方
+ * 打一次 NOTE；见 keyword-detector.ts 的 registrar）。
+ */
+export function readRosterSeatIdentity(
+  session: unknown,
+  projections: PresetProjectionsLike | undefined,
+): ChildIdentityVerdict {
+  const deps: ChildIdentityDeps = {
+    knownChildPresetIds: ROSTER_CHILD_PRESET_IDS,
+    projections,
+  }
+  return readChildIdentity(session, deps)
+}
+
+/**
+ * 席位是否**不可判定**：`child` 但两条腿都给不出席位。
+ *
+ * 这是 S-13 那道「整跳」闸在 T6 之后的形态——旧形态是 `!descriptor.found ||
+ * mode==='one-shot'`（descriptor 是唯一身份载体时，它就是「可不可得」的判据）。
+ * 新形态按 verdict 判：`undecidable` verdict 必然两腿皆空；新形 child（preset 命中）
+ * **不再**因为 descriptor 无 persona 而被误判不可得（那正是 rc.2 上的漏判方向）。
+ * `child:false` 不是不可判定——那是主会话，由调用方的 ⑥b 处理，保持旧口径。
+ */
+export function isSeatIdentityUndecidable(verdict: ChildIdentityVerdict): boolean {
+  return verdict.child === true && !('presetId' in verdict) && !('legacyPersona' in verdict)
 }
 
 /**

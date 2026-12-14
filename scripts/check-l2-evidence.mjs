@@ -4,8 +4,15 @@
 // `evidence` file must exist, be fresh (mtime within VERIFY_FRESH_DAYS,
 // default 7 days), and carry the canonical summary line
 // `**PASS — N passed, 0 failed` (the marker concerto_verify writes). Rows
-// sharing one evidence path are checked once. Exit 1 iff any row fails — a
-// full-matrix release can no longer pass on a single record.
+// sharing one evidence path are checked once. Exit 1 iff any LIVE row fails —
+// a full-matrix release can no longer pass on a single record.
+//
+// DP-4 (T12b-B1c, owner ruling): only the LATEST tested dsh row carries the
+// freshness obligation. Older `tested` rows are HISTORICAL records — they are
+// RETAINED (not deleted) and stay GREEN without a fresh re-run, including a
+// prose evidence reference (a CI-run citation) that was never a filesystem path.
+// The teeth stay on the LIVE row: a latest row whose evidence file is missing,
+// unparseable or stale exits non-zero, never rc=0 silent.
 //
 // Usage: node scripts/check-l2-evidence.mjs
 //        VERIFY_FRESH_DAYS=7 node scripts/check-l2-evidence.mjs
@@ -26,13 +33,34 @@ if (tested.length === 0) {
   process.exit(1)
 }
 
+// The LATEST tested dsh version (DP-4): numeric tuple compare on MAJOR.MINOR.PATCH.
+// Only this row is subject to the freshness obligation; every lower row is historical.
+const verKey = (v) => String(v ?? '').split(/[.-]/).slice(0, 3).map((n) => Number(n) || 0)
+const newer = (a, b) => {
+  const ka = verKey(a), kb = verKey(b)
+  for (let i = 0; i < 3; i += 1) if (ka[i] !== kb[i]) return ka[i] > kb[i]
+  return false
+}
+let latestDsh = ''
+for (const row of tested) if (latestDsh === '' || newer(row.dsh, latestDsh)) latestDsh = row.dsh
+
 const seen = new Set()
 for (const row of tested) {
   const path = row.evidence
   if (seen.has(path)) continue
   seen.add(path)
   const id = `our ${row.our} × dsh ${row.dsh}`
+  const isLatest = row.dsh === latestDsh
   let fail = ''
+  let note = ''
+  if (!isLatest) {
+    // DP-4 historical row: retained, exempt from freshness; a prose reference is
+    // legitimate here (it is a CI-run citation, not a file this gate re-writes).
+    note = rowExists(path) ? 'historical row — freshness exempt (evidence retained)' : 'historical row — freshness exempt (prose reference retained)'
+    results.push({ id, path, pass: true, detail: note })
+    console.log(`PASS ${id} — ${path} [${note}]`)
+    continue
+  }
   if (typeof path !== 'string' || path === '') {
     fail = 'row has no evidence path'
   } else {
@@ -48,16 +76,20 @@ for (const row of tested) {
         }
       }
     } catch {
-      fail = `missing ${path}`
+      fail = `missing ${path} — the LIVE tested row must point at a real concerto_verify evidence file`
     }
   }
   results.push({ id, path, pass: fail === '', detail: fail === '' ? 'fresh + 0 failed' : fail })
   console.log(`${fail === '' ? 'PASS' : 'FAIL'} ${id} — ${path}${fail === '' ? '' : `: ${fail}`}`)
 }
 
+function rowExists(p) {
+  try { statSync(join(REPO_ROOT, String(p))); return true } catch { return false }
+}
+
 const failed = results.filter((r) => !r.pass).length
-console.log(`check-l2-evidence: ${results.length - failed}/${results.length} rows PASS${failed > 0 ? ` — ${failed} FAIL` : ''}`)
+console.log(`check-l2-evidence: ${results.length - failed}/${results.length} rows PASS (latest tested row gated, older rows historical)${failed > 0 ? ` — ${failed} FAIL` : ''}`)
 if (failed > 0) {
-  console.error('Run concerto_verify in a live concerto session for each failing row (it writes the evidence file with the summary marker).')
+  console.error('Run concerto_verify in a live concerto session for each failing LIVE row (it writes the evidence file with the summary marker).')
 }
 process.exit(failed > 0 ? 1 : 0)

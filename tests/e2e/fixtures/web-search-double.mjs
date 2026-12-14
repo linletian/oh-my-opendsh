@@ -47,6 +47,7 @@ import {
   WEB_FIXTURE_ANSWER_TEXT,
   WEB_FIXTURE_CITATIONS,
   WEB_FIXTURE_SEARCH_PATH,
+  WEB_FIXTURE_SEARCH_PATH_RC2,
   WEB_FIXTURE_SENTINEL_TOKEN,
   WEB_FIXTURE_SOURCES,
 } from './web-search-fixture-constants.mjs'
@@ -60,6 +61,9 @@ import {
 // alias therefore had no consumer outside the file that defines it, and an export
 // with no importer is a surface, not a convenience.
 const WEB_SEARCH_DOUBLE_PATH = WEB_FIXTURE_SEARCH_PATH
+// T12a-B2FIX-D #16 — the rc.2 arm of the same fixture: same canned bytes, the
+// native Search-API shape and path. Plain const, same no-export evidence as above.
+const WEB_SEARCH_DOUBLE_PATH_RC2 = WEB_FIXTURE_SEARCH_PATH_RC2
 
 /**
  * The canned Messages reply, assembled from the fixture sources.
@@ -86,7 +90,34 @@ const WEB_SEARCH_DOUBLE_PATH = WEB_FIXTURE_SEARCH_PATH
  * @returns the refusal sentence carried in the 404 body.
  */
 export function webSearchDoubleNotFoundMessage(path) {
-  return `web-search-double: only ${WEB_SEARCH_DOUBLE_PATH} is served; asked for ${path}`
+  return `web-search-double: only ${WEB_SEARCH_DOUBLE_PATH} and ${WEB_SEARCH_DOUBLE_PATH_RC2} are served; asked for ${path}`
+}
+
+/**
+ * T12a-B2FIX-D #16 — the rc.2 native canned Search-API reply.
+ *
+ * `web-deepseek-api` answers through `mapSearchResponse`
+ * (`@deepseek-ai/dsh-web-deepseek-api/lib/index.js:339-355`): the wire is
+ * `{results: [{url, title, snippet, summary?, date}]}` where `title` and
+ * `snippet` MUST be strings (empty allowed) and `date` MUST be a string or
+ * `null` — an absent `date` fails validation, so every row spells it out.
+ * The bytes are derived from the SAME constants the assertions read: a row's
+ * `snippet` is the citation join (the legacy mapping's source for the same
+ * field, `webSearchExpectedSources`), so a byte-equal rendered line is a
+ * transport claim across both shapes, not a second fixture telling its own
+ * story. `summary` stays absent: the fixture has no summary arm, and the
+ * renderer's `summary ?? snippet` fall-through is the product's, not ours.
+ */
+function cannedNativeSearchResponse() {
+  const cited = new Map(WEB_FIXTURE_CITATIONS.map((citation) => [citation.url, citation.cited_text]))
+  return {
+    results: WEB_FIXTURE_SOURCES.map((source) => ({
+      url: source.url,
+      title: source.title ?? '',
+      snippet: cited.get(source.url) ?? '',
+      date: source.publishedAt ?? null,
+    })),
+  }
 }
 
 // FIX-T8-R4-8. Plain, not exported — same evidence as the alias above: zero hits
@@ -181,12 +212,29 @@ export async function startWebSearchDouble() {
         // fields above had, and the reason this file now lists a reader beside every
         // field it keeps.)
         maxUses: (parsed?.tools ?? [])[0]?.max_uses ?? null,
+        // T12a-B2FIX-D #16 — the rc.2 native body fields. On the activation
+        // shape the provider POSTs `{query, count, need_content}` (dispatch
+        // body literal, dsh-web-deepseek-api/lib/index.js:392-399), so the
+        // query arrives as its own field, not wrapped in Messages user text.
+        // Named readers: nativeQuery -> doubleRequestCarriesQueryVerbatim
+        // (activation arm), nativeNeedContent -> doubleRequestCarriesSearch-
+        // ToolDescriptor (activation arm — the documented request descriptor
+        // field), nativeCount -> maxUsesCarriesTheDocumentedDefault (activa-
+        // tion arm, `DEEPSEEK_DEFAULT_COUNT`/config count default(10), :329/:466).
+        nativeQuery: typeof parsed?.query === 'string' ? parsed.query : null,
+        nativeNeedContent: parsed?.need_content ?? null,
+        nativeCount: parsed?.count ?? null,
         userText,
         query: userText.startsWith('Perform a web search for the query: ')
           ? userText.slice('Perform a web search for the query: '.length)
           : null,
       })
 
+      if (path === WEB_SEARCH_DOUBLE_PATH_RC2) {
+        response.writeHead(200, { 'content-type': 'application/json' })
+        response.end(JSON.stringify(cannedNativeSearchResponse()))
+        return
+      }
       if (path !== WEB_SEARCH_DOUBLE_PATH) {
         response.writeHead(404, { 'content-type': 'application/json' })
         response.end(JSON.stringify({ error: webSearchDoubleNotFoundMessage(path) }))
@@ -206,6 +254,9 @@ export async function startWebSearchDouble() {
     port,
     baseUrl,
     searchUrl: `${baseUrl}${WEB_SEARCH_DOUBLE_PATH}`,
+    // T12a-B2FIX-D #16 — read by the round-trip scenario's activation seed
+    // (searchBaseURL) and by the hermetic self-test's native-200 leg.
+    searchUrlRc2: `${baseUrl}${WEB_SEARCH_DOUBLE_PATH_RC2}`,
     requests,
     close: () => new Promise((resolve) => server.close(() => resolve())),
   }

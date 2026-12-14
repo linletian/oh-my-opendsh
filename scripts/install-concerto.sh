@@ -16,15 +16,36 @@
 #                            agentOptions at your own second route instead)
 #   EXPLORE_PROVIDER / EXPLORE_MODEL
 #                            override the explore route inside agentOptions
+#   OMO_ALLOW_UNTESTED_DSH=1 dev-only override of the exact-pin gate (DP-1',
+#                            ARB-4 D1-A): a NON-pin version installs anyway with
+#                            a loud WARNING (development experiment — the support
+#                            declaration stays '0.2.2-rc.2' ONLY and this run is
+#                            covered by no compat `tested` row); the override is
+#                            capped at TESTED_MAX below — even with it set, a
+#                            version ABOVE TESTED_MAX is refused by name. Never
+#                            set this for a real install.
+#   OMO_INSTALL_FROM_LOCAL=1 dev-only (T11-B1 ruling 6): stage_sources copies
+#                            the preset sources from THIS checkout instead of
+#                            fetching them from GitHub — lets the T11 fresh-
+#                            install driver (B2) verify untagged changes end to
+#                            end. Default path: ZERO behaviour change (GitHub tag).
 #
 # Requirements:
-#   dsh >= 0.2 (the only supported face — declaration): python3 WITH PyYAML
-#   on PATH (pip install pyyaml — macOS ships a python3 that has neither).
-#   dsh < 0.2 is REFUSED by name: 0.1.x compatibility was dropped by ruling
-#   D17 (task book 四之二十二, commit 2323658); the filediscovery face this
-#   installer used to select for MINOR==1 was deleted in P4.5-T13 because
-#   0.2.x never reads $DSH_HOME/.agent-presets/ off disk — an installer that
-#   still took that leg would install nothing and say nothing.
+#   dsh 0.2.2-rc.2 EXACTLY is the ONLY supported version (DP-1', ARB-4 D1-A,
+#   owner ruling 2026-12-10): every other version — in-range or beyond — is
+#   REFUSED BY NAME before a single byte is written, and the refusal prints
+#   the upgrade command `npm i -g @deepseek-ai/dsh@0.2.2-rc.2`. Supporting a
+#   released-but-incompatible runtime (0.2.0-rc.x installs used to succeed
+#   onto a host whose runtime is single-form-incompatible since T12b) was the
+#   ARB-4 R1-2 blocker this decision closes.
+#   The declaration face still needs python3 WITH PyYAML on PATH (pip install
+#   pyyaml — macOS ships a python3 that has neither).
+#   dsh < 0.2 stays REFUSED by name independently of the pin: 0.1.x
+#   compatibility was dropped by ruling D17 (task book 四之二十二, commit
+#   2323658); the filediscovery face this installer used to select for
+#   MINOR==1 was deleted in P4.5-T13 because 0.2.x never reads
+#   $DSH_HOME/.agent-presets/ off disk — an installer that still took that
+#   leg would install nothing and say nothing.
 set -eu
 
 TAG="${CONCERTO_TAG:-v0.2}"
@@ -39,6 +60,49 @@ D="${DSH_HOME:-${HOME}/.dsh}"
 #                0.2 would install nothing and say nothing.
 DECL_PATCH="${D}/profiles/web/cordis.patch.yml"
 SET="${D}/settings.yaml"
+
+# TESTED_MAX — the OVERRIDE CEILING (DP-1', ARB-4 D1-A, owner ruling
+# 2026-12-10: 裁定保留本常量为 override 上界，登记). Its former role as the
+# tested-upper-bound gate is RETIRED — the default path no longer admits any
+# version by range; it admits ONLY the exact pin below and refuses everything
+# else BY NAME before any write. What survives of this constant is the ceiling
+# of the OMO_ALLOW_UNTESTED_DSH=1 dev override: even with the override set, a
+# version ABOVE TESTED_MAX is refused by name (the override never carries a
+# version beyond the tested frontier). Same value, same compat `tested` row
+# promise (T12b flip: pin and .omo/compat.yaml tested row moved together, and
+# the DP-1' semantic change moved with them — never earlier, never later).
+TESTED_MAX="0.2.2-rc.2"
+
+# ---- install-shape pins (phase 6.5 T11-B1; plan §4.7, rulings 1/2/4) -------
+# NEW_SHAPE_PIN_EXACT — the ONE version whose install renders the NEW declarative
+# shape: explore child preset row FIRST, concerto row second; the delegation row
+# carries {provider/toolName/agentPreset/agentOptions/maxDepth} with NO persona /
+# toolFilter / backgroundMode; the concerto persona carries NO {{cwd}} suffix; the
+# explore CHILD preset carries the persona (T4-B1: 模板由安装器按 shape 渲染，不新建
+# 独立 yml 载体 — the persona text rides byte-for-byte from the legacy template's
+# delegation row, §4.9 署名头不变) with tool-fs config EXPLICIT applyPatch:false
+# (F-10), and the installer prints the boundary record at install time (apply_patch
+# ABSENT by child-preset design; 1+1 has NO restriction owner, so Host global
+# working_directory and bundle-global delegation tools stay VISIBLE — plan §4.7
+# R2-H-3/R3-H-1; bundle open = named NOT SUPPORTED, bundle closed = delegation tools
+# assert-absent — the B2 driver asserts, this installer states).
+# Discriminator = the T1 Q-8 pinning (.omo/evidence/p65t1/q8-installer-probe.md):
+# semver-shaped head AND the ORIGINAL STRING equals the pin — no range logic, no
+# prefix matching ("0.2.2-rc.2+build" / "0.2.2-rc20" are NOT the pin).
+# T12b-B1a (DP-1, 业主裁定 2026-12-08): the LEGACY shape is DELETED — the
+# pin no longer SELECTS between two forms; child-preset is the ONLY form the
+# installer can render.
+# DP-1' (ARB-4 D1-A, 业主裁定 2026-12-10): the pin is now ALSO the support
+# gate — head == pin installs silently (the tested combination); EVERY other
+# version is refused by name BEFORE any write, with the upgrade command
+# (npm i -g @deepseek-ai/dsh@<pin>), unless the dev override admits it below
+# the TESTED_MAX ceiling with a loud WARNING. The old "in-bound non-pin
+# installs with a warning" auto-allow arm is RETIRED — it wrote a known-
+# incompatible single-form child-preset onto 0.2.0-rc.x hosts (ARB-4 R1-2).
+# Face pins: tests/omo-agents/installer-declaration-face.test.ts (T33 arm) +
+# c41/c41.1 in scripts/verify-concerto-static.mjs (mirror truth table).
+NEW_SHAPE_PIN_EXACT="0.2.2-rc.2"
+OMO_INSTALL_SHAPE=""
 
 # F3 (PR #1 review): route overrides are written into agentOptions verbatim —
 # reject anything that is not a YAML-safe identifier loudly, instead of
@@ -77,29 +141,218 @@ else
   echo "error: unsupported dsh version '${DSH_VER}' — dsh < 0.2 is NOT supported: 0.1.x compatibility was dropped by ruling D17 (presets must be DECLARED; 0.1.x file-discovered installs would materialize files no runtime reads). Install dsh >= 0.2 (the D7 pin) and re-run." >&2
   exit 1
 fi
-echo "==> detected dsh ${DSH_VER} — install face: ${DSH_FACE}"
 
-# render_patch_block — prints the `insert:` patch declaration block that mounts
-# the concerto preset inside a host composition. Args: <agent.cordis.yml>
-# <preset.yml>. Output goes to stdout only; nothing is written to disk.
-#
-# The composition is re-indented by exactly 8 spaces: `plugins:` is emitted at
-# column 8 of the block above, and a nested block sequence must sit DEEPER than
-# its parent key — re-indenting by only 4 puts the sequence left of `plugins:`,
-# so YAML resolves `plugins: null` without any error: an empty preset, installed
-# silently.
-render_patch_block() { # <agent.cordis.yml 路径> <preset.yml 路径>
-  [ "$#" -eq 2 ] || { echo "error: render_patch_block <agent.cordis.yml> <preset.yml>" >&2; return 2; }
-  python3 - "$1" "$2" <<'PYRENDER' || exit $?
+# ---- DP-1' exact-pin version gate (ARB-4 D1-A, 业主裁定 2026-12-10; ARB-4/
+# INDEX.md §4 D1) --------------------------------------------------------------
+# The lower gate above only extracts MAJOR.MINOR — it files 0.2.1-rc.5 and
+# 0.2.0-rc.2 on the SAME side (">= 0.2"). Under the old tested-RANGE regime
+# that was tolerable next to an upper bound; under DP-1' the default path has
+# no range at all: the ONLY version it installs is the exact pin, and every
+# other version — 0.2.0-rc.1, 0.2.0-rc.2, 0.2.1-*, 0.2.2-rc.1, 0.2.2 stable,
+# anything beyond — is refused BY NAME before a single byte is written, with
+# the upgrade command printed (existing users on 0.2.0-rc.2 must be told how
+# to reach the supported runtime, not left with a dead end).
+# The truth table, pinned by T33 in tests/omo-agents/installer-declaration-
+# face.test.ts and mirrored by c41 in scripts/verify-concerto-static.mjs:
+#   detected == NEW_SHAPE_PIN_EXACT (semver-shaped) → INSTALL, silent
+#   non-pin, no override                              → REFUSE by name + npm
+#        i -g @deepseek-ai/dsh@<pin>; zero writes
+#   non-pin + OMO_ALLOW_UNTESTED_DSH=1, <= TESTED_MAX
+#       → INSTALL + loud dev-experiment WARNING (support declaration unchanged)
+#   non-pin + OMO_ALLOW_UNTESTED_DSH=1, > TESTED_MAX
+#       → REFUSE by name (the override ceiling is absolute; zero writes)
+#   dsh < 0.2 / unreadable version                   → REFUSE (lower gate, kept)
+# The old 界内自动放行 (in-range auto-allow) and the TESTED_MAX upper-bound
+# semantics are RETIRED with this ruling — the comparator below now answers
+# only the override-ceiling question. The refusal is BY NAME (version +
+# supported pin + upgrade command) and lands BEFORE any download, directory,
+# or file — a refused run writes nothing.
+# F-11 INTENT REGISTER (behaviour lands in the T11 overlay, NOT here — this
+# comment adds no behaviour): when a new runtime turns the native agent-team /
+# tool-agent-team rows hostile, the T11 installer overlay disables or isolates
+# them (native-team disable / per-team isolation), and the pin/ceiling move
+# only with the compat `tested` row — never before.
+# >>> TESTED-MAX-CMP-FUNCS-BEGIN (T33 sources this block verbatim via sh -s) >>>
+_ver_digits() { case "$1" in ''|*[!0-9]*) return 1 ;; *) return 0 ;; esac; }
+_ver_head() { # <version> — first digit-starting field: 'dsh 0.2.0-rc.2' → '0.2.0-rc.2'
+  printf '%s' "$1" | sed -e 's/^[^0-9]*//' -e 's/[[:space:]].*$//'
+}
+# _ver_mmp <core> — echo "MAJOR MINOR PATCH", each field a plain integer:
+# missing fields pad to 0 ("0.2" → "0 2 0"), so the caller's word-split of
+# the output ALWAYS yields exactly three fields. A non-digit field is echoed
+# verbatim and REFUSED by the caller's digit check — the guard fails closed.
+# A core with more than two dots keeps the first triple's tail semantics:
+# "0.2.0.1" answers PATCH=1 — garbage npm will not produce, and the refusal
+# of a non-numeric version (T14) is the lower gate's job, not this one's.
+_ver_mmp() {
+  local _n1 _n2 _n3
+  case "$1" in
+    *.*.*) _n1="${1%%.*}"; _n2="${1#*.}"; _n2="${_n2%%.*}"; _n3="${1##*.}" ;;
+    *.*)   _n1="${1%%.*}"; _n2="${1#*.}"; _n3="0" ;;
+    *)     _n1="$1"; _n2="0"; _n3="0" ;;
+  esac
+  printf '%s %s %s' "$_n1" "$_n2" "$_n3"
+}
+# _pre_cmp <A> <B> — both prerelease strings NON-EMPTY; echo -1|0|1 per the
+# semver identifier walk (digit run < text run; shorter < longer on prefix).
+_pre_cmp() {
+  local _ia _ib _ra _rb
+  _ia="${1%%.*}"; _ra="${1#*.}"; [ "$_ra" = "$1" ] && _ra=""
+  _ib="${2%%.*}"; _rb="${2#*.}"; [ "$_rb" = "$2" ] && _rb=""
+  if [ "$_ia" != "$_ib" ]; then
+    if _ver_digits "$_ia" && _ver_digits "$_ib"; then
+      [ "$_ia" -gt "$_ib" ] && { echo 1; return; }
+      echo -1; return
+    fi
+    _ver_digits "$_ia" && { echo -1; return; }   # digit run sorts BEFORE text
+    _ver_digits "$_ib" && { echo 1; return; }
+    # F (p65t0-b3): pin LC_ALL=C LOCALLY (subshell scope) for this text run.
+    # `[ ... < ... ]` sorts via the shell's collation; under e.g. en_US.UTF-8
+    # that is NOT byte order and could flip alpha/beta/rc ordering. A subshell
+    # assignment confines C collation to this comparison alone, not the shell's
+    # own order; `[` is a POSIX regular builtin, so a prefix stays local too.
+    ( LC_ALL=C; [ "$_ia" '<' "$_ib" ] ) && { echo -1; return; } # ASCII (alpha < beta < rc)
+    echo 1; return
+  fi
+  if [ -z "$_ra" ] && [ -z "$_rb" ]; then echo 0; return; fi
+  [ -z "$_ra" ] && { echo -1; return; }   # fewer identifiers LOSE on a prefix
+  [ -z "$_rb" ] && { echo 1; return; }
+  _pre_cmp "$_ra" "$_rb"
+}
+# dsh_ver_cmp <A> <B> — echo -1|0|1 (A<B, equal, A>B) under the semantics
+# above; exit 2 on a version with no parseable MAJOR(.MINOR(.PATCH)) core.
+dsh_ver_cmp() {
+  local _ha _hb _ca _cb _ab _bb _f
+  _ha="$(_ver_head "$1")"; _hb="$(_ver_head "$2")"
+  [ -n "$_ha" ] || { printf 'dsh_ver_cmp: no digit core in %s\n' "$1" >&2; return 2; }
+  [ -n "$_hb" ] || { printf 'dsh_ver_cmp: no digit core in %s\n' "$2" >&2; return 2; }
+  _ca="${_ha%%-*}"; _cb="${_hb%%-*}"
+  _ab="$(_ver_mmp "$_ca")"; _bb="$(_ver_mmp "$_cb")"
+  # shellcheck disable=SC2086 # _ver_mmp emits exactly three integer fields
+  set -- $_ab $_bb
+  # args now: $1-$3 = A's core triple, $4-$6 = B's — all plain integers or a
+  # verbatim non-digit field, which the digit check below REFUSES (fail-closed).
+  for _f in "$1" "$2" "$3" "$4" "$5" "$6"; do
+    _ver_digits "$_f" || { printf 'dsh_ver_cmp: non-numeric core field %s (from %s vs %s)\n' "$_f" "$_ha" "$_hb" >&2; return 2; }
+  done
+  if [ "$1" -gt "$4" ]; then echo 1; return; fi
+  if [ "$1" -lt "$4" ]; then echo -1; return; fi
+  if [ "$2" -gt "$5" ]; then echo 1; return; fi
+  if [ "$2" -lt "$5" ]; then echo -1; return; fi
+  if [ "$3" -gt "$6" ]; then echo 1; return; fi
+  if [ "$3" -lt "$6" ]; then echo -1; return; fi
+  _ca="${_ha#*-}"; [ "$_ca" = "$_ha" ] && _ca=""
+  _cb="${_hb#*-}"; [ "$_cb" = "$_hb" ] && _cb=""
+  if [ -z "$_ca" ] && [ -z "$_cb" ]; then echo 0; return; fi
+  # RULING (主线程, plan phase6.5-tasks.md §T0 完成判定「正例（0.2.0 通过）」):
+  # equal core triple + A is a STABLE release → 0, not 1. TESTED_MAX bounds
+  # the tested triple INCLUSIVELY, so the stable release of B's own triple
+  # sits ON the bound and the gate's `-gt 0` test lets it install. A higher
+  # prerelease of that triple (0.2.2-rc.3 vs 0.2.2-rc.2 on today's bound) is
+  # NOT this arm — both sides carry prereleases there and _pre_cmp answers 1 → refuse.
+  # The rule is guard-directional (A=detected, B=TESTED_MAX): a prerelease
+  # facing a release of the same triple still answers -1 on the next line.
+  [ -z "$_ca" ] && { echo 0; return; }   # same triple: release sits ON the bound
+  [ -z "$_cb" ] && { echo -1; return; }  # prerelease still sits below a release
+  _pre_cmp "$_ca" "$_cb"
+}
+# <<< TESTED-MAX-CMP-FUNCS-END <<<
+# DP-1' DECISION BODY (ARB-4 D1-A). ONE head extraction — the q8 discriminator
+# (.omo/evidence/p65t1/q8-installer-probe.md): semver-shaped head AND the
+# ORIGINAL STRING equals the pin; no range logic, no prefix matching
+# ("0.2.2-rc.2+build" / "0.2.2-rc20" are NOT the pin) — then four arms:
+#   1. head == pin (semver-shaped)          → install, SILENT (the tested combo)
+#   2. non-pin + override, <= TESTED_MAX   → install + loud dev-experiment WARNING
+#   3. non-pin + override, >  TESTED_MAX   → refuse by name (ceiling absolute)
+#   4. non-pin, no override                → refuse by name + upgrade command
+# The override against the EXACT pin is a harmless no-op — arm 1 fires first
+# and the pin installs silently either way; the override only ever admits
+# non-pin versions below the ceiling, and it never changes the shape: the
+# child-preset form is the ONLY form the installer renders (legacy renderer
+# deleted, T12b-B1a/DP-1).
+OMO_SHAPE_HEAD="$(printf '%s' "$DSH_VER" | sed -e 's/^[^0-9]*//' -e 's/[[:space:]].*$//')"
+OMO_GUARD_BYPASSED=""
+if [ "$OMO_SHAPE_HEAD" = "$NEW_SHAPE_PIN_EXACT" ]; then
+  # Arm 1 — the exact pin. The semver-shape test keeps the pin honest if the
+  # pin itself is ever re-spelled; semver.valid(v)!==null && v === pin, shell.
+  if printf '%s' "$OMO_SHAPE_HEAD" | grep -qE '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$'; then
+    OMO_INSTALL_SHAPE="child-preset"
+  else
+    echo "error: shape pin '$NEW_SHAPE_PIN_EXACT' matched but the detected version head '$OMO_SHAPE_HEAD' is not semver-shaped — refusing, nothing has been written." >&2
+    exit 1
+  fi
+elif [ "${OMO_ALLOW_UNTESTED_DSH:-}" = "1" ]; then
+  # Arm 2/3 — dev override. It lifts the exact-pin gate for versions UP TO
+  # TESTED_MAX (the override ceiling — 裁定保留 TESTED_MAX 为 override 上界) and
+  # nothing beyond; every version it admits installs the single child-preset
+  # shape LOUDLY, warned BY NAME, support declaration unchanged. The old
+  # 界内/越界 distinction is retired: the override is ONE dev arm with ONE
+  # ceiling question, answered by the prerelease-aware comparator above.
+  # NOTE (F4b/INFO-1): semver build metadata 不构成 pin 差异 — '0.2.2-rc.2+build'
+  # is NON-PIN by head-exactness and fails closed through this arm; the 'above
+  # TESTED_MAX' wording is the comparator's conservative answer, the refusal stands.
+  _UB_CMP="$(dsh_ver_cmp "$DSH_VER" "$TESTED_MAX")" || {
+    echo "error: cannot compare dsh version '${DSH_VER}' against TESTED_MAX=${TESTED_MAX} — refusing, nothing has been written." >&2
+    exit 1
+  }
+  if [ "$_UB_CMP" -gt 0 ]; then
+    echo "error: dsh version '${DSH_VER}' is above TESTED_MAX=${TESTED_MAX} — even OMO_ALLOW_UNTESTED_DSH=1 never carries a version past the override ceiling. Supported: exactly '${NEW_SHAPE_PIN_EXACT}' — npm i -g @deepseek-ai/dsh@${NEW_SHAPE_PIN_EXACT}. Nothing has been written." >&2
+    exit 1
+  fi
+  OMO_GUARD_BYPASSED=1
+  OMO_INSTALL_SHAPE="child-preset"
+  echo "WARNING: OMO_ALLOW_UNTESTED_DSH=1 — untested dsh, dev override: installing '${DSH_VER}' on the child-preset shape WITHOUT an exact-pin test. The ONLY supported version is the exact pin '${NEW_SHAPE_PIN_EXACT}' and this run is covered by NO compat 'tested' row — Dev-only, not a tested combination; the support declaration is unchanged. Ceiling honoured: TESTED_MAX=${TESTED_MAX}. ACTION for a supported install: npm i -g @deepseek-ai/dsh@${NEW_SHAPE_PIN_EXACT} and rerun WITHOUT the override."
+else
+  # Arm 4 — NON-PIN without the override: REFUSE BY NAME, BEFORE any download,
+  # directory, or file (zero-write contract, same as T7/T8/T14). The message
+  # carries version + supported version + the upgrade command, because the
+  # existing public sits on 0.2.0-rc.2 and a bare refusal would strand it.
+  echo "error: unsupported dsh version '${DSH_VER}' — this installer supports ONLY the exact version '${NEW_SHAPE_PIN_EXACT}' (the tested pin, the 'tested' row of .omo/compat.yaml; 0.2.0-rc.x, 0.2.1-*, 0.2.2-rc.1 and 0.2.2-stable are NOT supported — their runtimes are incompatible with the single-form child-preset composition since T12b). Upgrade first: npm i -g @deepseek-ai/dsh@${NEW_SHAPE_PIN_EXACT} (verify with 'dsh --version'), then re-run. DEVELOPMENT EXPERIMENT only: OMO_ALLOW_UNTESTED_DSH=1 installs anyway with a loud WARNING, never above TESTED_MAX=${TESTED_MAX}. Nothing has been written." >&2
+  exit 1
+fi
+echo "==> detected dsh ${DSH_VER} — install face: ${DSH_FACE}"
+echo "==> install shape: ${OMO_INSTALL_SHAPE} (supported pin: ${NEW_SHAPE_PIN_EXACT}, override ceiling TESTED_MAX=${TESTED_MAX})"
+
+# T12b-B1a: render_patch_block (the LEGACY renderer: persona/toolFilter/
+# {{cwd}}/8-space re-indent) is DELETED — render_patch_block_child below is
+# the ONLY renderer of the patch declaration block.
+
+# CHILD_PRESET_ID — the explore child preset id, single source of the reference.
+# T3-B1 裁定① pins `omo-<seatId>` (roster.ts presetId 'omo-explore' is the
+# production truth); the installer rides the same id so doctor-lite's static
+# reference check and the post-boot resolve see ONE name.
+CHILD_PRESET_ID="omo-explore"
+
+# render_patch_block_child — THE renderer since T12b-B1a (render_patch_block
+# deleted; T11-B1 ruling 1;
+# plan §4.7 "declarative 块改为 explore child preset 行 + concerto 行，顺序 child 先").
+# Same two inputs as the deleted legacy renderer — the SAME downloaded
+# template, no new yml carrier (ruling 1: 模板由安装器渲染) — re-shaped at
+# render time:
+#   • concerto row: the delegation row loses `persona:` (moved verbatim into the
+#     child preset, §4.9 署名头不变), `toolFilter:` and `backgroundMode:` and gains
+#     `agentPreset: omo-explore`; the `{{cwd}}` suffix line is removed EXACTLY once
+#     (T2a stripCwdSuffix's installer-side twin); the legacy-only
+#     `tool-subagent-list-agents` sub-path row drops (rc.2 exports have no
+#     ./list-agents — F-B2a-1; the parent row keeps the four tools, zero loss).
+#   • child preset row (FIRST in the insert block): persona + agent-instructions +
+#     shell rows + tool-fs with EXPLICIT applyPatch:false (F-10) + tool-fs-search.
+#     No control-plane row: 1+1 has NO restriction owner, so the child keeps NO
+#     delegation surface physically (AC-6b; the legacy deny carries what the new
+#     form expresses as row absence).
+#   • two native-team overlay rows (agent-team / tool-agent-team, disabled:true)
+#     carry a MANAGED marker each (T4-B2b overlay precedent; D18/F-11) — cut &
+#     re-appended idempotently by write_patch_row; the post-boot tool-catalog
+#     verification is the B2 driver's leg (ruling 3).
+render_patch_block_child() { # <agent.cordis.yml 路径> <preset.yml 路径>
+  [ "$#" -eq 2 ] || { echo "error: render_patch_block_child <agent.cordis.yml> <preset.yml>" >&2; return 2; }
+  CHILD_PRESET_ID="${CHILD_PRESET_ID}" python3 - "$1" "$2" <<'PYCHILD' || exit $?
 import json
+import re
 import sys
 
 import yaml
 
-# The Cordis Loader dialect carries raw JS through `!!js <expr>` tags (e.g.
-# `disabled: !!js process.platform === 'win32'`). PyYAML has no constructor for
-# that tag, so parse it into an opaque marker instead of dying with
-# "could not determine a constructor for the tag tag:yaml.org,2002:js".
 class _JsLoader(yaml.SafeLoader):
     pass
 
@@ -115,119 +368,305 @@ _JsLoader.add_constructor('tag:yaml.org,2002:js', _js_expr)
 def _load(text):
     return yaml.load(text, Loader=_JsLoader)
 
-comp_path, preset_path = sys.argv[1], sys.argv[2]
-
-try:
-    with open(comp_path, encoding='utf-8') as f:
-        comp_text = f.read()
-    with open(preset_path, encoding='utf-8') as f:
-        preset_text = f.read()
-except OSError as e:
-    print('render_patch_block: cannot read input: %s' % e, file=sys.stderr)
+def _fail(msg):
+    print('render_patch_block_child: %s' % msg, file=sys.stderr)
     sys.exit(1)
+
+CHILD = __import__('os').environ.get('CHILD_PRESET_ID', '')
+if CHILD == '':
+    _fail('CHILD_PRESET_ID not passed — refusing to emit an unnamed child preset')
+
+comp_path, preset_path = sys.argv[1], sys.argv[2]
+try:
+    comp_text = open(comp_path, encoding='utf-8').read()
+    preset_text = open(preset_path, encoding='utf-8').read()
+except OSError as e:
+    _fail('cannot read input: %s' % e)
 
 preset = _load(preset_text) or {}
-if not isinstance(preset, dict):
-    # A list/scalar preset is legal YAML and worthless here — without this
-    # guard the next line dies on `list' object has no attribute 'get'`,
-    # a bare traceback out of the one-liner (PR #12, kimi round 1).
-    print('error: render_patch_block: %s must parse to a mapping carrying '
-          'name: and description:, but YAML parsed it as %s — fix preset.yml '
-          'and re-run.' % (preset_path, type(preset).__name__), file=sys.stderr)
-    sys.exit(1)
-name = preset.get('name')
-desc = preset.get('description')
-if name is None or desc is None:
-    print('render_patch_block: %s must define both name: and description:' % preset_path,
-          file=sys.stderr)
-    sys.exit(1)
+if not isinstance(preset, dict) or preset.get('name') is None \
+        or preset.get('description') is None:
+    _fail('%s must define name: and description: as strings' % preset_path)
+for _k in ('name', 'description'):
+    if not isinstance(preset[_k], str):
+        _fail('%s: %s: parses to %s, not str' % (preset_path, _k, type(preset[_k]).__name__))
+name, desc = preset['name'], preset['description']
 
-# A legal YAML 1.1 preset.yml may write `description: 2026-10-05`, which parses
-# to datetime.date, not str. json.dumps would then raise a bare TypeError out of
-# the middle of this block — exit 1 with a raw traceback leaking through the
-# one-liner. Name the key and its type loudly instead.
-for _key, _val in (('name', name), ('description', desc)):
-    if not isinstance(_val, str):
-        print('error: render_patch_block: %s must define %s: as a string, but YAML '
-              'parsed it as %s (%r) — quote the value in preset.yml and re-run.'
-              % (preset_path, _key, type(_val).__name__, _val), file=sys.stderr)
-        sys.exit(1)
+lines = comp_text.split('\n')
 
-# `plugins:` sits at column 8 of the block above, so every composition line —
-# including its top-level `- ` sequence dashes — moves 8 columns right. Blank
-# lines stay blank; a row of 8 spaces would be noise, not YAML.
+# 1. The {{cwd}} suffix line: EXACTLY ONE, cut exactly once (R3-M-4 method: a
+#    count gate, not find-first — zero or double means the template drifted).
+RE_SUFFIX = re.compile(r'^[ \t]*suffix:[ \t]+Your working directory is \{\{cwd\}\}\.[ \t]*\r?$')
+suffix_ix = [i for i, l in enumerate(lines) if RE_SUFFIX.match(l)]
+if len(suffix_ix) != 1:
+    _fail('expected EXACTLY 1 {{cwd}} suffix line in %s, found %d — the template '
+          'drifted from the legacy contract; refusing to guess' % (comp_path, len(suffix_ix)))
+
+# 2. Locate the explore delegation row and its row span (to the next top-level
+#    dash entry at the same-or-shallower indent).
+explore_ix = [i for i, l in enumerate(lines)
+              if re.match(r'^[ \t]*- id:[ \t]*tool-subagent-explore[ \t]*\r?$', l)]
+if len(explore_ix) != 1:
+    _fail('expected EXACTLY 1 tool-subagent-explore row in %s, found %d' % (comp_path, len(explore_ix)))
+ei = explore_ix[0]
+dash_col = len(lines[ei]) - len(lines[ei].lstrip(' '))
+key_col = dash_col + 4   # `- ` + `config:` nesting: the row's keys sit 4 deeper
+
+# 3. Within the row: capture persona (moved verbatim), drop the banned trio
+#    (persona/toolFilter/backgroundMode), add agentPreset after toolName.
+persona_lines = []
+kept = []
+i = ei + 1
+row_end = len(lines)
+for j in range(ei + 1, len(lines)):
+    s = lines[j]
+    if s.strip() and (len(s) - len(s.lstrip(' '))) <= dash_col and s.lstrip().startswith('- '):
+        row_end = j
+        break
+while i < row_end:
+    l = lines[i]
+    ind = len(l) - len(l.lstrip(' '))
+    st = l.strip()
+    if ind == key_col and st.startswith('backgroundMode:'):
+        i += 1
+        continue
+    if ind == key_col and st.startswith('toolFilter:'):
+        i += 1
+        while i < row_end and (lines[i].strip() == ''
+                               or (len(lines[i]) - len(lines[i].lstrip(' '))) > key_col):
+            i += 1
+        continue
+    if ind == key_col and st.startswith('persona: |-'):
+        i += 1
+        block_start = i
+        while i < row_end and (lines[i].strip() == ''
+                               or (len(lines[i]) - len(lines[i].lstrip(' '))) > key_col):
+            i += 1
+        while i > block_start and lines[i - 1].strip() == '':
+            i -= 1
+        persona_lines.extend(lines[block_start:i])
+        continue
+    kept.append(l)
+    if ind == key_col and st.startswith('toolName:'):
+        kept.append(' ' * key_col + 'agentPreset: ' + CHILD)
+    i += 1
+if not persona_lines:
+    _fail('no persona block captured from the explore delegation row — the new form '
+          'must MOVE the persona into the child preset, not drop it (§4.9)')
+if (' ' * key_col + 'agentPreset: ' + CHILD) not in kept:
+    _fail('agentPreset row was not emitted after toolName: — refusing')
+
+head_marker = [
+    ' ' * dash_col + '# P6.5-T11 NEW SHAPE (rendered by the installer, no new yml carrier):',
+    ' ' * dash_col + '# persona MOVED to child preset %s; toolFilter/backgroundMode dropped' % CHILD,
+    ' ' * dash_col + '# (rc.2 refuses them at registration — T4-B2b); child tool面 = row absence.',
+]
+new_lines = lines[:ei] + head_marker + [lines[ei]] + kept
+
+# 4. Suffix cut + legacy-only list-agents sub-path row (F-B2a-1); then the whole
+#    transformed concerto text must carry ZERO banned bytes.
+new_lines = [l for k, l in enumerate(new_lines) if k not in suffix_ix]
+clean = []
+drop_next_name = False
+for l in new_lines:
+    if drop_next_name and re.match(r'^[ \t]*name:[ \t]*[\'"]?@deepseek-ai/dsh-tool-subagent-control/list-agents', l):
+        drop_next_name = False
+        continue
+    if re.match(r'^[ \t]*- id:[ \t]*tool-subagent-list-agents[ \t]*\r?$', l):
+        drop_next_name = True
+        continue
+    drop_next_name = False
+    # D2 (T2a 仲裁登记, "模板注释须零 {{ 字面量；T11 接入同门同法处理"): the
+    # legacy comment that JUSTIFIED the suffix carries a `{{` literal and is stale
+    # on this path — swap it for the new-shape sentence. A NON-comment line with
+    # `{{` is still refused below, untouched.
+    if '{{' in l:
+        if l.lstrip().startswith('#'):
+            clean.append('    # NEW SHAPE: no prompt variables at all — the ban is total here')
+            clean.append('    # (T2a D2); the persona moved to child preset %s.' % CHILD)
+            continue
+        _fail('banned byte \'{{\' on a non-comment line of %s — refusing' % comp_path)
+        continue
+    clean.append(l)
+comp_new = '\n'.join(clean)
+if '{{' in comp_new:
+    _fail('banned byte \'{{\' survives the new-shape transform of %s — refusing' % comp_path)
+# KEY-level ban (not byte-level — prose comments may NAME the dropped keys; the
+# loader never reads comments, so the contract is about KEYS): no parsed node in
+# the transformed concerto may carry toolFilter:/backgroundMode: anywhere.
+def _find_banned_key(node):
+    if isinstance(node, dict):
+        for k in ('toolFilter', 'backgroundMode'):
+            if k in node:
+                return k
+        for v in node.values():
+            hit = _find_banned_key(v)
+            if hit:
+                return hit
+    elif isinstance(node, list):
+        for v in node:
+            hit = _find_banned_key(v)
+            if hit:
+                return hit
+    return None
+try:
+    parsed_probe = _load(comp_new)
+except yaml.YAMLError as e:
+    _fail('transformed concerto no longer parses: %s: %s' % (e.__class__.__name__, e))
+banned_hit = _find_banned_key(parsed_probe)
+if banned_hit:
+    _fail('banned KEY %r survives the new-shape transform of %s — refusing' % (banned_hit, comp_path))
+
+# 5. Assemble the double-row block: child FIRST, concerto second, then the two
+#    MANAGED native-team overlay rows (ruling 3; T4-B2b precedent).
+CHILD_NAME = 'OMO Explore (1+1)'
+CHILD_DESC = ('1+1 安装器线 explore 子 preset：persona 在此承载（§4.9 迁移），'
+              'tool-fs 显式 applyPatch:false 与 write/edit 关（F-10）；无委派行=无委派面（AC-6b）。'
+              '1+1 无 restriction owner：Host global working_directory 与 bundle 委派工具对协奏者可见（plan §4.7）。')
+persona_block = '\n'.join('                ' + l[key_col + 2:] if l.startswith(' ' * (key_col + 2))
+                          else ('' if l.strip() == '' else '                ' + l.lstrip(' '))
+                          for l in persona_lines)
+
+child_row = (
+    '    - id: preset-' + CHILD + '\n'
+    "      name: '@deepseek-ai/dsh-agent-preset'\n"
+    '      config:\n'
+    '        id: ' + CHILD + '\n'
+    '        name: ' + json.dumps(CHILD_NAME, ensure_ascii=False) + '\n'
+    '        description: ' + json.dumps(CHILD_DESC, ensure_ascii=False) + '\n'
+    '        plugins:\n'
+    '          - id: persona\n'
+    "            name: '@deepseek-ai/dsh-persona'\n"
+    '            config:\n'
+    '              prefix: |-\n'
+    + persona_block + '\n'
+    '          - id: agent-instructions\n'
+    "            name: '@deepseek-ai/dsh-agent-instructions'\n"
+    '            config:\n'
+    '              maxBytes: 65536\n'
+    '          - id: tool-bash\n'
+    "            name: '@deepseek-ai/dsh-tool-bash'\n"
+    "            disabled: !!js process.platform === 'win32'\n"
+    '          - id: tool-pwsh\n'
+    "            name: '@deepseek-ai/dsh-tool-pwsh'\n"
+    "            disabled: !!js process.platform !== 'win32'\n"
+    '          - id: tool-fs\n'
+    "            name: '@deepseek-ai/dsh-tool-fs'\n"
+    '            config:\n'
+    '              read: true\n'
+    '              readImage: true\n'
+    '              write: false\n'
+    '              edit: false\n'
+    '              applyPatch: false\n'
+    '          - id: tool-fs-search\n'
+    "            name: '@deepseek-ai/dsh-tool-fs-search'\n"
+    '            config:\n'
+    '              sampleOverCapGlobResults: false\n'
+)
+
 body = '\n'.join(ln if ln.strip() == '' else '        ' + ln
-                 for ln in comp_text.split('\n'))
-
-# name/description MUST be quoted, never bare-concatenated: a perfectly legal
-# preset.yml whose description contains an ASCII ': ' (colon+space) would render
-# `description: contains: an ASCII colon ...` — not valid YAML; PyYAML dies with
-# ScannerError "mapping values are not allowed here" and the installer exits 1.
-# The shipped preset.yml dodges this only by using fullwidth '：'.
-#
-# The quoted BOUNDARY this covers, stated exactly: json.dumps escapes the
-# double-quote, the backslash, and every C0 control below U+0020 (\n, \t, ...),
-# so the rendered value stays ONE double-quoted YAML scalar against exactly
-# those characters. It does NOT escape the YAML 1.1 line-break characters JSON
-# has no opinion about — U+0085 (NEL), U+2028 and U+2029 pass through as raw
-# bytes with ensure_ascii=False, and PyYAML then folds NEL to a space inside
-# the quoted scalar: a silent description rewrite no quoting can prevent. So
-# correctness here is not claimed from the quoting at all — it is PROVEN by
-# the round-trip self-check below, which compares the re-parsed name AND
-# description character-for-character against the parsed input. ensure_ascii=False
-# is only about readability: CJK stays readable instead of \uXXXX noise.
-patch_text = (
-    '- insert:\n'
-    "    - id: preset-concerto\n"
+                 for ln in comp_new.rstrip('\n').split('\n'))
+concerto_row = (
+    '    - id: preset-concerto\n'
     "      name: '@deepseek-ai/dsh-agent-preset'\n"
     '      config:\n'
     '        id: concerto\n'
     '        name: ' + json.dumps(name, ensure_ascii=False) + '\n'
     '        description: ' + json.dumps(desc, ensure_ascii=False) + '\n'
     '        plugins:\n'
-) + body
-if not patch_text.endswith('\n'):
-    patch_text += '\n'
+) + body + ('\n' if not body.endswith('\n') else '')
 
-# Hard self-check: the rendered block must round-trip back to exactly the
-# composition that was pasted in under `plugins:` — AND the quoted name/
-# description must survive their own quoting. The name/description comparison
-# is what gives the check teeth against the quoting boundary above: a raw
-# U+0085 inside the double-quoted scalar folds to a space on re-parse, and
-# only a character-for-character compare of the RE-PARSED values can see it.
+overlay = (
+    "# OMO-INSTALLER:MANAGED native-team-disable id=agent-team name=@deepseek-ai/dsh-agent-team (D18/F-11 T11-B1 ruling 3 — 不采用原生 Team；boot 后工具目录验证归 B2 驱动)\n"
+    "- id: agent-team\n"
+    "  name: '@deepseek-ai/dsh-agent-team'\n"
+    "  disabled: true\n"
+    "# OMO-INSTALLER:MANAGED native-team-disable id=tool-agent-team name=@deepseek-ai/dsh-tool-agent-team (D18/F-11 T11-B1 ruling 3 — 不采用原生 Team；boot 后工具目录验证归 B2 驱动)\n"
+    "- id: tool-agent-team\n"
+    "  name: '@deepseek-ai/dsh-tool-agent-team'\n"
+    "  disabled: true\n"
+)
+
+patch_text = '- insert:\n' + child_row + concerto_row + overlay
+
+# 6. Round-trip self-check on the ASSEMBLED block (legacy renderer's discipline,
+#    extended to the double row + overlay).
 try:
     rendered = _load(patch_text)
-    original = _load(comp_text)
-    got = json.dumps(rendered[0]['insert'][0]['config']['plugins'],
-                     sort_keys=True, ensure_ascii=False)
-    want = json.dumps(original, sort_keys=True, ensure_ascii=False)
-    got_name = rendered[0]['insert'][0]['config']['name']
-    got_desc = rendered[0]['insert'][0]['config']['description']
-except (TypeError, KeyError, IndexError, yaml.YAMLError) as e:
-    print('render_patch_block: self-check could not parse the rendered block: %s: %s'
-          % (e.__class__.__name__, e), file=sys.stderr)
-    sys.exit(1)
-if got != want:
-    print('render_patch_block: SELF-CHECK FAILED — rendered config.plugins != %s\n'
-          '  rendered: %s\n  original: %s' % (comp_path, got[:400], want[:400]),
-          file=sys.stderr)
-    sys.exit(1)
-if got_name != name or got_desc != desc:
-    print('render_patch_block: SELF-CHECK FAILED — the quoted name/description did '
-          'not round-trip character-for-character through the rendered patch.\n'
-          '  name       rendered: %r\n  name       original: %r\n'
-          '  description rendered: %r\n  description original: %r\n'
-          '  A YAML 1.1 line-break character (e.g. U+0085 NEL) inside the quoted '
-          'value was folded to a space. Re-save preset.yml without it.'
-          % (got_name, name, got_desc, desc), file=sys.stderr)
-    sys.exit(1)
-
+    original_concerto = _load(comp_new)
+except yaml.YAMLError as e:
+    _fail('self-check could not parse the rendered block: %s: %s' % (e.__class__.__name__, e))
+if not isinstance(rendered, list) or len(rendered) != 3:
+    _fail('self-check: block must parse to 3 top-level entries (insert + 2 overlay), got %s'
+          % (len(rendered) if isinstance(rendered, list) else type(rendered).__name__))
+ins = rendered[0].get('insert')
+if not isinstance(ins, list) or len(ins) != 2:
+    _fail('self-check: insert block must carry exactly 2 rows (child + concerto)')
+if ins[0]['id'] != 'preset-' + CHILD or ins[1]['id'] != 'preset-concerto':
+    _fail('self-check: row ORDER must be child(preset-%s) BEFORE concerto, got %s,%s'
+          % (CHILD, ins[0]['id'], ins[1]['id']))
+try:
+    got_c = json.dumps(ins[1]['config']['plugins'], sort_keys=True, ensure_ascii=False)
+    want_c = json.dumps(original_concerto, sort_keys=True, ensure_ascii=False)
+except (TypeError, KeyError, IndexError) as e:
+    _fail('self-check could not read the rendered rows: %s' % e)
+if got_c != want_c:
+    _fail('self-check FAILED — rendered concerto config.plugins != transformed template\n'
+          '  rendered: %s\n  original: %s' % (got_c[:400], want_c[:400]))
+# T12b-B1d NAME/DESCRIPTION ROUND-TRIP GATE — the deleted legacy renderer's
+# U+0085 gate, PORTED to the child renderer (closes the B1b REGISTERED GAP,
+# installer-declaration-face T22: a raw U+0085 (NEL) rides json.dumps literally
+# into a YAML double-quoted scalar, and PyYAML FOLDS it to a space on re-parse —
+# measured teeth, see the T22 PY_NEL_PROBE. Only this round-trip can see the
+# corruption, so EVERY rendered name/description (child row AND concerto row)
+# must equal its source string exactly, or the install refuses.
+_NEL_GATE_PAIRS = (
+    ('concerto', ins[1]['config'], {'name': name, 'description': desc}),
+    ('child preset ' + CHILD, ins[0]['config'],
+     {'name': CHILD_NAME, 'description': CHILD_DESC}),
+)
+for _label, _cfg_row, _src_row in _NEL_GATE_PAIRS:
+    for _k in ('name', 'description'):
+        if _cfg_row.get(_k) != _src_row[_k]:
+            _fail('SELF-CHECK FAILED — rendered %s %s does not round-trip U+0085-safe: '
+                  'source %r re-parses to %r (a raw NEL U+0085 in a double-quoted scalar '
+                  'folds to a space — refusing to ship a corrupted %s)'
+                  % (_label, _k, _src_row[_k], _cfg_row.get(_k), _k))
+exp_cfg = None
+for g in ins[1]['config']['plugins']:
+    if isinstance(g, dict) and isinstance(g.get('config'), list):
+        for sub in g['config']:
+            if isinstance(sub, dict) and sub.get('id') == 'tool-subagent-explore':
+                exp_cfg = sub.get('config')
+if exp_cfg is None:
+    _fail('self-check: no tool-subagent-explore row survived the transform')
+if sorted(exp_cfg.keys()) != ['agentOptions', 'agentPreset', 'maxDepth', 'provider', 'toolName']:
+    _fail('self-check: new-shape delegation row keys must be exactly '
+          '[agentOptions, agentPreset, maxDepth, provider, toolName], got %s' % sorted(exp_cfg.keys()))
+child_cfg = ins[0]['config']
+fs_rows = [r for r in child_cfg['plugins'] if isinstance(r, dict) and r.get('id') == 'tool-fs']
+if len(fs_rows) != 1 or fs_rows[0].get('config', {}).get('applyPatch') is not False:
+    _fail('self-check: child preset must mount EXACTLY one tool-fs row with applyPatch: false (F-10)')
+if 'agentPreset: ' + CHILD not in patch_text:
+    _fail('self-check: agentPreset reference absent from the rendered block')
+for ov in rendered[1:]:
+    if ov.get('disabled') is not True or ov.get('id') not in ('agent-team', 'tool-agent-team'):
+        _fail('self-check: native-team overlay row must carry disabled: true, got %r' % ov)
 sys.stdout.write(patch_text)
-PYRENDER
+PYCHILD
 }
 
 # write_patch_row — installs one rendered patch block into a host cordis.patch.yml
-# idempotently. Args: <cordis.patch.yml 路径> <block 文件路径>.
+# idempotently. Args: <cordis.patch.yml 路径> <block 文件路径> [受管 id CSV].
+#
+# T11-B1 ruling 7 (multi-row): the optional third arg names EVERY id this run
+# manages (legacy default: just preset-concerto — byte-zero change). The new-shape
+# invocation passes preset-concerto,preset-omo-explore,agent-team,tool-agent-team:
+# every managed id's OLD rows are cut (text-level, same discipline), the block is
+# re-appended whole (保序), and the post-write census counts each managed id.
+# MANAGED overlay rows are recognised by their `# OMO-INSTALLER:MANAGED …id=<id>`
+# marker; an overlay row WITHOUT the marker is the user's own row and is left
+# untouched (loud skip semantics, T4-B2b: an id/name mismatch never rewrites).
 #
 # The delete has to be TEXT-level. Upstream dsh-app-boot/lib/index.js:87 does
 # `data.push(...insert)` — top-level inserts are appended with NO dedup, so a
@@ -238,9 +677,9 @@ PYRENDER
 # indentation, so only the preset-concerto rows are cut. The new content goes
 # to a temp file and only reaches the original through os.replace() after the
 # YAML self-check passes, so a failed check never leaves a half-written patch.
-write_patch_row() { # <cordis.patch.yml 路径> <block 文件路径>
-  [ "$#" -eq 2 ] || { echo "error: write_patch_row <cordis.patch.yml> <block>" >&2; return 2; }
-  python3 - "$1" "$2" <<'PYROW' || exit $?
+write_patch_row() { # <cordis.patch.yml 路径> <block 文件路径> [受管 id CSV]
+  [ "$#" -ge 2 ] && [ "$#" -le 3 ] || { echo "error: write_patch_row <cordis.patch.yml> <block> [managed-ids]" >&2; return 2; }
+  python3 - "$1" "$2" "${3:-preset-concerto}" <<'PYROW' || exit $?
 import json
 import os
 import re
@@ -250,8 +689,23 @@ import time
 import yaml
 
 TARGET = 'preset-concerto'
+# Managed preset ids (rows this installer cuts and re-appends). Legacy invocations
+# carry ONLY preset-concerto — byte-identical behaviour. The new-shape invocation
+# adds the explore child preset plus the two MANAGED native-team overlay ids.
+MANAGED_IDS = [x for x in sys.argv[3].split(',') if x.strip()]
+MANAGED_IDS = [x.strip() for x in MANAGED_IDS]
+if TARGET not in MANAGED_IDS:
+    print('write_patch_row: internal error: TARGET %s missing from managed ids %r'
+          % (TARGET, MANAGED_IDS), file=sys.stderr)
+    sys.exit(1)
+OVERLAY_IDS = [x for x in MANAGED_IDS if x not in ('preset-concerto', 'preset-omo-explore')]
+MANAGED_SET = set(MANAGED_IDS)
+# The text-level form①/② cut takes PRESET ids ONLY — an overlay id must never
+# match a bare user row (`- id: agent-team` without our marker is USER content;
+# deleting it would eat rows the installer does not own, T4-B2b loud-skip).
+PRESET_IDS = [x for x in MANAGED_IDS if x not in OVERLAY_IDS]
 
-# Same `!!js` constructor as render_patch_block above: the Cordis Loader dialect
+# The `!!js` constructor (Cordis Loader dialect — same discipline the deleted
 # carries raw JS through `!!js <expr>` tags and PyYAML has no constructor for
 # tag:yaml.org,2002:js, so parse it into an opaque marker instead of dying.
 class _JsLoader(yaml.SafeLoader):
@@ -370,7 +824,7 @@ def _prune_backups(target_path, keep=3):
 
 # Form ①: a top-level target row `- id: preset-concerto`.
 # Form ②: our patch row `- insert:` holding `    - id: preset-concerto` at
-# column 4 (the depth render_patch_block emits).
+# column 4 (the depth render_patch_block_child emits).
 # A quoted id — `- id: 'preset-concerto'` or `- id: "preset-concerto"` — is
 # the same YAML scalar, and dsh-web-app's editor round-trip plausibly writes
 # ids quoted, so both rows' patterns accept all three spellings. Quoted
@@ -379,11 +833,22 @@ def _prune_backups(target_path, keep=3):
 # The trailing `\r?` keeps CRLF patch files upgradeable: lines come out of
 # text.split('\n') with their '\r' still attached, and without it nothing here
 # ever matches and the file never upgrades.
-_TARGET_SCALAR = '(?:%s|\'%s\'|"%s")' % (TARGET, TARGET, TARGET)
+_ALTS = []
+for _mi in PRESET_IDS:
+    _ALTS.append(re.escape(_mi))
+    _ALTS.append("'" + re.escape(_mi) + "'")
+    _ALTS.append('"' + re.escape(_mi) + '"')
+_TARGET_SCALAR = '(?:' + '|'.join(_ALTS) + ')'
 RE_FORM1 = re.compile(r'^- id:[ \t]*' + _TARGET_SCALAR + r'[ \t]*\r?$')
 RE_INSERT = re.compile(r'^- insert:[ \t]*\r?$')
 RE_SUB_DASH = re.compile(r'^    - ')
 RE_SUB_TARGET = re.compile(r'^    - id:[ \t]*' + _TARGET_SCALAR + r'[ \t]*\r?$')
+# MANAGED overlay rows (ruling 3/7): marker comment + row + name line, cut as a
+# unit on reinstall. The marker carries the expected id AND name — a row behind a
+# marker whose name does not match the marker is loud REFUSED (T4-B2b: an id/name
+# mismatch must never rewrite), an overlay row WITHOUT a marker is user content and
+# is left alone (loud skip, reported in the final line).
+RE_OVERLAY_MARKER = re.compile(r'^# OMO-INSTALLER:MANAGED native-team-disable id=([A-Za-z0-9_-]+) name=(\S+)')
 RE_COMMENT = re.compile(r'^\s*#')
 
 
@@ -411,6 +876,30 @@ def _cuts_target_rows(text):
     caller warns about any the fresh block does not carry.
     """
     lines = text.split('\n')
+    # MANAGED overlay pre-pass (ruling 3/7): cut `# OMO-INSTALLER:MANAGED …` +
+    # its row + its name line as a unit. Marker/row id or name disagreement is a
+    # loud REFUSE (never rewrite what the marker does not vouch for); overlay rows
+    # WITHOUT a marker stay in the walk below as ordinary USER entries — untouched.
+    ovy_kept = []
+    oi = 0
+    while oi < len(lines):
+        om = RE_OVERLAY_MARKER.match(lines[oi].rstrip('\r\n'))
+        if om and oi + 1 < len(lines) and lines[oi + 1].lstrip().startswith('- id:'):
+            ov_id = lines[oi + 1].lstrip()[len('- id:'):].strip().strip('\'"')
+            if ov_id != om.group(1):
+                _fail('MANAGED overlay marker names id %s but the row behind it is id %s — '
+                      'refusing to touch it; delete or fix the row by hand' % (om.group(1), ov_id))
+            nm = re.match(r"^[ \t]*name:[ \t]*(\S+)[ \t]*\r?$", lines[oi + 2]) if oi + 2 < len(lines) else None
+            ov_name = nm.group(1).strip('\'"') if nm else ''
+            if ov_name != om.group(2).strip('\'"'):
+                _fail('MANAGED overlay row %s carries name %s but its marker expects %s — '
+                      'refusing to touch a row whose identity disagrees with its marker'
+                      % (ov_id, ov_name, om.group(2)))
+            oi += 3
+            continue
+        ovy_kept.append(lines[oi])
+        oi += 1
+    lines = ovy_kept
     starts = [i for i, ln in enumerate(lines) if _is_top_entry(ln)]
     bounds = starts + [len(lines)]
     spans = []
@@ -471,10 +960,10 @@ def _cuts_target_rows(text):
 def _refs_target(entry):
     if not isinstance(entry, dict):
         return False
-    if entry.get('id') == TARGET:
+    if entry.get('id') in MANAGED_SET:
         return True
     ins = entry.get('insert')
-    return isinstance(ins, list) and any(isinstance(x, dict) and x.get('id') == TARGET
+    return isinstance(ins, list) and any(isinstance(x, dict) and x.get('id') in MANAGED_SET
                                           for x in ins)
 
 
@@ -875,7 +1364,9 @@ try:
     doc = _load(back)
     if not isinstance(doc, list):
         _fail('patch file does not parse to a list')
-    hits = sum(1 for e in doc if _refs_target(e))
+    hits = sum(1 for e in doc if isinstance(e, dict) and _refs_target(e)
+               and (e.get('id') == TARGET or (isinstance(e.get('insert'), list)
+                   and any(isinstance(x, dict) and x.get('id') == TARGET for x in e['insert']))))
     if hits != 1:
         # The honest unmatched-shape hint is the BASE of this message, always,
         # and the CRLF advice is APPENDED to it for files that really carry CRLF
@@ -907,6 +1398,28 @@ try:
                     'one: ' % patch_path)
         _fail('expected exactly 1 %s row after install, found %d (dropped %d '
               'pre-existing). %s%s%s' % (TARGET, hits, dropped, bom, crlf, honest))
+    # Per-managed-id census (ruling 7): every managed id this run declares must sit
+    # EXACTLY once in the installed file — the child preset row and the MANAGED
+    # overlay rows included. A duplicate child preset dies at boot in
+    # dsh-agent-preset-registry ('Duplicate agent preset'), so it dies HERE instead.
+    census_ids = {}
+
+    def _count_managed(node):
+        if isinstance(node, dict):
+            nid = node.get('id')
+            if nid in MANAGED_SET:
+                census_ids[nid] = census_ids.get(nid, 0) + 1
+            ins = node.get('insert')
+            if isinstance(ins, list):
+                for x in ins:
+                    _count_managed(x)
+
+    for e in doc:
+        _count_managed(e)
+    bad_census = [pid for pid in MANAGED_IDS if census_ids.get(pid, 0) != 1]
+    if bad_census:
+        _fail('expected exactly 1 row per managed id %r after install, counts=%r'
+              % (MANAGED_IDS, {p: census_ids.get(p, 0) for p in bad_census}))
     user_after = sum(1 for e in doc if not _refs_target(e))
     if user_after != user_before:
         _fail('the append disturbed user rows: %d before, %d after'
@@ -1004,15 +1517,33 @@ PYROW
 #
 # The override MUST run on the freshly downloaded, NOT YET INDENTED source
 # text: the rewriter below matches `agentOptions:` / `provider:` / `model:` at
-# the indentation the source files themselves use. render_patch_block shifts the
+# the indentation the source files themselves use. render_patch_block_child shifts the
 # whole composition 8 columns right, after which those rows no longer match —
 # so rewrite first, render second. Both install faces download through this one
 # function, which is also why the Python block exists exactly once.
 stage_sources() { # <下载目标目录>
   [ "$#" -eq 1 ] || { echo "error: stage_sources <dir>" >&2; return 2; }
   mkdir -p "$1"
-  curl -fsSL "${BASE}/patches/omo-dsh/omo-agents-current/preset/agent.cordis.yml" -o "$1/agent.cordis.yml"
-  curl -fsSL "${BASE}/patches/omo-dsh/omo-agents-current/preset/preset.yml" -o "$1/preset.yml"
+  if [ "${OMO_INSTALL_FROM_LOCAL:-}" = "1" ]; then
+    # T11-B1 ruling 6 (dev-only): copy the preset sources from THIS checkout so
+    # the fresh-install driver (B2) can verify changes that no tag carries yet.
+    # Resolved from $0 — which means it only works from a checkout, never through
+    # the curl one-liner ($0 there is the shell itself); refusing loudly is the
+    # honest arm of that. Default (unset): the GitHub tag legs below, byte-zero
+    # behaviour change.
+    _local_root="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE:-$0}")" 2>/dev/null && pwd)" || _local_root=""
+    _local_preset="${_local_root:-/nonexistent}/../patches/omo-dsh/omo-agents-current/preset"
+    if [ ! -f "${_local_preset}/agent.cordis.yml" ] || [ ! -f "${_local_preset}/preset.yml" ]; then
+      echo "error: OMO_INSTALL_FROM_LOCAL=1 but no checkout preset sources at ${_local_preset} — this flag needs a checkout (it cannot work through the curl one-liner). Unset it for the GitHub-tag install. Nothing has been written here." >&2
+      exit 1
+    fi
+    cp "${_local_preset}/agent.cordis.yml" "$1/agent.cordis.yml"
+    cp "${_local_preset}/preset.yml" "$1/preset.yml"
+    echo "==> WARNING: OMO_INSTALL_FROM_LOCAL=1 — staged preset sources from the LOCAL checkout ($(CDPATH= cd -- "${_local_preset}" && pwd)), NOT from tag ${TAG}; dev-only, never for a real install"
+  else
+    curl -fsSL "${BASE}/patches/omo-dsh/omo-agents-current/preset/agent.cordis.yml" -o "$1/agent.cordis.yml"
+    curl -fsSL "${BASE}/patches/omo-dsh/omo-agents-current/preset/preset.yml" -o "$1/preset.yml"
+  fi
 
   if [ -n "${EXPLORE_PROVIDER:-}${EXPLORE_MODEL:-}" ]; then
     need python3
@@ -1077,7 +1608,7 @@ PY
 # (dsh-app-boot/lib/index.js:972-975), and :589 keeps that bootstrap from ever
 # overwriting the cordis.patch.yml we just wrote.
 # Dependency guards up front, BEFORE any directory or file is created:
-# render_patch_block and write_patch_row both need python3 plus PyYAML,
+# render_patch_block_child and write_patch_row both need python3 plus PyYAML,
 # and without these lines a missing yaml module surfaces as a bare
 # traceback after the target directory already exists.
 need mktemp
@@ -1146,8 +1677,20 @@ stage_sources "${TMP_SRC}"
 # mkdir only AFTER the downloads succeeded, so a failed curl leaves no
 # empty profiles/web/ behind.
 mkdir -p "${D}/profiles/web"
-render_patch_block "${TMP_SRC}/agent.cordis.yml" "${TMP_SRC}/preset.yml" > "${TMP_SRC}/block.yml"
-write_patch_row "${DECL_PATCH}" "${TMP_SRC}/block.yml"
+# T12b-B1a 单形：child-preset 是唯一渲染形（render_patch_block 已删）。
+# explore child preset row FIRST, concerto row second, plus the two MANAGED
+# native-team overlay rows (ruling 3). The staged template is re-shaped at
+# render time — no new yml carrier.
+{
+  render_patch_block_child "${TMP_SRC}/agent.cordis.yml" "${TMP_SRC}/preset.yml" > "${TMP_SRC}/block.yml"
+  write_patch_row "${DECL_PATCH}" "${TMP_SRC}/block.yml" "preset-concerto,preset-omo-explore,agent-team,tool-agent-team"
+  echo "==> declared preset-omo-explore + preset-concerto (child BEFORE concerto) + MANAGED native-team overlay (agent-team/tool-agent-team disabled:true) in ${DECL_PATCH}"
+  echo "==> boundary (1+1, child-preset shape) — the record, spelled out (plan §4.7 R2-H-3/R3-H-1, F-10, F-11):"
+  echo "    - NO restriction owner on the 1+1 line: Host global working_directory AND bundle-global delegation tools (subagent_codex/subagent_claude_code) stay VISIBLE to the conductor; write/edit are hidden by the explore child preset's tool-fs knobs (write:false edit:false)."
+  echo "    - apply_patch ABSENT: child preset tool-fs config sets applyPatch:false EXPLICITLY (rc.2 F-10, default-false is not trusted). The post-boot tool-schema assertion of its absence is the fresh-install driver's (B2) leg."
+  echo "    - native agent-team / tool-agent-team NOT adopted: MANAGED disabled:true overlay rows carry the boundary (D18/F-11); post-boot tool-catalog verification that team_task_* do not clash with the omo-team surface is the B2 driver's leg."
+  echo "    - bundle composition: bundle OPEN = NOT SUPPORTED on this line (named warning right here); bundle CLOSED = delegation tools must be assert-absent (B2 driver assertion)."
+}
 echo "==> declared preset-concerto in ${DECL_PATCH}; previous content (if any) backed up to ${DECL_PATCH}.bak.<timestamp> (newest 3 kept); the FIRST pre-install original is also kept as ${DECL_PATCH}.bak.first (never pruned)"
 
 if [ -n "${NO_PIAI:-}" ]; then

@@ -26,6 +26,7 @@
 // no network) and mounts only the installed runtime's own modules — the same
 // zero-dep move scripts/doctor-lite.mjs makes, through its
 // `resolveDshNodeModules()` rather than a second copy of the lookup.
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { beforeAll, describe, expect, it } from 'vitest'
@@ -72,6 +73,12 @@ let parentScope: any
 let applyChildComposition: (childCtx: any, parent: { id: string; ctx: any }, composition: any) => void
 let createScope: any
 let callIdCtor: (id: string) => any
+/** True when the mounted tree dispatches execute through the rc.2 BATCH face
+ *  (`calls: [...]` + `{ results: [...] }` — pipeline.js:31-40) and needs the
+ *  native executor; false on the 0.2.0 single-call face. Set in beforeAll
+ *  from the SAME existsSync guard that mounts the executor, so fixture and
+ *  assertions can never disagree about which face they are on. */
+let rc2BatchFace = false
 
 beforeAll(async () => {
   const nm = await resolveDshNodeModules()
@@ -108,6 +115,18 @@ beforeAll(async () => {
   ctx = new Context()
   await ctx.plugin(SystemPrompt, {})
   await ctx.plugin(ToolRuntime)
+  // rc.2 dispatches every `ctx.tools.execute` through a SELECTED EXECUTOR
+  // (`selectExecutor` → ToolExecutorUnavailableError without one,
+  // dsh-tools/lib/index.js:624-633), so the rc.2 tree mounts the REAL native
+  // executor the base composition mounts — the exact move the gate-8 sibling
+  // scripts/prove-explore-toolfilter.mjs:215-218 makes (that mount is what
+  // lets its denied calls surface UNKNOWN_TOOL instead of dying at selection).
+  // The 0.2.0 legacy tree has no such face and no such requirement: guarded by
+  // existsSync the legacy leg keeps its pre-mount bytes untouched.
+  if (existsSync(join(nm, '@deepseek-ai', 'dsh-tool-executor-native', 'lib', 'index.js'))) {
+    await ctx.plugin(await imp('@deepseek-ai/dsh-tool-executor-native/lib/index.js'))
+    rc2BatchFace = true
+  }
   parentKey = { id: 'q3-parent-stub' }
   await ctx.plugin(Object.assign(
     (inner: any) => { parentScope = createScope(inner, parentKey) },
@@ -132,10 +151,38 @@ function visibleNames(childKey: { id: string }): string[] {
   return ctx.tools.schemas(childKey).map((tool: any) => tool.name).sort()
 }
 
-/** Executes one tool AS the child; an invisible tool surfaces UNKNOWN_TOOL. */
+/** Executes one tool AS the child; an invisible tool surfaces UNKNOWN_TOOL.
+ *  The CALL ENVELOPE is tree-dependent and adapts at this one point: legacy
+ *  0.2.0 takes the single-call form ({callId,name,arguments}) and answers a
+ *  flat result; the rc.2 native pipeline takes a batch block ({calls:[...]})
+ *  and answers { results: [{ callId, result }] } — the measured shape at
+ *  scripts/prove-explore-toolfilter.mjs:278-291. A denied tool surfaces as
+ *  an errored result there (g8 bytes: `Error: unknown tool "write"`); the
+ *  thrown form is normalised to the same text, and any OTHER throw is
+ *  re-raised — the adapter never dresses an unknown failure up as UNKNOWN.
+ *  The text contract ('ran:<name>' / `unknown tool "<name>"`) is identical
+ *  on both faces, so every assertion below stays byte-identical. */
 async function execAsChild(childKey: { id: string }, name: string): Promise<string> {
+  const signal = new AbortController().signal
+  if (rc2BatchFace) {
+    try {
+      const batch = await ctx.tools.execute({
+        signal,
+        calls: [{ type: 'tool-call', id: `q3-probe-${childKey.id}-${name}`, name, arguments: {} }],
+        agent: childKey,
+      })
+      const entry = (batch.results ?? [])[0]
+      const res = entry?.result ?? entry
+      const first = res?.content?.[0]
+      return String(first?.type === 'text' ? first.text : JSON.stringify(res))
+    } catch (err) {
+      const msg = String((err as Error)?.message ?? err)
+      if (/unknown tool|not found/i.test(msg)) return `Error: unknown tool "${name}"`
+      throw err
+    }
+  }
   const result = await ctx.tools.execute({
-    signal: new AbortController().signal,
+    signal,
     callId: callIdCtor(`q3-probe-${childKey.id}-${name}`),
     name,
     arguments: {},

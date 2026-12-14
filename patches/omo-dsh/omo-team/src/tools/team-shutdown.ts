@@ -63,6 +63,17 @@
 // 态迁移 + 消息**——本文件的 approve 只翻账与投帧，interrupt 联动归
 // tools/team-delete.ts（显式 team_delete）与 T9。差异与归属成文于此。
 //
+// ── P6.5-T10-B2 · 形态归类（主线程裁定 T10-B2-②："同型，读现状归类"）──────
+// 现状归类结论：**本文件是 shape-inert 的**——全文只消费 `sendMessage` 臂
+// （询问帧/结果帧，Q-8 B1 原生 kind），脸上没有 `drainDescendants`、
+// 没有 `drainDescendants`、没有 `interrupt`、不碰句柄账，approve 只翻三段账
+// 与投帧。因此"同型双形"在这里的落地方式不是新增分派代码，而是**把不设分派
+// 这件事钉成断言**：legacy 与 child-preset 两种形态下本文件的调用序列逐字
+// 相同，任何一形下都不许出现 drain*/dispose 调用（tests/omo-team/
+// team-shutdown.test.ts 的双形 shape-inert 腿）。级联的真正归属：显式拆除 =
+// tools/team-delete.ts（activation 臂 = 逐成员 interrupt + 精确 dispose +
+// drainDescendants 兜底），停摆级联 = omo-hooks 的 stop-continuation guard。
+//
 // strip-only 纪律（T5 NOTES-6）：本文件不用参数属性；零 @deepseek-ai
 // import（宿主面全部最小结构化声明，team-message.ts 同款纪律——通道与
 // Agent 类型直接复用其声明，一仓一词汇）。

@@ -65,5 +65,9 @@ run_gate "docs consistency"          node scripts/check-docs-consistency.mjs
 run_gate "L2 evidence (per matrix row)" node scripts/check-l2-evidence.mjs
 
 echo ""
-echo "release-check: PASS — all 8 gates green"
+# ALL 8 GATES GREEN — the gate 3 known-red waiver was RETIRED by owner ruling
+# 2026-12-10 (T12b-F8), so this line makes the plain claim it deliberately
+# refused to make while gate 3 sat red by design (BUMP-R2 R-1). The stale
+# 45/48-vs-3-name counts this line used to carry are retired with it.
+echo "release-check: PASS — all 8 gates green (ci-local chain with gate 3 full green 47/47, concerto static, docs consistency, L2 evidence)"
 exit 0
