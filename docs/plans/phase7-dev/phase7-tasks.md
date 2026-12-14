@@ -1,0 +1,610 @@
+# Phase 7 任务清单
+
+> **上游依据**：[开发计划书](./phase7-plan.md) · [计划评审报告](./phase7-review.md) · [ROADMAP Phase 7](../../roadmap_zh-CN.md) · [发布流程](../../release-process_zh-CN.md) · [Phase 6.5 关项台账](../phase6.5-dev/phase6.5-tasks.md)
+>
+> **用法**：这是**唯一**记录 Phase 7 进度的地方。每完成一项，勾选并填入真实证据（命令、退出码、关键输出和产物路径）。计划书定义最终交付范围，本清单定义执行顺序和完成判定。
+>
+> **状态**：✅ **已评审修订，0/17 完成**。评审报告 8 项发现均已确认并回填本清单。`[ ]` = 未开始 · `[~]` = 进行中 · `[x]` = 完成（证据已填）· ~~删除线~~ = 经决策取消并记录理由。
+>
+> **编号**：`P7-T<n>`。工作包归属见计划书 §6；证据默认归档到 `.omo/evidence/p7t<n>/`，真实模型总证据归档到 `.omo/evidence/p7-l2/`。
+>
+> **证据纪律**：typecheck 必须记录显式退出码；任何“全绿”都必须指向最终 HEAD 的真实运行，不得以导入检查、历史日志或手工编辑 verdict 代替。新增断言必须附缺失/变异敏感性证据。
+
+---
+
+## 0. 前置条件（执行 T1 时逐项填写）
+
+| # | 条件 | 判定方式 | 复核结果 |
+|---|---|---|---|
+| PRE-1 | Phase 6.5 合并基线明确 | `git rev-parse HEAD` 包含 `afbf93f`；工作树只含本计划/评审或后续已知改动 | [ ] |
+| PRE-2 | 当前 pin、安装器版本与依赖一致 | `dsh --version`、CI `DSH_VERSION`、安装器 `NEW_SHAPE_PIN_EXACT`/`TESTED_MAX` 一致；记录 curl/python3/PyYAML 等真实依赖及版本 | [ ] |
+| PRE-3 | L0/L1 基线已记录 | `scripts/ci-local.sh` 八门 exit 0；记录测试数、47 场景、static/docs/proofs 计数 | [ ] |
+| PRE-4 | 发布证据缺口已如实记录 | 运行 `node scripts/check-l2-evidence.mjs`；当前 stale 结果只作基线，不得当作可发布证据 | [ ] 已知 2026-12-14 为 `7.7d > 7d`，执行时重采 |
+| PRE-5 | 真实验收资源可用 | 受支持模型凭据、九席 override 资源、视觉模型、可用浏览器、真实 Web 搜索凭据/端点和公网抓取条件；均只读取得且不打印秘密，缺一即阻断 live | [ ] |
+| PRE-6 | 发布平台清单明确 | Linux 实机已确定；macOS 实机/ runner 可用性有结论，不能用 Linux 证据冒充 macOS | [ ] |
+| PRE-7 | 本阶段范围已锁定 | 计划 §4 的覆盖矩阵逐项有 owner 和验收 ID；新能力不自动进入 | [ ] |
+
+---
+
+## 1. 总表
+
+| 任务 | 标题 | 状态 | 证据 |
+|---|---|---|---|
+| P7-T1 | 基线复核、运行时选择与最终范围锁定 | [ ] | 待填 |
+| P7-T2 | 单产品包装探针与 O3/O5/Q-11/平台/托管/安装依赖裁定 | [ ] | 待填 |
+| P7-T3 | c24 child-face 双向对账 | [ ] | 待填 |
+| P7-T4 | MU-1 dispose、Team 消息投递终态与 Team 回归 | [ ] | 待填 |
+| P7-T5 | SSRF DNS rebinding 终态 | [ ] | 待填 |
+| P7-T6 | 生产 release artifact、构建器与候选准备基础 | [ ] | 待填 |
+| P7-T7 | 完整插件安装器与迁移/回滚 | [ ] | 待填 |
+| P7-T8 | 安装根独立化及 LSP/ast-grep 可运行性 | [ ] | 待填 |
+| P7-T9 | 工件隔离的完整 fresh-install 驱动与 bundle/升级负例 | [ ] | 待填 |
+| P7-T10 | fallback/retry 裁定与必要实现 | [ ] | 待填 |
+| P7-T11 | 视觉/S-30/图片预算与 prompt 成本 | [ ] | 待填 |
+| P7-T12 | 历史 deferred 总对账、vendor/监控接线与维护面清理 | [ ] | 待填 |
+| P7-T13 | tracked 全能力验收驱动与正式验收工件 | [ ] | 待填 |
+| P7-T14 | L0/L1 与完整真实安装矩阵 | [ ] | 待填 |
+| P7-T15 | 真实模型、真实工具、UI 与连续复跑 | [ ] | 待填 |
+| P7-T16 | 决策、使用说明与 FAQ、文档、矩阵与发布候选 | [ ] | 待填 |
+| P7-T17 | 不可变候选发布、别名实装、回滚与结项 | [ ] | 待填 |
+
+---
+
+## WP-0 基线、发布目标与产品决策
+
+### [ ] P7-T1 — 基线复核、运行时选择与最终范围锁定
+
+**产出**
+
+- Phase 7 基线记录、精确 dsh 发布目标、完整覆盖矩阵与验收 ID；
+- 若选择升级 dsh，新增适配任务的明确切片，不把升级破坏面藏进安装器任务。
+
+**做什么**
+
+1. 落实 PRE-1…PRE-7，记录当前 HEAD、`dsh --version`、CI pin、安装器 pin、curl/python3/PyYAML 等安装依赖、矩阵行和 L2 stale 事实。
+2. 通过现有 `check-compat-probes.mjs`/registry 只读信息确认当前 dist-tags；对拟升级版本按既有复核方法检查 tag、升级指南和承重 API。
+3. 二选一：
+   - 保持 `0.2.2-rc.2`：确认全部后续任务都在该精确运行时验收；
+   - 升级：先完成新版本的静态复核、隔离探针和适配切片，再按 D7 走 `bump-dsh.sh`，不得直接改安装器支持版本。
+4. 将计划 §4 展开为 `INS/BOOT/ROSTER/HOOK/CMD/SKILL/TEAM/LSP/SG/WEB/EDIT/SEC/UI/REL` 验收 ID，在本清单 §6 建立逐项证据表。
+5. 明确默认安装必须是完整产品；记录 1+1 仅作为历史升级输入的边界。
+
+**完成判定**
+
+- 精确运行时只有一个，所有后续任务引用同一目标；
+- 每个承诺能力都有验收 ID 和 L1/L2 证据位置；
+- 若升级，适配和 pin flip 有独立证据，不与完整安装器改动混成不可二分的大提交。
+
+**证据栏**：待填（基线命令、运行时裁定、覆盖矩阵版本）。
+
+**依赖**：Phase 6.5 已合并。**量级**：1–1.5 天。
+
+---
+
+### [ ] P7-T2 — 单产品包装探针与 O3/O5/Q-11/平台/托管/安装依赖裁定
+
+**产出**
+
+- 可启动的最小单产品**生产**包装原型；
+- O3（产品/包命名）、O5（telemetry）、Q-11（内部 preset 可见性）、平台支持、发布形态/工件托管/解析、安装辅助依赖六组决策草稿，正式裁定后自 D27 起登记。
+
+**做什么**
+
+1. 在临时目录组装最小生产产品：四个插件、必要 vendor/workspace、生产依赖声明、安装脚本和 LICENSE/NOTICES；证明 `dsh plugin add` 能解析，不依赖仓库绝对路径。此步不等待 T13 的正式全能力驱动。
+2. O3 拟议选择：对外单产品 `oh-my-opendsh`，内部保留 `@oh-my-opendsh/omo-*` 模块名；核查若改发 npm scoped 包时的 workspace/vendor 闭包成本。
+3. O5 拟议选择：默认不接遥测，显式 opt-in 后仅使用 DSH 原生 OTel；用本地假 OTel endpoint 验证默认零连接、opt-in 去向和事件脱敏。
+4. Q-11：在真实 Web preset 列表查看 10 个内部 child preset，裁定接受 `OMO <Seat>` + order/description 的呈现，或提出本地可实现的替代组合；不改上游。
+5. 明确 Linux/macOS 各自验收资源；macOS 无法取证时，把“首发支持面是否收窄”列为业主决策，不静默省略。
+6. 裁定工件托管位置、版本化资产名称、SHA-256 发布方式和 raw tag/移动别名到同一不可变工件的解析规则；拟议默认 GitHub Release 资产 + raw 引导安装器。明确不可变候选先实装、别名后切换的顺序。
+7. 裁定安装器改为 Node-only，或保留 curl/python3/PyYAML 等辅助依赖；形成唯一的版本/预检/文档清单。
+8. 确认最终版本号仍由 D13 在发布候选准备时决定；若进入 1.0 候选，O3/O5 必须先关闭。
+
+**完成判定**
+
+- 生产包装原型在仓库外完成插件解析和一次 boot；
+- 六组裁定都有选项、证据、最终结论和文档落点；
+- 默认遥测与 opt-in 行为有真实网络观察证据；
+- 工件托管/别名解析与安装依赖可以分别由 T6/T7/T17 直接实现，不再留有未定义下载时点。
+
+**证据栏**：待填（原型目录、boot 日志、UI 列表、OTel 观察、托管/依赖与决策编号）。
+
+**依赖**：P7-T1。**量级**：1.5–2 天。
+
+---
+
+## WP-1 Phase 6.5 遗留硬化
+
+### [ ] P7-T3 — c24 child-face 双向对账
+
+**产出**
+
+- c24 能发现 child-lift body 中未被识别的额外写入；
+- PASS 文案准确限定覆盖范围，变异测试能证明检查有牙。
+
+**做什么**
+
+1. 枚举每个 child-lift body 内全部 `writeFileSync(`；数量 >1 即 fail-loud，直到新增写形有独立对账实现。
+2. 保留当前精确 worker-lift 识别臂，增加“额外 writeFileSync”“识别外 toolFsRow 改写”“注释伪装”“无写入”负例。
+3. 将 PASS banner 改为“仅已识别写形双向”，不再泛称 child-face 全写面闭合。
+4. 将相关注释、任务遗留引用和静态门自测同步到当前行为。
+
+**完成判定**
+
+- 既定最小修复及全部负例转红/正例转绿；
+- 额外第二个 `writeFileSync` 不再能带着合法声明漏过；
+- `node scripts/verify-concerto-static.mjs` 与受影响 vitest 全绿。
+
+**证据栏**：待填（变异前后日志、static/vitest 退出码、修复 commit）。
+
+**依赖**：P7-T1。**量级**：0.5 天。
+
+---
+
+### [ ] P7-T4 — MU-1 dispose、Team 消息投递终态与 Team 回归
+
+**产出**
+
+- 首次 dispose 失败后的可执行恢复路径；
+- Team 消息投递的原生能力复核、明确投递合同、停滞可观测与可审计恢复；
+- 正常 Team 拆除、停止、冷恢复和后续委派的全链回归。
+
+**做什么**
+
+1. 先用真实 dsh 探针确定首次失败后哪些公开面可取得新 activation 句柄或恢复冷成员；禁止假设 memoized rejected Promise 会自行改变。
+2. 实现恢复：重试使用新句柄/公开恢复面；若必须先走具名人工恢复，提供可执行命令并在恢复后自动完成拆除。不得重复调用同一 rejected Promise 并宣称重试有效。
+3. 保持逐 activation 精确 dispose；整树 drain 仍仅限 GAP/会话终态，DRAINING 不得成为普通故障的默认结果。
+4. 复读 `docs/followup-team-message-delivery.md`，在 T1 选定 dsh 上重探 `sendMessage` 幂等键、投递 fencing 或等价原生接缝；有则采用并验证同 ID 防重与恢复，无则把“同 ID 防重、可能漏投、跨 ID 可能重复”的 best-effort 合同提交业主正式裁定。
+5. 在无宿主幂等时，不得通过 TTL 回收自动交还投递权。交付停滞消息的具名告警、quarantine 审计读面和不拆队的显式恢复动作；恢复必须说明原 owner 仍存活时的重复风险，不能伪称 exactly-once/at-least-once。
+6. 覆盖挂起、fresh/stalled TTL、原 owner 迟到 commit/rollback、重启、sidecar 损坏、时钟回拨、预算耗尽和广播部分失败；更新 follow-up 文档状态与对应决策。
+7. 覆盖 team_delete、create 回滚、stop-continuation、重启 adopt/cold delete、disposed 后 revival、删后可再组队和删后非本队 explore。
+8. 若触及 `TeamContinuableChannel` 等历史命名，一并改为 activation 语义并更新注释。
+
+**完成判定**
+
+- 真机“首次 dispose reject → 恢复 → 后续拆除成功”有持久证据；
+- Team 消息 OPEN 的每一项都有原生实现、代码/运维恢复或业主正式接受的具名边界，不再保留无 owner 的 OPEN；
+- 停滞消息可诊断且有可执行恢复，不误报送达、不自动重开重复投递窗口；
+- 账簿不丢、无孤儿、无误报成功、无正常路径整树 DRAINING；
+- 故障注入移除后，现有 Team e2e 与真实后续委派均绿。
+
+**证据栏**：待填（真实宿主故障日志、句柄/Promise 身份、消息原生面探针、投递/恢复矩阵、账簿与存活面、决策编号、受影响门）。
+
+**依赖**：P7-T1。**量级**：2–3 天。
+
+---
+
+### [ ] P7-T5 — SSRF DNS rebinding 终态
+
+**产出**
+
+- public→private DNS rebinding 的连接层防护，或经业主正式接受的明确支持边界；
+- 正常公网抓取、重定向和错误路径不回归。
+
+**做什么**
+
+1. 检查 T1 选定运行时是否已有可验证的 pinned-connection 原生修复；有则采用并钉住，无则实现本仓受控 provider。
+2. 受控实现复用现有 `undici` 依赖和 Phase 3 pinned lookup 经验，使安全校验与实际连接使用同一地址集；保留 pre-execute 对已判定私网目标的具名拒绝。
+3. 构建首答公网、再答私网的 DNS fixture，断言私网 endpoint `hits=0`；同时验证正常公网内容、重定向、超时、DNS 失败与错误文案。
+4. 若技术上仍不能闭合，提交业主裁定：精确记录残面、攻击条件、用户风险和不支持组合；不得以“SSRF 已全部闭合”发布。
+
+**完成判定**
+
+- 默认目标为 rebinding 私网请求零到达且公网正常抓取成功；
+- 若走边界终态，决策、警告和支持文档一致，且有可执行防护建议；
+- web 既有 e2e、guard 单测与安全负例全绿。
+
+**证据栏**：待填（原生面核查、DNS 序列、fixture hits、公网对照、决策编号如有）。
+
+**依赖**：P7-T1。**量级**：1–3 天。
+
+---
+
+## WP-2 完整产品包装与安装器
+
+### [ ] P7-T6 — 生产 release artifact、构建器与候选准备基础
+
+**产出**
+
+- 可重复生成的生产产品目录和压缩工件，含版本、文件清单与 SHA-256；
+- 能从已冻结提交记录来源 commit 的构建器，以及 release prepare/publish 分段或等价候选准备基础；
+- 生产工件不含证据、秘密、node_modules、测试输出、本机绝对路径或开发期验收驱动。
+
+**做什么**
+
+1. 用 Node 内置能力和现有 pnpm/git 工具实现打包，不先引入新构建框架；默认产物放 gitignored `.omo/dist/`。
+2. 收入四个插件、必要 vendor/workspace、安装脚本、生产 manifest/lockfile、LICENSES、THIRD_PARTY_NOTICES 与用户文档；排除本仓开发期 `tests/`、`.omo/evidence`、node_modules 和秘密文件。vendor 包按 manifest/署名清单完整保留。正式 fresh/full 验收驱动及 mock/fixture 由 T13 接入，不在此步制造循环依赖。
+3. 生成逐文件清单和总哈希；验证受 SUL 约束的署名、NOTICE 和修改声明完整。
+4. 在无仓库、无全局 node_modules 的干净 HOME 解包，以生产模式安装依赖并导入四个插件；证明 workspace `team-core`、`zod`、LSP、shared skills、`undici` 均可解析，并做一次真实 dsh boot。此手工挂载只验生产闭包，不得算作 T9 的独立安装验收。
+5. 同一输入构建两次，规范化时间戳/排序后文件集合与内容哈希一致。
+6. 为 `release.sh`/`release-bump.mjs` 增加可测试的 prepare/publish 分段或等价工具：prepare 完成版本变更并冻结候选提交，随后从该提交构建工件；publish 不得再修改 tracked 发布内容。用临时仓库/fixture 验证，不执行真实发布。
+7. dry-run 输出实际可预检的版本 token、文件变更集合、托管/链接和构建计划；候选 commit/hash 必须以 prepare 后的真实结果为准，不把预估值冒称最终哈希。
+
+**完成判定**
+
+- 生产工件在仓库外可安装依赖、加载并 boot；
+- 清单无漏文件/多文件，许可证与来源可审计；
+- 重复构建可复现，敏感文件扫描零命中；
+- prepare/publish 的来源绑定和“publish 不再改内容”有正/负例，T13 可直接复用构建器补入正式验收工具。
+
+**证据栏**：待填（工件路径、哈希、文件计数、干净安装/boot、prepare/publish fixture、敏感扫描）。
+
+**依赖**：P7-T2。**量级**：2.5–4 天。
+
+---
+
+### [ ] P7-T7 — 完整插件安装器与迁移/回滚
+
+**产出**
+
+- 默认交付完整产品的 `install-concerto.sh`；
+- 从旧 1+1、既有完整安装和失败中断状态升级的安全路径。
+
+**做什么**
+
+1. 写盘前完成 dsh 精确版本、Node/pnpm、T2 裁定的全部辅助依赖、工件来源/哈希、profile、bundle 和依赖预检；保留 dev override 的上界与响亮警告。
+2. 仅从经校验的候选工件解包到用户级安装根，安装生产依赖，注册 `omo-agents`/`omo-hooks`/`omo-commands`/`omo-team`，写入 MCP client 与原生 Team 隔离的受管行；不得从 checkout 或由验收驱动补装生产文件。
+3. 以动态 `omo-agents` 组成为唯一 owner；移除仅属于本安装器的旧 1+1 声明，防止静态/动态重复注册。用户未受管行逐字保留。
+4. 本地安装接口接收工件路径并校验 SHA-256；若保留 `OMO_INSTALL_FROM_LOCAL=1`，只能表示从已构建工件安装，不得继续从 checkout 复制源。
+5. 实现备份、幂等、版本升级、失败逆序回滚和中断后重入；任何一步失败不得留下半套 profile 或半套插件。
+6. 提供已升级安装的恢复/卸载路径：回退到旧 1+1 时清理新受管行动态组成并恢复旧静态 owner；与“只把发布别名移回 LKG”分开验证。
+7. 输出启动、路由 env、健康检查、验收、卸载和回滚指引；不得再宣称默认安装只有 1+1。
+
+**完成判定**
+
+- 干净安装得到完整 11 preset 和全部插件；
+- 旧 1+1 升级无重复 id/工具/通知，用户自有无标记配置不变；
+- 每个注入失败点都能恢复到安装前或上一完整版本；
+- local 工件模式与远程模式产生相同受管拓扑，checkout 不可用时仍安装成功；
+- 1+1 LKG 回退后无静态/动态双 owner，能力降级有具名输出；
+- 安装器静态真值表和实际默认路径一致。
+
+**证据栏**：待填（安装前后 diff、迁移矩阵、回滚故障点、唯一 owner 读回）。
+
+**依赖**：P7-T6。**量级**：3–4 天。
+
+---
+
+### [ ] P7-T8 — 安装根独立化及 LSP/ast-grep 可运行性
+
+**产出**
+
+- 不依赖仓库 checkout/cwd 的 LSP 与 ast-grep 运行路径；
+- 缺失入口、缺失语言服务器和缺失 `sg` 的具名诊断。
+
+**做什么**
+
+1. 将 LSP `cli.ts` 解析改为安装器生成的绝对安装根或等价机制；完整产品中 MCP server 启动失败必须响亮。
+2. 安装预检验证 LSP 入口存在、Node 24 可执行、MCP client 能启动；语言服务器自身缺席继续按既有具名指引处理。
+3. ast-grep 按既有 pinned version/sha256 安装或 provision，验证真实 `sg --version` 与原子安装；fake-sg 只能作为验收 fixture 存在，不得进入生产 resolver、PATH、provision 来源或生产运行配置。
+4. 从两个不同的非仓库 cwd 启动并重启，分别执行 LSP 定义/诊断和 ast-grep 结构检索，比较结果。
+5. 更新 doctor-lite/probe，使其能区分“插件行在场”“server 真启动”“语言服务器可用”三层。
+
+**完成判定**
+
+- 无仓库目录下 LSP/ast-grep 均真实可用；
+- 删除 LSP 入口或 `sg` 后得到具名失败，不再静默缺工具；
+- 任意 cwd、重启和缺失依赖三类证据齐全。
+
+**证据栏**：待填（cwd 矩阵、进程/工具日志、真实检索结果、负例）。
+
+**依赖**：P7-T7。**量级**：2–3 天。
+
+---
+
+### [ ] P7-T9 — 工件隔离的完整 fresh-install 驱动与 bundle/升级负例
+
+**产出**
+
+- `fresh-install-drive.mjs` 从 1+1 验收升级为完整产品、工件唯一来源的验收；
+- bundle、升级、幂等、回滚、任意 cwd 和工具限制的机器证据。
+
+**做什么**
+
+1. 复用真实安装器调用、独立 HOME/DSH_HOME、mock lanes、post-boot resolve 和 emitted-id 注册表；默认通过 `OMO_INSTALL_ARTIFACT=<已构建工件>` 或 T7 确定的等价参数安装，不设 runtime shape 旋钮。`OMO_INSTALL_FROM_LOCAL=1` 若保留，只能配合哈希工件使用。
+2. 从仓库外临时目录运行安装器；四个生产插件及其 vendor/依赖只能由安装器从工件交付。删除现有对 checkout 的四个生产 `dsh plugin add`、生产文件复制和开发期 tests 运行依赖，MOCKROLE 注入改接动态组成 owner 的受控测试缝，不再依赖静态 1+1 preset。
+3. 只读观察探针可以单独挂载，但必须证明不注册生产席位/hooks/commands/Team/LSP 能力。撤掉工件、使 checkout 不可达、删除工件中任一生产插件或禁止带外 `plugin add` 时，完整验收必须具名转红。
+4. 断言四个插件加载、11 preset 健康、10 席 mock 委派、路由与原子回滚；逐类验证 read-only/worker/atlas/looker 的真实请求工具 schema。
+5. 覆盖 14 hooks、6 命令、19 skills 的安装后场景，以及 Team、LSP、ast-grep、web、编辑的代表性真实工具往返。
+6. bundle OFF 全绿；bundle ON 若支持则跑完整 global 工具限制/委派矩阵，否则必须在任何写盘前具名拒绝并证明零改动。
+7. 覆盖 1+1→完整、完整→新版本、重复安装、失败回滚、两个 cwd、重启、用户自有行保留、卸载/恢复，以及首个完整版本回退到 1+1 LKG 的唯一 owner/降级提示。
+8. 保持 emitted-id 与注册表双向差为空，任何 skip/未注册/漏发均为红。
+
+**完成判定**
+
+- 完整 fresh-install 全绿，无历史 1+1 上限断言，也无仓库外接生产能力；
+- 工件哈希、来源 commit 与实际 boot 读回一致；
+- bundle 每个状态都有实测或写盘前拒绝证据；
+- 每项新增检查都有至少一个变异或删除敏感性证明，特别包括“去掉安装器注册、由驱动补装也不能通过”。
+
+**证据栏**：待填（完整 verdict、工件/commit 读回、注册表求差、仓库隔离负例、bundle 两臂、升级/回滚矩阵）。
+
+**依赖**：P7-T8。**量级**：2.5–3.5 天。
+
+---
+
+## WP-3 deferred 候选与维护收尾
+
+### [ ] P7-T10 — fallback/retry 裁定与必要实现
+
+**产出**
+
+- 模型/运行时错误分类与原生接缝证据；
+- 有界安全重试，或以可操作错误和显式路由切换为核心的 recorded-difference。
+
+**做什么**
+
+1. 分类认证/权限、model-unavailable、限流、网络超时、5xx、无效请求、内容错误和工具/activation 故障，标注重试是否可能有效及是否可能重复副作用。
+2. 检查当前 dsh LLM 调用与 activation 面的原生重试/错误接缝，禁止恢复旧 `startContinuable`、subagent Job 或 `run_in_background` 假设。
+3. 若有安全接缝，仅对可判瞬态错误实现同路由、有次数/时间上限、带 jitter 与可观测 marker 的重试；跨席位/跨 provider fallback 必须显式配置，并保持 AC-5、视觉能力和路由日志。
+4. 若无安全接缝，记录不重试的理由，提供具名错误和可执行的人工路由切换，不移植上游 59 文件形成隐式第二模型系统。
+5. 覆盖成功、瞬态一次后成功、永久错误、预算耗尽、取消/abort、重复副作用预防和 Team 成员路径。
+
+**完成判定**
+
+- 每种错误都有重试/不重试依据和实际行为；
+- 不发生静默换模型、无界重试或重复写副作用；
+- 实现或 recorded-difference 均有决策与测试证据。
+
+**证据栏**：待填（错误矩阵、原生接缝、故障注入、决策编号）。
+
+**依赖**：P7-T1；与安装主线可并行。**量级**：1–3 天。
+
+---
+
+### [ ] P7-T11 — 视觉/S-30/图片预算与 prompt 成本
+
+**产出**
+
+- multimodal-looker 真实视觉链路证据、S-30 终裁、prompt 成本基线与必要优化。
+
+**做什么**
+
+1. 用受控图片让 looker 实际调用 `read_image`，验证内容回答、工具 allowlist、视觉模型路由和图片落盘/脱敏。
+2. 对照 pi-ai `maxRequestImages`、`imageOffloadCountQuantum` 与当前 DeepSeek 视觉路由的真实请求限制，判断原生 offload 是否覆盖需求。
+3. S-30 只有在证明存在未被原生覆盖的丢失/超限/成本问题时才移植；否则以 Anthropic-only + 原生/当前路由证据记 recorded-difference。
+4. 测量指挥与各类席位的系统 prompt、工具描述和每轮增量，保存基线；设定不损语义的回归阈值并优化超阈值项。
+5. 若改 prompt，运行快照、行为 e2e 和必要的真实对照，证明语义与激活 marker 未丢失。
+
+**完成判定**
+
+- 真实图片读取成功且 looker 工具面仍恰为 `read`/`read_image`；
+- S-30 有实现或有证据的关闭结论；
+- prompt 成本有前后数据，优化未造成语义回归。
+
+**证据栏**：待填（图片证据、请求预算、S-30 决策、prompt 字节对照）。
+
+**依赖**：P7-T1；真实图片最终证据并入 P7-T15。**量级**：1.5–2 天。
+
+---
+
+### [ ] P7-T12 — 历史 deferred 总对账、vendor/监控接线与维护面清理
+
+**产出**
+
+- Phase 3–6.5 与独立 follow-up 文档的 OPEN/deferred 终态对账表；
+- 发布前 vendor 完整性 + 上游 tag 对照清单；
+- 当前脚本/注释/文档不再描述旧 API 或已实现的监控缺口。
+
+**做什么**
+
+1. 枚举 Phase 3–6.5 覆盖表中的 deferred/未来重议句及独立 OPEN 文档，逐项链接 Phase 7 owner、实现证据或正式 recorded-difference；最终阶段结束后不得留下无 owner 的原样 deferred。
+2. 明确接盘 S-39 atlas/boulder-state、Phase 4 `/refactor`、`/init-deep`、Phase 3 comment-checker 与 D21 `(G-B)` 等条目。默认按 ROADMAP 已承诺能力裁定 recorded-difference；只有新证据证明核心场景缺它不可运行才回到 T1 增列实现切片，不能悄悄扩能。
+3. Team 消息投递 follow-up 由 T4 实质收口；本任务只核对所有 P1–P8 与选项均有终态链接，不用文档措辞替代代码/运维恢复。
+4. 将 `node scripts/vendor-manifest.mjs --json` 纳入发布检查记录，并对 verbatim 文件与选定 OMO tag 做一次只读上游对照；定向搬运和 deviations 分开登记。
+5. 记录 vendored `AGENTS.md` 的失效相对链接是 verbatim 边界，不改上游文件；为后续 agent 提供本仓可读说明。
+6. 核对 compat 哨兵实际已读所有 dist-tags，修正 release-process 中“只看 latest”的旧散文；保留现有行为，不重复实现。
+7. 清理 `startContinuable` 历史注释、脚本 `shape='legacy'` 默认标签、manual-testing 旧 pin/旧形状、过期行号锚和 Phase 6.5 登记的 INFO 项。
+8. 历史台账只加必要限定语，不倒写当时结果；本阶段当前文档必须反映 activation 单形。
+
+**完成判定**
+
+- 历史 OPEN/deferred 对账无遗漏，每项都有实现、运维恢复或正式差异及 owner；Team OPEN 不被重复记成纯文档关闭；
+- vendor 漂移为零，所有正当偏离均有 manifest/NOTICES 对应；
+- 监控与发布文档一致；
+- 当前运行文档无旧 API 误导，受影响静态/docs 门全绿。
+
+**证据栏**：待填（终态对账表、vendor 输出、tag 对照、清理清单、docs/static 退出码）。
+
+**依赖**：P7-T1；可与 WP-2 并行。**量级**：1.5–2 天。
+
+---
+
+## WP-4 全能力验收
+
+### [ ] P7-T13 — tracked 全能力验收驱动与正式验收工件
+
+**产出**
+
+- tracked `scripts/full-acceptance-drive.mjs`、fixtures、类型声明（如需）和验收 ID 注册表；
+- 从现有 Team L2 驱动迁移的可复用安全、路由、持久化和重析机制；
+- fresh/full 驱动及必要 mock/fixture 的受控验收运行闭包，已用 T6 构建器重建进最终工件。
+
+**做什么**
+
+1. 将 gitignored L2 驱动产品化为仓库文件，证据仍写 `.omo/evidence/`；不携带本机路径、凭据或历史 verdict。
+2. 把 fresh-install 与 full-acceptance 对开发期 `tests/e2e` 的静态运行依赖解出到 tracked 验收闭包；工件可排除开发测试目录，但必须包含这两个正式驱动及其 mock/fixture。T9 可先开发仓库外调用器，本任务负责最终入包。
+3. 提供 dry-run、mock、live、reanalyze 与 evidence root 配置；默认 fail-closed，缺资源/未知参数/空检查集都非零退出。
+4. 注册 `INS/BOOT/ROSTER/HOOK/CMD/SKILL/TEAM/LSP/SG/WEB/EDIT/SEC/UI/REL` 检查族，emitted IDs 与注册表双向求差。
+5. 保留真实 `~/.dsh` digest 对照、秘密扫描、进程清理、canonical PASS marker、verdict JSON 和冻结重析。
+6. live verdict/canonical 记录实际 `git rev-parse HEAD`、被测工件 SHA-256、工件清单哈希和 dsh 精确版本；扩展 `check-l2-evidence`/发布接缝以核对这些字段，伪造任一来源值必须红。
+7. 用 T6 构建器重建含正式验收工具的工件，在仓库外执行 fresh/full `dry-run`；完整 fresh 与 full mock 由 T14 验收。
+8. 为驱动本身增加单元/小夹具测试：删除一个检查、重复 ID、未注册 ID、缺证据、伪 PASS、截断日志、错误 commit/hash/dsh 和秘密泄漏都必须红。
+
+**完成判定**
+
+- fresh clone 可直接运行同一驱动，最终工件也可在仓库外运行正式验收工具；
+- 驱动自测全绿，反假绿变异全部转红；
+- 工件 dry-run 与 mock/live/reanalyze 的机器可读证据格式可审计，完整 mock 不在此任务提前冒称完成；
+- T6/T13 无循环等待，工件清单明确区分生产闭包与验收闭包。
+
+**证据栏**：待填（驱动路径、自测输出、注册表求差、最终工件清单/hash、dry-run、来源绑定负例、样例 verdict）。
+
+**依赖**：P7-T2、P7-T9、P7-T12。**量级**：2–3 天。
+
+---
+
+### [ ] P7-T14 — L0/L1 与完整真实安装矩阵
+
+**产出**
+
+- 最终代码形态与 T13 最终工件下的完整零成本验收记录；
+- 本清单 §6 除候选 live/UI/发布别名外的全部证据。
+
+**做什么**
+
+1. 运行 `scripts/ci-local.sh` 八门并保存退出码、各门计数和日志。
+2. 在 T13 重建的含正式验收工具工件上运行 fresh/full `dry-run`、完整 fresh-install 与 full-acceptance mock，覆盖计划 §4 全部非 live 行；不得只跑单元测试、import 或仓库外接生产插件。
+3. 执行 c24、MU-1、SSRF、installer、artifact、bundle、工具限制和驱动反假绿变异。
+4. 检查所有 manifest 的 pending 状态：承诺范围内不得存在未解释 pending；recorded-difference 必须能指向决策。
+5. 检查 git 状态和新生成文件，删除不需要的临时产物，确认证据未被跟踪。
+
+**完成判定**
+
+- 八门、fresh-install、full mock 全部 exit 0；
+- 无 skip、无豁免、无未注册检查、无未解释 pending；
+- 所有失败均已修复并有对应回归测试。
+
+**证据栏**：待填（完整命令、日志、verdict、git status、覆盖率对照）。
+
+**依赖**：P7-T3…P7-T13。**量级**：1.5–2 天（含修复）。
+
+---
+
+### [ ] P7-T15 — 发布候选上的真实模型、真实工具、UI 与连续复跑
+
+**产出**
+
+- 同一发布候选 HEAD、同一工件 SHA-256 上连续两次完整 live PASS；
+- 浏览器 UI、真实 LSP/ast-grep/web/edit/视觉、Team 冷恢复/消息恢复和安全证据；
+- 绑定候选 commit、工件/清单哈希和 dsh 精确版本的 canonical 新鲜 L2 文件。
+
+**做什么**
+
+1. 核对 T16 的候选提交、工作树和工件哈希；从该候选工件按《使用说明》快速开始完成真实安装和首轮使用。最终 live 后不得再修改会进入工件的 tracked 内容。
+2. 从真实安装工件启动，使用九席受控 override 时同时设置两层 opt-in；sisyphus 与 multimodal-looker 保持生产路由，AC-5 不变。
+3. 10 个委派席各完成至少一次真实调用；atlas 完成一次嵌套委派，looker 完成真实图片读取，逐席核对工具面与路由。
+4. 跑六命令、代表性 skills、ultrawork、停止/通知/编辑恢复；组建真实 3 成员 Team，完成任务板与双向消息，验证嵌套拒绝、停滞/quarantine 诊断与恢复、停止、删除、重启和无孤儿。
+5. 用真实可用语言服务器执行 LSP，用 pinned 真 `sg` 检索，完成一次原生编辑并读回。**真实 Web 搜索凭据/端点和公网抓取为 PRE-5 强制资源，必须实际完成搜索与抓取**；本地安全 fixture 另覆盖无 key、端点不可达和 rebinding，不能替代真实正例。
+6. 浏览器记录 preset 呈现、Team 双向消息、成员会话和错误可行动性；截图与日志做秘密扫描。
+7. 同一 HEAD/工件连续跑两次；每次独立 verdict、独立进程、独立证据目录，并记录 commit、工件/清单哈希和 dsh 精确版本。对冻结日志执行 reanalyze 交叉核对。
+8. Linux 全量通过后完成 macOS 对应验收；若资源不可用，必须回到 T2/T16 完成支持面重裁，并重冻候选后再跑本任务，不能标 macOS 已验证。
+9. 运行后只允许新增 gitignored 证据；若任何 tracked 发布内容改变，返回 T16 重新冻结并从头执行两次 live。
+
+**完成判定**
+
+- 两次 live 均 `**PASS — N passed, 0 failed`，无 skip/豁免；
+- 两次 verdict/canonical 的 commit、工件 SHA-256、清单哈希和 dsh 与 T16 候选完全一致；
+- UI、真实工具、真实 Web、连续运行和平台证据完整；快速开始可独立走通；
+- 真实 `~/.dsh` 未被测试改动，秘密扫描零命中；
+- canonical L2 路径、检查数、来源字段与 verdict 一致。
+
+**证据栏**：待填（候选 commit/hash、run1/run2、reanalyze、UI、平台、快速开始、卫生扫描、canonical 路径）。
+
+**依赖**：P7-T16。**量级**：2–3 天（含方差修复）。
+
+---
+
+## WP-5 发布与结项
+
+### [ ] P7-T16 — 决策、使用说明与 FAQ、文档、矩阵与发布候选
+
+**产出**
+
+- 全部新决策、兼容矩阵、CHANGELOG、ROADMAP 和必要署名更新；
+- **中英双语使用说明**：`docs/user-guide.md` 与 `docs/user-guide_zh-CN.md`，覆盖如何配置、如何使用、日常运维和可能问题的 FAQ；
+- README/install/manual/release 与使用说明互相链接且口径一致的发布文档；
+- 已完成版本变更的**发布候选提交**，以及从该提交构建、含正式验收工具的唯一候选工件和 SHA-256。
+
+**做什么**
+
+1. 将 O3/O5/Q-11、运行时、fallback、S-30、SSRF、Team 消息投递、平台、历史 deferred 及其他新裁定按顺序登记到 decisions 中英文件，更新开放维度表。
+2. 更新 `.omo/compat.yaml` 的当前 tested 行和预定 L2 canonical 路径，运行 matrix renderer；新鲜 PASS 与来源核验由 T15/T17 完成，本任务不得提前宣称。
+3. **编写使用说明与 FAQ**，至少包含以下五部分，所有行为以最终实现为准：
+   - **快速开始**：支持的平台/精确 dsh/Node/pnpm 及 T2 裁定的全部辅助依赖、工件哈希校验、安装、启动、选择 `concerto`、首个问题、健康检查；让用户能判断“已经完整运行”。
+   - **配置**：`HOME`/`DSH_HOME`/profile 与安装根；完整名册的 provider/model 和逐席 env 覆盖表；AC-5 双路由约束；web 凭据与 endpoint；LSP 语言服务器；ast-grep 路径/provision；遥测 opt-in；bundle 与平台边界；备份、升级、卸载和回滚。测试专用的 `L2_SEAT_ROUTE_OVERRIDE` / `OMO_TEST_SEAT_ROUTE_OVERRIDE` 必须明确标为测试配置，不得写成生产推荐。
+   - **日常使用**：委派 explore/atlas/looker 等席位；六条命令及参数示例；技能加载；Team 组队、任务、消息、停止、删除与重启；LSP、ast-grep、web、编辑和日志/健康检查。示例同时覆盖“让模型做事”和“如何验证结果”。
+   - **运维与排障**：重启、重复安装、版本升级、故障恢复、证据收集和安全脱敏；区分渠道别名回退与已升级安装恢复，说明哪些日志/verdict 可提供给维护者。
+   - **FAQ**：每条采用“现象 → 可能原因 → 处理步骤 → 如何确认已恢复”，至少覆盖：dsh 版本被拒；工件下载/hash 不符；安装辅助依赖缺失；provider 未注册/401/model-unavailable；AC-5 路由冲突；preset broken/unknown tool；工具限制是否属于预期；Team 消息延迟、停滞/quarantine、拆除卡住及 MU-1 恢复；LSP 入口或语言服务器缺失、非仓库 cwd；`sg` 缺失/provision/hash 失败；web 无 key/端点不可达/SSRF；bundle 不支持组合；内部 preset 在选择器可见；遥测是否默认开启；Windows/macOS 支持边界；回退到 1+1 时的能力降级与双 owner 排查。
+4. 重写 README/install/manual-testing：默认完整产品、精确 dsh、实际安装依赖、生产依赖、路由 env、遥测 opt-in、bundle/平台边界、卸载与故障恢复；链接到使用说明，删除旧 1+1/冻结/旧 pin 的当前态表述。
+5. 更新 release-process：完整工件、prepare/publish 分段、候选冻结后才跑最终 live、不可变 tag/资产先实装再切别名、fresh-install + full-acceptance、来源绑定、vendor 对照和两类回滚。dry-run 的能力按实际实现写清。
+6. 补 Phase 6.5 与 Phase 7 CHANGELOG，更新 THIRD_PARTY_NOTICES（若工件/依赖有变化）和 roadmap 中英链接/状态。
+7. **实测使用说明**：在干净环境按快速开始完成安装与首轮使用；逐项执行配置示例和日常使用命令；每个 FAQ 条目关联一条真实复现、回归测试或既有故障证据。运行 docs consistency、licenses、static、Markdown 链接和秘密扫描，所有当前态文档中英一致。
+8. 按 D13 在发布时裁定版本号，将 develop 合入 main 后用 T6 的 prepare 工具完成版本变更并冻结候选提交；从该提交用 T6/T13 构建器生成唯一候选工件。重跑受影响文档/静态/链接/署名门，记录候选 HEAD、工件/清单哈希和 dsh。此步不执行真实 tag/push。
+
+**完成判定**
+
+- O3/O5 状态关闭，全部残面与历史 OPEN/deferred 有正式归属；
+- 使用说明包含实际安装依赖、配置、使用、运维、FAQ 全部必备章节，配置项与脚本/env 真值一致；
+- 快速开始和 FAQ 有对应实测证据，矩阵指向预定 canonical 路径但不提前冒称新鲜；
+- 候选提交包含全部发布文档和版本变更，候选工件含正式验收工具，commit/hash/dsh 已记录；
+- 候选冻结后的文档、署名、链接、静态检查与秘密扫描全绿，可以直接进入 T15。
+
+**证据栏**：待填（决策编号、使用说明命令/FAQ 验证矩阵、matrix renderer、docs/licenses/static/链接/秘密扫描、候选提交/工件清单与哈希）。
+
+**依赖**：各 WP 持续同步；候选冻结依赖 P7-T14。**量级**：1.5–2 天。
+
+---
+
+### [ ] P7-T17 — 不可变候选发布、别名实装、回滚与结项
+
+**产出**
+
+- 经授权的正式发布：与 T15 相同 commit/hash 的不可变 tag、版本化工件、GitHub Release、移动别名与 Pages 入口；
+- 不可变候选先实装、别名后实装、渠道回退与已升级安装恢复证据；
+- Phase 7 和整个路线图核心交付的结项记录。
+
+**做什么**
+
+1. 对 T15 候选 HEAD/工件再跑 `scripts/release-check.sh`、完整 fresh-install、full-acceptance mock 和带来源核验的 `check-l2-evidence`；确认候选自最终 live 后无 tracked 变化，commit/hash/dsh 全等。
+2. 执行 prepare/publish dry-run，核对版本号、compat 原地升级、CHANGELOG、安装器 TAG、Pages wrapper、`docs/user-guide*.md` 链接、托管资产和待提交文件集合；候选 commit/hash 以真实准备结果核对，不要求 dry-run 预估一个不存在的最终提交哈希。
+3. 取得业主真实发布授权后，在 `main` 按 D13 发布**已准备候选**，不得再次运行 bump 或生成另一份工件；若选择 1.0，先确认 O3/O5 和全部 1.0 条件已关闭。
+4. 先创建不可变 `vX.Y.Z` tag、版本化工件/SHA-256 与 GitHub Release，保持移动别名不动；从 raw tag/精确版本用户入口完成完整安装和代表性全能力场景，核对下载工件哈希。正式发布不得用 `--no-push`/`--no-gh` 或 marker-only 检查替代此腿。
+5. 不可变候选通过后才移动 `vX.Y` 别名并更新 Pages；对 raw alias 与 `/install` 做有界轮询，确认服务的是新候选后，从两个实际入口分别完成完整安装和哈希核对。CDN 超时、缺资产或旧内容均为未通过，别名恢复/保持 LKG，不能 WARN 后判绿。
+6. 分别演示渠道回退到上一 LKG 与已升级安装恢复；若 LKG 是 1+1，明确回退后不是完整产品，验证新受管行动态组成被清理、旧静态 owner 唯一、用户自有行保留。将发布 commit 回合同步到 develop。
+7. 发布后另起结项维护提交，将本清单任务置为完成、在 roadmap 中英把 Phase 7 标为 ✅，记录 release、证据与维护节奏；不得因此重建或替换已验收发布的工件。
+8. 在发布节点执行 D14 的上游 CHANGELOG 认知惯例，登记推翻既定假设的事项。
+
+**完成判定**
+
+- 发布渠道与 T15 候选 HEAD/工件的内容和哈希一致，不可变候选先于别名通过真实安装；
+- raw tag、移动别名和 Pages 实际入口均完成完整产品实装，无 marker-only、缓存 WARN 或缺资产豁免；
+- 渠道回退与已升级安装恢复均可用，1+1 LKG 的能力降级无双 owner；
+- 无已知红、无豁免、无未归属阻断项，develop/main 发布状态同步；
+- Phase 7 结项后无需后续阶段即可完整运行，结项维护提交不改变已发布工件。
+
+**证据栏**：待填（release 版本/commit/tag、工件/hash、release-check、不可变/raw/alias/Pages 实装、两类回滚、roadmap 结项 commit）。
+
+**依赖**：P7-T15 及此前全部任务。**量级**：2–3 天。
+
+---
+
+## 6. 最终退出核对表
+
+> 每项在 T14/T15/T17 填实际证据。检查 ID 的详细子项由 T1/T13 注册，以下域级行不得替代其子项。
+
+| 域 | 必须具备的终态证据 | 状态/证据 |
+|---|---|---|
+| INS | 仅从哈希工件干净安装、无仓库外接生产插件、1+1 迁移、重复安装、失败回滚、任意 cwd、重启 | [ ] |
+| BOOT | 四插件 + MCP client、11 preset 无 broken、唯一动态组成 owner | [ ] |
+| ROSTER | 10 席 mock + 每席真实调用、AC-5、逐类工具限制、原子健康 | [ ] |
+| HOOK/CMD/SKILL | 14 hooks、6 命令、19 skills 的 L1 覆盖及真实代表链 | [ ] |
+| TEAM | 3 成员真实协作、UI、嵌套拒绝、停止/删除/冷恢复、MU-1、消息停滞/quarantine 终态与恢复、无孤儿 | [ ] |
+| LSP | 安装根外 cwd、定义/诊断、真实服务器或明确实环境证据、缺席响亮 | [ ] |
+| SG | pinned 真 `sg`、哈希、真实结构检索、缺席响亮 | [ ] |
+| WEB/EDIT | 必配真实搜索/公网抓取、无 key/端点错误、原生编辑读回与安全负例 | [ ] |
+| SEC | SSRF/rebinding、bundle 终态、凭据与 UI/日志卫生 | [ ] |
+| UI | preset 呈现裁定、Team 双向消息和成员会话、错误可行动性 | [ ] |
+| REL | 八门、候选 commit/hash/dsh 绑定的连续两次 live、不可变工件先实装、别名/Pages 后实装、两类 LKG 回滚 | [ ] |
+| 决策与文档 | O3/O5 关闭、Team OPEN 与全部历史 deferred 终态、矩阵/CHANGELOG/ROADMAP/署名同步；中英使用说明覆盖实际依赖/配置/使用/运维/FAQ 且步骤经实测 | [ ] |
+
+---
+
+## 7. 评审与变更规则
+
+- 2026-12-14 [计划评审](./phase7-review.md) 的 R7-01…R7-08 均已核实并修复；后续评审新发现继续登记到对应任务，不在门或 verdict 上打补丁。
+- T2 正式裁定前，O3/O5/Q-11、工件托管/安装依赖及 T5/T10 的技术选型均为拟议值；正式实施若改变范围或验收标准，先修订本计划与任务清单再编码。
+- 任何减少能力、降低断言、豁免失败、跳过平台或把未测组合写成支持的改动，都必须经业主明确裁定并登记决策。
+- 每个 WP 至少进行一次代码/证据评审；WP-2 安装器、WP-4 全能力验收和 WP-5 发布必须做独立复跑。
+- T16 冻结候选后，T15 的最终两次 live 必须针对同一候选 commit/工件；此后任何 tracked 发布内容变化都返回 T16，不得以 docs-only、bump-only 或证据更新为由跳过复跑。发布后的结项维护提交不得重建工件。
+- 评审发现的问题回到对应任务修复，历史失败证据保留，不覆写为首次即绿。
+- 若出现新的上游破坏性变化，回到 T1 重审运行时，不在 T7/T9 内顺手兼容多个未验证运行时。
