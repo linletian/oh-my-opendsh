@@ -4,7 +4,7 @@
 >
 > **用法**：这是**唯一**记录 Phase 7 进度的地方。每完成一项，勾选并填入真实证据（命令、退出码、关键输出和产物路径）。计划书定义最终交付范围，本清单定义执行顺序和完成判定。
 >
-> **状态**：✅ **已评审修订，0/17 完成**。评审报告 8 项发现均已确认并回填本清单。`[ ]` = 未开始 · `[~]` = 进行中 · `[x]` = 完成（证据已填）· ~~删除线~~ = 经决策取消并记录理由。
+> **状态**：✅ **已评审修订，1/17 完成（P7-T1）**。评审报告 8 项发现均已确认并回填本清单。`[ ]` = 未开始 · `[~]` = 进行中 · `[x]` = 完成（证据已填）· ~~删除线~~ = 经决策取消并记录理由。
 >
 > **编号**：`P7-T<n>`。工作包归属见计划书 §6；证据默认归档到 `.omo/evidence/p7t<n>/`，真实模型总证据归档到 `.omo/evidence/p7-l2/`。
 >
@@ -16,13 +16,13 @@
 
 | # | 条件 | 判定方式 | 复核结果 |
 |---|---|---|---|
-| PRE-1 | Phase 6.5 合并基线明确 | `git rev-parse HEAD` 包含 `afbf93f`；工作树只含本计划/评审或后续已知改动 | [ ] |
-| PRE-2 | 当前 pin、安装器版本与依赖一致 | `dsh --version`、CI `DSH_VERSION`、安装器 `NEW_SHAPE_PIN_EXACT`/`TESTED_MAX` 一致；记录 curl/python3/PyYAML 等真实依赖及版本 | [ ] |
-| PRE-3 | L0/L1 基线已记录 | `scripts/ci-local.sh` 八门 exit 0；记录测试数、47 场景、static/docs/proofs 计数 | [ ] |
-| PRE-4 | 发布证据缺口已如实记录 | 运行 `node scripts/check-l2-evidence.mjs`；当前 stale 结果只作基线，不得当作可发布证据 | [ ] 已知 2026-12-14 为 `7.7d > 7d`，执行时重采 |
-| PRE-5 | 真实验收资源可用 | 受支持模型凭据、九席 override 资源、视觉模型、可用浏览器、真实 Web 搜索凭据/端点和公网抓取条件；均只读取得且不打印秘密，缺一即阻断 live | [ ] |
-| PRE-6 | 发布平台清单明确 | Linux 实机已确定；macOS 实机/ runner 可用性有结论，不能用 Linux 证据冒充 macOS | [ ] |
-| PRE-7 | 本阶段范围已锁定 | 计划 §4 的覆盖矩阵逐项有 owner 和验收 ID；新能力不自动进入 | [ ] |
+| PRE-1 | Phase 6.5 合并基线明确 | `git rev-parse HEAD` 包含 `afbf93f`；工作树只含本计划/评审或后续已知改动 | [x] 已满足（批1只读核对）：HEAD=`b38cdccb891daf6eb0ad5e06c52ca4e632b2cd74`，包含 `afbf93f`，采样时工作树为空；证据 `.omo/evidence/p7t1/pre-check/REPORT.md` |
+| PRE-2 | 当前 pin、安装器版本与依赖一致 | `dsh --version`、CI `DSH_VERSION`、安装器 `NEW_SHAPE_PIN_EXACT`/`TESTED_MAX` 一致；记录 curl/python3/PyYAML 等真实依赖及版本 | [x] 已满足（批1只读核对）：dsh/CI/安装器/compat 均为 `0.2.2-rc.2`；curl `8.18.0`、python3 `3.14.4`、PyYAML `6.0.3`、Node `24.19.0`、pnpm `11.9.0` |
+| PRE-3 | L0/L1 基线已记录 | `scripts/ci-local.sh` 八门 exit 0；记录测试数、47 场景、static/docs/proofs 计数 | [x] 已满足（批2 tester 独立实跑 @ b38cdcc）：`bash scripts/ci-local.sh` 总 exit 0，八门全绿——typecheck 0、vitest 2552/2552、e2e 47/47（skipped 0/red 0）+ 机器校验 PASS、doctor-lite 5/5、licenses 67/0、static 44/44、docs 12/12、proofs 8/8；总耗时 1628s；证据 `.omo/evidence/p7t1/ci-local-baseline/`（README + 八门 raw + 总日志 md5 c83fb676…，与 p65t12b/f9g 历史基线零差异） |
+| PRE-4 | 发布证据缺口已如实记录 | 运行 `node scripts/check-l2-evidence.mjs`；当前 stale 结果只作基线，不得当作可发布证据 | [x] 已记录缺口（批1实跑）：exit=1，live tested 行 `stale (8.1d > 7d)`，2/3 rows PASS；仅作基线，不得作为可发布证据 |
+| PRE-5 | 真实验收资源可用 | 受支持模型凭据、九席 override 资源、视觉模型、可用浏览器、真实 Web 搜索凭据/端点和公网抓取条件；均只读取得且不打印秘密，缺一即阻断 live | [ ] 资源清单待业主确认（仅阻断 T15 live，不阻断 T1–T14）；当前无全资源可用证明 |
+| PRE-6 | 发布平台清单明确 | Linux 实机已确定；macOS 实机/ runner 可用性有结论，不能用 Linux 证据冒充 macOS | [ ] Linux x86_64 已确认；macOS 实机/runner 缺口已登记，尚未验证，支持面待 T2/T16 业主裁定 |
+| PRE-7 | 本阶段范围已锁定 | 计划 §4 的覆盖矩阵逐项有 owner 和验收 ID；新能力不自动进入 | [x] 已满足（批3 起草 + 主线程逐行核对，R2 复算确认）：计划 §4 的 12 个域级行（表体 :113–124）已展开为 §6 的 14 族 79 条验收 ID，逐行对账无漏行、无承诺外能力；owner/证据路径/L1-L2 均已登记 |
 
 ---
 
@@ -30,7 +30,7 @@
 
 | 任务 | 标题 | 状态 | 证据 |
 |---|---|---|---|
-| P7-T1 | 基线复核、运行时选择与最终范围锁定 | [ ] | 待填 |
+| P7-T1 | 基线复核、运行时选择与最终范围锁定 | [x] | 保持 dsh `0.2.2-rc.2`；PRE-1…7 已回填；ci-local 八门 exit 0 实跑；§6 已锁定 79 条验收 ID；见 T1 证据栏 |
 | P7-T2 | 单产品包装探针与 O3/O5/Q-11/平台/托管/安装依赖裁定 | [ ] | 待填 |
 | P7-T3 | c24 child-face 双向对账 | [ ] | 待填 |
 | P7-T4 | MU-1 dispose、Team 消息投递终态与 Team 回归 | [ ] | 待填 |
@@ -52,7 +52,7 @@
 
 ## WP-0 基线、发布目标与产品决策
 
-### [ ] P7-T1 — 基线复核、运行时选择与最终范围锁定
+### [x] P7-T1 — 基线复核、运行时选择与最终范围锁定
 
 **产出**
 
@@ -75,7 +75,17 @@
 - 每个承诺能力都有验收 ID 和 L1/L2 证据位置；
 - 若升级，适配和 pin flip 有独立证据，不与完整安装器改动混成不可二分的大提交。
 
-**证据栏**：待填（基线命令、运行时裁定、覆盖矩阵版本）。
+**证据栏**（2026-12-14 批3 docs 起草 + 批2 实跑 + 批4 主线程核对；批3 记录中"拟议正式化"经主线程核对后为正式裁定）：
+
+- **基线**：批准基线 HEAD=`b38cdccb891daf6eb0ad5e06c52ca4e632b2cd74`（包含 Phase 6.5 合并点 `afbf93f`）；PRE-1/2/4 的只读命令、退出码与原始输出采信 `.omo/evidence/p7t1/pre-check/REPORT.md` 及其 raw。当前 dsh/CI/安装器/compat 同为 `0.2.2-rc.2`，依赖版本见 §0 PRE-2；L2 基线为 `stale (8.1d > 7d)`，不作发布证据。
+- **本批基线命令**：`npm view @deepseek-ai/dsh dist-tags --json` 与 `npm view @deepseek-ai/dsh versions --json`（完整输出后另取 `tail -n 30`）均只读成功；raw=`.omo/evidence/p7t1/docs/npm-dist-tags.raw.json`、`.omo/evidence/p7t1/docs/npm-versions.raw.json`、`.omo/evidence/p7t1/docs/npm-versions-tail.raw`，裁定记录=`.omo/evidence/p7t1/docs/BASELINE.md`。未运行 `check-compat-probes.mjs` 或 `ci-local`。
+- **运行时裁定（拟议正式化）**：Phase 7 唯一精确目标保持 `@deepseek-ai/dsh@0.2.2-rc.2`，后续任务均在该运行时验收，禁止隐式跟随 latest/next。本次 dist-tags 为 `alpha=0.3.0-alpha.1`、`latest=next=0.3.0-rc.2`；保持已 tested 且全链路 pin 一致的 rc.2，本裁定自身无新增升级破坏面，但不声称新版无破坏或已兼容。
+- **升级接线缺口**：批1核对 `bump-dsh.sh` 只写两个 workflow，不写安装器 `NEW_SHAPE_PIN_EXACT`/`TESTED_MAX` 与 compat tested 行；后续若升级，须先修 bump-dsh 原子接线，再独立执行适配切片、静态复核、隔离探针和完整复验，不得直接改安装器支持版本。
+- **验收矩阵版本**：批准基线读入的 `phase7-plan.md` §4（2026-12-14，12 个域级行，表体 :113–124）已在本清单 §6 展开为 14 族、79 条验收 ID；默认安装锁定为完整产品，1+1 仅作历史升级输入，不新增承诺外能力。
+- **批2 独立实跑（tester，studio2207-splash IQ3_S）**：`bash scripts/ci-local.sh` @ b38cdcc 八门全 exit 0（vitest 2552/2552、e2e 47/47 skipped 0/red 0、static 44/44、docs 12/12、proofs 8/8），与 p65t12b/f9g 历史基线零差异；总日志 md5 `c83fb676…`，逐门 raw 见 `.omo/evidence/p7t1/ci-local-baseline/`。
+- **批4 主线程核对**：§6 的 79 条 ID 与计划 §4 的 12 个域级行逐行对账通过（无漏行、无扩约）；PRE-1…PRE-7 回填复核通过。R2 首轮 verdict=REQUEST_CHANGES（F-01 域行计数 13→12、F-02 头行完成计数、F-03 TEAM/REL owner 缺 T4/T16、F-04 悬空指针），主线程逐项核实后已修复（见本节"评审"条目）。
+- **评审记录**：R2 证据评审独立复算落盘 `.omo/evidence/p7t1/r2-review/R2-VERDICT.md`（含完整命令清单与 raw 指针）；链节点0 `minimax-cn/MiniMax-M3.1-Flash` 两次调用无输出技术失败，同 chain attempt 切节点 `opencode-go-openai/minimax-m3.1-flash` 完成评审，对象不变。八门证据/md5/dist-tags/PRE 复算全部通过；4 项发现均为台账事实类，经主线程逐项独立核实后修复。
+- **未完项（移交后续任务，不阻断 T1 完成判定）**：PRE-5 资源清单待业主在 T15 前确认；macOS 支持面由 T2/T16 裁定；升级接线缺口仅在将来升级 dsh 时成为前置。
 
 **依赖**：Phase 6.5 已合并。**量级**：1–1.5 天。
 
@@ -596,6 +606,92 @@
 | UI | preset 呈现裁定、Team 双向消息和成员会话、错误可行动性 | [ ] |
 | REL | 八门、候选 commit/hash/dsh 绑定的连续两次 live、不可变工件先实装、别名/Pages 后实装、两类 LKG 回滚 | [ ] |
 | 决策与文档 | O3/O5 关闭、Team OPEN 与全部历史 deferred 终态、矩阵/CHANGELOG/ROADMAP/署名同步；中英使用说明覆盖实际依赖/配置/使用/运维/FAQ 且步骤经实测 | [ ] |
+
+### 验收 ID 明细（T1，主线程已逐行核对锁定；R2 证据评审见 T1 证据栏）
+
+> 本表将计划 §4 的范围基线展开为 14 族、79 条验收 ID；证据位置均为**预定归档路径**，不表示已执行或通过。T13 将本表纳入 emitted-id 注册表并做双向求差，T14/T15/T17 填实际证据；不得借此新增承诺外能力。
+
+| 族 | 验收 ID | 一句话判据 | owner 任务 | 证据位置（预定） | L1/L2 |
+|---|---|---|---|---|---|
+| INS | INS-1 | 干净 HOME/DSH_HOME 仅从经 SHA-256 校验的单产品工件安装得到完整产品，无需仓库检出。 | T7/T9/T14 | `.omo/evidence/p7t14/` | L1 |
+| INS | INS-2 | 写盘前核验精确 dsh、Node/pnpm 与裁定的全部辅助依赖，缺件具名失败且零写盘。 | T7/T9/T14 | `.omo/evidence/p7t14/` | L1 |
+| INS | INS-3 | 撤工件、断 checkout、禁带外插件或删任一生产插件均转红，观察探针不贡献生产能力。 | T9/T13/T14 | `.omo/evidence/p7t14/` | L1 |
+| INS | INS-4 | 重复安装幂等，用户未受管配置逐字保留，无重复插件、preset、工具或通知。 | T7/T9/T14 | `.omo/evidence/p7t14/` | L1 |
+| INS | INS-5 | 各注入失败点均逆序回滚且可中断重入，不留下半套 profile、插件或安装根。 | T7/T9/T14 | `.omo/evidence/p7t14/` | L1 |
+| INS | INS-6 | 旧 1+1 升级后得到完整 11 preset，仅清理安装器旧受管行且无静/动态双 owner。 | T7/T9/T14 | `.omo/evidence/p7t14/` | L1 |
+| INS | INS-7 | 完整安装升级到新版本以及卸载/恢复路径均可执行，失败可回到上一完整状态。 | T7/T9/T14 | `.omo/evidence/p7t14/` | L1 |
+| INS | INS-8 | 从两个非仓库 cwd 启动并重启，安装结果与健康状态一致，不依赖 repo-root cwd。 | T9/T14 | `.omo/evidence/p7t14/` | L1 |
+| BOOT | BOOT-1 | 四个本项目插件与 dsh MCP client 均由工件注册并健康加载，无缺失或静默降级。 | T7/T9/T14 | `.omo/evidence/p7t14/` | L1 |
+| BOOT | BOOT-2 | `concerto` 与 10 个动态 child preset 共 11 席健康可读，无 broken/unknown。 | T9/T14 | `.omo/evidence/p7t14/` | L1 |
+| BOOT | BOOT-3 | 动态 `omo-agents` 是唯一组成 owner，重复 id/工具/通知负例能发现双 owner。 | T7/T9/T14 | `.omo/evidence/p7t14/` | L1 |
+| BOOT | BOOT-4 | 删除必需插件或 MCP 入口时启动具名失败并可诊断，不出现假健康。 | T9/T13/T14 | `.omo/evidence/p7t14/` | L1 |
+| BOOT | BOOT-5 | 从候选工件真实安装后完成首轮启动与健康读回，实际来源 commit/SHA-256/dsh 可核对。 | T15 | `.omo/evidence/p7-l2/` | L2 |
+| ROSTER | ROSTER-1 | 10 个委派席各完成至少一次 mock 委派，席别、路由和返回归属正确。 | T9/T14 | `.omo/evidence/p7t14/` | L1 |
+| ROSTER | ROSTER-2 | 10 个委派席各完成至少一次真实模型调用并留存持久化 call/transcript。 | T15 | `.omo/evidence/p7-l2/` | L2 |
+| ROSTER | ROSTER-3 | 逐席 env 路由覆盖生效；九席 override 仅在双层显式 opt-in 时可用且不改变生产默认。 | T14/T15 | `.omo/evidence/p7t14/`、`.omo/evidence/p7-l2/` | L1/L2 |
+| ROSTER | ROSTER-4 | AC-5 双路由约束保持不变，sisyphus 与 multimodal-looker 走生产路由，冲突具名失败。 | T14/T15 | `.omo/evidence/p7t14/`、`.omo/evidence/p7-l2/` | L1/L2 |
+| ROSTER | ROSTER-5 | read-only 与 worker 席的真实请求工具 schema 同时受组合配置和 restriction 约束，越权负例转红。 | T9/T14/T15 | `.omo/evidence/p7t14/`、`.omo/evidence/p7-l2/` | L1/L2 |
+| ROSTER | ROSTER-6 | atlas 能继续委派；looker 完成真实读图且工具面恰为 `read`/`read_image`。 | T14/T15 | `.omo/evidence/p7t14/`、`.omo/evidence/p7-l2/` | L1/L2 |
+| ROSTER | ROSTER-7 | 名册健康注册与路由/工具检查原子判定，任一座缺失、错路由或错工具面不得部分判绿。 | T9/T13/T14 | `.omo/evidence/p7t14/` | L1 |
+| HOOK | HOOK-1 | manifest/census 恰好覆盖当前 14 个 ported hooks，并核对既定退役边界无回流。 | T13/T14 | `.omo/evidence/p7t14/` | L1 |
+| HOOK | HOOK-2 | 14 个 ported hooks 的安装后 L1 场景全部执行，缺失任一 hook 或意外 skip 均转红。 | T9/T13/T14 | `.omo/evidence/p7t14/` | L1 |
+| HOOK | HOOK-3 | ultrawork 在真实模型链中实际触发并产生预期持续工作状态。 | T15 | `.omo/evidence/p7-l2/` | L2 |
+| HOOK | HOOK-4 | 停止 continuation 与通知代表链真实触发，停止后不继续产生非预期工作。 | T15 | `.omo/evidence/p7-l2/` | L2 |
+| HOOK | HOOK-5 | 编辑恢复与 JSON 恢复代表链真实触发，恢复结果由文件字节/持久状态验证。 | T15 | `.omo/evidence/p7-l2/` | L2 |
+| CMD | CMD-1 | 6 个 ported 命令的 L1 全场景与参数分派均通过，未注册或意外 skip 均转红。 | T9/T13/T14 | `.omo/evidence/p7t14/` | L1 |
+| CMD | CMD-2 | `/ulw-execute` 与 `/ulw-plan` 各完成一次真实工作流并留下可核对状态。 | T15 | `.omo/evidence/p7-l2/` | L2 |
+| CMD | CMD-3 | `/hyperplan` 与 `/stop-continuation` 各完成一次真实工作流，停止行为可观测。 | T15 | `.omo/evidence/p7-l2/` | L2 |
+| CMD | CMD-4 | `/handoff` 与 `/remove-ai-slops` 各完成一次真实工作流并验证产物/文件结果。 | T15 | `.omo/evidence/p7-l2/` | L2 |
+| SKILL | SKILL-1 | 19 个 vendored skill 目录与登记清单双向求差为空，无漏装、多装或失效入口。 | T9/T13/T14 | `.omo/evidence/p7t14/` | L1 |
+| SKILL | SKILL-2 | 未知 skill 请求得到具名可行动错误，不静默选择其他技能。 | T14 | `.omo/evidence/p7t14/` | L1 |
+| SKILL | SKILL-3 | 代表性 skill 在真实模型会话中实际加载，加载记录与后续行为可复核。 | T15 | `.omo/evidence/p7-l2/` | L2 |
+| SKILL | SKILL-4 | 原生 `/goal` 可用且不与 ported 命令/skills 形成重复 owner 或错误分派。 | T13/T14 | `.omo/evidence/p7t14/` | L1 |
+| TEAM | TEAM-1 | L1 的 3 成员 Team 完成任务板协作与双向消息，任务和消息持久状态一致。 | T14 | `.omo/evidence/p7t14/` | L1 |
+| TEAM | TEAM-2 | 嵌套组队被具名拒绝，既有 Team 与成员状态不被破坏。 | T14/T15 | `.omo/evidence/p7t14/`、`.omo/evidence/p7-l2/` | L1/L2 |
+| TEAM | TEAM-3 | 真实宿主首次 dispose reject 后取得新句柄/公开恢复面，后续拆除与委派成功。 | T4/T14 | `.omo/evidence/p7t14/` | L1 |
+| TEAM | TEAM-4 | 在选定 dsh 上复核消息幂等/fencing，并落实同 ID 防重及经裁定投递合同，不伪称 exactly-once。 | T4/T14 | `.omo/evidence/p7t14/` | L1 |
+| TEAM | TEAM-5 | 挂起、TTL、迟到 settle、重启、sidecar 损坏、时钟回拨、预算耗尽与广播部分失败均有确定终态。 | T4/T14 | `.omo/evidence/p7t14/` | L1 |
+| TEAM | TEAM-6 | 停滞消息与 quarantine 可诊断、可审计且能不拆队恢复，不自动重开重复投递窗口。 | T4/T14/T15 | `.omo/evidence/p7t14/`、`.omo/evidence/p7-l2/` | L1/L2 |
+| TEAM | TEAM-7 | 停止/删除走逐 activation 精确 dispose，无孤儿或正常路径整树 DRAINING，删后非本队 explore 可用。 | T4/T14 | `.omo/evidence/p7t14/` | L1 |
+| TEAM | TEAM-8 | 重启 adopt/cold delete、disposed 后 revival、删后再组队与再委派均保持账簿和存活面一致。 | T4/T14/T15 | `.omo/evidence/p7t14/`、`.omo/evidence/p7-l2/` | L1/L2 |
+| TEAM | TEAM-9 | 真实 3 成员 Team 完成任务板与双向消息，停止/删除/重启后无孤儿且仍可继续委派。 | T15 | `.omo/evidence/p7-l2/` | L2 |
+| LSP | LSP-1 | LSP 入口解析自安装根，MCP server 在两个非仓库 cwd 与重启后均能真实启动。 | T9/T14 | `.omo/evidence/p7t14/` | L1 |
+| LSP | LSP-2 | hermetic double 完成定义与诊断查询，请求/响应及安装根路径可核对。 | T14 | `.omo/evidence/p7t14/` | L1 |
+| LSP | LSP-3 | 缺 LSP 入口、server 启动失败或语言服务器缺席分别给出具名可行动错误，doctor 能区分三层。 | T9/T13/T14 | `.omo/evidence/p7t14/` | L1 |
+| LSP | LSP-4 | 可用真实语言服务器完成定义与诊断查询，结果不是 mock 或仅注册证明。 | T15 | `.omo/evidence/p7-l2/` | L2 |
+| LSP | LSP-5 | 真实 LSP 结果与缺失错误在 UI/日志中可读，能定位安装根与语言服务器状态。 | T15 | `.omo/evidence/p7-l2/` | L2 |
+| SG | SG-1 | pinned ast-grep 按 SHA-256 原子 provision，真实 `sg --version` 与登记版本一致。 | T9/T14 | `.omo/evidence/p7t14/` | L1 |
+| SG | SG-2 | 固定 fixture 通过 fake-sg 正例验证技能到 `sg` 的结构检索调用链与结果判定。 | T13/T14 | `.omo/evidence/p7t14/` | L1 |
+| SG | SG-3 | 缺 `sg`、哈希不符或 provision 失败均具名响亮，fake-sg 不得进入生产 resolver/PATH/配置。 | T9/T13/T14 | `.omo/evidence/p7t14/` | L1 |
+| SG | SG-4 | 真实 pinned `sg` 二进制完成一次结构检索，输出与固定源码事实一致。 | T15 | `.omo/evidence/p7-l2/` | L2 |
+| SG | SG-5 | 两个非仓库 cwd 与重启后的结构检索结果一致，不依赖 checkout 相对路径。 | T9/T14 | `.omo/evidence/p7t14/` | L1 |
+| WEB | WEB-1 | Web 搜索 fixture 往返验证参数、结果与错误映射，未真实调用时不得记作 live。 | T13/T14 | `.omo/evidence/p7t14/` | L1 |
+| WEB | WEB-2 | 抓取 fixture 覆盖正常内容、重定向、超时与 DNS 失败，错误路径不回归。 | T13/T14 | `.omo/evidence/p7t14/` | L1 |
+| WEB | WEB-3 | 无 key 与端点不可达均返回诚实、具名、可行动错误，不伪造搜索/抓取结果。 | T14/T15 | `.omo/evidence/p7t14/`、`.omo/evidence/p7-l2/` | L1/L2 |
+| WEB | WEB-4 | 已判定私网目标在 pre-execute 具名拒绝，私网 fixture 请求数为零。 | T14 | `.omo/evidence/p7t14/` | L1 |
+| WEB | WEB-5 | public→private DNS rebinding 的校验与连接固定于同一已验证地址集，私网 hits=0 且公网对照成功。 | T14 | `.omo/evidence/p7t14/` | L1 |
+| WEB | WEB-6 | 使用必配真实凭据/端点完成真实搜索和公网抓取，并另跑本地安全 fixture；缺资源即 live 阻断。 | T15 | `.omo/evidence/p7-l2/` | L2 |
+| EDIT | EDIT-1 | 原生 read/write/edit 的既有 L1 场景全绿，并通过反向文件字节断言验证实际写入。 | T14 | `.omo/evidence/p7t14/` | L1 |
+| EDIT | EDIT-2 | 唯一性与 CAS 生效，歧义或陈旧锚具名失败且目标文件字节不变。 | T14 | `.omo/evidence/p7t14/` | L1 |
+| EDIT | EDIT-3 | 编辑/JSON 错误恢复后文件与持久状态一致，不静默错写或误报成功。 | T14 | `.omo/evidence/p7t14/` | L1 |
+| EDIT | EDIT-4 | 真实模型完成一次原生修改并读回，歧义/陈旧锚安全负例在真实链中仍不静默错写。 | T15 | `.omo/evidence/p7-l2/` | L2 |
+| SEC | SEC-1 | Host global/组合树不能绕过席位 restriction，真实请求 schema 与越权负例共同证明工具边界。 | T9/T14/T15 | `.omo/evidence/p7t14/`、`.omo/evidence/p7-l2/` | L1/L2 |
+| SEC | SEC-2 | 原生 Team 隔离受管行正确安装，隔离负例证明成员能力边界未被放宽。 | T9/T14 | `.omo/evidence/p7t14/` | L1 |
+| SEC | SEC-3 | bundle OFF 的完整 fresh/mock 与全能力 L1 矩阵全绿，无 skip/豁免。 | T9/T14 | `.omo/evidence/p7t14/` | L1 |
+| SEC | SEC-4 | bundle ON 仅在完整限制与委派矩阵转绿时支持，否则写盘前具名拒绝并证明零改动。 | T7/T9/T14 | `.omo/evidence/p7t14/` | L1 |
+| SEC | SEC-5 | 真实 `~/.dsh` digest 前后不变，日志、截图、verdict 与工件敏感值扫描零命中。 | T14/T15/T17 | `.omo/evidence/p7t14/`、`.omo/evidence/p7-l2/`、`.omo/evidence/p7t17/` | L1/L2 |
+| UI | UI-1 | 浏览器记录内部 child preset 的真实呈现，Q-11 裁定与选择器 order/description 行为一致。 | T15 | `.omo/evidence/p7-l2/` | L2 |
+| UI | UI-2 | 浏览器可见 Team 双向消息与成员会话，UI 状态和持久消息事实一致。 | T15 | `.omo/evidence/p7-l2/` | L2 |
+| UI | UI-3 | 代表性 LSP/sg/web/Team 错误在 UI 中具名且给出可行动恢复路径。 | T15 | `.omo/evidence/p7-l2/` | L2 |
+| UI | UI-4 | 两次 live 均保存 preset、Team、错误路径的截图与操作记录，并绑定当次 verdict 来源。 | T15 | `.omo/evidence/p7-l2/` | L2 |
+| REL | REL-1 | 当前 compat 行为 tested，新鲜 L2 verdict/canonical 的 commit、工件 SHA-256、清单哈希与 dsh 精确版本一致。 | T15/T17 | `.omo/evidence/p7-l2/`、`.omo/evidence/p7t17/` | L2 |
+| REL | REL-2 | tracked 驱动支持 dry-run/mock/live/reanalyze/evidence root，emitted-id 双向差为空且反假绿变异均转红。 | T13/T14 | `.omo/evidence/p7t13/`、`.omo/evidence/p7t14/` | L1 |
+| REL | REL-3 | 最终候选的 ci-local/release-check 八门、fresh/full dry-run、完整 fresh 与 full mock 均 exit 0，无 skip/未解释 pending。 | T14/T17 | `.omo/evidence/p7t14/`、`.omo/evidence/p7t17/` | L1 |
+| REL | REL-4 | 同一候选 HEAD/工件连续两次完整 live 全绿，独立 verdict/进程/目录且冻结 reanalyze 交叉一致。 | T15 | `.omo/evidence/p7-l2/` | L2 |
+| REL | REL-5 | 不可变 tag、版本化工件/SHA-256 与 Release 先可访问，并在移动别名前完成真实完整安装和哈希核对。 | T17 | `.omo/evidence/p7t17/` | L2 |
+| REL | REL-6 | raw 移动别名与 Pages 入口经有界轮询后分别完成真实安装，内容哈希仍等于候选，缓存/缺资产不得判绿。 | T17 | `.omo/evidence/p7t17/` | L2 |
+| REL | REL-7 | 渠道回退与已升级安装状态恢复分别演练；若 LKG 为 1+1，降级能力明示且无静态/动态双 owner。 | T17 | `.omo/evidence/p7t17/` | L1/L2 |
+| REL | REL-8 | O3/O5、Team OPEN 与历史 deferred 均有终态，矩阵/CHANGELOG/ROADMAP/署名及中英使用说明和 FAQ 同步且步骤有实测证据。 | T16/T17 | `.omo/evidence/p7t16/`、`.omo/evidence/p7t17/` | L1 |
 
 ---
 
