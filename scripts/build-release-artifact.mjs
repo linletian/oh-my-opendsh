@@ -66,9 +66,10 @@
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
-  existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync,
+  existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync,
   statSync, symlinkSync, writeFileSync, readlinkSync,
 } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { deflateRawSync, gunzipSync } from 'node:zlib'
@@ -331,6 +332,34 @@ export function planClosure({ repoRoot, src, productPrefix = '' }) {
   return { plan, excluded, problems, depRanges, declaredBy }
 }
 
+/**
+ * A7 candidate-verification helpers: the dependency face is not only NAME-pinned
+ * (batch 1) — the store copy must carry the version its directory promises, and
+ * the source lockfile must carry a real integrity token for it.
+ */
+export function lockStanzas(lockText, name, version) {
+  const lines = lockText.split('\n')
+  const key = `  ${name}@${version}:`
+  const out = []
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i] !== key) continue
+    let j = i + 1
+    for (; j < lines.length; j++) { if (lines[j].trim() !== '' && !/^\s{4}/.test(lines[j])) break }
+    out.push(lines.slice(i, j).join('\n'))
+  }
+  return out
+}
+export function storeContent({ storeDir, entry, name }) {
+  const pkgPath = join(storeDir, entry, 'node_modules', name, 'package.json')
+  if (!existsSync(pkgPath)) return { problem: `dependency ${name}: store entry ${entry} has no node_modules/${name}/package.json — nothing to content-verify` }
+  let pkg
+  try { pkg = JSON.parse(readFileSync(pkgPath, 'utf8')) } catch (e) { return { problem: `dependency ${name}: store entry ${entry} has an unreadable package.json (${String((e && e.message) ?? e)})` } }
+  const files = walkDir(storeDir, `${entry}/node_modules/${name}`).sort()
+  const digest = createHash('sha256')
+  for (const f of files) digest.update(f).update('\0').update(readFileSync(join(storeDir, entry, 'node_modules', name, f)))
+  return { name: pkg.name, version: pkg.version, fileCount: files.length, contentSha256: digest.digest('hex') }
+}
+
 /** ── third-party materialization, bound to the source commit's lockfile ────── */
 export function planThirdParty({ storeDir, lockText, productPrefix = '' }) {
   const plan = []
@@ -344,7 +373,15 @@ export function planThirdParty({ storeDir, lockText, productPrefix = '' }) {
     if (found.length !== 1) { problems.push(`dependency ${name}: expected exactly one ${storeDir}/${name}@<ver> entry, found ${found.length ? found.join(', ') : 'none'}`); continue }
     const version = found[0].slice(name.length + 1)
     if (!lockText.includes(`\n  ${name}@${version}:`)) problems.push(`dependency ${name}@${version} is not pinned by the source commit's pnpm-lock.yaml (the materialized copy would be version-drift)`)
-    info.push({ name, version, form: 'materialized-from-pnpm-store', storeEntry: found[0] })
+    const stanzas = lockStanzas(lockText, name, version)
+    const withIntegrity = stanzas.filter((t) => /integrity:\s*sha512-[A-Za-z0-9+/=]+/.test(t))
+    if (!withIntegrity.length) problems.push(`dependency ${name}@${version}: the source lockfile names it but carries no \`resolution: {integrity: sha512-…}\` token — the materialized copy cannot be content-verified against the candidate`)
+    const content = storeContent({ storeDir, entry: found[0], name })
+    if (content.problem) problems.push(content.problem)
+    else {
+      if (content.name !== name || content.version !== version) problems.push(`dependency ${name}: store entry ${found[0]} declares name="${content.name}" version="${content.version}" in its own package.json — the store content does not match the directory pin (contaminated store)`)
+      info.push({ name, version, form: 'materialized-from-pnpm-store', storeEntry: found[0], declaredName: content.name, declaredVersion: content.version, fileCount: content.fileCount, contentSha256: content.contentSha256, lockStanzaSha256: sha256(Buffer.from(stanzas.join('\n'), 'utf8')), lockedStanzas: stanzas.length })
+    }
     for (const f of walkDir(storeDir, `${found[0]}/node_modules/${name}`)) plan.push({ path: P(`node_modules/${name}/${f}`), diskPath: join(storeDir, found[0], 'node_modules', name, f) })
   }
   return { plan, problems, info }
@@ -575,11 +612,26 @@ export function build(opts = {}) {
   }
   // vendor integrity hook (the T2 baseline: checked=425 · violations=0)
   let vendorHook = null
-  const vmScript = join(repoRoot, 'scripts', 'vendor-manifest.mjs')
-  if (!existsSync(vmScript)) return { ok: false, problems: [`vendor hook: ${vmScript} absent — the signed-inventory gate cannot be skipped silently`], excluded, counts: null }
+  // B2-4: the gate that certifies an artifact must be the gate the SOURCE carries.
+  // The bytes come from the (frozen) source and that exact byte copy — not the
+  // worktree file — is what gets executed, so planting a weak gate in the
+  // worktree and restoring it later cannot bless an artifact. The sha256 of the
+  // executed bytes lands in the manifest, and verifyCandidate re-checks it.
+  const HOOK_REPO_PATH = 'scripts/vendor-manifest.mjs'
+  let hookBytes = null
+  let hookOrigin = null
+  if (src.exists(HOOK_REPO_PATH)) { hookBytes = src.read(HOOK_REPO_PATH); hookOrigin = src.mode === 'commit' ? `commit ${src.shortCommit}` : 'working tree' }
+  else if (existsSync(join(repoRoot, 'scripts', 'vendor-manifest.mjs'))) { hookBytes = readFileSync(join(repoRoot, 'scripts', 'vendor-manifest.mjs')); hookOrigin = 'working tree (fallback: not in the source listing)' }
+  if (hookBytes === null) return { ok: false, problems: [`vendor hook: ${HOOK_REPO_PATH} absent from the source — the signed-inventory gate cannot be skipped silently`], excluded, counts: null }
   if (opts.skipVendorHook !== true) {
-    const r = spawnSync(process.execPath, [vmScript, '--root', join(staging, wrap), 'plugins/vendor/team-core', 'plugins/vendor/lsp-core', 'plugins/vendor/mcp-stdio-core', 'plugins/vendor/prompts-team', 'plugins/vendor/shared-skills'], { encoding: 'utf8' })
-    vendorHook = { script: 'scripts/vendor-manifest.mjs', rc: r.status, tail: (r.stdout ?? '').trim().split('\n').slice(-1)[0] ?? '' }
+    const hookDir = mkdtempSync(join(tmpdir(), 'omo-vendor-hook-'))
+    const hookPath = join(hookDir, 'vendor-manifest.mjs')
+    let r
+    try {
+      writeFileSync(hookPath, hookBytes)
+      r = spawnSync(process.execPath, [hookPath, '--root', join(staging, wrap), 'plugins/vendor/team-core', 'plugins/vendor/lsp-core', 'plugins/vendor/mcp-stdio-core', 'plugins/vendor/prompts-team', 'plugins/vendor/shared-skills'], { encoding: 'utf8' })
+    } finally { try { rmSync(hookDir, { recursive: true, force: true }) } catch { /* best effort */ } }
+    vendorHook = { script: HOOK_REPO_PATH, scriptSource: hookOrigin, scriptSha256: sha256(hookBytes), rc: r.status, tail: (r.stdout ?? '').trim().split('\n').slice(-1)[0] ?? '' }
     if (r.status !== 0) return { ok: false, problems: [`vendor hook rc=${r.status}: ${vendorHook.tail}`], excluded, counts: null, vendorHook }
   }
 
@@ -640,8 +692,10 @@ export function build(opts = {}) {
 /** Light re-verification of a built artifact (no unpack, no boot). */
 export function verify({ manifestPath }) {
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
-  const tarGz = readFileSync(join(dirname(manifestPath), manifest.artifact))
   const problems = []
+  let tarGz
+  try { tarGz = readFileSync(join(dirname(manifestPath), manifest.artifact)) }
+  catch (e) { return { ok: false, problems: [`artifact file ${manifest.artifact} is not readable next to the manifest: ${String((e && e.message) ?? e)}`], counts: { files: 0, dirs: 0, symlinks: 0 } } }
   if (sha256(tarGz) !== manifest.artifactSha256) problems.push(`artifact sha256 mismatch: recorded ${manifest.artifactSha256}`)
   let parsed
   try { parsed = parseTar(gunzipSync(tarGz)) } catch (e) { return { ok: false, problems: [...problems, `artifact is not readable as gzip+ustar: ${String((e && e.message) ?? e)}`], counts: { files: 0, dirs: 0, symlinks: 0 } } }
@@ -655,7 +709,7 @@ export function verify({ manifestPath }) {
   if (missing.length) problems.push(`manifest lists ${missing.length} entr(ies) absent/unfaithful in the tarball, first: ${missing[0]}`)
   if (extra.length) problems.push(`tarball carries ${extra.length} entr(ies) not in the manifest, first: ${extra[0]}`)
   const tops = new Set(parsed.map((r) => r.path.split('/')[0]))
-  if (tops.size !== 1 || ![...tops][0] === manifest.product.artifactDir) problems.push(`tarball is not wrapped in exactly one root directory ${manifest.product.artifactDir} (found: ${[...tops].slice(0, 5).join(', ')})`)
+  if (tops.size !== 1 || [...tops][0] !== manifest.product.artifactDir) problems.push(`tarball is not wrapped in exactly one root directory ${manifest.product.artifactDir} (found: ${[...tops].slice(0, 5).join(', ')})`)
   const listed = { files: 0, dirs: 0, symlinks: 0, totalBytes: 0 }
   for (const r of manifest.files) { if (r.type === 'file') listed.files++; else if (r.type === 'dir') listed.dirs++; else if (r.type === 'symlink') listed.symlinks++; listed.totalBytes += r.size }
   for (const k of ['files', 'dirs', 'symlinks', 'totalBytes']) if (listed[k] !== manifest.counts[k]) problems.push(`counts.${k} says ${manifest.counts[k]} but files[] holds ${listed[k]} (audit bases disagree)`)
@@ -667,12 +721,196 @@ export function verify({ manifestPath }) {
   return { ok: problems.length === 0, problems, counts: { files: parsed.filter((r) => r.type === 'file').length, dirs: parsed.filter((r) => r.type === 'dir').length, symlinks: parsed.filter((r) => r.type === 'symlink').length } }
 }
 
-const USAGE = 'usage: node scripts/build-release-artifact.mjs (--commit <sha> | --dry-run | --verify <manifest.json>) [--repo <dir>] [--out <dir>] [--epoch <non-negative-integer-seconds>] [--store <dir>] [--keep-staging]'
+/**
+ * A7 candidate verification: the artifact is re-derived from the FROZEN commit
+ * and every dependency/gate input is content-checked, not merely name-checked.
+ * Read-only with respect to the repo (it writes only into its own outDir).
+ */
+export function verifyCandidate({ repoRoot, commit, manifestPath, storeDir, outDir, secretExceptions }) {
+  const repo = resolve(repoRoot ?? process.cwd())
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+  const problems = []
+  let full
+  try { full = git(repo, ['rev-parse', '--verify', `${commit}^{commit}`]).trim() }
+  catch (e) { return { ok: false, problems: [`candidate: cannot resolve ${commit}: ${String((e && e.message) ?? e)}`], report: null } }
+  if (manifest.source.mode !== 'commit' || manifest.source.commit !== full) problems.push(`candidate binding: the manifest was built from ${manifest.source.mode} ${manifest.source.shortCommit}, but the candidate is ${full.slice(0, 7)} — re-build from the candidate before publishing`)
+  const src = openSource({ repoRoot: repo, commit: full })
+  const hookRepoPath = 'scripts/vendor-manifest.mjs'
+  let hookCommit = null
+  try { hookCommit = src.read(hookRepoPath) } catch { problems.push(`candidate gate: ${hookRepoPath} is absent from ${full.slice(0, 7)} — the signed-inventory gate is not part of the candidate`) }
+  const hookWorkPath = join(repo, 'scripts', 'vendor-manifest.mjs')
+  const hookWork = existsSync(hookWorkPath) ? readFileSync(hookWorkPath) : null
+  if (hookCommit && hookWork && sha256(hookCommit) !== sha256(hookWork)) problems.push(`candidate gate drift: ${hookRepoPath} at the candidate is sha256 ${sha256(hookCommit).slice(0, 12)}, the installed copy is ${sha256(hookWork).slice(0, 12)} — the gate that certified this candidate is not the gate that is installed`)
+  const store = resolve(storeDir ?? join(repo, 'node_modules', '.pnpm'))
+  const report = { commit: full, hookCommitSha256: hookCommit ? sha256(hookCommit) : null, hookWorktreeSha256: hookWork ? sha256(hookWork) : null, thirdParty: [] }
+  // B2-4: the manifest must vouch for the gate bytes that actually ran. R1
+  // follow-up: the check is UNCONDITIONAL, so a manifest whose vendorHook block is
+  // missing entirely (only reachable through the API's skipVendorHook) is also
+  // fail-closed — there is no verification path that certifies an un-witnessed gate.
+  report.manifestHookSha256 = manifest.vendorHook?.scriptSha256 ?? null
+  if (!manifest.vendorHook?.scriptSha256) problems.push(`candidate gate: the manifest records no vendorHook.scriptSha256 — nothing proves which gate bytes certified this artifact; re-build it from ${full.slice(0, 7)} so the executed gate is auditable (a manifest built with the API's skipVendorHook is never certifiable here)`)
+  else if (hookCommit && manifest.vendorHook.scriptSha256 !== sha256(hookCommit)) problems.push(`candidate gate drift: the manifest executed gate bytes ${manifest.vendorHook.scriptSha256.slice(0, 12)} but ${full.slice(0, 7)} carries ${sha256(hookCommit).slice(0, 12)} — a weaker gate blessed this artifact`)
+  // B2-6: secret-scan exceptions are OPERATOR AUTHORIZATION granted at build
+  // time (each names path + pattern + reason). A re-derivation may not silently
+  // widen or narrow them: the declared sets must agree exactly.
+  const normExc = (list) => new Set((list ?? []).map((x) => `${x?.path ?? '<unparsed>'}|${x?.pattern ?? '<unparsed>'}|${x?.reason ?? ''}`))
+  const labelExc = (k) => k.split('|').slice(0, 2).join(':')
+  const manifestExc = normExc(manifest.secretScan?.declaredExceptions)
+  const authorizedExc = normExc(secretExceptions === undefined ? SECRET_EXCEPTIONS : secretExceptions)
+  for (const k of [...authorizedExc].filter((x) => !manifestExc.has(x)).sort()) problems.push(`candidate exceptions: ${labelExc(k)} is authorized for this re-derivation but was NOT declared in the manifest — an exception added after the candidate is authorization the candidate never granted (declare it at build time, with its reason, or drop it)`)
+  for (const k of [...manifestExc].filter((x) => !authorizedExc.has(x)).sort()) problems.push(`candidate exceptions: ${labelExc(k)} was declared by the manifest but is not in the authorized set used now — the audit trail changed under the candidate; re-derive with the same explicit exceptions`)
+  report.declaredExceptions = { manifest: [...manifestExc].map(labelExc).sort(), authorized: [...authorizedExc].map(labelExc).sort() }
+  const lockText = (() => { try { return src.read('pnpm-lock.yaml').toString('utf8') } catch { return '' } })()
+  for (const d of manifest.closure.thirdParty ?? []) {
+    const row = { name: d.name, version: d.version, storeEntry: d.storeEntry }
+    const content = d.storeEntry ? storeContent({ storeDir: store, entry: d.storeEntry, name: d.name }) : { problem: `dependency ${d.name}: the manifest records no store entry` }
+    if (content.problem) problems.push(`candidate store: ${content.problem}`)
+    else {
+      Object.assign(row, { declaredName: content.name, declaredVersion: content.version, contentSha256: content.contentSha256, fileCount: content.fileCount })
+      if (content.name !== d.name || content.version !== d.version) problems.push(`candidate store: ${d.storeEntry} declares name="${content.name}" version="${content.version}" but the manifest froze ${d.name}@${d.version} — the store content was changed after the candidate was built`)
+      if (d.contentSha256 && content.contentSha256 !== d.contentSha256) problems.push(`candidate store: ${d.name}@${d.version} content sha256 is ${content.contentSha256.slice(0, 12)} now, the candidate recorded ${d.contentSha256.slice(0, 12)} — dependency bytes drifted`)
+    }
+    const stanzas = lockStanzas(lockText, d.name, d.version)
+    row.lockStanzas = stanzas.length
+    row.lockStanzaSha256 = sha256(Buffer.from(stanzas.join('\n'), 'utf8'))
+    if (!stanzas.length) problems.push(`candidate lockfile: ${d.name}@${d.version} is no longer pinned by ${full.slice(0, 7)}'s pnpm-lock.yaml`)
+    else if (!stanzas.some((t) => /integrity:\s*sha512-[A-Za-z0-9+/=]+/.test(t))) problems.push(`candidate lockfile: ${d.name}@${d.version} lost its integrity token in the candidate's pnpm-lock.yaml`)
+    else if (d.lockStanzaSha256 && row.lockStanzaSha256 !== d.lockStanzaSha256) problems.push(`candidate lockfile: the ${d.name}@${d.version} stanza changed (${d.lockStanzaSha256.slice(0, 12)} -> ${row.lockStanzaSha256.slice(0, 12)}) — integrity/dependencies were edited after the candidate`)
+    report.thirdParty.push(row)
+  }
+  // B2-5: re-derivation writes to an OS temp dir by default and is removed
+  // afterwards; only an explicit --out leaves bytes behind, and never inside the
+  // release directory the verification is supposed to treat as read-only.
+  const explicitOut = outDir !== undefined
+  const recheckDir = explicitOut ? resolve(outDir) : mkdtempSync(join(tmpdir(), 'omo-candidate-recheck-'))
+  report.recheckDir = recheckDir
+  report.recheckKept = explicitOut
+  let rebuilt
+  try { rebuilt = build({ repoRoot: repo, commit: full, storeDir: store, outDir: recheckDir, ...(secretExceptions === undefined ? {} : { secretExceptions }) }) }
+  finally { if (!explicitOut) { try { rmSync(recheckDir, { recursive: true, force: true }) } catch { /* best effort */ } } }
+  if (!rebuilt.ok) problems.push(`candidate rebuild failed: ${(rebuilt.problems ?? []).join(' | ')}`)
+  else {
+    report.rebuiltArtifactSha256 = rebuilt.manifest.artifactSha256
+    report.rebuiltVendorHook = rebuilt.manifest.vendorHook?.tail ?? null
+    if (rebuilt.manifest.artifactSha256 !== manifest.artifactSha256) problems.push(`candidate rebuild: re-deriving from ${full.slice(0, 7)} gives ${rebuilt.manifest.artifactSha256.slice(0, 12)}, the manifest recorded ${manifest.artifactSha256.slice(0, 12)} — the candidate no longer reproduces this artifact`)
+  }
+  report.problems = problems
+  return { ok: problems.length === 0, problems, report }
+}
+
+/**
+ * prepare/publish split. prepareRelease bumps the product version, freezes the
+ * candidate commit, and builds from THAT commit; dryRun writes nothing at all.
+ * A dirty worktree is refused: the candidate must be exactly what gets shipped.
+ */
+export function prepareRelease(opts = {}) {
+  const repo = resolve(opts.repoRoot ?? process.cwd())
+  const version = String(opts.version ?? '')
+  const problems = []
+  if (!/^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$/.test(version)) problems.push(`release version: "${version}" is not a plain semver token (x.y.z[-prerelease])`)
+  const head = git(repo, ['rev-parse', 'HEAD']).trim()
+  const currentVersion = JSON.parse(git(repo, ['show', `${head}:package.json`]).toString('utf8')).version ?? null
+  if (version && currentVersion === version) problems.push(`release version: the candidate at ${head.slice(0, 7)} is already ${version} — nothing to freeze (bump the version, or publish the existing candidate)`)
+  const porcelain = git(repo, ['status', '--porcelain']).split('\n').filter((l) => l.trim() !== '')
+  const dirty = porcelain.filter((l) => !/^\?\?/.test(l))
+  const untracked = porcelain.filter((l) => /^\?\?/.test(l))
+  // The artifact name is keyed on the CANDIDATE short sha, which only exists
+  // once prepare freezes it. A dry-run must not print the parent sha in the
+  // slot where a candidate sha will appear (that name could never match).
+  const planned = { currentVersion, version, trackedChanges: ['package.json'], untrackedCount: untracked.length, parentCommit: head.slice(0, 7), candidateCommit: null, artifactName: version ? `oh-my-opendsh-${version}-<candidate>.tar.gz` : null, artifactNameBasis: 'the short sha of the release commit prepare creates — knowable only at freeze time' }
+  const warnings = []
+  if (dirty.length) warnings.push(`the worktree has ${dirty.length} tracked modification(s) (${dirty.slice(0, 3).map((d) => d.slice(3)).join(', ')}): a REAL prepare would refuse until they are committed or reverted`)
+  if (untracked.length) warnings.push(`the worktree carries ${untracked.length} untracked file(s): a real prepare ignores them (they never enter the candidate), but they do make a working-tree build non-reproducible`)
+  if (opts.dryRun === true) {
+    warnings.push(`dry-run: ${head.slice(0, 7)} is the PRE-FREEZE PARENT — an estimate of where the candidate will sit, not the candidate itself; the candidate is the release commit prepare creates and the artifact name carries ITS short sha (<candidate> above)`)
+    return { ok: problems.length === 0, problems, planned, dryRun: true, warnings }
+  }
+  if (dirty.length) problems.push(`prepare: the worktree has ${dirty.length} tracked modification(s) (${dirty.slice(0, 3).map((d) => d.slice(3)).join(', ')}) — a release candidate must be frozen; commit or revert them first`)
+  if (problems.length) return { ok: false, problems, planned }
+  const pkgRaw = git(repo, ['show', `${head}:package.json`]).toString('utf8')
+  const next = pkgRaw.replace(/("version"\s*:\s*")[^"]+(")/, '$1' + version + '$2')
+  if (next === pkgRaw) return { ok: false, problems: [`prepare: package.json at ${head.slice(0, 7)} has no version field to bump`], planned }
+  if (next.split('\n').length !== pkgRaw.split('\n').length) return { ok: false, problems: ['prepare: the version bump would change the file shape — refusing'], planned }
+  writeFileSync(join(repo, 'package.json'), next)
+  const identity = ['-c', 'user.name=release-bot', '-c', 'user.email=release@invalid']
+  let candidate
+  try {
+    git(repo, [...identity, 'add', '--', 'package.json'])
+    git(repo, [...identity, 'commit', '-q', '-m', `release: ${version}`])
+    candidate = git(repo, ['rev-parse', 'HEAD']).trim()
+  } catch (e) {
+    // Hooks are honored on purpose: this tool never passes --no-verify, so a
+    // repo-side commit hook can veto the release commit. Undo our own staging.
+    try { git(repo, ['reset', '-q', '--', 'package.json']); writeFileSync(join(repo, 'package.json'), git(repo, ['show', `${head}:package.json`])) } catch { /* leave the evidence as-is */ }
+    return { ok: false, rolledBack: false, planned, problems: [...problems, `prepare: the release commit was refused (${String((e && e.message) ?? e).split('\n').filter(Boolean).slice(-1)[0] ?? 'git commit failed'}) — HEAD unchanged at ${head.slice(0, 7)}, package.json restored; commit hooks are NOT bypassed (no --no-verify), so fix the hook or the message and re-run prepare`] }
+  }
+  const candidateName = version ? `oh-my-opendsh-${version}-${candidate.slice(0, 7)}.tar.gz` : null
+  const release = { stage: 'prepare', version, candidateCommit: candidate, parentCommit: head, source: 'scripts/build-release-artifact.mjs prepareRelease' }
+  // B2-2: rolling back must never swallow work that appeared inside the
+  // freeze→failure window. Re-verify HEAD and the tracked tree right now.
+  const rollback = () => {
+    let headNow = null
+    try { headNow = git(repo, ['rev-parse', 'HEAD']).trim() } catch { /* unreadable HEAD counts as a mismatch */ }
+    const trackedNow = git(repo, ['status', '--porcelain']).split('\n').filter((l) => l.trim() !== '' && !/^\?\?/.test(l))
+    const manual = `git reset --hard ${head.slice(0, 7)} (the parent of the stuck candidate ${candidate.slice(0, 7)})`
+    if (headNow !== candidate) return { rolledBack: false, rollbackNote: `prepare: NOT rolling back — HEAD is ${String(headNow).slice(0, 7)}, not the candidate ${candidate.slice(0, 7)}: the branch moved during the freeze window. Nothing was deleted; after saving what you added, finish by hand with ${manual}` }
+    if (trackedNow.length) return { rolledBack: false, rollbackNote: `prepare: NOT rolling back — the tracked worktree now carries ${trackedNow.length} modification(s) (${trackedNow.slice(0, 3).map((d) => d.slice(3)).join(', ')}) that appeared after the freeze; \`reset --hard\` would delete bytes that are not the release commit. Save them first (git stash push -- <paths>) and then run ${manual}` }
+    try { git(repo, [...identity, 'reset', '--hard', head]); return { rolledBack: true, rollbackNote: `prepare: the candidate ${candidate.slice(0, 7)} did not produce a shippable artifact — rolled back with \`git reset --hard ${head.slice(0, 7)}\`; the branch carries no release commit, fix the gate and re-run prepare` } }
+    catch (e) { return { rolledBack: false, rollbackNote: `prepare: the rollback itself FAILED (${String((e && e.message) ?? e)}) — the candidate ${candidate.slice(0, 7)} is still HEAD; finish by hand with ${manual} (the tracked tree was re-checked clean first)` } }
+  }
+  // B2-1: build AND the sidecar write share one safe exit: a thrown error is
+  // routed through the same rollback path as a reported gate failure.
+  let built
+  try {
+    built = build({ ...opts, repoRoot: repo, commit: candidate })
+    if (built.ok) writeFileSync(join(dirname(built.manifestPath), `${built.manifest.artifact}.release.json`), JSON.stringify(release, null, 2) + '\n')
+  } catch (e) {
+    built = { ok: false, problems: [`prepare: the artifact build THREW instead of reporting a gate failure — ${String((e && e.message) ?? e)} — routed through the rollback path`] }
+  }
+  if (!built.ok) {
+    const rb = rollback()
+    return { ok: false, rolledBack: rb.rolledBack, candidateCommit: candidate, parentCommit: head, planned: { ...planned, candidateCommit: candidate.slice(0, 7), artifactName: candidateName }, problems: [...(built.problems ?? []), rb.rollbackNote] }
+  }
+  return { ok: true, problems: [], rolledBack: false, candidateCommit: candidate, parentCommit: head, planned: { ...planned, candidateCommit: candidate.slice(0, 7), artifactName: candidateName }, release, artifactPath: built.artifactPath, manifestPath: built.manifestPath, manifest: built.manifest }
+}
+
+/** publish-stage verification, read-only: the candidate must still be HEAD, the
+ *  worktree must still match it, and the artifact bytes must match the manifest. */
+export function verifyPublish({ repoRoot, manifestPath }) {
+  const repo = resolve(repoRoot ?? process.cwd())
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+  const problems = []
+  const sidecar = join(dirname(manifestPath), `${manifest.artifact}.release.json`)
+  const release = existsSync(sidecar) ? JSON.parse(readFileSync(sidecar, 'utf8')) : null
+  // B2-3: the manifest is the audit record, so the candidate is what it binds.
+  // A release plan that disagrees with it was edited (or deleted) after prepare.
+  const candidate = manifest.source?.commit ?? null
+  if (manifest.source.mode !== 'commit') problems.push(`publish: the artifact came from ${manifest.source.mode} mode, not a frozen commit`)
+  if (!candidate) problems.push('publish: the manifest binds no source commit — there is no candidate to publish')
+  if (!release) problems.push(`publish: no release plan (${manifest.artifact}.release.json) next to the manifest — prepare writes it; refusing to publish a candidate whose freeze plan is gone`)
+  else if (release.candidateCommit !== candidate) problems.push(`publish: the release plan names candidate ${String(release.candidateCommit ?? '<none>').slice(0, 7)} but the manifest binds ${String(candidate ?? '<none>').slice(0, 7)} — one of them was changed after prepare; refusing to publish (re-run prepare against the candidate you mean to ship)`)
+  const head = git(repo, ['rev-parse', 'HEAD']).trim()
+  if (head !== candidate) problems.push(`publish: HEAD is ${head.slice(0, 7)} but the frozen candidate is ${String(candidate).slice(0, 7)} — the candidate is not the head of this branch`)
+  const trackedDirty = git(repo, ['status', '--porcelain']).split('\n').filter((l) => l.trim() !== '' && !/^\?\?/.test(l))
+  if (trackedDirty.length) problems.push(`publish: ${trackedDirty.length} tracked modification(s) since the candidate (${trackedDirty.slice(0, 3).map((d) => d.slice(3)).join(', ')}) — tracked content changed after prepare, refusing to publish this candidate`)
+  const pkgAtCandidate = (() => { try { return JSON.parse(git(repo, ['show', `${candidate}:package.json`]).toString('utf8')).version } catch { return null } })()
+  if (release?.version && pkgAtCandidate !== release.version) problems.push(`publish: the candidate's package.json version is ${pkgAtCandidate}, the release plan says ${release.version}`)
+  if (manifest.product.version !== pkgAtCandidate) problems.push(`publish: the manifest version ${manifest.product.version} is not the candidate's version ${pkgAtCandidate}`)
+  const artifactPath = join(dirname(manifestPath), manifest.artifact)
+  if (!existsSync(artifactPath)) problems.push(`publish: artifact ${manifest.artifact} is absent next to the manifest`)
+  else if (sha256(readFileSync(artifactPath)) !== manifest.artifactSha256) problems.push(`publish: artifact bytes no longer match the manifest (${manifest.artifactSha256.slice(0, 12)} expected)`)
+  const cand = git(repo, ['rev-parse', '--verify', `${candidate ?? ''}^{commit}`]).trim()
+  const anc = spawnSync('git', ['-C', repo, 'merge-base', '--is-ancestor', cand, head], { encoding: 'utf8' })
+  if (anc.status !== 0) problems.push(`publish: the candidate ${cand.slice(0, 7)} is not an ancestor of HEAD ${head.slice(0, 7)}`)
+  return { ok: problems.length === 0, problems, report: { head: head.slice(0, 7), candidate: String(candidate).slice(0, 7), version: manifest.product.version, releasePlan: release } }
+}
+
+const USAGE = 'usage: node scripts/build-release-artifact.mjs (--commit <sha> | --dry-run | --verify <manifest.json> | --verify-candidate <manifest.json> --commit <sha> | --verify-publish <manifest.json> | --prepare-release <version>) [--repo <dir>] [--out <dir>] [--epoch <non-negative-integer-seconds>] [--store <dir>] [--secret-exceptions <path:pattern,…|none>] [--keep-staging]'
 function usage(msg) { process.stderr.write(`${msg}\n${USAGE}\n`) }
 
 export function main(argv) {
-  const o = { repoRoot: process.cwd(), outDir: null, commit: null, epochRaw: null, storeDir: null, keepStaging: false, dryRun: false, verifyPath: null }
-  const VALUE_FLAGS = new Set(['--commit', '--out', '--repo', '--epoch', '--store', '--verify'])
+  const o = { repoRoot: process.cwd(), outDir: null, commit: null, epochRaw: null, storeDir: null, keepStaging: false, dryRun: false, verifyPath: null, prepareVersion: null, verifyCandidatePath: null, verifyPublishPath: null, secretExceptionsRaw: undefined }
+  const VALUE_FLAGS = new Set(['--commit', '--out', '--repo', '--epoch', '--store', '--verify', '--prepare-release', '--verify-candidate', '--verify-publish', '--secret-exceptions'])
   const BOOL_FLAGS = new Set(['--keep-staging', '--dry-run'])
   // A6: flags are validated at PARSE time — before any source read, staging
   // directory or artifact write — so a typo can never leave a half-built output.
@@ -689,6 +927,10 @@ export function main(argv) {
     else if (a === '--repo') o.repoRoot = v
     else if (a === '--epoch') o.epochRaw = v
     else if (a === '--store') o.storeDir = v
+    else if (a === '--prepare-release') o.prepareVersion = v
+    else if (a === '--verify-candidate') o.verifyCandidatePath = v
+    else if (a === '--verify-publish') o.verifyPublishPath = v
+    else if (a === '--secret-exceptions') o.secretExceptionsRaw = v
     else o.verifyPath = v
   }
   // A5: an epoch (flag or env) is validated before anything is written. Presence
@@ -697,6 +939,50 @@ export function main(argv) {
     if (o.epochRaw !== null) parseEpochValue(o.epochRaw, '--epoch')
     if (process.env.SOURCE_DATE_EPOCH !== undefined) parseEpochValue(process.env.SOURCE_DATE_EPOCH, 'SOURCE_DATE_EPOCH')
   } catch (e) { usage(`epoch: ${String((e && e.message) ?? e)}`); return 2 }
+  // D-3: `--secret-exceptions <path:pattern-id,…|none>` is the CLI twin of the
+  // API parameter (the API takes {path, pattern} objects). Without the flag the
+  // two registered zod exceptions remain the default; `none` declares zero.
+  let secretExceptions
+  if (o.secretExceptionsRaw !== undefined) {
+    secretExceptions = []
+    if (o.secretExceptionsRaw !== 'none') {
+      for (const x of o.secretExceptionsRaw.split(',').map((v) => v.trim()).filter((v) => v !== '')) {
+        const i = x.indexOf(':')
+        if (i <= 0 || i === x.length - 1) { usage(`--secret-exceptions entry "${x}" must be <path>:<pattern-id>, or the literal "none" to declare no exceptions`); return 2 }
+        secretExceptions.push({ path: x.slice(0, i), pattern: x.slice(i + 1) })
+      }
+    }
+  }
+  // B2-9: the modes are mutually exclusive, and the combination is rejected at
+  // parse time — before any git read, any staging directory, any write.
+  {
+    const actions = [['--verify', o.verifyPath], ['--verify-candidate', o.verifyCandidatePath], ['--verify-publish', o.verifyPublishPath], ['--prepare-release', o.prepareVersion]].filter(([, v]) => v)
+    if (actions.length > 1) { usage(`mutually exclusive actions given: ${actions.map(([f]) => f).join(', ')} — pick exactly one (a manifest is verified OR re-derived OR published OR prepared)`); return 2 }
+    if (o.dryRun && (o.verifyPath || o.verifyPublishPath || o.verifyCandidatePath)) { usage(`--dry-run cannot be combined with ${o.verifyPath ? '--verify' : o.verifyPublishPath ? '--verify-publish' : '--verify-candidate'}: dry-run previews the closure and writes nothing, verification reads a manifest`); return 2 }
+    if (o.dryRun && o.keepStaging) { usage('--dry-run writes nothing, so --keep-staging is meaningless with it'); return 2 }
+    if (o.prepareVersion && o.commit) { usage('--prepare-release takes no --commit: it freezes its own candidate (the version-bump commit) and builds from that; passing --commit would be ignored'); return 2 }
+    if ((o.verifyPath || o.verifyPublishPath) && o.commit) { usage(`${o.verifyPath ? '--verify' : '--verify-publish'} takes no --commit — the manifest already binds its candidate (to re-derive from a candidate use --verify-candidate <manifest> --commit <sha>)`); return 2 }
+  }
+  if (o.verifyCandidatePath || o.verifyPublishPath) {
+    if (o.verifyCandidatePath && !o.commit) { usage('--verify-candidate needs the --commit <sha> it re-derives from'); return 2 }
+    const r = o.verifyCandidatePath
+      ? verifyCandidate({ repoRoot: resolve(o.repoRoot), commit: o.commit, manifestPath: resolve(o.verifyCandidatePath), storeDir: o.storeDir ? resolve(o.storeDir) : undefined, outDir: o.outDir ? join(resolve(o.outDir), '.candidate-recheck') : undefined, ...(secretExceptions === undefined ? {} : { secretExceptions }) })
+      : verifyPublish({ repoRoot: resolve(o.repoRoot), manifestPath: resolve(o.verifyPublishPath) })
+    for (const t of r.report?.thirdParty ?? []) process.stdout.write(`  store ${t.storeEntry}: name=${t.declaredName} version=${t.declaredVersion} files=${t.fileCount} content=${(t.contentSha256 ?? '').slice(0, 12)} lockStanzas=${t.lockStanzas} stanza=${(t.lockStanzaSha256 ?? '').slice(0, 12)}\n`)
+    if (r.report?.hookCommitSha256) process.stdout.write(`  gate scripts/vendor-manifest.mjs: candidate=${r.report.hookCommitSha256.slice(0, 12)} worktree=${(r.report.hookWorktreeSha256 ?? '').slice(0, 12)} rebuild=${r.report.rebuiltArtifactSha256 ? r.report.rebuiltArtifactSha256.slice(0, 12) : 'n/a (rebuild refused)'}\n`)
+    process.stdout.write(`${o.verifyCandidatePath ? 'candidate' : 'publish'} ${r.ok ? 'PASS' : 'FAIL'}\n`)
+    for (const pr of r.problems) process.stdout.write(`  - ${pr}\n`)
+    return r.ok ? 0 : 1
+  }
+  if (o.prepareVersion) {
+    const r = prepareRelease({ repoRoot: resolve(o.repoRoot), version: o.prepareVersion, dryRun: o.dryRun, commit: o.commit ?? undefined, outDir: o.outDir ? resolve(o.outDir) : undefined, storeDir: o.storeDir ? resolve(o.storeDir) : undefined, ...(secretExceptions === undefined ? {} : { secretExceptions }) })
+    process.stdout.write(`prepare${o.dryRun ? ' (dry-run: nothing written)' : ''}: version ${r.planned?.currentVersion} -> ${o.prepareVersion}  tracked change set [${(r.planned?.trackedChanges ?? []).join(', ')}]  ${o.dryRun ? `candidate (estimated, pre-freeze parent) ${r.planned?.parentCommit}` : `candidate ${r.planned?.candidateCommit}`}  artifact ${r.planned?.artifactName}\n`)
+    if (r.rolledBack) process.stdout.write(`  rolled back: the frozen candidate ${r.candidateCommit?.slice(0, 7)} was reset --hard back to ${r.parentCommit?.slice(0, 7)}\n`)
+    for (const w of r.warnings ?? []) process.stdout.write(`  warning: ${w}\n`)
+    if (r.ok && r.artifactPath) process.stdout.write(`  BUILD OK ${r.artifactPath}\n  artifactSha256=${r.manifest.artifactSha256}\n  candidateCommit=${r.release.candidateCommit}\n`)
+    for (const pr of r.problems) process.stdout.write(`  - ${pr}\n`)
+    return r.ok ? 0 : 1
+  }
   // A4: --verify never guesses a manifest and never falls through to a build.
   if (o.verifyPath) {
     const v = verify({ manifestPath: resolve(o.verifyPath) })
@@ -723,6 +1009,7 @@ export function main(argv) {
     repoRoot: resolve(o.repoRoot), commit: o.commit, keepStaging: o.keepStaging,
     outDir: o.outDir ? resolve(o.outDir) : undefined, storeDir: o.storeDir ? resolve(o.storeDir) : undefined,
     epochSeconds: o.epochRaw === null ? null : Number(o.epochRaw),
+    ...(secretExceptions === undefined ? {} : { secretExceptions }),
   })
   if (!r.ok) {
     process.stdout.write(`BUILD FAIL (${r.problems.length} problem(s))\n`)
