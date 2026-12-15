@@ -33,7 +33,7 @@
 | P7-T1 | 基线复核、运行时选择与最终范围锁定 | [x] | 保持 dsh `0.2.2-rc.2`；PRE-1…7 已回填；ci-local 八门 exit 0 实跑；§6 已锁定 79 条验收 ID；见 T1 证据栏 |
 | P7-T2 | 单产品包装探针与 O3/O5/Q-11/平台/托管/安装依赖裁定 | [x] | 仓库外原型 boot 全绿；O5 零外联+opt-in 实测；六组裁定草稿+业主裁定（macOS 保留并补取证）；见 T2 证据栏 |
 | P7-T3 | c24 child-face 双向对账 | [x] | 计数臂 fail-loud+横幅限定+6 用例+变异有牙；tester 独立攻击 13 例 PASS；双评审双 APPROVE；见 T3 证据栏 |
-| P7-T4 | MU-1 dispose、Team 消息投递终态与 Team 回归 | [ ] | 待填 |
+| P7-T4 | MU-1 dispose、Team 消息投递终态与 Team 回归 | [~] | MU-1 段收口（真机探针+三态恢复+两轮评审修复）；消息投递终态段未开始；见 T4 证据栏 |
 | P7-T5 | SSRF DNS rebinding 终态 | [ ] | 待填 |
 | P7-T6 | 生产 release artifact、构建器与候选准备基础 | [ ] | 待填 |
 | P7-T7 | 完整插件安装器与迁移/回滚 | [ ] | 待填 |
@@ -163,7 +163,7 @@
 
 ---
 
-### [ ] P7-T4 — MU-1 dispose、Team 消息投递终态与 Team 回归
+### [~] P7-T4 — MU-1 dispose、Team 消息投递终态与 Team 回归
 
 **产出**
 
@@ -190,7 +190,14 @@
 - 账簿不丢、无孤儿、无误报成功、无正常路径整树 DRAINING；
 - 故障注入移除后，现有 Team e2e 与真实后续委派均绿。
 
-**证据栏**：待填（真实宿主故障日志、句柄/Promise 身份、消息原生面探针、投递/恢复矩阵、账簿与存活面、决策编号、受影响门）。
+**证据栏**（2026-12-15 进行中 `[~]`；MU-1 段（做什么 1–3/7/8 部分）已收口，消息投递终态段（4–6）未开始）：
+- **批1 真机探针**（builder，隔离 HOME/DSH_HOME，零付费）：LEG-A 实锤宿主 close() memoize——同一 activation 连续三次 dispose `p2===p1`、`p3===p1`（lib index.js:1878-1888）；`finishDisposal` 尾段无条件 `resident.delete`+`releaseSlot`（:2120-2179）；可用公开面清单（listDescendants/sendMessage→resume 新 epoch/startActivation DUPLICATE_CHILD 等锚点）；注入腿 LEG C–F 批1 受阻批2 解。
+- **实现**（三态恢复环，raw=p7t4/b1、b2）：team-state.ts 进程内 close-attempt 账（`markActivationCloseAttempted`，与句柄账同撤/boot 清）；team-delete.ts 恢复环——未发起=唯一一次 dispose；已发起+cold=按存活面收账绝不 re-await；已发起+resident/unobservable=`dispose-retry:` 具名 fault+可执行人工恢复指引；恢复臂 drainCalls=0，GAP 臂独占整树 drain；改名 `TeamContinuableChannel`→`TeamActivationChannel`（19 处/5 文件，残留 0）。
+- **批2 真机注入腿完成**：宿主 provider/manager 为 per-agent 作用域（dsh-subagent/index.ts:220/:522-541）——LEG-C 注入首次 dispose 失败实锤 `err2===err1`、`ACTIVATION_TEARDOWN_FAILED`×3、`providerAttempts=1` ⇒ 重放永不自愈（F-7 钉死）；LEG-F 实锤整树 drain 非 healing（drainRejected=false、providerReleases 2→2、随后 DRAINING）；LEG-D/E/B 句柄面读数在册。
+- **独立复测**（tester）：PASS——458 tests exit 0、typecheck/host tsc 0、语义逐条核（[2,2]→[1,1]+recovered=对齐真机而非放松，对照 raw LEG-C）、独立变异（恢复臂退化 ⇒ 4 failed；判据退化 ⇒ 1 failed）。raw=p7t4/t/。
+- **双评审与两轮修复**：R1/R2 首轮双 APPROVE（R2 携 1 MEDIUM+4 LOW、R1 携 1 MINOR+3 LOW）；仲裁判定 A1–A5 有效/A6 驳回/A4 语义裁定"无行=cold"；修复轮 1（A1–A5，463 tests）；R1 delta 复审 REQUEST_CHANGES 揭出 D1（MAJOR：fulfilled 退账后跨轮误判 GAP 候选触发整树 drain——假 GAP，有三轮探针日志），仲裁判 VALID，修复轮 2（fulfilled 臂仅逻辑跳过+句柄/结局留账+删单项 retire API+整 run 无 fault 统一 forget+跨轮钉 drain 恒 0，464 tests，MUT-E 复现 D1 形 5 failed 红）；第 2 轮 delta 双 APPROVE；残留 2 条纯措辞 INFO 由 builder 微修（rowPresent 分述+腿标题），主线程核收。raw=r1-review/、r2-review/、arbiter/、b3–b5/。
+- **最终门（主线程，合并树含 T5 改动）**：`pnpm typecheck` exit 0；`pnpm test:e2e` 全量 **47 total/47 pass/0 skipped/0 red exit 0**（16:17–16:30，raw=/tmp/p7-e2e-final.log 转存）；全仓 vitest 115 files/2606 passed（b5）。
+- **移交（T4 剩余段与后续）**：①消息投递终态（P7-T4 做什么 4–6）未开始；②真机 studio2207 席"故障→恢复→再委派"三联轴与 LEG G（reserved 既有本地 id 探针形状）移交批3/T14；③全量 ci-local 八门移交 T14。
 
 **依赖**：P7-T1。**量级**：2–3 天。
 

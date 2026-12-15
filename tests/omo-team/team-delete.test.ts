@@ -60,6 +60,11 @@ interface MockChannel {
   drainDescendants(parents: readonly TeamAgent[]): Promise<void>
   /** T12b-B1a 单形必选臂：delete 通路从不合法调用——具名抛是边界牙。 */
   startActivation(spec: unknown): Promise<{ childId: string; name: string; result: Promise<unknown>; dispose(): Promise<void> }>
+  /** P7-T4/MU-1：rc.2 存活面（`activity = sessions.get(id)===undefined ? 'inactive' : 'running'`，
+   * list-children.ts:122）。dispose 过 ⇒ `inactive`（append-only 行仍在）。 */
+  releasedChildren: Set<string>
+  knownChildren: Set<string>
+  listDescendants(rootSessionId: string, signal?: AbortSignal): Promise<readonly unknown[]>
 }
 
 function makeChannel(): MockChannel {
@@ -80,17 +85,34 @@ function makeChannel(): MockChannel {
     async startActivation() {
       throw new Error('mock: team-delete never starts an activation — the arm exists for the channel type, not for this tool')
     },
+    releasedChildren: new Set<string>(),
+    knownChildren: new Set<string>(),
+    // P7-T4/MU-1：legacy fixture 也带上 rc.2 的存活面（真实宿主恒在场）。
+    async listDescendants() {
+      return Promise.resolve([...this.knownChildren].map((id) => ({
+        kind: 'child',
+        id,
+        activity: this.releasedChildren.has(id) ? 'inactive' : 'running',
+      })))
+    },
   }
 }
 
-/** durable activationName + 句柄两本账的逐枚入账（T12b-B1a：拆除唯一分派权威）。 */
-async function seedActivations(store: TeamStateStore, teamRunId: string, names: ReadonlyMap<string, string>, disposeCalls: Map<string, number>): Promise<void> {
+/** durable activationName + 句柄两本账的逐枚入账（T12b-B1a：拆除唯一分派权威）。
+ * 句柄的 dispose 同时把该 child 记进 `channel.releasedChildren`——宿主事实：
+ * `finishDisposal` 在 rethrow **之前**无条件 `resident.delete` + `releaseSlot`，
+ * 成功路径更是如此，所以 dispose 过后存活面必转 `inactive`（append-only 行仍在）。
+ * 旧 mock 从不翻转 activity，等于伪造一张「dispose 过后仍 running」的存活面；
+ * MU-1 的恢复臂正是读这张面，故在此按宿主事实修正。 */
+async function seedActivations(store: TeamStateStore, teamRunId: string, names: ReadonlyMap<string, string>, channel: MockChannel): Promise<void> {
   for (const [memberName, childId] of names) {
+    channel.knownChildren.add(childId)
     await store.recordActivation(teamRunId, memberName, {
       childId,
       name: `lead/${memberName}`,
       async dispose() {
-        disposeCalls.set(memberName, (disposeCalls.get(memberName) ?? 0) + 1)
+        channel.disposeCalls.set(memberName, (channel.disposeCalls.get(memberName) ?? 0) + 1)
+        channel.releasedChildren.add(childId)
       },
     } as never)
   }
@@ -114,7 +136,7 @@ async function makeFixture(): Promise<{ deps: TeamDeleteDeps; teamRunId: string;
   await store.transition(state.teamRunId, 'active')
   const channel = makeChannel()
   // T12b-B1a：durable activationName 是拆除的唯一通路——建队即逐枚入账。
-  await seedActivations(store, state.teamRunId, new Map([['analyst', 'child-analyst'], ['builder', 'child-builder']]), channel.disposeCalls)
+  await seedActivations(store, state.teamRunId, new Map([['analyst', 'child-analyst'], ['builder', 'child-builder']]), channel)
   const leadAgent = makeAgent(LEAD)
   const agents = {
     get: (sessionId: string) => (sessionId === LEAD ? leadAgent : undefined),
@@ -133,7 +155,7 @@ async function makeFixtureInStatus(status: 'creating' | 'failed'): Promise<{ dep
   })
   if (status === 'failed') await store.transition(state.teamRunId, 'failed')
   const channel = makeChannel()
-  await seedActivations(store, state.teamRunId, new Map([['analyst', 'child-analyst']]), channel.disposeCalls)
+  await seedActivations(store, state.teamRunId, new Map([['analyst', 'child-analyst']]), channel)
   const agents = { get: (sessionId: string) => (sessionId === LEAD ? makeAgent(LEAD) : undefined) }
   return { deps: { subagents: channel, agents, store }, teamRunId: state.teamRunId, store }
 }
@@ -512,6 +534,12 @@ interface ActivationChannel {
   backstopCalls: Array<{ parentId: string; sameAsLead: boolean }>
   failInterruptOn: Set<string>
   failDisposeOn: Set<string>
+  /**
+   * A5（P7-T4 修复段）：dispose 失败的**两形**分开配。本集合 = `handle.dispose`
+   * 自身失败（释放没走完 ⇒ 存活面**仍可 running**）；`failDisposeOn` = 释放前
+   * 失败（执行/结果失败）。见下面 dispose() 里的宿主事实注释。
+   */
+  failDisposeHandleReleaseOn: Set<string>
   failBackstop: boolean
   handles: Map<string, ActivationHandleSpy>
   /** T12b-F9d（ARB-5 自查 F9C-1）：宿主**子代理存活面**
@@ -539,6 +567,7 @@ function makeActivationChannel(memberNames: ReadonlyMap<string, string>): Activa
     backstopCalls: [],
     failInterruptOn: new Set<string>(),
     failDisposeOn: new Set<string>(),
+    failDisposeHandleReleaseOn: new Set<string>(),
     failBackstop: false,
     handles: new Map<string, ActivationHandleSpy>(),
     descendantRows: [],
@@ -577,7 +606,24 @@ function makeActivationChannel(memberNames: ReadonlyMap<string, string>): Activa
       async dispose() {
         spy.disposeCalls += 1
         channel.disposeOrder.push(memberName)
-        if (channel.failDisposeOn.has(memberName)) throw new Error(`mock: dispose rejected for '${memberName}' (residency epoch still held)`)
+        // A5（P7-T4 修复段）· 存活面按**两形**建模，不再无条件翻转 activity，
+        // 免得 fixture 自证一件未实证的事：
+        //   * `failDisposeOn`（**释放前**失败 = 执行/结果失败）：`finishDisposal`
+        //     在 rethrow 之前已 `resident.delete` + `releaseSlot()`（lib :2148-2166），
+        //     会话对象可已退出 SessionStore ⇒ 存活面**可**转 `inactive`。
+        //     **证据边界（如实标注）**：真机只实证了「**成功** dispose 后行转
+        //     inactive」（b2/raw LEG A，provider=spawn/local）；失败腿的会话面形状
+        //     未实证，这里按可观测形状建模，不作真机结论。
+        //   * `failDisposeHandleReleaseOn`（**handle.dispose 自身**失败）：释放没走完
+        //     ⇒ 会话面**仍可 running**，恢复臂不得把它当冷收（b2 LEG C 只证明
+        //     external 在该面无行，不能外推 spawn/local 失败必转 inactive）。
+        // 另注：`manager.resident` 的无条件删除**不是** activity 的读数面——
+        // activity 逐字取 SessionStore（list-children.ts:122 / lib index.js:2530）。
+        const handleReleaseFailure = channel.failDisposeHandleReleaseOn.has(memberName)
+        const row = channel.descendantRows.find((candidate) => candidate.id === childId)
+        if (row !== undefined && !handleReleaseFailure) row.activity = 'inactive'
+        if (handleReleaseFailure) throw new Error(`mock: activation handle dispose itself failed for '${memberName}' (release did not complete; the survival face keeps its running row)`)
+        if (channel.failDisposeOn.has(memberName)) throw new Error(`mock: dispose rejected for '${memberName}' (the close transaction reported failure; modeled per the host's finishDisposal tail — the residency delete/release already ran)`)
       },
     }
     channel.handles.set(memberName, spy)
@@ -726,6 +772,9 @@ describe('P6.5-T10-B2 executeTeamDelete — activation arm precision (0.2.2-rc.2
     expect(again.note).toContain('idempotent re-delete')
   })
 
+  // A5 证据边界：本腿走 `failDisposeOn` = **释放前失败**形（会话面按可观测形状
+  // 转 inactive，真机实证仅在成功腿），次轮因此可由公开存活面判冷收账。
+  // 「handle.dispose 自身失败 ⇒ 面仍 running」的反形在下一条腿单独钉。
   it('a dispose fault keeps the handle ledger open, does NOT escalate to a whole-tree drain, and leaves the run in deleting', async () => {
     const { deps, teamRunId, store, channel } = await makeActivationFixture()
     const leadAgent = makeAgent(LEAD)
@@ -735,25 +784,66 @@ describe('P6.5-T10-B2 executeTeamDelete — activation arm precision (0.2.2-rc.2
     expect(err.message).toContain('dispose: analyst')
     // MU-1 纪律：有 fault ⇒ 不退账（builder 那枚已成功也留在账上，重试腿看得见）。
     expect(store.retainedActivationHandles(teamRunId).size).toBe(2)
-    // F3/ARB-4 C3-③：普通 dispose fault **不自动扩大成整树关停**——留账
-    // 具名重试是正解，把兜底"不受 dispose 成败门约束"照开的旧语义已废
+    // F3/ARB-4 C3-③：普通 dispose fault **不自动扩大成整树关停**——留账 +
+    // 具名恢复是正解，把兜底"不受 dispose 成败门约束"照开的旧语义已废
     // （每次 dispose 失败就永久关闭 lead 委派 = R2-M1 的另一副面孔）。
+    // P7-T4/MU-1：这里的"留账"是**公开存活面恢复**的账，不是重放那笔
+    // 被宿主 memoize 的关闭事务（再 await 只会拿回同一枚已拒 promise）。
     expect(channel.backstopCalls).toHaveLength(0)
     expect(channel.legacyDrainCalls).toBe(0)
     // 账不收口：停在 deleting（重删合法），tombstone 未立、参与索引未撤。
     expect(store.get(teamRunId)!.status).toBe('deleting')
     expect(store.participationOfMember('child-analyst')?.teamRunId).toBe(teamRunId)
 
-    // 重试腿：fault 清掉后同一 teamRunId 再删——dispose 幂等重放、**仍零兜底**
-    // （逐枚精确覆盖，无需整树）、第二轮才退账（多轮采样把「第一次没退、
-    // 第二次退了」钉成可测序列）。
+    // 重试腿（P7-T4/MU-1 改判）：真实宿主的关闭事务被 `close()` **memoize**
+    //（manager.ts；lib index.js:1878-1888），首次失败后同一句柄再 dispose
+    // 只会拿回**同一枚已拒 promise**——旧「幂等重放」臂在真机上永不自愈，
+    // 那条 [2,2] 的绿是 mock 允许二次 dispose 成功的假绿（p65t12b/f3-r2 F1）。
+    // 现在重试读**公开存活面**恢复（dispose 过后 activity 已转 inactive），
+    // 并且**绝不**再 await 那笔事务：每枚句柄的 dispose 调用停在恰一次。
     channel.failDisposeOn.clear()
     const retry = await executeTeamDelete({ teamRunId }, { agent: leadAgent, signal: abortSignal }, deps)
     expect(retry.status).toBe('deleted')
-    expect([...channel.handles.values()].map((handle) => handle.disposeCalls)).toEqual([2, 2])
+    expect([...channel.handles.values()].map((handle) => handle.disposeCalls)).toEqual([1, 1])
+    expect(retry.note).toContain('recovered on retry through the host')
     expect(channel.backstopCalls).toHaveLength(0)
     expect(store.retainedActivationHandles(teamRunId).size).toBe(0)
     expect(store.get(teamRunId)!.status).toBe('deleted')
+  })
+
+  it('A5 reverse shape: a handle-release failure leaves the survival face RUNNING — the retry names a dispose-retry fault with manual recovery, keeps the ledger, and still drains nothing', async () => {
+    // 与上一腿同队、同注入面，只把失败形换成「`handle.dispose` 自身失败」：
+    // 存活面保持 running ⇒ 恢复臂**不得**把它当冷收（A5 的反形，防止 fixture
+    // 自证「失败即 inactive」这件未实证的外推）。
+    const { deps, teamRunId, store, channel } = await makeActivationFixture()
+    const leadAgent = makeAgent(LEAD)
+    channel.failDisposeHandleReleaseOn.add('analyst')
+    const err = await rejectionOf(executeTeamDelete({ teamRunId }, { agent: leadAgent, signal: abortSignal }, deps))
+    expect(err.message).toContain('dispose: analyst')
+    expect(store.get(teamRunId)!.status).toBe('deleting')
+
+    const retry = await rejectionOf(executeTeamDelete({ teamRunId }, { agent: leadAgent, signal: abortSignal }, deps))
+    // 面上仍 running ⇒ 具名 fault（RESIDENT 形）+ 可执行人工恢复；不重放事务。
+    expect(retry.message).toContain('dispose-retry: analyst')
+    expect(retry.message).toContain('reports it RESIDENT')
+    expect([...channel.handles.values()].map((handle) => handle.disposeCalls)).toEqual([1, 1])
+    // DRAINING 不是普通故障的结果：零整树兜底、零 legacy drain。
+    expect(channel.backstopCalls).toHaveLength(0)
+    expect(channel.legacyDrainCalls).toBe(0)
+    expect(store.get(teamRunId)!.status).toBe('deleting')
+    // builder 那枚首轮 fulfilled ⇒ 次轮由 A1 臂**逻辑跳过**，句柄与结局仍在账上（D1）。
+    expect(store.retainedActivationHandles(teamRunId).size).toBe(2)
+
+    // 会话面后来真的不活（宿主收掉会话）⇒ 冷恢复臂在无 dispose 的情况下收账，
+    // 仍然零 drain。
+    const row = channel.descendantRows.find((candidate) => candidate.id === 'child-analyst')
+    if (row !== undefined) row.activity = 'inactive'
+    const third = await executeTeamDelete({ teamRunId }, { agent: leadAgent, signal: abortSignal }, deps)
+    expect(third.status).toBe('deleted')
+    expect(third.note).toContain('recovered on retry through the host')
+    expect([...channel.handles.values()].map((handle) => handle.disposeCalls)).toEqual([1, 1])
+    expect(channel.backstopCalls).toHaveLength(0)
+    expect(store.retainedActivationHandles(teamRunId).size).toBe(0)
   })
 
   it('an interrupt fault puts only the un-fired member out of the interrupted set (precise set), disposes the whole ledger precisely with zero drain, keeps the ledger for retry, and stays in deleting', async () => {

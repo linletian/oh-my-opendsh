@@ -44,7 +44,7 @@ import {
   TEAM_SEAT_ROUTE_OVERRIDE_OPT_IN_ENV,
   type TeamActivationSpec,
   type TeamAgent,
-  type TeamContinuableChannel,
+  type TeamActivationChannel,
   type TeamMemberActivation,
 } from '../../patches/omo-dsh/omo-team/src/tools/team-create.ts'
 // F6b 防漂移钉的事实源：omo-agents 的 env 名派生表（roster.ts 的下游派生，
@@ -68,7 +68,7 @@ import { TeamStateStore } from '../../patches/omo-dsh/omo-team/src/team/team-sta
 interface ActivationHandleSpy extends TeamMemberActivation {
   disposeCalls: number
 }
-interface MockActivationChannel extends TeamContinuableChannel {
+interface MockActivationChannel extends TeamActivationChannel {
   activations: TeamActivationSpec[]
   handles: ActivationHandleSpy[]
   drains: Array<{ parents: readonly TeamAgent[] }>
@@ -128,7 +128,7 @@ function makeHandle(spec: TeamActivationSpec, channel: MockChannel) {
   }
 }
 
-interface MockChannel extends TeamContinuableChannel {
+interface MockChannel extends TeamActivationChannel {
   /** T12b-B1a 单形：记录扁平 startActivation 的实参 spec（顶层字段）。 */
   starts: TeamActivationSpec[]
   interrupts: Array<{ targetSessionId: string; authorityKind: string }>
@@ -392,7 +392,7 @@ describe('P5-T5 executeTeamCreate — first-failure rollback', { timeout: 20_000
     // the first start succeed. We hook the channel to fail starts after the
     // first one, so child 0 is created (recorded) and child 1 rejects.
     let startCount = 0
-    channel.startActivation = async function patchedStart(this: MockChannel, spec: Parameters<TeamContinuableChannel['startActivation']>[0]) {
+    channel.startActivation = async function patchedStart(this: MockChannel, spec: Parameters<TeamActivationChannel['startActivation']>[0]) {
       startCount += 1
       this.starts.push(spec)
       if (startCount >= 2) throw new Error(`mock: member 2 rejected: ${spec.label}`)
@@ -439,7 +439,7 @@ describe('P5-T5 executeTeamCreate — first-failure rollback', { timeout: 20_000
     // that was genuinely created — never adopt the rogue id, never drain a
     // session it never had a ledger claim on.
     let startCount = 0
-    channel.startActivation = async function patchedStart(this: MockChannel, spec: Parameters<TeamContinuableChannel['startActivation']>[0]) {
+    channel.startActivation = async function patchedStart(this: MockChannel, spec: Parameters<TeamActivationChannel['startActivation']>[0]) {
       startCount += 1
       this.starts.push(spec)
       if (startCount >= 2) {
@@ -479,7 +479,7 @@ describe('P5-T5 executeTeamCreate — first-failure rollback', { timeout: 20_000
     const store = makeStore()
     const { agent } = makeLeadAgent()
     let startCount = 0
-    channel.startActivation = async function patchedStart(this: MockChannel, spec: Parameters<TeamContinuableChannel['startActivation']>[0]) {
+    channel.startActivation = async function patchedStart(this: MockChannel, spec: Parameters<TeamActivationChannel['startActivation']>[0]) {
       startCount += 1
       this.starts.push(spec)
       if (startCount >= 2) throw new Error('mock: member 2 rejected')
@@ -497,7 +497,7 @@ describe('P5-T5 executeTeamCreate — first-failure rollback', { timeout: 20_000
     const channel = makeChannel()
     const store = makeStore()
     const { agent } = makeLeadAgent()
-    channel.startActivation = async function patchedStart(this: MockChannel, spec: Parameters<TeamContinuableChannel['startActivation']>[0]) {
+    channel.startActivation = async function patchedStart(this: MockChannel, spec: Parameters<TeamActivationChannel['startActivation']>[0]) {
       this.starts.push(spec)
       throw new Error('mock: first member rejected')
     }

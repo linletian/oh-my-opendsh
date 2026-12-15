@@ -41,7 +41,7 @@ import {
   executeTeamCreate,
   type TeamActivationSpec,
   type TeamAgent,
-  type TeamContinuableChannel,
+  type TeamActivationChannel,
 } from '../../patches/omo-dsh/omo-team/src/tools/team-create.ts'
 
 // F1 (ARB-4 C2)：presetShape 随消费面 shape reader 退役。
@@ -80,7 +80,7 @@ function makeDurableCatalog(): DurableCatalog {
   return { occupied: new Map<string, string>() }
 }
 
-interface RestartChannel extends TeamContinuableChannel {
+interface RestartChannel extends TeamActivationChannel {
   specs: TeamActivationSpec[]
   disposeCalls: Map<string, number>
   interrupts: Array<{ targetSessionId: string, authorityKind: string }>

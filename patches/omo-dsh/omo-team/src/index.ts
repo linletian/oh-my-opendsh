@@ -96,7 +96,7 @@ import {
 import {
   registerTeamCreateSurface,
   type TeamAgent,
-  type TeamContinuableChannel,
+  type TeamActivationChannel,
 } from './tools/team-create.ts'
 import {
   registerTeamMessageSurface,
@@ -268,7 +268,7 @@ export interface TeamRegistrationContext {
    * narrows the face it calls through (team-create.ts declared the T5
    * subset; team-message.ts declares the delivery subset).
    */
-  readonly subagents: TeamContinuableChannel & TeamMessageSendChannel
+  readonly subagents: TeamActivationChannel & TeamMessageSendChannel
   /**
    * The live Agent registry — PROMOTED TO REQUIRED AT P5-T6, declared in
    * `inject` in the same commit (the header's pair doctrine, exercised a
