@@ -35,7 +35,7 @@
 | P7-T3 | c24 child-face 双向对账 | [x] | 计数臂 fail-loud+横幅限定+6 用例+变异有牙；tester 独立攻击 13 例 PASS；双评审双 APPROVE；见 T3 证据栏 |
 | P7-T4 | MU-1 dispose、Team 消息投递终态与 Team 回归 | [~] | MU-1 段+消息投递终态+三项裁定收口（两段各自双 APPROVE）；完整真机三联链按 TEAM-3 归属移交 T13/T14；见 T4 证据栏 |
 | P7-T5 | SSRF DNS rebinding 终态 | [x] | 同址核心+provider+统一默认（仲裁 B′）；私网零到达；7 项评审发现闭环；47/47 e2e 三次独立全绿；见 T5 证据栏 |
-| P7-T6 | 生产 release artifact、构建器与候选准备基础 | [ ] | 待填 |
+| P7-T6 | 生产 release artifact、构建器与候选准备基础 | [~] | 批1 构建器收口（双 APPROVE，工件 sha 8bf496f0…）；批2 验证/prepare-publish 未做；见 T6 证据栏 |
 | P7-T7 | 完整插件安装器与迁移/回滚 | [ ] | 待填 |
 | P7-T8 | 安装根独立化及 LSP/ast-grep 可运行性 | [ ] | 待填 |
 | P7-T9 | 工件隔离的完整 fresh-install 驱动与 bundle/升级负例 | [ ] | 待填 |
@@ -243,7 +243,7 @@
 
 ## WP-2 完整产品包装与安装器
 
-### [ ] P7-T6 — 生产 release artifact、构建器与候选准备基础
+### [~] P7-T6 — 生产 release artifact、构建器与候选准备基础
 
 **产出**
 
@@ -268,7 +268,11 @@
 - 重复构建可复现，敏感文件扫描零命中；
 - prepare/publish 的来源绑定和“publish 不再改内容”有正/负例，T13 可直接复用构建器补入正式验收工具。
 
-**证据栏**：待填（工件路径、哈希、文件计数、干净安装/boot、prepare/publish fixture、敏感扫描）。
+**证据栏**（2026-12-15 进行中 `[~]`；批1 构建器已收口，批2 验证/prepare-publish 段未做）：
+- **批1 构建器**（builder）：tracked `scripts/build-release-artifact.mjs`（Node 内置+git/vendor-manifest 复用，导出可注入 API+CLI `--repo --commit --out --epoch --store --keep-staging --dry-run --verify`）+ `tests/scripts/build-release-artifact.test.ts`（29 例）；产物 `.omo/dist/oh-my-opendsh-0.2.1-<commit>.tar.gz`+manifest（逐文件清单+sha256+来源 commit+root+counts+secretScan）；闭包=T2 探针形态（四插件+vendor 同级 425 字节完整+zod ^4.4.3/undici ^8.10.0 依赖声明收集自四插件+五 vendor+5 枚 @oh-my-opencode/* 相对链接+LICENSES/NOTICES+cordis 改写恰 1 行锚定 omo-lsp args）；可复现=单 epoch（默认 commit committer time）+路径排序+uid/gid 0+git 模式+手写 USTAR/gzip 帧；发布路径强制 `--commit`（worktree 模式 dirty 即具名失败）；裸 `--verify`/缺参/未知 flag=usage rc=2 零写入；secret 扫描 9 内容+8 文件名模式+登记式例外（陈旧豁免即红）+本地路径扫描；vendor-manifest 门 425/0。
+- **评审链**：tester 独立三模式字节一致+负例 a/b/c/d 具名失败；R1+R2 首轮 REQUEST_CHANGES（10 项：worktree 来源绑定/zod * 兜底/LSP 门 fail-open/--verify 静默构建/epoch/CLI/lockfile 冻结度/单测覆盖/exports/counts 口径）→仲裁 A1–A6/A8–A10 本批+A7 批2 移交 →builder 修复（29 tests，工件 sha=8bf496f0…，tar=25fc20ee…，files 1599/dirs 191/root 单列/symlinks 5/bytes 13312328）→第 2 轮 delta 双 APPROVE（R2 独立复算五份工件逐字节相同+1599 文件逐个重算 sha 0 差异+6 假绿臂回归全红；R1 A1–A10 逐项 PASS+OBS-1 INFO 死比较腿）。
+- **残余（批2/T13 承接，已登记）**：A7=store integrity/store 内容核验与 vendor hook 冻结（批2 候选验证闭环：污染 store/改 hook/改 integrity 三反例+干净 HOME 安装+真实 dsh boot）；R2 INFO-D1=5 条篡改臂补进单测；INFO-D2=旧哈希产物标注被取代；LSP 从工件根 boot 验证；安装脚本/mock/用户文档/pnpm-lock.yaml 入闭包（T13 接入）；prepare/publish 分段与候选冻结（批2）；zod 840 文件是否剥离、dsh.bundle 元数据待段2 裁定。
+- **门**：vitest 29/29、typecheck=0、static 44/44、两次构建 cmp 逐字节（TAR+MANIFEST）、--verify PASS、vendor 门 425/0。
 
 **依赖**：P7-T2。**量级**：2.5–4 天。
 
