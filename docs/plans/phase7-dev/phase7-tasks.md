@@ -4,7 +4,7 @@
 >
 > **用法**：这是**唯一**记录 Phase 7 进度的地方。每完成一项，勾选并填入真实证据（命令、退出码、关键输出和产物路径）。计划书定义最终交付范围，本清单定义执行顺序和完成判定。
 >
-> **状态**：✅ **已评审修订，4/17 完成（P7-T1/T2/T3/T5）+T4 两段收口进行中**。评审报告 8 项发现均已确认并回填本清单。`[ ]` = 未开始 · `[~]` = 进行中 · `[x]` = 完成（证据已填）· ~~删除线~~ = 经决策取消并记录理由。
+> **状态**：✅ **已评审修订，5/17 完成（P7-T1/T2/T3/T5/T6）+T4 两段收口进行中**。评审报告 8 项发现均已确认并回填本清单。`[ ]` = 未开始 · `[~]` = 进行中 · `[x]` = 完成（证据已填）· ~~删除线~~ = 经决策取消并记录理由。
 >
 > **编号**：`P7-T<n>`。工作包归属见计划书 §6；证据默认归档到 `.omo/evidence/p7t<n>/`，真实模型总证据归档到 `.omo/evidence/p7-l2/`。
 >
@@ -35,7 +35,7 @@
 | P7-T3 | c24 child-face 双向对账 | [x] | 计数臂 fail-loud+横幅限定+6 用例+变异有牙；tester 独立攻击 13 例 PASS；双评审双 APPROVE；见 T3 证据栏 |
 | P7-T4 | MU-1 dispose、Team 消息投递终态与 Team 回归 | [~] | MU-1 段+消息投递终态+三项裁定收口（两段各自双 APPROVE）；完整真机三联链按 TEAM-3 归属移交 T13/T14；见 T4 证据栏 |
 | P7-T5 | SSRF DNS rebinding 终态 | [x] | 同址核心+provider+统一默认（仲裁 B′）；私网零到达；7 项评审发现闭环；47/47 e2e 三次独立全绿；见 T5 证据栏 |
-| P7-T6 | 生产 release artifact、构建器与候选准备基础 | [~] | 批1+批2 收口（双 APPROVE，工件 sha 8bf496f0/manifest 148ca725）；zod 剥离与 dsh.bundle 取舍待裁；见 T6 证据栏 |
+| P7-T6 | 生产 release artifact、构建器与候选准备基础 | [x] | 构建器+候选验证+prepare/publish 双 APPROVE；干净环境 boot 健康；zod/dsh.bundle 取舍裁定保留现状；见 T6 证据栏 |
 | P7-T7 | 完整插件安装器与迁移/回滚 | [ ] | 待填 |
 | P7-T8 | 安装根独立化及 LSP/ast-grep 可运行性 | [ ] | 待填 |
 | P7-T9 | 工件隔离的完整 fresh-install 驱动与 bundle/升级负例 | [ ] | 待填 |
@@ -243,7 +243,7 @@
 
 ## WP-2 完整产品包装与安装器
 
-### [~] P7-T6 — 生产 release artifact、构建器与候选准备基础
+### [x] P7-T6 — 生产 release artifact、构建器与候选准备基础
 
 **产出**
 
@@ -273,7 +273,8 @@
 - **评审链**：tester 独立三模式字节一致+负例 a/b/c/d 具名失败；R1+R2 首轮 REQUEST_CHANGES（10 项：worktree 来源绑定/zod * 兜底/LSP 门 fail-open/--verify 静默构建/epoch/CLI/lockfile 冻结度/单测覆盖/exports/counts 口径）→仲裁 A1–A6/A8–A10 本批+A7 批2 移交 →builder 修复（29 tests，工件 sha=8bf496f0…，tar=25fc20ee…，files 1599/dirs 191/root 单列/symlinks 5/bytes 13312328）→第 2 轮 delta 双 APPROVE（R2 独立复算五份工件逐字节相同+1599 文件逐个重算 sha 0 差异+6 假绿臂回归全红；R1 A1–A10 逐项 PASS+OBS-1 INFO 死比较腿）。
 - **批2 验证与 prepare/publish（提交 18bf9b1 之上，双 APPROVE）**：①干净环境验证（做什么 4）：无仓库/无全局 node_modules 的隔离 HOME 解包（1599 文件 sha 抽查 0 mismatch）→ zod/undici 工件根解析 OK → 四插件 imports OK → 8/8 跨包 specifier 解析 → plugin add×4（profile 零仓库路径泄漏）→ dump-config 五插件行齐 → **boot A（工件根 cwd）健康+lsp-mcp 起动**（hooks 14/commands 5-6/team 22-24/skills 19-19）；boot B（scratch cwd）lsp 缺+3× 具名报错——T2"零错误静默降级"表述经 R1-F8 订正（T2 raw/07 本就含 3× MODULE_NOT_FOUND，负例扫描瞬态漏检），T8 验收口径=产品根 boot+[lsp-mcp] marker。②安装形态裁定（B2-11，仲裁）：**工件自带具体化 node_modules 即终态，安装器禁止执行依赖 install**（联网漂移 zod 4.6.7/undici 8.14.1、离线 ERR_PNPM_NO_OFFLINE_META 证据在册；T7 行为要求已定：校验 manifest/逐文件 SHA/冻结依赖/链接/exports，缺件漂移断链具名失败回滚，不得联网补装）。③A7 闭环：store 自证+lock integrity 必须在场+verifyCandidate 层（候选绑定/门脚本冻结 scriptSha256 入 manifest/store 内容/lock 摘要/候选重推导 sha 比对）+三反例+真仓校验。④prepare/publish：dry-run 零写入、真 prepare=冻结候选提交→从该提交构建→sidecar、publish 只读校验（tracked dirty/HEAD==candidate/版本三方/merge-base/sidecar 与 manifest 对账）、失败回滚（build 抛 EACCES 也回滚+reset 前重查防吞用户改动+hook 否决不绕 --no-verify）。⑤测试 64 例（事故后重建：builder 补丁脚本曾把未提交测试文件截断为 0 字节，已从批1 基线重建全部 leg 并经双评审覆盖等价性复审+R1 三项重建缺陷修复闭环——事故与重建在 b5/REPORT 登记）。
 - **批2 评审链**：tester PASS（3 minor：D-1 失败不回滚/D-2 名永不相等/D-3 CLI 通道）→修复→R1 REQUEST_CHANGES（F1 MAJOR 异常路径无回滚实锤+F2/F3 MEDIUM+6 MINOR）/R2 APPROVE→仲裁 B2-1…B2-10 全本批+B2-8 证据订正+B2-11 裁定②→修复（64 tests，manifest 新 sha 148ca725…=vendorHook 审计字段）→第 3 轮 delta 双 APPROVE→收口微修事故→重建复审（R1 REQUEST_CHANGES 3 项测试缺陷→修复→R1 APPROVE；R2 APPROVE）。
-- **残余（登记移交）**：zod 840 文件剥离与 dsh.bundle 元数据取舍=仲裁材料待裁（不影响正确性）；lockfile/安装脚本/用户文档/mock 入包=T13 接入；真实发布链=T17；R2 INFO：tests 写入改用临时文件+os.replace 防自毁事故复发（登记为流程要求）。
+- **T6-C 两项取舍裁定（仲裁，业主授权技术代裁，RULING-B2.md :33-38）**：zod=完整保留 840 文件不剥离（体积代价已接受，SHA 与两连跑 cmp 证据继续有效；剥离会破坏"vendor 字节完整删即 drift"门并复杂化豁免/漂移体系）；dsh.bundle=不补字段（宿主源码表明补字段会加载 bundle patches 并写回 profile bundles，非单纯消警告），四条安装警告登记为已知输出；T7/T9 以 import/组成行/产品根 boot 验功能。零闭包变化；未来翻案须另立任务重跑完整构建+cmp+全门+干净 HOME 验收。
+- **完成判定核对**：①工件仓库外可"安装依赖（=校验/链接/使用随包闭包，B2-11 裁定②口径）"/加载/boot ✔（boot A 健康+lsp-mcp）；②清单无漏/多、许可证可审计 ✔（1599 文件逐个 sha 复算 0 差异、署名清单在册）；③重复构建可复现、敏感扫描零命中 ✔（两连跑 cmp+rawHits 2/undeclared 0）；④prepare/publish 来源绑定与"publish 不再改内容"正/负例 ✔。T6 标 [x]；lockfile/安装脚本/用户文档/mock 入包=T13 接入（计划既定切片）；真实发布=T17。
 - **门**：vitest 29/29、typecheck=0、static 44/44、两次构建 cmp 逐字节（TAR+MANIFEST）、--verify PASS、vendor 门 425/0。
 
 **依赖**：P7-T2。**量级**：2.5–4 天。
