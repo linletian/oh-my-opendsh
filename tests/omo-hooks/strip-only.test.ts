@@ -116,6 +116,16 @@ describe('P4-T16 the omo-hooks sources are loadable by Node strip-only type eras
       // P4-T8 — the first file outside src/hooks/. Without this line the whole
       // reason P4-T16 exists would be untested.
       'services/stop-continuation-guard.ts',
+      // P7-T5 第一段 — the SECOND file in src/services/. Same footing as the line
+      // above: it is the connect-half of a policy, not a listener, so it carries no
+      // manifest id and c12/c13 over `src/hooks/` never see it; this roster line is
+      // what keeps "outside the hook gates" from also meaning "outside strip-only".
+      'services/webfetch-pinned-fetch.ts',
+      // P7-T5 第二段 — the provider half and the mount half, both in src/services/
+      // for the same reason as the two lines above (no manifest id, no listener), so
+      // both are registered here rather than silently escaping the roster.
+      'services/webfetch-pinned-http-provider.ts',
+      'services/webfetch-pinned-provider-mount.ts',
     ])
   })
 

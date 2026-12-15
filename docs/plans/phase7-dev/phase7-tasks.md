@@ -4,7 +4,7 @@
 >
 > **用法**：这是**唯一**记录 Phase 7 进度的地方。每完成一项，勾选并填入真实证据（命令、退出码、关键输出和产物路径）。计划书定义最终交付范围，本清单定义执行顺序和完成判定。
 >
-> **状态**：✅ **已评审修订，3/17 完成（P7-T1/T2/T3）**。评审报告 8 项发现均已确认并回填本清单。`[ ]` = 未开始 · `[~]` = 进行中 · `[x]` = 完成（证据已填）· ~~删除线~~ = 经决策取消并记录理由。
+> **状态**：✅ **已评审修订，4/17 完成（P7-T1/T2/T3/T5）+T4 进行中**。评审报告 8 项发现均已确认并回填本清单。`[ ]` = 未开始 · `[~]` = 进行中 · `[x]` = 完成（证据已填）· ~~删除线~~ = 经决策取消并记录理由。
 >
 > **编号**：`P7-T<n>`。工作包归属见计划书 §6；证据默认归档到 `.omo/evidence/p7t<n>/`，真实模型总证据归档到 `.omo/evidence/p7-l2/`。
 >
@@ -34,7 +34,7 @@
 | P7-T2 | 单产品包装探针与 O3/O5/Q-11/平台/托管/安装依赖裁定 | [x] | 仓库外原型 boot 全绿；O5 零外联+opt-in 实测；六组裁定草稿+业主裁定（macOS 保留并补取证）；见 T2 证据栏 |
 | P7-T3 | c24 child-face 双向对账 | [x] | 计数臂 fail-loud+横幅限定+6 用例+变异有牙；tester 独立攻击 13 例 PASS；双评审双 APPROVE；见 T3 证据栏 |
 | P7-T4 | MU-1 dispose、Team 消息投递终态与 Team 回归 | [~] | MU-1 段收口（真机探针+三态恢复+两轮评审修复）；消息投递终态段未开始；见 T4 证据栏 |
-| P7-T5 | SSRF DNS rebinding 终态 | [ ] | 待填 |
+| P7-T5 | SSRF DNS rebinding 终态 | [x] | 同址核心+provider+统一默认（仲裁 B′）；私网零到达；7 项评审发现闭环；47/47 e2e 三次独立全绿；见 T5 证据栏 |
 | P7-T6 | 生产 release artifact、构建器与候选准备基础 | [ ] | 待填 |
 | P7-T7 | 完整插件安装器与迁移/回滚 | [ ] | 待填 |
 | P7-T8 | 安装根独立化及 LSP/ast-grep 可运行性 | [ ] | 待填 |
@@ -203,7 +203,7 @@
 
 ---
 
-### [ ] P7-T5 — SSRF DNS rebinding 终态
+### [x] P7-T5 — SSRF DNS rebinding 终态
 
 **产出**
 
@@ -223,7 +223,14 @@
 - 若走边界终态，决策、警告和支持文档一致，且有可执行防护建议；
 - web 既有 e2e、guard 单测与安全负例全绿。
 
-**证据栏**：待填（原生面核查、DNS 序列、fixture hits、公网对照、决策编号如有）。
+**证据栏**（2026-12-15 批1–批3+修复轮，双评审第 2 轮 delta 双 APPROVE 后提交）：
+- **批1 实现**（builder，基线 ab1c291；前实例无输出死亡后接续完成）：`webfetch-pinned-fetch.ts`——每 hop `resolvePublicAddresses`→`createPinnedDispatcher(同一对象)`→`transport` 必传 dispatcher，校验与连接同址；pinned lookup 不自解析、空集回 ENOTFOUND 不回落 DNS；16 腿 fixture（私网零拨号/正常公网/重定向/超时/取消/DNS 失败/空集/字节上限/回环保真）；guard 冻结 delta +5 行。原生面核查：dsh rc.2 `dsh-web-fetch-http` 无 pinning 实现（grep 仅注释命中），README 自证私网可达——无原生面可采。
+- **批2 provider 外壳+mount**：`webfetch-pinned-http-provider.ts`（246 行，逐行镜像 rc.2 契约与内容策略）+ `webfetch-pinned-provider-mount.ts`（ctx.get('web').registerFetchProvider，fail-open+具名 warn）+ guard/strip-only 接线；**默认组裁定**：dsh-base 出厂写死 `fetchProvider: http` 且 env 不覆盖 config，接管 id `http` 不可行（注册表先注册者赢）——四个探针（C/B′/D′/insert 形态）后由仲裁裁定 **B′ 统一默认**（业主原则：上游不介入只记录，方案授权仲裁；裁决 `.omo/evidence/p7t5/arbiter/RULING.md`）。
+- **批3 B′ 落地**：根 cordis.yml 恰 1 枚 web 定向覆盖行（`fetchProvider: pinned-http`，searchProvider 保留；非 insert 唯一例外，5 插件 insert 形态不变）；c11+doctor-lite（EXPECTED_WEB_OVERRIDE_ROW，缺/漂移/重复/insert 四类具名红门）+drive.mjs 三锚点+concerto-mode-probe 两新门如实更新；P-8.1 适用范围更正（保留原结论，补 rc.2 对已存在行 override 生效且 config 整段替换）+新增 P-11 登记 upstream 不一致（dsh-base:478 vs fetch-http 无 pinning——只记录不介入）；变异 N1–N4（删行/改回 http/重复/insert）四面各自红、md5 还原一致。
+- **修复轮（双评审 7 项发现经仲裁全 VALID，RULING-T5.md）**：B1 BLOCKER readBounded 对 locked reader 误调 cancelBody（超限流拖满 30s）→ `reader.cancel()`+腿⑰耗时上界钉（<800ms@1500ms）；B2 DNS 阶段超时误报 WEB_ABORTED → 两路信号分类+腿⑱⑲⑳；B3 MAJOR fabricated 语料 activation 面死腿（T5 新增"退回 http"反例永不红）+腿数 pin 20/21 矛盾+b3 报告假绿宣称 → web 语料移入 activation 早退前可执行车道+pin 21+self-test 收尾点名车道（IT DID NOT RUN 自曝臂）+b3 更正段；B4 非法 Location 包 WEB_PROVIDER_ERROR；B5 policy error 重建宿主 WebError 使 dsh-tools 投影 error.info.code；B6/B7 过期散文/证据陈旧订正。评审1号独立探针：截断流 24ms（修复前 1006ms）、DNS 31ms 得 WEB_FETCH_TIMEOUT、21 反例 MISMATCHES=0；评审2号独立 13 腿探针+四差分变异各自红、全量 e2e 47/47 独立复跑绿。
+- **最终门（主线程，最终树 d91cb800+0414449e）**：omo-hooks 33 files/869 tests exit 0；全仓 vitest 2606 passed；typecheck=0；static 44/44；doctor-lite 5/5；concerto-mode-probe exit 0（web 门 9× ok）；self-test exit 0（web fabricated lane 21 defect legs 0 problems）；delegation-shape-infra 32/32；**全量 e2e 47 total/47 pass/0 skipped/0 red exit 0**（三次独立运行：builder b3、评审2号、主线程最终树，raw=`.omo/evidence/p7t5/final-e2e-closing.log`、`final-e2e-post-b6.log`、`p7t4/final/e2e-47-47.log`）。
+- **残余披露（照 RULING 落注释/报告）**：代理 env 不被 pinned dispatcher 遵从（具名 warn 不拒绝，避免代理-only 主机失去 web_fetch；走代理会重开 rebinding 窗口）；pre-execute guard 仍另一道防线；NAT64 site-custom 前缀不支持；版本敏感——每次 dsh bump 必须重跑覆盖/漂移探针（缺/漂移/重复/insert 由 c11+doctor+probe+腿⑱⑳ 具名红门接住）；e2e 运行时层"实际连接被钉"由批1 fixture+变异把守，真实公网 live fetch 归 T15/T16。
+- **移交**：T9 fresh-install 与 T15 最终 live 须从安装产品断言组合与运行时选择为 pinned-http、provider 缺席具名失败且绝不回退 http（RULING 第 8 条）；dump-config.yml（base+seed）统一为 boot 组合属跨批改动，登记后批。
 
 **依赖**：P7-T1。**量级**：1–3 天。
 

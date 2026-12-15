@@ -9,6 +9,20 @@
 # ($DSH_HOME/profiles/<name>/), so the bare package name requires the package
 # to be installed into that profile (`dsh plugin --profile <name> add <dir>`).
 #
+# P-8 SCOPE, CORRECTED BY MEASUREMENT (P7-T5, RULING=B′): the skip happens when the
+# row's id-target is ABSENT (the always-empty profile root; mounting a NEW plugin),
+# not for the non-insert form in general. Against a row a bundle layer has already
+# inserted, dsh 0.2.2-rc.2 DOES apply the override and replaces that row's WHOLE
+# `config` rather than merging — measured in .omo/evidence/p7t5/b2/probes/
+# (v1 dump shows `fetchProvider: pinned-http` with empty stderr; `--dump-default-config`
+# without the overlay still shows `http`). So the file ends with exactly ONE
+# non-insert override row, and an `insert:`-form web row is forbidden — measured to
+# leave TWO `- id: web` rows coexisting (v2 dump lines 368 and 1290). Gates c11 and
+# doctor-lite checks 2/2b recognize that one row by exact shape (id + name + complete
+# config) and still reject every other non-insert row; a missing, drifted, duplicated
+# or inserted web row goes red by name. Expectation: EXPECTED_WEB_OVERRIDE_ROW in
+# scripts/doctor-lite-core.ts (one definition, read by all three gates).
+#
 # FIVE insert rows since P6-T4 — one per plugin, in mount order. omo-agents owns
 # the roster / persona / model-route / hard-blocks layer; omo-hooks owns the
 # Phase 3 behaviour-guardrail listeners (patches/omo-dsh/omo-hooks);
@@ -153,3 +167,53 @@
           - patches/omo-dsh/vendor/lsp-core/src/cli.ts
         cwd: !!js process.cwd()
         failOnStartupError: false
+
+# ── The ONE non-insert row: the default Web FETCH PROVIDER (P7-T5, RULING=B′) ───
+#
+# WHAT IT DOES: `dsh-web` selects a fetch provider per call from
+# `config.fetchProvider.get() ?? DSH_WEB_FETCH_PROVIDER`
+# (@deepseek-ai/dsh-web/lib/index.js:243-249), and the dsh-base bundle pins
+# `fetchProvider: http` (@deepseek-ai/dsh-base/cordis.patch.yml:484-487). So
+# registering our pinned provider is not enough for plan §5.4's 「默认关闭 DNS
+# rebinding」— the composition has to NAME it. This row is that naming, and it is
+# the same default the installed product uses (no second, installer-only decision).
+#
+# WHY THE VALUES ARE RESTATED IN FULL: a patch replaces the targeted row's WHOLE
+# `config` instead of merging into it (dsh-base/cordis.patch.yml:7-10, confirmed by
+# the P7-T5 probe dumps), so `searchProvider` is restated here, not dropped — a
+# dropped key would silently change web_search's provider too. The three gates
+# (c11, doctor-lite 2/2b) compare this row EXACTLY against
+# EXPECTED_WEB_OVERRIDE_ROW in scripts/doctor-lite-core.ts.
+#
+# WHAT IT SELECTS: id `pinned-http`, the provider @oh-my-opendsh/omo-hooks registers
+# from its `apply()` (patches/omo-dsh/omo-hooks/src/services/
+# webfetch-pinned-provider-mount.ts). Its connect half validates the hostname ONCE
+# and pins every actual connection to that validated set, so a public→private DNS
+# rebinding cannot dial a private target (core: webfetch-pinned-fetch.ts; the
+# invariant is proven by the loopback fixture and by mutations M1/M2). If the
+# provider is ever absent, the failure is LOUD and named
+# (`WEB_PROVIDER_CONFIGURED_MISSING`, dsh-web index.js:281) — it never falls back to
+# native `http`.
+#
+# STILL TRUE AFTER THIS ROW (disclosure, not a claim of total coverage): the pinned
+# transport dials the validated address directly and does NOT honour
+# HTTP_PROXY/HTTPS_PROXY/NO_PROXY — routing through a proxy would re-resolve the
+# destination and re-open this window; the mount says so with a named boot line
+# rather than silently ignoring it. The Phase 3 pre-execute guard
+# (`webfetch-redirect-guard`) remains a SEPARATE line of defence for private
+# literals, and NAT64 site-custom prefixes are still unsupported. Upstream's claim
+# that anonymous fetch "pins every actual connection"
+# (@deepseek-ai/dsh-base/cordis.patch.yml:478) does not match the shipped
+# dsh-web-fetch-http (no lookup/dispatcher anywhere in it) — recorded in
+# docs/mvp-pitfalls.md, not raised upstream, not fixed here.
+#
+# VERSION-SENSITIVE: this row depends on (a) the base `web` row existing and (b)
+# rc.2's whole-config replacement. On every dsh bump re-run the override/drift probe
+# (.omo/evidence/p7t5/b2/probes/run-probes.sh V1/V2 + the dump assertions in
+# tests/omo-hooks/webfetch-pinned-http-provider.test.ts leg ⑱) — a missing target or
+# a drifted value must go RED by name, never skip silently.
+- id: web
+  name: '@deepseek-ai/dsh-web'
+  config:
+    searchProvider: deepseek-search-api
+    fetchProvider: pinned-http

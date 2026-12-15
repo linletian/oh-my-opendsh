@@ -394,14 +394,23 @@ describe("T7-B2 migrated delegation clusters", () => {
 
   it("declares the self-test FACE GUARD: the legacy corpus is never activation evidence", () => {
     expect(DRIVER_SOURCE).toContain("function t7b2ShapeSelfTest(problems, routes)");
-    expect(DRIVER_SOURCE).toMatch(/t7b2ShapeSelfTest\(problems, routes\)\n\s*if \(E2E_SHAPE === E2E_SHAPE_ACTIVATION\)/);
+    // P7-T5 b6 (RULING-T5 B3) moved the web fabricated lane in front of the face guard too,
+    // so the order this pin holds is: shape legs → web fabricated lane → guard. Both calls
+    // must stay ABOVE the guard; a lane that slipped back behind it would go dormant on
+    // activation while the banner still claimed it.
+    expect(DRIVER_SOURCE).toMatch(/t7b2ShapeSelfTest\(problems, routes\)\n[\s\S]{0,300}?webRoundtripFabricatedSelfTest\(problems, routes\)\n\s*if \(E2E_SHAPE === E2E_SHAPE_ACTIVATION\)/);
     expect(DRIVER_SOURCE).toContain("SELF-TEST FACE — activation");
     // INFO-2 (arbitration): the STDOUT banner must say the same thing the guard said
     // on stderr. Before this round the activation run printed the FULL 48-scenario
     // "SELF-TEST OK" corpus banner right after skipping that corpus, so a gate that
     // greps stdout read a green claim about bytes it never checked.
-    expect(DRIVER_SOURCE).toContain("SELF-TEST OK (shape legs only / legacy corpus skipped)");
-    const activationBannerAt = DRIVER_SOURCE.indexOf("SELF-TEST OK (shape legs only / legacy corpus skipped)");
+    expect(DRIVER_SOURCE).toContain("SELF-TEST OK (shape legs + web fabricated lane [GOOD input");
+    const activationBannerAt = DRIVER_SOURCE.indexOf("SELF-TEST OK (shape legs + web fabricated lane [GOOD input");
+    // The lane is named WITH its counts (收口微修 1): the banner reads its numbers from the
+    // accumulator the lane itself writes, so "web not run" is no longer a reading the text
+    // supports — and a banner that dropped the interpolation would break this pin.
+    expect(DRIVER_SOURCE).toContain("WEB_ROUNDTRIP_LANE_SELF_TEST.problems");
+    expect(DRIVER_SOURCE).toContain("IT DID NOT RUN — this banner is lying");
     const legacyBannerAt = DRIVER_SOURCE.indexOf("SELF-TEST OK: [${TOOL_RESULT_SHAPE_SELF_TEST_BANNER}]");
     expect(activationBannerAt).toBeGreaterThan(-1);
     expect(legacyBannerAt).toBeGreaterThan(activationBannerAt);

@@ -55,6 +55,110 @@ export const LLM_ADAPTER_ROWS = [
 export const EXPECTED_INSERT_ROW_IDS = ['omo-agents', 'omo-hooks', 'omo-commands', 'omo-team', 'omo-lsp'] as const
 
 /**
+ * P7-T5 第三段 (RULING=B′) — THE ONE NON-INSERT ROW THE ROOT OVERLAY CARRIES.
+ *
+ * WHAT IT IS: an id-targeted `config` override of the `web` row that dsh-base
+ * inserts (`@deepseek-ai/dsh-base/cordis.patch.yml:484-487` ships
+ * `fetchProvider: http`). Pinning `fetchProvider: pinned-http` here is what makes
+ * plan §5.4's "默认关闭 rebinding" true for the DEFAULT: dsh-web selects a provider
+ * per call from `config.fetchProvider.get() ?? DSH_WEB_FETCH_PROVIDER`
+ * (`dsh-web/lib/index.js:243-249`), so registering our provider is not enough — the
+ * composition has to name it.
+ *
+ * WHY AN OVERRIDE ROW AND NOT AN INSERT ROW (measured, not assumed —
+ * `.omo/evidence/p7t5/b2/probes/REPORT.md` §2, dumps in `probes/`): on rc.2 a plain
+ * id-targeted row in a `--patch` overlay DOES apply to a row that already exists in
+ * a bundle layer (`fetchProvider: pinned-http` appeared in `--dump-config`, stderr
+ * empty), while the `insert:` form leaves **two** `- id: web` rows coexisting (lines
+ * 368 and 1290 of that dump). So the override form is required, and an insert-form
+ * `web` row must never appear. This also narrows P-8's scope, which had been stated
+ * as a blanket rule (see docs/mvp-pitfalls.md P-8.1, corrected in the same batch):
+ * a plain row is skipped when its target is missing (the always-empty profile root,
+ * or mounting a NEW plugin), not in general.
+ *
+ * VERSION-SENSITIVE BY NATURE: this expectation presumes (a) the base `web` row
+ * exists and (b) rc.2's whole-`config`-replacement patch semantics. A dsh bump must
+ * re-run the override/drift probe; a missing target or a drifted config has to fail
+ * a named gate red rather than skip silently. That is why the shape below is
+ * compared EXACTLY (id, name, and both config keys with their values), not loosely.
+ */
+export const EXPECTED_WEB_OVERRIDE_ROW = {
+  id: 'web',
+  name: '@deepseek-ai/dsh-web',
+  config: { searchProvider: 'deepseek-search-api', fetchProvider: 'pinned-http' },
+} as const
+
+/**
+ * The fetch-provider id the override pins. Kept as a separate constant so the
+ * expectation can be compared against the plugin's own
+ * `PINNED_FETCH_PROVIDER_ID` by a unit leg (tests/omo-hooks/
+ * webfetch-pinned-http-provider.test.ts) without making this script import the
+ * plugin — an import would drag the plugin's undici dependency into every doctor run.
+ */
+export const EXPECTED_WEB_FETCH_PROVIDER_ID = EXPECTED_WEB_OVERRIDE_ROW.config.fetchProvider
+
+/**
+ * Recognizes the ONE recognized non-insert row (P7-T5). Strict on all three faces:
+ * id, `name`, and the complete `config` object (same keys, same values). Anything
+ * looser would let a drifted config — e.g. `fetchProvider` back to `http`, or a
+ * dropped `searchProvider` — pass as "the override is there", which is exactly the
+ * silent-degradation direction this file's other checks exist to block.
+ */
+export function isRecognizedWebOverrideRow(row: unknown): boolean {
+  if (!isMappingRow(row)) return false
+  const want = EXPECTED_WEB_OVERRIDE_ROW
+  if (row.id !== want.id || row.name !== want.name) return false
+  const config = row.config
+  if (!isMappingRow(config)) return false
+  const keys = Object.keys(config).sort()
+  const wantKeys = Object.keys(want.config).sort()
+  if (JSON.stringify(keys) !== JSON.stringify(wantKeys)) return false
+  return keys.every((key) => config[key] === want.config[key as keyof typeof want.config])
+}
+
+/**
+ * The web-override face of the root overlay (P7-T5). Returns the problems that must
+ * make a gate red: zero recognized override rows (the default would silently revert
+ * to the rebinding-capable native `http`), more than one (last-write-wins makes a
+ * second one an anonymous policy change), a non-insert row that looks like a web
+ * override but does not match it exactly (drift), and — the shape the probe proved
+ * dangerous — any INSERT-form row carrying `id: web`, which leaves two live rows.
+ */
+export function analyzeWebOverride(rows: unknown[]): { readonly found: number; readonly problems: string[] } {
+  const problems: string[] = []
+  let found = 0
+  let nearMiss = 0
+  for (const [index, row] of rows.entries()) {
+    const label = `entry ${index + 1}`
+    if (!isMappingRow(row)) continue
+    const inserted = row.insert
+    if (Array.isArray(inserted)) {
+      for (const item of inserted) {
+        if (isMappingRow(item) && item.id === EXPECTED_WEB_OVERRIDE_ROW.id) {
+          problems.push(`${label} inserts a \`- id: ${EXPECTED_WEB_OVERRIDE_ROW.id}\` row — measured on rc.2 an inserted web row COEXISTS with the base row (two live rows, selection undefined); the web row must be overridden by id, never inserted`)
+        }
+      }
+      continue
+    }
+    if (isRecognizedWebOverrideRow(row)) {
+      found += 1
+      continue
+    }
+    if (typeof row.id === 'string' && row.id === EXPECTED_WEB_OVERRIDE_ROW.id) nearMiss += 1
+  }
+  if (found === 0 && nearMiss > 0) {
+    problems.push(`${nearMiss} \`- id: ${EXPECTED_WEB_OVERRIDE_ROW.id}\` override row${nearMiss === 1 ? '' : 's'} present but NOT matching ${EXPECTED_WEB_OVERRIDE_ROW.name} + config ${JSON.stringify(EXPECTED_WEB_OVERRIDE_ROW.config)} exactly — a drifted config silently changes which fetch provider the product uses (P7-T5)`)
+  }
+  if (found === 0 && nearMiss === 0) {
+    problems.push(`no \`- id: ${EXPECTED_WEB_OVERRIDE_ROW.id}\` fetch-provider override row — the composed default reverts to native \`http\`, which resolves and re-dials independently of the address gate (plan §5.4, P7-T5 RULING=B′)`)
+  }
+  if (found > 1) {
+    problems.push(`${found} recognized web override rows — patch layers are last-write-wins per row, so a duplicate states the policy twice and any later divergence decides silently`)
+  }
+  return { found, problems }
+}
+
+/**
  * WHY `omo-lsp` HAS AN ARM HERE AND `ast-grep` DELIBERATELY DOES NOT
  * (P6-T9 adjudication, task book 门 4 「`sg`/LSP 检查」 — resolved as (b)
  * cover-by-record rather than (a) add-an-arm, and the reason is scope, not
@@ -154,6 +258,13 @@ export interface PatchEntryAnalysis {
   nonMapping: number
   /** One human-readable entry per silent-skip candidate / rejection. */
   issues: string[]
+  /**
+   * Ids of the non-insert rows that are EXEMPT because they are the recognized
+   * web-provider override (P7-T5, RULING=B′). Reported rather than counted as
+   * `insertForm`, so a caller can distinguish "5 insert rows + 1 override" from
+   * "5 insert rows and no override" — the second one silently means `http`.
+   */
+  recognizedOverrides: string[]
 }
 
 function isMappingRow(row: unknown): row is Record<string, unknown> {
@@ -172,6 +283,7 @@ function isMappingRow(row: unknown): row is Record<string, unknown> {
  */
 export function analyzePatchEntries(rows: unknown[]): PatchEntryAnalysis {
   const issues: string[] = []
+  const recognizedOverrides: string[] = []
   let insertForm = 0
   let nonMapping = 0
   for (const [index, row] of rows.entries()) {
@@ -190,9 +302,20 @@ export function analyzePatchEntries(rows: unknown[]): PatchEntryAnalysis {
       continue
     }
     const id = typeof row.id === 'string' && row.id.length > 0 ? `id=${row.id}` : 'no id'
-    issues.push(`${label} (${id}) lacks insert: — a plain row only overrides an existing row and is silently skipped (P-8)`)
+    // P7-T5 (RULING=B′) — the ONE exempted row. P-8's blanket sentence ("a plain row
+    // is silently skipped") was measured against the always-empty profile root and
+    // against MOUNTING a new plugin; rc.2 applies an id-targeted override to a row
+    // that already exists in a bundle layer (probes/REPORT.md §2). So the exemption
+    // is exactly the recognized web override — every other non-insert row keeps
+    // reporting as a silent skip, and the exemption itself is policed by
+    // {@link analyzeWebOverride} (missing / drifted / duplicated rows go red).
+    if (isRecognizedWebOverrideRow(row)) {
+      recognizedOverrides.push(row.id as string)
+      continue
+    }
+    issues.push(`${label} (${id}) lacks insert: — a plain row only overrides an existing row by id, and is skipped when that target is absent (P-8)`)
   }
-  return { insertForm, nonMapping, issues }
+  return { insertForm, nonMapping, issues, recognizedOverrides }
 }
 
 /**

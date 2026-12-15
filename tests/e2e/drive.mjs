@@ -13059,6 +13059,74 @@ function t7b2ShapeSelfTest(problems, routes) {
   }
 }
 
+/**
+ * B3 (P7-T5 review arbitration, RULING-T5) — the fabricated web round-trip lane, run on
+ * BOTH shapes.
+ *
+ * It used to sit in the legacy-corpus region of `runAnalysisSelfTest`, i.e. AFTER the
+ * activation face guard returned. Measured consequence, by the reviewing seat: under
+ * `OMO_E2E_SHAPE=activation` the GOOD input and all 21 defect legs never executed, so a
+ * self-test exit 0 said nothing about them, and the P7-T5 b3 counterexample leg that
+ * reverts `fetchProvider` to the native `http` was a DEAD leg. This corpus is not
+ * legacy-shaped-only: the fixture and the analyzer carry activation arms for the dump
+ * line, the request body and the wire fields (`fabricatedWebSearchRoundtripInput
+ * (routes), `analyzeWebSearchFetchRoundtrip`), and the plan requires a reverse proof for
+ * every forward assertion (docs/plans/phase7-dev/phase7-plan.md, 每个正向断言配反向证明).
+ * So this lane runs BEFORE the face guard. The genuinely legacy-shaped families
+ * (credential-missing, endpoint-unreachable) stay dormant on activation and still say so.
+ */
+/**
+ * What the web round-trip fabricated lane ACTUALLY did (收口微修 1). The activation
+ * banner used to print "shape legs only", which could be read as "the web lane never
+ * ran" even though `webRoundtripFabricatedSelfTest` runs on BOTH faces — the one corpus
+ * that is not legacy-shaped-only. The banner now interpolates these numbers, so the
+ * claim is a count, not a phrase.
+ */
+const WEB_ROUNDTRIP_LANE_SELF_TEST = { ran: false, defectLegs: 0, goodInput: false, problems: 0 }
+
+function webRoundtripFabricatedSelfTest(problems, routes) {
+  const problemsBefore = problems.length
+  // ── P6-T8 the web three-layer family (fabricated, hermetic, spawns nothing) ──
+  // The fabricated half of the web scenarios: the same shapes a real run produces,
+  // so a check with no teeth is caught here rather than in a red CI run three
+  // commits later. Each leg must redden EXACTLY the checks named — a leg that
+  // reddens more is as uninformative as one that reddens nothing.
+  const goodWeb = analyzeWebSearchFetchRoundtrip(fabricatedWebSearchRoundtripInput(routes), routes)
+  if (goodWeb.result !== 'PASS') {
+    problems.push(`fabricated web-search-fetch-roundtrip must PASS, got FAIL on: ${goodWeb.failed.join(', ')}`)
+  }
+  WEB_SELF_TEST_ATTESTATION.push(['P6-T8', 'web-search-fetch-roundtrip', 'GOOD-input-PASS'])
+  const webCases = webSearchRoundtripDefectCases()
+  // ONE literal, read by both the test and its message. The pin stays a literal
+  // on purpose — deriving it from `webCases.length` would make it vacuous, and the
+  // whole point is that deleting a leg forces a deliberate edit here. What it must
+  // never do again is contradict itself: the condition moved to 20 when FIX-T8-6
+  // added the `max_uses` leg and the message stayed at 19, so a shortfall printed
+  // "must hold exactly 19" while holding 20 and named nothing useful.
+  // 21 since P7-T5 b3 added the `fetchProvider` reverted-to-http leg, and 21 is also
+  // the number the reviewing seat counted independently while the pin here still said
+  // 20 (RULING-T5 B3) — the pin was the stale side, not the count.
+  const WEB_ROUNDTRIP_DEFECT_LEG_TOTAL = 21
+  if (webCases.length !== WEB_ROUNDTRIP_DEFECT_LEG_TOTAL) {
+    problems.push(`fabricated web-search-fetch-roundtrip: the defect list must hold exactly ${WEB_ROUNDTRIP_DEFECT_LEG_TOTAL} legs, got ${webCases.length} — one per mutation surface of this scenario's checks`)
+  }
+  for (const [label, mutate, expectedChecks] of webCases) {
+    const input = fabricatedWebSearchRoundtripInput(routes)
+    mutate(input)
+    const verdict = analyzeWebSearchFetchRoundtrip(input, routes)
+    const failed = [...verdict.failed].sort().join(',')
+    const expected = [...expectedChecks].sort().join(',')
+    if (verdict.result !== 'FAIL' || failed !== expected) {
+      problems.push(`fabricated web-search-fetch-roundtrip defect "${label}" must FAIL on exactly [${expected}], got ${verdict.result} [${failed}]`)
+    }
+    WEB_SELF_TEST_ATTESTATION.push(['P6-T8', 'web-search-fetch-roundtrip', label])
+  }
+  WEB_ROUNDTRIP_LANE_SELF_TEST.ran = true
+  WEB_ROUNDTRIP_LANE_SELF_TEST.defectLegs = webCases.length
+  WEB_ROUNDTRIP_LANE_SELF_TEST.goodInput = goodWeb.result === 'PASS'
+  WEB_ROUNDTRIP_LANE_SELF_TEST.problems = problems.length - problemsBefore
+}
+
 async function runAnalysisSelfTest(routes) {
   const problems = []
 
@@ -13075,6 +13143,9 @@ async function runAnalysisSelfTest(routes) {
   // shape is the next batch's scope, registered here, not silently deferred.
   rosterParadeSettleSelfTest(problems)
   t7b2ShapeSelfTest(problems, routes)
+  // B3 (RULING-T5): BEFORE the activation face guard — this lane is shape-aware, so on
+  // activation it is real evidence, not a dormant corpus. Its own comment records why.
+  webRoundtripFabricatedSelfTest(problems, routes)
   if (E2E_SHAPE === E2E_SHAPE_ACTIVATION) {
     process.stderr.write('drive: SELF-TEST FACE — activation: the legacy fabricated corpus is SKIPPED by design (it is 0.2.0-shaped bytes); the shape legs ran above, the scenarios run live. Not a green claim about the corpus.\n')
     return problems
@@ -16305,38 +16376,10 @@ async function runAnalysisSelfTest(routes) {
       rmSync(refusalCwd, { recursive: true, force: true })
     }
     problems.push(...await astGrepNodeOptionsProxySelfTest())
-    // ── P6-T8 the web three-layer family (fabricated, hermetic, spawns nothing) ──
-    // The fabricated half of the web scenarios: the same shapes a real run produces,
-    // so a check with no teeth is caught here rather than in a red CI run three
-    // commits later. Each leg must redden EXACTLY the checks named — a leg that
-    // reddens more is as uninformative as one that reddens nothing.
-    const goodWeb = analyzeWebSearchFetchRoundtrip(fabricatedWebSearchRoundtripInput(routes), routes)
-    if (goodWeb.result !== 'PASS') {
-      problems.push(`fabricated web-search-fetch-roundtrip must PASS, got FAIL on: ${goodWeb.failed.join(', ')}`)
-    }
-    WEB_SELF_TEST_ATTESTATION.push(['P6-T8', 'web-search-fetch-roundtrip', 'GOOD-input-PASS'])
-    const webCases = webSearchRoundtripDefectCases()
-    // ONE literal, read by both the test and its message. The pin stays a literal
-    // on purpose — deriving it from `webCases.length` would make it vacuous, and the
-    // whole point is that deleting a leg forces a deliberate edit here. What it must
-    // never do again is contradict itself: the condition moved to 20 when FIX-T8-6
-    // added the `max_uses` leg and the message stayed at 19, so a shortfall printed
-    // "must hold exactly 19" while holding 20 and named nothing useful.
-    const WEB_ROUNDTRIP_DEFECT_LEG_TOTAL = 20
-    if (webCases.length !== WEB_ROUNDTRIP_DEFECT_LEG_TOTAL) {
-      problems.push(`fabricated web-search-fetch-roundtrip: the defect list must hold exactly ${WEB_ROUNDTRIP_DEFECT_LEG_TOTAL} legs, got ${webCases.length} — one per mutation surface of this scenario's checks`)
-    }
-    for (const [label, mutate, expectedChecks] of webCases) {
-      const input = fabricatedWebSearchRoundtripInput(routes)
-      mutate(input)
-      const verdict = analyzeWebSearchFetchRoundtrip(input, routes)
-      const failed = [...verdict.failed].sort().join(',')
-      const expected = [...expectedChecks].sort().join(',')
-      if (verdict.result !== 'FAIL' || failed !== expected) {
-        problems.push(`fabricated web-search-fetch-roundtrip defect "${label}" must FAIL on exactly [${expected}], got ${verdict.result} [${failed}]`)
-      }
-      WEB_SELF_TEST_ATTESTATION.push(['P6-T8', 'web-search-fetch-roundtrip', label])
-    }
+    // B3 (RULING-T5): the fabricated WEB round-trip lane (GOOD input + all defect legs)
+    // no longer lives here — it runs on BOTH faces, above the activation face guard, in
+    // `webRoundtripFabricatedSelfTest`. The two families below are 0.2.0-shaped bytes and
+    // stay dormant on activation, which the face guard states out loud.
     for (const [scenarioName, goodFn, kind] of [
       ['web-search-credential-missing', fabricatedWebSearchCredentialMissingInput, 'credential'],
       ['web-search-endpoint-unreachable', fabricatedWebSearchEndpointUnreachableInput, 'endpoint'],
@@ -31040,9 +31083,14 @@ const AST_GREP_SELF_TEST_ATTESTATION = []
 // three assertions each. They stay separate because each can be true while another is
 // false, and one "web works" check would hide which layer broke:
 //
-//   CONFIG  — the composed profile declares `searchProvider: deepseek-official` and
-//             `fetchProvider: http`, read out of the dump the harness already writes.
-//             Red means the wiring was never declared.
+//   CONFIG  — the composed profile declares `searchProvider: deepseek-search-api`
+//             (activation) / `deepseek-official` (legacy dump) and
+//             `fetchProvider: pinned-http`, read out of the dump the harness already
+//             writes. Pinned in P7-T5 (RULING=B′): the root cordis.yml carries the
+//             one id-targeted `web` override, so the DEFAULT fetch provider is the
+//             address-pinned one — dsh-base itself still ships `fetchProvider: http`.
+//             Red means the wiring was never declared, or the override row was
+//             dropped/reverted/duplicated (a named counterexample covers that).
 //   SURFACE — the live boot's chat request body carries `web_search` and
 //             `web_fetch` in its `tools[]`. Red means declared but not mounted.
 //   BEHAVIOUR — a call really happens and its bytes really come back through the
@@ -31197,6 +31245,50 @@ function webLoopbackProxyExemption() {
 function webWiringDumpText(sandbox) {
   try {
     return readFileSync(join(sandbox.root, 'dump-config.yml'), 'utf8')
+  } catch {
+    return ''
+  }
+}
+
+/**
+ * P7-T5 (RULING=B′) — the dump the web scenario's CONFIG layer reads, taken over the
+ * patch list the PRODUCT boots.
+ *
+ * Why this exists: `<sandbox.root>/dump-config.yml` is written by
+ * `auditComposedLlmWiring` (:5746-5750) with `--patch <seed patch>` ONLY, from
+ * `cwd: sandbox.root` — it never sees the repo's root overlay, while `bootDsh`
+ * (:6522-6525) boots `--profile web --patch ./cordis.yml --patch <seed>` from
+ * REPO_ROOT. A CONFIG-layer claim about WHICH FETCH PROVIDER the product selects is
+ * therefore only meaningful over the boot composition: the root overlay is exactly
+ * the layer that re-pins `fetchProvider` to the address-pinned id (P7-T5 RULING=B′),
+ * and reading it out of the seed-only dump would assert the base default `http`
+ * forever. Measured on rc.2: base+seed gives `fetchProvider: http` (this suite's own
+ * dump, and `--dump-default-config`), base+overlay+seed gives `fetchProvider:
+ * pinned-http` with empty stderr (.omo/evidence/p7t5/b3/raw/composed-config-face.raw).
+ *
+ * Isolated scratch DSH_HOME (the same shape `auditComposedLlmWiring` uses, so the
+ * legacy importer cannot be fed early), `cwd: REPO_ROOT` so the relative
+ * `./cordis.yml` resolves exactly as `bootDsh` resolves it, and the seed patch path
+ * `seedSandbox` wrote (:5371). Empty string on any failure: the check then goes red by
+ * name, which is the honest shape — a dump we cannot take is not a green claim.
+ */
+function webBootWiringDumpText(sandbox) {
+  try {
+    const dumpHome = join(sandbox.root, 'web-dump-home')
+    mkdirSync(dumpHome, { recursive: true })
+    const launch = dshLaunch([
+      '--profile', PROFILE,
+      '--patch', './cordis.yml',
+      '--patch', join(sandbox.root, 'e2e.patch.yml'),
+      '--dump-config',
+    ])
+    const run = spawnSync(launch.command, launch.args, {
+      env: { ...process.env, DSH_HOME: dumpHome },
+      encoding: 'utf8',
+      timeout: 120000,
+      cwd: REPO_ROOT,
+    })
+    return run.stdout ?? ''
   } catch {
     return ''
   }
@@ -31363,7 +31455,15 @@ export function analyzeWebSearchFetchRoundtrip(input, routes) {
     wiringDumpDeclaresSearchProvider: String(wiringDump ?? '').includes(E2E_SHAPE === E2E_SHAPE_ACTIVATION
       ? 'searchProvider: deepseek-search-api'
       : 'searchProvider: deepseek-official'),
-    wiringDumpDeclaresFetchProvider: String(wiringDump ?? '').includes('fetchProvider: http'),
+    // P7-T5 (RULING=B′): the CONFIG layer now names OUR provider. The root
+    // cordis.yml carries the single id-targeted `web` override
+    // (`fetchProvider: pinned-http`), which is what makes plan §5.4's 默认关闭
+    // rebinding true by default; dsh-base still ships `fetchProvider: http`
+    // (dsh-base/cordis.patch.yml:484-487), so this check is exactly what a dropped
+    // or reverted override row breaks FIRST. It stays a CONFIG-layer claim only —
+    // the connect-pinning claim lives in the pinned-fetch fixture suite and its
+    // mutations, and the runtime selection rule is dsh-web index.js:243-249.
+    wiringDumpDeclaresFetchProvider: String(wiringDump ?? '').includes('fetchProvider: pinned-http'),
   }
   const failed = Object.entries(checks).filter(([, value]) => value !== true).map(([name]) => name)
   return { result: failed.length === 0 ? 'PASS' : 'FAIL', failed, checks, bonus: {
@@ -31537,8 +31637,8 @@ export function fabricatedWebSearchRoundtripInput(routes) {
     // rc.2 fetch (G-B1) — that tolerance retired with the fail-open, and the
     // live run records the real transcript alongside.
     wiringDump: E2E_SHAPE === E2E_SHAPE_ACTIVATION
-      ? 'searchProvider: deepseek-search-api\nfetchProvider: http\n'
-      : 'searchProvider: deepseek-official\nfetchProvider: http\n',
+      ? 'searchProvider: deepseek-search-api\nfetchProvider: pinned-http\n'
+      : 'searchProvider: deepseek-official\nfetchProvider: pinned-http\n',
     doubleRequests: E2E_SHAPE === E2E_SHAPE_ACTIVATION
       ? [{
         method: 'POST',
@@ -31626,7 +31726,13 @@ export function webSearchRoundtripDefectCases() {
         : [{ ...i.doubleRequests[0], toolTypes: ['web_search_20990101'] }]
     }, ['doubleRequestCarriesSearchToolDescriptor']],
     ['the query was paraphrased on the wire', (i) => {
-      i.doubleRequests = [{ ...i.doubleRequests[0], query: 'something else entirely' }]
+      // Shape arm (RULING-T5 B3 / R2 F-1): the activation host carries the query in the
+      // native body record (`nativeQuery`), the legacy dump in `query`. Mutating only
+      // the legacy field left this leg unable to redden ANYTHING under activation — the
+      // lane's own exact-red-set assertion is what caught it, once the lane ran.
+      i.doubleRequests = E2E_SHAPE === E2E_SHAPE_ACTIVATION
+        ? [{ ...i.doubleRequests[0], nativeQuery: 'something else entirely' }]
+        : [{ ...i.doubleRequests[0], query: 'something else entirely' }]
     }, ['doubleRequestCarriesQueryVerbatim']],
     // The `max_uses` default drifted off the wire: the model would get a different
     // search budget than the profile declares, and nothing else in the transcript
@@ -31675,8 +31781,16 @@ export function webSearchRoundtripDefectCases() {
         : 'searchProvider: deepseek-official\n'
     }, ['wiringDumpDeclaresFetchProvider']],
     ['the config dump declares a different search provider', (i) => {
-      i.wiringDump = 'searchProvider: some-other\nfetchProvider: http\n'
+      i.wiringDump = 'searchProvider: some-other\nfetchProvider: pinned-http\n'
     }, ['wiringDumpDeclaresSearchProvider']],
+    ['the config dump reverts the fetch provider to the native http default', (i) => {
+      // P7-T5 (RULING=B′) counterexample: the pinned default is a CONFIG-layer fact,
+      // so a dropped/reverted override must redden this check rather than pass on the
+      // strength of the runtime behaviour. Same shape arm as the fixture above.
+      i.wiringDump = E2E_SHAPE === E2E_SHAPE_ACTIVATION
+        ? 'searchProvider: deepseek-search-api\nfetchProvider: http\n'
+        : 'searchProvider: deepseek-official\nfetchProvider: http\n'
+    }, ['wiringDumpDeclaresFetchProvider']],
     ['the config dump is missing entirely', (i) => {
       i.wiringDump = ''
     }, ['wiringDumpDeclaresSearchProvider', 'wiringDumpDeclaresFetchProvider']],
@@ -33749,7 +33863,10 @@ const SCENARIOS = [
     // stated here rather than papered over.
     script: webSearchRoundtripScript,
     analysisInput: (sandbox, double) => ({
-      wiringDump: webWiringDumpText(sandbox),
+      // P7-T5: the fetch-provider claim reads the BOOT composition (see
+      // webBootWiringDumpText); the search-provider half of the CONFIG layer is a
+      // base-bundle fact that both dumps state identically.
+      wiringDump: webBootWiringDumpText(sandbox),
       doubleRequests: double?.requests ?? [],
     }),
     analyze: analyzeWebSearchFetchRoundtrip,
@@ -36804,9 +36921,13 @@ if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.a
     // guard two functions up had SKIPPED that very corpus by design. A gate that
     // greps stdout for the banner would have read a green claim about bytes it never
     // checked. The activation banner therefore names what it DID run, and says out
-    // loud what it did not: shape legs only, legacy corpus skipped.
+    // loud what it did not. Since P7-T5 b6 the named set is "T7 shape legs + the web
+    // fabricated round-trip lane", with the lane's own leg/problem counts interpolated —
+    // "shape legs only" used to be read as a claim that the web lane had not run, which
+    // stopped being true when that lane moved above the face guard.
     if (E2E_SHAPE === E2E_SHAPE_ACTIVATION) {
-      console.log('SELF-TEST OK (shape legs only / legacy corpus skipped) — OMO_E2E_SHAPE=activation ran the T7 SHAPE legs: the merge-layer behaviour leg (scenarioShapeChecks on a forged boolean run_in_background, both key sets), the scenario lane registry + body pins, the foreground negative-injection channel, the dual-shape frame/notice truth (rc.2 name subject, 0.2.0 id subject) and the rc.2 literal census. NO claim is made that any legacy fabricated-corpus scenario PASSed — the face guard in runAnalysisSelfTest skipped that corpus on purpose (it is 0.2.0-shaped bytes). Live activation evidence is the OMO_E2E_SHAPE=activation DSH_E2E_ONLY run over REAL mock-frame captures, and its rc.2 green belongs to B4.')
+      console.log(`SELF-TEST OK (shape legs + web fabricated lane [GOOD input ${WEB_ROUNDTRIP_LANE_SELF_TEST.goodInput ? 'PASS' : 'FAIL'}, ${WEB_ROUNDTRIP_LANE_SELF_TEST.defectLegs} defect legs, ${WEB_ROUNDTRIP_LANE_SELF_TEST.problems} problems] / remaining legacy corpus skipped by design) — OMO_E2E_SHAPE=activation ran the T7 SHAPE legs: the merge-layer behaviour leg (scenarioShapeChecks on a forged boolean run_in_background, both key sets), the scenario lane registry + body pins, the foreground negative-injection channel, the dual-shape frame/notice truth (rc.2 name subject, 0.2.0 id subject) and the rc.2 literal census. NO claim is made that any legacy fabricated-corpus scenario PASSed — the face guard in runAnalysisSelfTest skipped that corpus on purpose (it is 0.2.0-shaped bytes). Live activation evidence is the OMO_E2E_SHAPE=activation DSH_E2E_ONLY run over REAL mock-frame captures, and its rc.2 green belongs to B4. The web fabricated round-trip lane named above ran on THIS face: ` +
+        `${WEB_ROUNDTRIP_LANE_SELF_TEST.ran ? `its ${WEB_ROUNDTRIP_LANE_SELF_TEST.defectLegs} defect legs and its GOOD input were executed with their exact red sets` : 'IT DID NOT RUN — this banner is lying'}.`)
     } else {
     console.log(`SELF-TEST OK: [${TOOL_RESULT_SHAPE_SELF_TEST_BANNER}] hello + demo + write-denied + nested-delegation + roster-parade + plan-reviewer-write-denied + atlas-nested-delegation + bash-read-guard-warned + todo-continuation-enforced + session-notification-log + background-notification-log + edit-error-recovery-reminder + json-error-recovery-reminder + tool-output-truncated + directory-readme-injected + agent-usage-reminder-appended + webfetch-private-target-unprobed + prometheus-md-only-denied + ulw-execute-activated + ulw-execute-no-intent + skills-catalog-visible + ultrawork-keyword-injected + keyword-negative-controls + hyperplan-keyword-injected + combo-keyword-injected + handoff-summary-driven + remove-ai-slops-driven + stop-continuation-halts-todo + ulw-execute-command-activates-atlas + hyperplan-team-mode-full-ring + ulw-plan-loads-prometheus-skill + team-teardown-no-orphans + stop-continuation-team + team-keyword-mode fabricated good logs PASS; every fabricated defect (hello: missing turn/end, wrong route, mock-never-called, no session log; demo: explore-step-removed, no tool_call, no result return, no summary, out-of-order, wrong child route; AC-5: routes swapped, routes collapsed-to-equal; AC-6a: write-not-rejected, write-advertised, target-on-disk, no parent return; AC-6b: depth-not-rejected, grandchild-exists, delegation-tool-hidden, no parent return; P2-T18 parade: marker-landed-in-wrong-row, child-never-ran, child-wrong-route, batch-split-across-messages, note-never-returned, provider-inactive; P2-T19 plan-reviewer: write-not-rejected, write-advertised, delegation-tool-advertised, target-on-disk, child-wrong-seat, no parent return; P2-T19 atlas: depth-rejected-no-grandchild, grandchild-wrong-route, atlas-wrong-seat, atlas-lost-delegation-tools, read-only-grandchild-advertised-delegation-tools, findings-never-reached-atlas, report-never-returned, out-of-order; P3-T6 bash-read-guard: no-advisory-injection, advisory-injected-twice, trigger-result-isError; P3-T9 todo-continuation: no-steer, non-verbatim-steer-text, steer-without-todo-advance-order-break, control-turn-steered, control-turn-never-ran, control-list-empty, double-steer-claim-drift (double splice, claim untouched), double-steer-id-mismatch (claim id not the splice id); P3-T12 session-notification: no-anchor, anchor-emitted-twice, no-tool-result-bytes, proof-file-absent, no-completed-turn-end, anchor-line-drifted, session-is-a-delegated-child, unexpected-step-count; P3-T12 background-notification: no-anchor (the P3-T13 defect), anchor-emitted-twice, non-terminal-anchor-status, wrong-anchor-label, anchor-line-drifted, delegation-not-background, child-session-never-ran, no-native-settlement-notice, session-listener-double-announced, second-non-failure-anchor-line (the false-positive count), stray-unparsed-anchor-prefix-line (the same count, invisible to the anchor count), dispatch-failure-swallowed-twice; and the GOOD input plus the CI shape (one swallowed notify-send ENOENT) both PASS; P3-T14 edit-recovery: no-reminder-on-the-failed-edit, reminder-on-the-successful-sibling; P3-T14 json-recovery: no-reminder-on-the-non-blacklisted-tool, reminder-on-the-blacklisted-tool; P3-T14 truncator: oversized-result-untruncated, control-result-truncated; P3-T15 directory-readme: no-readme-on-the-trigger, readme-on-the-readme-less-control, readme-on-the-deduplicated-read; P3-T15 agent-usage: no-reminder-on-the-first-target, reminder-on-the-non-target-control, fourth-reminder-past-the-cap, reminder-on-the-delegation-target-child; P3-T16 webfetch-guard: guard-probed-the-private-fixture, native-tool-reached-the-fixture-pre-f2, trigger-native-shaped-refusal-not-guard-deny, trigger-deny-lost-the-non-public-fact, trigger-deny-did-not-name-the-url, control-native-shaped-refusal-not-guard-deny, control-deny-lost-the-non-public-fact, guard-spoke-a-third-time, conductor-ran-only-the-batch; P3-T16 prometheus-md-only: allowed-non-md-write, refused-file-landed-on-disk, no-workflow-reminder-on-the-plan-write, reminder-on-the-non-plans-write, conductor-write-gated-too, child-descriptor-without-the-prometheus-persona, plan-bytes-never-landed, gate-spoke-twice; P3-T17 ulw-execute: no-injection-reached-the-atlas-child, atlas-persona-not-observable, injection-source-contract-broken, injection-never-reached-the-model, atlas-control-injected, sibling-injected, notepad-not-scaffolded, notepad-footer-not-rewritten, conductor-injected, batch-never-dispatched; P4-T5 skills-catalog-visible: catalog-dropped-one-vendored-skill, catalog-exposed-a-shared-prefix, catalog-exposed-start-work, malformed-catalog-in-a-later-request, skills-marker-never-landed, skill-tool-errored-instead-of-body, skill-tool-returned-a-placeholder-body, unvendored-name-not-refused, turn-never-ended; ${KEYWORD_SELF_TEST_BANNER}; P4-T7 command channel (run against BOTH the argument-bearing and the no-argument spec): ${COMMAND_CHANNEL_SELF_TEST_BANNER}; ${STOP_SELF_TEST_BANNER}; ${ULW_COMMAND_SELF_TEST_BANNER}; ${HYPERPLAN_SELF_TEST_BANNER}; ${ULW_PLAN_SELF_TEST_BANNER}; ${TEAM_T9_SELF_TEST_BANNER} (run against BOTH T9 team analyzes — the five legs stated once, applied twice); ${TEAM_T10_SELF_TEST_BANNER} (the T10 surface legs — 10 on team-create-and-message (9 T10 checks + the T15 settle-pin leg), 5 on team-shutdown-handshake (4 T10 checks + the T15 settle-pin leg), each one red ONLY on its own named check across the axes missing-frame / doubled-frame / wrong-kind / out-of-order / catalog-member-missing / settle-hook-vanished) FAILs on its own named check; ${TEAM_T15_SETTLE_SELF_TEST_BANNER} (the P5-T15 nested settle leg — settleReached undefined, the weak form's hole, red ONLY on settleReachedChildren) FAILs on its own named check; ${TEAM_T14_SELF_TEST_BANNER} (the P5-T14 relay/broadcast legs on team-create-and-message — relay-result-flipped / relay-frame-dropped / annotation-stripped / body-stripped / durable-source-forged / relay-frame-at-lead / broadcast-fan-out-missing-one / broadcast-annotation-forged / broadcast-at-lead-self / denial-dropped / denial-landed-frames) FAIL on their own named checks; ${TEAM_KEYWORD_SELF_TEST_BANNER} (the P5-T12 team slot legs — verbatim body, new kind, member-side never released, idempotent paste, vacuous-child guard) FAILs on its own named check; ${LSP_SELF_TEST_BANNER} (the P6-T5/P6-T6 LSP legs on BOTH lsp-* scenarios — every fabricated defect of the forward round-trip and of the reverse canary, the marker-derivation THROW leg, and P6-T6 MAJOR-1's hermetic sg pre-seal leg, which spawns the committed fixture for real and refuses a pre-seed that is missing, relative, empty, non-executable or pinned to a different version) FAILs on its own named check; ${AST_GREP_SELF_TEST_BANNER} (the P6-T7 ast-grep legs on BOTH ast-grep-* scenarios — the forward leg's 17 fabricated defects and the canary's 16, each red ONLY on its own named checks, and the split between them is the substance: mutate the TOOL's bytes and TRANSPORT+SPECIFICATION redden while CONTENT stands, mutate the DRIVER's scan and TRANSPORT+CONTENT redden while SPECIFICATION stands, so no single-reader design could tell a lying tool from a moved fixture; plus the refusal of a transcript whose fake sg never logged its invocation, which is the shape of a scenario that would pass on a hallucinated tool result) FAILs on its own named check; plus the hermetic MOCKROLE landing check (real template + real renderers, 11/11 markers under their own rows, idempotent, unknown role throws); plus the hermetic MOCKROLE copy-stamp + read-face gate (staged system-sections copy of the real package, marker at line 1 per role, a second pass reports reStamped:true with unchanged bytes, unknown role throws, no staged copy throws, an ambiguous conductor carrier throws, and the read-face gate refuses a sibling-prefix / duplicated / unmarked / stray-role / unreadable face); plus ${a1PrimeSelfTestBanner()}; plus ${seatSelfTestBanner()} — the ${SEAT_SELF_TEST_TOTAL} legs — seventeen on FABRICATED catalogs, four reading the live catalog or skipping when none was read, so they prove the selection RULE (present id never moves; an absent id moves ONLY when the catalog leaves exactly one capable id; TWO OR MORE capable ids are REFUSED until a human writes the choice down in TEST_ONLY_SEAT_PINS, and a stale such name still throws; there is NO similarity term left to pretend the fixture ranks ids by meaning; the declared modalities are checked on KEPT, BOUND and SUBSTITUTED ids alike; a BINDING pin never substitutes; zero-or-two catalogs refused; the no-boot shipped-default audit names every roster row its catalog cannot serve and agrees seat-for-seat with what the resolver did) and nothing about what any generation serves. CI SCOPE, CORRECTED after Review A overturned round-1 finding ③: these legs DO run in CI, because main() calls runAnalysisSelfTest before the expensive spawn and exits 1 on any problem and pnpm test:e2e is exactly that path — proven by mutant M1 exiting 1 on the flagless path naming 'many-capable-ids-refused-without-written-choice' — what CI no longer runs is the RETIRED 0.1.x generation: since the D17 cutover (P4.5-T12b) ci.yml:97 pins DSH_VERSION 0.2.0-rc.2, where the shipped defaults ALL resolve since the T12b seat re-pin landed in the same commit — the live audit reads 0/11 broken, 0 moved, and the substitution legs stand as the drift guard for future catalog movement (this line once claimed the opposite; PR #12 round 4, kimi); the retired generation's absence is ruling D17, not a coverage hole, and .github/ is outside this file's scope; ${WEB_SELF_TEST_BANNER} (the P6-T8 web legs on ALL THREE web-search-* scenarios plus the fixture double itself — every fabricated defect of the round-trip and of both honesty shapes, the named-404 and canned-200 arms of the double, and the renderer differential that pins the driver's derivation to the installed dsh-tool-web)`)
     }

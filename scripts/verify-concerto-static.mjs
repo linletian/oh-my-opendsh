@@ -50,8 +50,9 @@
 //   c11 root cordis.yml mounts EXACTLY the plugin insert rows (P3-T19; two at
 //       P3-T3 — omo-agents + omo-hooks; three since P4-T3 — plus omo-commands;
 //       four since P5-T3 — plus omo-team; five since P6-T4 — plus omo-lsp,
-//       mount order). The list is read from
-//       doctor-lite-core's shared constant, never restated here.
+//       mount order) plus EXACTLY ONE web fetch-provider override row (P7-T5,
+//       RULING=B′). Both expectations are read from
+//       doctor-lite-core's shared constants, never restated here.
 //   c12 every src/hooks/**/*.ts implementation file carries the plan §4.9
 //       signature header (upstream tag-relative path + @ v4.19.4 + the
 //       semantic-port declaration)
@@ -149,7 +150,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { REPO_ROOT, loadYamlDialect, resolveDshNodeModules } from './doctor-lite.mjs'
 // c11 复用 doctor-lite-core 自己的挂载序期望，而不是在本文件重抄插件清单
 // （理由见 c11 块：引用同一事实源，另加 doctor-lite 2b 未覆盖的顶层 insert 行数断言）。
-import { EXPECTED_INSERT_ROW_IDS, DSH_BUNDLED_INSERT_ROW_NAMES, collectInsertRowIds } from './doctor-lite-core.ts'
+import { EXPECTED_INSERT_ROW_IDS, DSH_BUNDLED_INSERT_ROW_NAMES, collectInsertRowIds, analyzePatchEntries, analyzeWebOverride } from './doctor-lite-core.ts'
 import { collectModuleSpecifiers } from './ast-grep-module-specifiers.mjs'
 
 /** T4-B1b: EXPLICIT runtime shape for the static gates — default 'legacy'
@@ -1716,9 +1717,15 @@ async function run() {
   // id（一个 insert 行塞两个 id 也通过），且 dsh/parser 缺席时 cascade 成 SKIP；
   // 本记录零成本、永远运行，并额外断言 (a) 顶层 patch 条目恰好与期望行数相等
   // （P5-T3 起 = 4：新增 omo-team 行时本条随共享常量自动加严，无需改动本文件
-  // 的断言逻辑）、(b) 每条都是
-  // insert 形态——非 insert 的顶层条目会被 dsh 静默跳过（P-8）、(c) 每行的
-  // `name` 就是 `@oh-my-opendsh/<id>`（2b 只比 id，name 对调它看不见）。只加严，不放松。
+  // 的断言逻辑）、(b) 顶层条目只允许两种形态——插件 insert 行，或**恰一枚**被
+  // doctor-lite-core 严格识别的 web fetch-provider override 行（P7-T5 RULING=B′）。
+  // P-8 的旧措辞「非 insert 顶层条目会被 dsh 静默跳过」范围已在 P7-T5 探针中收窄：
+  // 普通行是「按 id 定向覆盖」，目标不存在（空 profile 根 / 挂新插件）才被跳过；
+  // rc.2 对 bundle 层已存在的 `web` 行覆盖**生效**（probes/REPORT.md §2 实测），
+  // 而 insert 形态反而会与 base 行**并存两行**。所以豁免只给那一行、且由
+  // analyzeWebOverride 反向把守（缺行/漂移/重复/insert 形态的 web 行都红），
+  // 其余非 insert 行照旧报错。
+  // (c) 每行的 `name` 就是 `@oh-my-opendsh/<id>`（2b 只比 id，name 对调它看不见）。只加严，不放松。
   try {
     const cordisRows = await loadYamlDialect(join(REPO_ROOT, 'cordis.yml'))
     const expectedIds = [...EXPECTED_INSERT_ROW_IDS]
@@ -1729,11 +1736,23 @@ async function run() {
     } else {
       const insertEntries = cordisRows.filter((row) => row && Array.isArray(row.insert))
       const observedIds = collectInsertRowIds(cordisRows)
+      // P7-T5 (RULING=B′) — the top-level shape is「5 枚插件 insert 行 + 恰一枚 web fetch-provider
+      // override 行」. The exemption is granted ONLY to the row doctor-lite-core identifies
+      // strictly (id + name + the complete config, values included) — never to the
+      // non-insert form in general, and the exemption is policed from the other side by
+      // analyzeWebOverride: a missing override (default silently back to native `http`),
+      // a drifted config, a duplicated override, or a web row expressed as `insert:`
+      // (measured on rc.2: an inserted web row COEXISTS with the base row) each turn this
+      // gate red. Nothing here loosens the P-8 rule for every other plain row.
+      const shape = analyzePatchEntries(cordisRows)
+      const override = analyzeWebOverride(cordisRows)
+      problems.push(...override.problems)
       if (insertEntries.length !== expectedIds.length) {
         problems.push(`${insertEntries.length} top-level insert entr${insertEntries.length === 1 ? 'y' : 'ies'} (want exactly ${expectedIds.length})`)
       }
-      if (insertEntries.length !== cordisRows.length) {
-        problems.push(`${cordisRows.length - insertEntries.length} top-level entr${cordisRows.length - insertEntries.length === 1 ? 'y is' : 'ies are'} not insert-form (dsh skips those silently, P-8)`)
+      const unexpected = cordisRows.length - insertEntries.length - shape.recognizedOverrides.length
+      if (unexpected !== 0) {
+        problems.push(`${unexpected} top-level entr${unexpected === 1 ? 'y is' : 'ies are'} neither insert-form nor the recognized web fetch-provider override (a plain row only overrides an existing row by id, and dsh skips it when that target is absent — P-8, scope corrected in P7-T5)`)
       }
       if (JSON.stringify(observedIds) !== JSON.stringify(expectedIds)) {
         problems.push(`inserted ids [${observedIds.join(', ')}] (want [${expectedIds.join(', ')}] — mount order)`)
@@ -1759,13 +1778,13 @@ async function run() {
         }
       }
       if (nameProblems.length > 0) problems.push(`insert row id/name mismatch: ${nameProblems.join('; ')}`)
-      passDetail = `${insertEntries.length} insert rows [${observedIds.join(', ')}], mount order, each id ↔ @oh-my-opendsh/<id> (declared dsh-bundled exceptions honoured) — `
-        + 'expectation from doctor-lite-core.EXPECTED_INSERT_ROW_IDS (not restated), plus the top-level entry count and insert-form shape'
+      passDetail = `${insertEntries.length} insert rows [${observedIds.join(', ')}], mount order, each id ↔ @oh-my-opendsh/<id> (declared dsh-bundled exceptions honoured), plus exactly ${shape.recognizedOverrides.length} recognized web fetch-provider override row — `
+        + 'expectation from doctor-lite-core.EXPECTED_INSERT_ROW_IDS and EXPECTED_WEB_OVERRIDE_ROW (not restated), plus the top-level entry count and the two-form shape (P7-T5 RULING=B′)'
     }
     // The NAME is count-derived too: restating "2" here would be a fourth copy
     // of the row count to forget (it went stale the moment P4-T3 added the
     // omo-commands row, while the assertion itself stayed green).
-    results.push(check('c11', `root cordis.yml mounts exactly the ${expectedIds.length} insert rows in EXPECTED_INSERT_ROW_IDS`, problems.length === 0, problems.join('; ') || passDetail))
+    results.push(check('c11', `root cordis.yml mounts exactly the ${expectedIds.length} insert rows in EXPECTED_INSERT_ROW_IDS + exactly one web fetch-provider override row`, problems.length === 0, problems.join('; ') || passDetail))
   } catch (e) {
     results.push(check('c11', 'root cordis.yml mounts exactly the insert rows in EXPECTED_INSERT_ROW_IDS', false,
       `cordis.yml could not be read/parsed: ${String(e.message ?? e)}`))

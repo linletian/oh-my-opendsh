@@ -81,6 +81,7 @@ import {
   collectInsertRowIds,
   collectRowsByName,
   DSH_BUNDLED_INSERT_ROW_NAMES,
+  analyzeWebOverride,
   EXPECTED_INSERT_ROW_IDS,
   expectedDelegationRowContract,
   findRowsById,
@@ -303,18 +304,29 @@ async function checkCordis(cordisPath) {
       analysis.issues,
     )
   }
+  // P7-T5 (RULING=B′): more than one recognized web override would be resolved by
+  // dsh's last-write-wins per row, i.e. the fetch policy decided by patch order —
+  // a silent policy fork, so it fails rather than warns.
+  if (analysis.recognizedOverrides.length > 1) {
+    return check(
+      'cordis',
+      'fail',
+      `cordis.yml carries ${analysis.recognizedOverrides.length} recognized web fetch-provider override rows — the composition states ONE fetch policy; with two, patch order decides it silently`,
+      ['keep exactly one `- id: web` override row (P7-T5 RULING=B′); analyzeWebOverride in scripts/doctor-lite-core.ts names the expectation'],
+    )
+  }
   if (analysis.issues.length > 0) {
     return check(
       'cordis',
       'warn',
-      `cordis.yml parses (${rows.length} top-level entr${rows.length === 1 ? 'y' : 'ies'}, ${analysis.insertForm} insert-form) — ${analysis.issues.length} row${analysis.issues.length === 1 ? '' : 's'} would be silently skipped (P-8)`,
+      `cordis.yml parses (${rows.length} top-level entr${rows.length === 1 ? 'y' : 'ies'}, ${analysis.insertForm} insert-form, ${analysis.recognizedOverrides.length} recognized web override) — ${analysis.issues.length} row${analysis.issues.length === 1 ? '' : 's'} would be silently skipped (P-8: no matching target row by id)`,
       analysis.issues,
     )
   }
   return check(
     'cordis',
     'pass',
-    `cordis.yml parses: ${rows.length} insert-form patch entr${rows.length === 1 ? 'y' : 'ies'} (no silent-skip rows)`,
+    `cordis.yml parses: ${analysis.insertForm} insert-form patch entr${analysis.insertForm === 1 ? 'y' : 'ies'} + ${analysis.recognizedOverrides.length} web fetch-provider override row(s) (no silent-skip rows)`,
   )
 }
 
@@ -387,10 +399,28 @@ async function checkCordisPlugins(cordisPath, check1, check2) {
       ],
     )
   }
+  // P7-T5 (RULING=B′) — the same check owns the ONE non-insert row, because it is
+  // the other half of "what this overlay actually mounts and selects": five plugin
+  // rows plus the `web` fetch-provider override. Missing, drifted, duplicated, or
+  // inserted-as-a-web-row all fail here by name; the default silently reverting to
+  // the rebinding-capable native `http` is the failure mode being guarded.
+  const override = analyzeWebOverride(rows)
+  if (override.problems.length > 0) {
+    return check(
+      'cordis-plugins',
+      'fail',
+      `cordis.yml web fetch-provider override face is wrong: ${override.problems.join('; ')}`,
+      [
+        'expected exactly one non-insert row `- id: web`, name @deepseek-ai/dsh-web, config '
+        + '{searchProvider: deepseek-search-api, fetchProvider: pinned-http} — see EXPECTED_WEB_OVERRIDE_ROW in scripts/doctor-lite-core.ts',
+        'never express it with `insert:` (measured on rc.2: an inserted web row coexists with the base row)',
+      ],
+    )
+  }
   return check(
     'cordis-plugins',
     'pass',
-    `cordis.yml inserts exactly the ${expected.length} plugin rows in mount order: ${expected.join(' + ')}`,
+    `cordis.yml inserts exactly the ${expected.length} plugin rows in mount order: ${expected.join(' + ')} + 1 web fetch-provider override row (P7-T5 RULING=B′)`,
   )
 }
 
