@@ -640,6 +640,33 @@ describe('P7-T4 / MU-1 — memoized close transaction and the recovery face (hos
     expect(interruptOnly.message).toContain('close transaction is NOT replayed')
   })
 
+  it('P7-T4 批3 一致性钉：消息投递账（在途/停滞）不改变拆除形状，拆除也不吞消息行', async () => {
+    // 与 close 账/GAP 臂的**互不干扰**：消息面有自己的在途/停滞账（team-state），
+    // 拆除环有自己的 close 账；两者必须各走各的门——否则一条挂了的消息会把
+    // 精确 dispose 推成整树 drain（或反过来，拆除把停滞行悄悄清掉）。
+    const fixture = await makeFixture(['analyst', 'builder'], { failFirstDispose: { analyst: true } })
+    const { deps, teamRunId, store } = fixture
+    const messageId = '11111111-2222-3333-4444-555555555555'
+    const reserve = await store.reserveMessageDelivery(teamRunId, messageId)
+    expect(reserve.state).toBe('reserved')
+
+    await rejectionOf(executeTeamDelete({ teamRunId }, { agent: fixture.leadAgent, signal: abortSignal }, deps))
+    expect(store.get(teamRunId)!.status).toBe('deleting')
+    expect(store.activationCloseOutcome(teamRunId, 'analyst')).toBe('rejected')
+    expect(await store.messageBudget(teamRunId)).toMatchObject({ inFlight: 1, delivered: 0 })
+
+    const closed = await executeTeamDelete({ teamRunId }, { agent: fixture.leadAgent, signal: abortSignal }, deps) as TeamDeleteResult
+    expect(closed.status).toBe('deleted')
+    // 拆除形状不因消息账改变：绝不整树 drain，句柄各 dispose 恰一次。
+    expect(fixture.drainCalls).toBe(0)
+    expect(fixture.handles.get('analyst')!.invocations()).toBe(1)
+    expect(fixture.handles.get('builder')!.invocations()).toBe(1)
+    // close 账清空，但**消息账不被拆除吞掉**：在途行仍在原地（它只能由原 owner
+    // 的迟到 settle 或 run 目录的清除处理，拆除环无权回收）。
+    expect(store.retainedActivationHandles(teamRunId).size).toBe(0)
+    expect(await store.messageBudget(teamRunId)).toMatchObject({ inFlight: 1, delivered: 0, stalledInFlight: 0 })
+  })
+
   it('close-attempt accounting is process-local: boot rebuild forgets it (no ghost memoized handles across epochs)', async () => {
     const fixture = await makeFixture(['analyst'], { failFirstDispose: { analyst: true } })
     const { deps, teamRunId, store } = fixture

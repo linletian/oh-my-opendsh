@@ -4,7 +4,7 @@
 >
 > **用法**：这是**唯一**记录 Phase 7 进度的地方。每完成一项，勾选并填入真实证据（命令、退出码、关键输出和产物路径）。计划书定义最终交付范围，本清单定义执行顺序和完成判定。
 >
-> **状态**：✅ **已评审修订，4/17 完成（P7-T1/T2/T3/T5）+T4 进行中**。评审报告 8 项发现均已确认并回填本清单。`[ ]` = 未开始 · `[~]` = 进行中 · `[x]` = 完成（证据已填）· ~~删除线~~ = 经决策取消并记录理由。
+> **状态**：✅ **已评审修订，4/17 完成（P7-T1/T2/T3/T5）+T4 两段收口进行中**。评审报告 8 项发现均已确认并回填本清单。`[ ]` = 未开始 · `[~]` = 进行中 · `[x]` = 完成（证据已填）· ~~删除线~~ = 经决策取消并记录理由。
 >
 > **编号**：`P7-T<n>`。工作包归属见计划书 §6；证据默认归档到 `.omo/evidence/p7t<n>/`，真实模型总证据归档到 `.omo/evidence/p7-l2/`。
 >
@@ -33,7 +33,7 @@
 | P7-T1 | 基线复核、运行时选择与最终范围锁定 | [x] | 保持 dsh `0.2.2-rc.2`；PRE-1…7 已回填；ci-local 八门 exit 0 实跑；§6 已锁定 79 条验收 ID；见 T1 证据栏 |
 | P7-T2 | 单产品包装探针与 O3/O5/Q-11/平台/托管/安装依赖裁定 | [x] | 仓库外原型 boot 全绿；O5 零外联+opt-in 实测；六组裁定草稿+业主裁定（macOS 保留并补取证）；见 T2 证据栏 |
 | P7-T3 | c24 child-face 双向对账 | [x] | 计数臂 fail-loud+横幅限定+6 用例+变异有牙；tester 独立攻击 13 例 PASS；双评审双 APPROVE；见 T3 证据栏 |
-| P7-T4 | MU-1 dispose、Team 消息投递终态与 Team 回归 | [~] | MU-1 段收口（真机探针+三态恢复+两轮评审修复）；消息投递终态段未开始；见 T4 证据栏 |
+| P7-T4 | MU-1 dispose、Team 消息投递终态与 Team 回归 | [~] | MU-1 段+消息投递终态+三项裁定收口（两段各自双 APPROVE）；完整真机三联链按 TEAM-3 归属移交 T13/T14；见 T4 证据栏 |
 | P7-T5 | SSRF DNS rebinding 终态 | [x] | 同址核心+provider+统一默认（仲裁 B′）；私网零到达；7 项评审发现闭环；47/47 e2e 三次独立全绿；见 T5 证据栏 |
 | P7-T6 | 生产 release artifact、构建器与候选准备基础 | [ ] | 待填 |
 | P7-T7 | 完整插件安装器与迁移/回滚 | [ ] | 待填 |
@@ -197,7 +197,12 @@
 - **独立复测**（tester）：PASS——458 tests exit 0、typecheck/host tsc 0、语义逐条核（[2,2]→[1,1]+recovered=对齐真机而非放松，对照 raw LEG-C）、独立变异（恢复臂退化 ⇒ 4 failed；判据退化 ⇒ 1 failed）。raw=p7t4/t/。
 - **双评审与两轮修复**：R1/R2 首轮双 APPROVE（R2 携 1 MEDIUM+4 LOW、R1 携 1 MINOR+3 LOW）；仲裁判定 A1–A5 有效/A6 驳回/A4 语义裁定"无行=cold"；修复轮 1（A1–A5，463 tests）；R1 delta 复审 REQUEST_CHANGES 揭出 D1（MAJOR：fulfilled 退账后跨轮误判 GAP 候选触发整树 drain——假 GAP，有三轮探针日志），仲裁判 VALID，修复轮 2（fulfilled 臂仅逻辑跳过+句柄/结局留账+删单项 retire API+整 run 无 fault 统一 forget+跨轮钉 drain 恒 0，464 tests，MUT-E 复现 D1 形 5 failed 红）；第 2 轮 delta 双 APPROVE；残留 2 条纯措辞 INFO 由 builder 微修（rowPresent 分述+腿标题），主线程核收。raw=r1-review/、r2-review/、arbiter/、b3–b5/。
 - **最终门（主线程，合并树含 T5 改动）**：`pnpm typecheck` exit 0；`pnpm test:e2e` 全量 **47 total/47 pass/0 skipped/0 red exit 0**（16:17–16:30，raw=/tmp/p7-e2e-final.log 转存）；全仓 vitest 115 files/2606 passed（b5）。
-- **移交（T4 剩余段与后续）**：①消息投递终态（P7-T4 做什么 4–6）未开始；②真机 studio2207 席"故障→恢复→再委派"三联轴与 LEG G（reserved 既有本地 id 探针形状）移交批3/T14；③全量 ci-local 八门移交 T14。
+- **批3 消息投递终态（做什么 4–6 收口）**：真机探针实锤 rc.2 `sendMessage` 无幂等键/fencing/去重（N1 幂等键不生效且宿主自铸 id、N2 同内容双收 inbox nextStep 3→5、N5 dispose 后投递仍成功并复活 running 行 ⇒ 拆除纪律"先关投递门再 dispose"）——无原生接缝可采；成功路径停滞具名告警补齐代码面（`AUDIT WARNING … PRESUMES a dead sender, it does not prove one … NOT auto-reclaimed … MAY or MAY NOT have landed` + `stalled-audit` 日志，note 进工具 output required 面=模型可见）；终态矩阵落钉（重启不交权/重启+TTL⇒quarantined 且名额仍占/时钟两向/满载第三路/停滞前后同 id 零 native/消息账与 close 账 GAP 臂互不干扰 drain=0），vitest 471→473；followup 文档状态更新。
+- **三项裁定（业主授权仲裁代裁，2026-12-15，RULING-DELIVERY.md）**：D-A=ACCEPT（三条 best-effort 合同正式登记：同 id 仅触达宿主前防重/可能漏投不宣称送达/跨 id 可能重复；非 exactly-once 非 at-least-once；"成功返回只表示本次宿主调用被接受"）；D-B=C1（停滞行仅原 owner 同 token 迟到 settle 可取回，否则 team_delete；C2 清账工具面未授权将来另裁；C3 upstream 需求不执行——业主原则不介入只记录）；D-C=KEEP（P8 保持 OPEN：宿主机时钟回拨使停滞对告警与 stalledInFlight 双双失明、前跳提前封存；T16 user-guide 运维章须复述，移交标记已登记）。
+- **批4**：裁定登记落地（followup 文档 +30/−2 零代码零判据差量）；真机三联轴未闭合——插件纤维非生产 team 工具合法驱动面（roster-seats.ts:74-83 恒传 agentPreset + 宿主 child-agent.ts:193-195 在 childCtx get('agentPresets')，插件 boot 纤维无该服务且 `ctx.agent.subagents` 被拒），**按 §6 注册表 TEAM-3 归属（T4/T14）移交 e2e 车道至 T13/T14**；T8 侧证"拆除后同一 lead 可再委派"（新本地 child+dispose 无错）；LEG G 未定（须模型纤维复探，移交）。
+- **批5 收口修复（第 4 轮 delta 双 APPROVE）**：F1 审计读 try/catch（预算读抛错 ⇒ 具名 warn + note 无 clause + 成功主结果照常返回，重投窗口仍封死，MUT-F1 红）；H2 外来 token 无操作腿（按代码真实形状）；M3 文档"三种答复都不表示本次调用完成投递"口径统一；证据索引订正（b6 6 腿/b7 child id a32fe33e/锚点 560-567）；最终 omo-team 20 files/473 passed、全仓 2623 passed、typecheck=0、docs 12/12。
+- **最终门（主线程，批5 后最终树）**：全量 e2e **47 total/47 pass/0 skipped/0 red exit 0**（raw=`.omo/evidence/p7t4/final-e2e-delivery.log`）。
+- **T4 完成判定剩余未闭合（如实）**：①真机"首次 dispose reject → 恢复 → 拆除成功 → 再委派"完整链——真机侧已取得首败身份/闭闸/恢复面/再委派分段证据（b2/b7），完整链按 TEAM-3 归属在 e2e 车道由 T13/T14 承接；②LEG G reserved 既有本地 id 形状复探（T13/T14）；③studio2207 真模型三联轴（T14/T15）。
 
 **依赖**：P7-T1。**量级**：2–3 天。
 
