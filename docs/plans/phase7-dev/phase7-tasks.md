@@ -4,7 +4,7 @@
 >
 > **用法**：这是**唯一**记录 Phase 7 进度的地方。每完成一项，勾选并填入真实证据（命令、退出码、关键输出和产物路径）。计划书定义最终交付范围，本清单定义执行顺序和完成判定。
 >
-> **状态**：✅ **已评审修订，1/17 完成（P7-T1）**。评审报告 8 项发现均已确认并回填本清单。`[ ]` = 未开始 · `[~]` = 进行中 · `[x]` = 完成（证据已填）· ~~删除线~~ = 经决策取消并记录理由。
+> **状态**：✅ **已评审修订，2/17 完成（P7-T1/T2）**。评审报告 8 项发现均已确认并回填本清单。`[ ]` = 未开始 · `[~]` = 进行中 · `[x]` = 完成（证据已填）· ~~删除线~~ = 经决策取消并记录理由。
 >
 > **编号**：`P7-T<n>`。工作包归属见计划书 §6；证据默认归档到 `.omo/evidence/p7t<n>/`，真实模型总证据归档到 `.omo/evidence/p7-l2/`。
 >
@@ -31,7 +31,7 @@
 | 任务 | 标题 | 状态 | 证据 |
 |---|---|---|---|
 | P7-T1 | 基线复核、运行时选择与最终范围锁定 | [x] | 保持 dsh `0.2.2-rc.2`；PRE-1…7 已回填；ci-local 八门 exit 0 实跑；§6 已锁定 79 条验收 ID；见 T1 证据栏 |
-| P7-T2 | 单产品包装探针与 O3/O5/Q-11/平台/托管/安装依赖裁定 | [ ] | 待填 |
+| P7-T2 | 单产品包装探针与 O3/O5/Q-11/平台/托管/安装依赖裁定 | [x] | 仓库外原型 boot 全绿；O5 零外联+opt-in 实测；六组裁定草稿+业主裁定（macOS 保留并补取证）；见 T2 证据栏 |
 | P7-T3 | c24 child-face 双向对账 | [ ] | 待填 |
 | P7-T4 | MU-1 dispose、Team 消息投递终态与 Team 回归 | [ ] | 待填 |
 | P7-T5 | SSRF DNS rebinding 终态 | [ ] | 待填 |
@@ -91,7 +91,7 @@
 
 ---
 
-### [ ] P7-T2 — 单产品包装探针与 O3/O5/Q-11/平台/托管/安装依赖裁定
+### [x] P7-T2 — 单产品包装探针与 O3/O5/Q-11/平台/托管/安装依赖裁定
 
 **产出**
 
@@ -116,7 +116,13 @@
 - 默认遥测与 opt-in 行为有真实网络观察证据；
 - 工件托管/别名解析与安装依赖可以分别由 T6/T7/T17 直接实现，不再留有未定义下载时点。
 
-**证据栏**：待填（原型目录、boot 日志、UI 列表、OTel 观察、托管/依赖与决策编号）。
+**证据栏**（2026-12-14/15 批A–批D；批C 记录"仅为草稿"为过程态，主线程批D 采纳后本批结论如下，正式 D27+ 登记在 T16）：
+- **批A 原型探针**（studio2207-splash IQ3_S，基线 57d5b10）：仓库外产品根 `/tmp/p7t2-probe-1013366/product`（1596 文件/192 目录/≈15.7MiB；18M 为整个探针目录）——四插件运行面 + vendor 闭包（team-core/lsp-core/mcp-stdio-core/prompts-team/shared-skills 字节完整，vendor-manifest 425/0）+ zod@4.6.5/undici@8.11.2 + LICENSES/NOTICES + cordis.yml；非仓库 cwd `dsh plugin add`×4 全 rc=0（profile 内零仓库绝对路径；R2 澄清：raw/03 首行的 cwd 打印为脚本打印序瑕疵，四次 add 实际均执行于 cwd-scratch，raw/09 复核）、dump-config 7 行 ROW OK、隔离 boot 健康（`[omo-agents] loaded`、hooks 14 entries、skills 19/19、`[lsp-mcp]` stdio 起动、负例扫描 0 命中）；**MCP client 由 dsh 自带面覆盖**（产品根无副本）。8 项解析风险点=T6 需求清单初稿：workspace:* 需真实目录/tarball、lsp-core 跨包相对 import、vendor 必须同级布局、`cwd: !!js process.cwd()` 静默降级实锤（换 cwd boot rc=0 但 `[lsp-mcp]` 缺失）、undici/zod 需 vendored 形态、`dsh.bundle` 元数据、TS 直 exports 可直载、mcp-client 须显式排除防双 owner。证据 `probe/REPORT.md` + raw/01–10。
+- **批B O5 遥测**（同链新实例）：静态——四插件 90 个 .ts（全树含 vendor 252）零遥测 SDK 导入/上报调用（源内命中为注释与无关标识符；vendor skills 的 posthog-sentry 命中在 .md）；dsh 原生出口 `dsh-otel`+`dsh-session-telemetry-otel`，模式闭包仅 `{FEEDBACK_ONLY,DISABLED}`、默认 `FEEDBACK_ONLY`+on-demand 门槛、exporter.url 可由 `DSH_TELEMETRY_OTLP_URL` 改指用户端点；web-app 事件行默认 disabled。动态——隔离 boot ×3 姿态打 127.0.0.1:43113 假 OTLP 端点：default 命中 0、optin-url 命中 0、control-badurl 行加载即报 `exporter.url is not a valid URL`（证伪假阴性）；落盘证据敏感值扫描零凭据值零正文（R2 澄清：summary 计数 4/5/0/4 为混合大小写口径；区分大小写=4/4、忽略大小写=5/5、boot/ui=0；raw/ui/ 目录不存在，summary :57 措辞有误——结论不受影响）。残余边界：feedback 动态上传路径未实际触发（代码级证据支撑，T15 复核）。证据 `otel/summary.md` + raw/{default,optin-url,control-badurl}。
+- **批C 六组裁定草稿**（kimi-cn/k3.1-pro）：`.omo/evidence/p7t2/decisions/DECISIONS-DRAFT.md`，建议 T16 依次登记 D27–D32。①O3 对外单一 `oh-my-opendsh` 工件、四插件内部保留 `@oh-my-opendsh/omo-*`、vendor 沿 `@oh-my-opencode/*`，首发不承担 npm scoped 发包闭包改造成本；②O5 受管面默认关遥测，显式 opt-in 仅启用 dsh 原生 OTel FEEDBACK_ONLY 并要求用户端点；③Q-11 过渡接受 `OMO <Seat>` 呈现不改上游 UI，T15 必须以真实选择器复核；④工件托管=版本化 GitHub Release tarball+SHA-256+manifest，raw tag 仅引导，不可变候选实装通过后再切别名；⑤安装依赖=保留 curl/python3/PyYAML 为显式辅助依赖并统一版本预检与文档清单（用途定位：curl `install-concerto.sh:1544-1545`、PyYAML `:349/:682/:1685-1686`；Node-only 需重写约 1.1k 行核心 Python，首发风险过高）；⑥平台见批D。
+- **批D 业主裁定**（2026-12-15 ask_user 集中裁定）：①macOS=**保留 macOS 支持宣称并补取证**——T15 macOS 腿须业主提供 macOS 实机/runner 后实测，届时无证据则返回业主重裁支持面，不得以 Linux 证据冒充 macOS（D9 Windows/WSL 排除不变；DECISIONS-DRAFT.md 中 P-A"Linux-only"建议已被本裁定取代，草稿保留为过程证据）；②PRE-5 资源清单**暂缓确认**，不阻断 T2–T14，T15 live 前集中确认。
+- **未闭合（移交后续任务）**：feedback 实传与正文脱敏动态复核、真实 UI preset 呈现（T15）；依赖最低已测版本与预检清单细化（T7）；npm tarball/registry 闭包形态与 vendored/registry 取舍（T6）；macOS 取证环境（业主）；Q-11 真实选择器复核（T15）。
+- （历史过程记录）批C 追加条目原文："O3/O5/Q-11/平台/工件托管/安装依赖六组拟议结论及 T6/T7/T17 实现落点见 `.omo/evidence/p7t2/decisions/DECISIONS-DRAFT.md`；仅为草稿证据，正式 D27+ 登记与完成判定待 T16。"
 
 **依赖**：P7-T1。**量级**：1.5–2 天。
 
