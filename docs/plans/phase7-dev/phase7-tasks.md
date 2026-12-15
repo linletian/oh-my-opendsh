@@ -4,7 +4,7 @@
 >
 > **用法**：这是**唯一**记录 Phase 7 进度的地方。每完成一项，勾选并填入真实证据（命令、退出码、关键输出和产物路径）。计划书定义最终交付范围，本清单定义执行顺序和完成判定。
 >
-> **状态**：✅ **已评审修订，2/17 完成（P7-T1/T2）**。评审报告 8 项发现均已确认并回填本清单。`[ ]` = 未开始 · `[~]` = 进行中 · `[x]` = 完成（证据已填）· ~~删除线~~ = 经决策取消并记录理由。
+> **状态**：✅ **已评审修订，3/17 完成（P7-T1/T2/T3）**。评审报告 8 项发现均已确认并回填本清单。`[ ]` = 未开始 · `[~]` = 进行中 · `[x]` = 完成（证据已填）· ~~删除线~~ = 经决策取消并记录理由。
 >
 > **编号**：`P7-T<n>`。工作包归属见计划书 §6；证据默认归档到 `.omo/evidence/p7t<n>/`，真实模型总证据归档到 `.omo/evidence/p7-l2/`。
 >
@@ -32,7 +32,7 @@
 |---|---|---|---|
 | P7-T1 | 基线复核、运行时选择与最终范围锁定 | [x] | 保持 dsh `0.2.2-rc.2`；PRE-1…7 已回填；ci-local 八门 exit 0 实跑；§6 已锁定 79 条验收 ID；见 T1 证据栏 |
 | P7-T2 | 单产品包装探针与 O3/O5/Q-11/平台/托管/安装依赖裁定 | [x] | 仓库外原型 boot 全绿；O5 零外联+opt-in 实测；六组裁定草稿+业主裁定（macOS 保留并补取证）；见 T2 证据栏 |
-| P7-T3 | c24 child-face 双向对账 | [ ] | 待填 |
+| P7-T3 | c24 child-face 双向对账 | [x] | 计数臂 fail-loud+横幅限定+6 用例+变异有牙；tester 独立攻击 13 例 PASS；双评审双 APPROVE；见 T3 证据栏 |
 | P7-T4 | MU-1 dispose、Team 消息投递终态与 Team 回归 | [ ] | 待填 |
 | P7-T5 | SSRF DNS rebinding 终态 | [ ] | 待填 |
 | P7-T6 | 生产 release artifact、构建器与候选准备基础 | [ ] | 待填 |
@@ -130,7 +130,7 @@
 
 ## WP-1 Phase 6.5 遗留硬化
 
-### [ ] P7-T3 — c24 child-face 双向对账
+### [x] P7-T3 — c24 child-face 双向对账
 
 **产出**
 
@@ -150,7 +150,14 @@
 - 额外第二个 `writeFileSync` 不再能带着合法声明漏过；
 - `node scripts/verify-concerto-static.mjs` 与受影响 vitest 全绿。
 
-**证据栏**：待填（变异前后日志、static/vitest 退出码、修复 commit）。
+**证据栏**（2026-12-15 批1 builder + 批2 tester + 双评审，R2 首轮 APPROVE 含 4 项非阻塞发现、banner 定点修复后 delta 双 APPROVE）：
+- **实现**（批1 builder，studio2207-splash IQ3_S，基线 3f48b26）：`scripts/verify-concerto-static.mjs`——内联 `stripJs`/`bodyOf` 上提为纯导出 `stripJsComments`/`jsFunctionBody`，新增 `c24ChildLiftWriteFace(body, fixtureName)`；识别形 body 去注释后 `writeFileSync(` 计数 >1 → 向既有 `c24Problems` 具名 fail-loud（无新门，census 仍 44）；PASS banner 改"仅已识别写形双向"并逐 body 打印计数；`tests/omo-agents/gate-static-face.ts` 三导出进类型面 + REQUIRED_EXPORTS；`tests/omo-agents/concerto-static-child-preset.test.ts` 新 6 用例（正例+负例①额外第二写②识别外 toolFsRow 改写③注释伪装④丢写+非 child-face 不误判+LIVE PIN 钉计数臂为 ACTIVE 代码）。
+- **自测**（批1，raw=b1/）：static 44/44 exit 0（改前后同）；`pnpm vitest run tests/omo-agents` 25 files/646 passed exit 0；typecheck exit 0；docs 门 12/12；变异证明——注入第二写后 static 43/44 exit 1（c24 具名"performs 2 writeFileSync call(s)"）+ vitest 1 failed（LIVE PIN 红），还原后恢复绿（drive.mjs sha 与基线一致）。
+- **独立复测**（批2 tester，raw=b2/）：VERDICT=PASS——44/44、646、typecheck 独立复跑一致；独立攻击 13 例（合法形恰 1 写/第二写红/注释伪装不误报/丢写红/非 child-face 不误判）全部符合预期；LIVE fixture 独立 grep 恰 1 处非注释 `writeFileSync(`（drive.mjs:17772）；删除行逐条核对未放宽既有断言。
+- **双评审**：R1（opencode-go/deepseek-v4.1-flash）APPROVE + R2（minimax-cn/MiniMax-M3.1-Flash）APPROVE——R2 门级变异 8 轮（G1/G5 第二写与 helper 内写红、G2/G3 注释不误报、G4 丢写红、G7 注释整体 lift 失败闭合、G6 appendFileSync 与披露残余一致）+ 单测有牙 4 轮变异（停用计数臂/破坏识别臂/去注释失效/不消费 problems 各自红）；首轮共同发现 banner 措辞过宽（其他拼法声明+gate 3 未验证预测）→ builder 定点修复两句后双方 delta 复审 APPROVE（raw=r1-review/、r2-review/、b3/）。
+- **披露残余**（banner 内 + 本栏）：①计数臂只枚举 `writeFileSync(` 字面——`appendFileSync`/`writeFile`/`createWriteStream`/`openSync`/helper 间接写不计数（fail-open 残余，gate 3 是否暴露=UNVERIFIED）；②字符串/模板字面量内的 `writeFileSync(` 会被计数（误红方向=fail-closed）；③"SECOND write anywhere"句由同 banner 的 NOT-counted 限定句收窄（R1 delta 记录）。
+- **过程澄清**：tester 攻击脚本 A3c（整段 lift 只在注释里，计数臂静默、由无写臂 :3819–3820 闭合）按 strict 判定 exit=1，为已披露观察项而非判据失败（R2-F3）。
+- **台账联动**：phase6.5-tasks.md"保留登记随 Phase 7"c24 条目已加已闭合限定语（历史原文保留）。
 
 **依赖**：P7-T1。**量级**：0.5 天。
 

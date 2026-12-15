@@ -14,6 +14,11 @@
 // table (`CLASS_TOOL_FS_CONFIG`), the roster's own `allowTools`, and
 // `DELEGATION_TOOL_NAMES`.
 //
+// P7-T3 added a second family: the c24 child-lift write-face accounting
+// (`gate.c24ChildLiftWriteFace` + its two hoisted source readers) — synthetic
+// bodies here prove the F-1 count arm has teeth, and the live pin re-reads the
+// real drive.mjs fixture through the same function.
+//
 // THE TWO DoD NEGATIVES (task T5 完成判定, gate-6 side — B1 covered doctor-lite):
 //   ① 新形 persona 加回委派行 → red  (both on a tampered definition AND on a
 //      /tmp copy of the REAL template with one line re-added),
@@ -290,6 +295,115 @@ describe('T5-B2-O02 — shape dispatch is fail-loud (three states, no silent gua
     // above is the row's doing, not the label arm being unconditionally hot.
     const clean = [{ id: 'tool-subagent-explore', name: '@deepseek-ai/dsh-tool-subagent', config: { toolName: 'explore', agentPreset: 'omo-explore' } }]
     expect(gate.newShapeAgentPresetProblems(clean, 'child-preset')).toEqual([])
+  })
+})
+
+// ── P7-T3 — c24's child-lift write-face count arm (p65t12b/del-r2 F-1) ─────
+//
+// THE GAP THIS CLOSES. The review measured mutation A′: a legal child-lift plus a
+// SECOND, undeclared child-face `writeFileSync` stayed 44/44 GREEN — c24's
+// recognition arm matched the exact worker-lift spelling and therefore waved the
+// ride-along write through, while its banner claimed reconciliation "in both
+// directions". The counting criterion now lives in the gate as the exported pure
+// function `c24ChildLiftWriteFace`, so the negatives below exercise the SAME code
+// c24 runs (no e2e scenario is booted or touched).
+describe('P7-T3 · c24 child-lift write-face accounting (F-1 reversal)', () => {
+  /** A body in the recognised child-lift shape; `extra` rides along after the lift. */
+  const liftBody = (extra = '') => `
+  const childPresetsCopy = join(pluginCopyDir(sandbox), 'src', 'child-presets.ts')
+  const tsText = readFileSync(childPresetsCopy, 'utf8')
+  const tsAnchor = "    toolFsRow(entry.class),"
+  if (tsText.split(tsAnchor).length - 1 !== 1) {
+    throw new Error('the sandbox copy must carry the anchor exactly once')
+  }
+  writeFileSync(childPresetsCopy, tsText.replace(tsAnchor,
+    "    toolFsRow(entry.id === 'prometheus' ? 'worker' : entry.class),"))
+${extra}
+  return [{ row: PROMETHEUS_ROW_ID, key: 'toolFilter.deny', after: null }]
+`
+
+  it('POSITIVE — the recognised lift shape yields exactly one reconcilable write', () => {
+    const face = gate.c24ChildLiftWriteFace(liftBody(), 'enablePrometheusWriteTools')
+    expect(face.problems, face.problems.join(' | ')).toEqual([])
+    expect(face.writeSyncCount).toBe(1)
+    expect(face.writes).toEqual([{ key: 'toolFilter.deny', after: null }])
+  })
+
+  it('NEGATIVE ① — a second `writeFileSync` riding the recognised lift is RED by count', () => {
+    const body = liftBody("  writeFileSync(childPresetsCopy, tsText.replace('applyPatch: false', 'applyPatch: true'))")
+    const face = gate.c24ChildLiftWriteFace(body, 'enablePrometheusWriteTools')
+    // The review's mutation A′, verbatim in shape: 2 writes, only the pair is
+    // reconcilable — so it must fail LOUD, naming the count, not ride the lift.
+    expect(face.writeSyncCount).toBe(2)
+    expect(face.problems.join(' | ')).toMatch(/2 `writeFileSync\(` call\(s\)/)
+    expect(face.problems.join(' | ')).toMatch(/1 further write\(s\) in that body ride the recognised pair undeclared/)
+    // Still exactly ONE recognised write for the reconciliation arm — the count arm
+    // reports, it does not invent a second reconcilable write.
+    expect(face.writes).toEqual([{ key: 'toolFilter.deny', after: null }])
+  })
+
+  it('NEGATIVE ② — a toolFsRow lift re-pointed off the recognised spelling is RED', () => {
+    for (const tampered of [
+      // worker → builder (a different knob face, same shape otherwise)
+      liftBody().replace("'prometheus' ? 'worker' : entry.class", "'prometheus' ? 'builder' : entry.class"),
+      // the anchor itself moved off `entry.class`
+      liftBody().replace('toolFsRow(entry.class),', 'toolFsRow(entry.role),'),
+    ]) {
+      const face = gate.c24ChildLiftWriteFace(tampered, 'enablePrometheusWriteTools')
+      expect(face.problems.join(' | ')).toMatch(/without the exact recognised worker-lift spelling/)
+      expect(face.writes).toEqual([])
+    }
+  })
+
+  it('NEGATIVE ③ — a comment-disguised write is neither counted nor faked as red', () => {
+    // Same write, commented out (line and block form): the accounting runs over
+    // DE-COMMENTED text, so a comment is never a write…
+    for (const disguised of [
+      "  // writeFileSync(childPresetsCopy, tsText.replace('applyPatch: false', 'applyPatch: true'))",
+      "  /* writeFileSync(childPresetsCopy, tsText.replace('applyPatch: false', 'applyPatch: true')) */",
+    ]) {
+      const face = gate.c24ChildLiftWriteFace(liftBody(disguised), 'enablePrometheusWriteTools')
+      expect(face.writeSyncCount, 'a commented write must not count as a write').toBe(1)
+      expect(face.problems, face.problems.join(' | ')).toEqual([])
+      // …and un-commenting that very line reddens it — the green above is the
+      // comment's doing, not an arm that is off.
+      const real = gate.c24ChildLiftWriteFace(liftBody(disguised.replace(/^\s*(?:\/\/|\/\*|\*\/)\s*/g, '')), 'x')
+      expect(real.writeSyncCount).toBe(2)
+      expect(real.problems.join(' | ')).toMatch(/2 `writeFileSync\(` call\(s\)/)
+    }
+  })
+
+  it('NEGATIVE ④ — a lift that lost its write is RED, and an unrelated body stays quiet', () => {
+    // The lift is spelled, the write is gone → unrecognized child-face shape, loud.
+    const noWrite = liftBody().replace(/\n\s*writeFileSync\(childPresetsCopy, tsText\.replace\(tsAnchor,\n\s*"    toolFsRow\(entry\.id === 'prometheus' \? 'worker' : entry\.class\),"\)/, '')
+    expect(noWrite).not.toContain('writeFileSync')
+    const face = gate.c24ChildLiftWriteFace(noWrite, 'enablePrometheusWriteTools')
+    expect(face.writeSyncCount).toBe(0)
+    expect(face.problems.join(' | ')).toMatch(/without the exact recognised worker-lift spelling/)
+    // Non-vacuous in the other direction: a fixture that never touches the child
+    // face is not judged by this arm at all (it is judged by the splice/lines arms).
+    const elsewhere = gate.c24ChildLiftWriteFace("  lines[3] = '        maxDepth: 2'\n  return [{ row: R, key: 'maxDepth', after: '2' }]", 'other-fixture')
+    expect(elsewhere.problems).toEqual([])
+    expect(elsewhere.writeSyncCount).toBe(0)
+  })
+
+  it('LIVE PIN — the REAL e2e fixture body passes the same accounting, and the count arm is ACTIVE in the gate source', () => {
+    // The drive.mjs fixture is not booted here; it is READ, exactly as c24 reads
+    // it, and judged by the same exported function. Inject a second child-face
+    // write into that fixture and THIS test reddens alongside the static gate.
+    const driveSrc = readFileSync(join(REPO_ROOT, 'tests', 'e2e', 'drive.mjs'), 'utf8')
+    const body = gate.jsFunctionBody(gate.stripJsComments(driveSrc), 'enablePrometheusWriteTools')
+    expect(body, 'c24 could not locate the enablePrometheusWriteTools body').not.toBeNull()
+    const face = gate.c24ChildLiftWriteFace(body!, 'enablePrometheusWriteTools')
+    expect(face.problems, face.problems.join(' | ')).toEqual([])
+    expect(face.writeSyncCount, 'the live child-lift fixture must perform exactly one writeFileSync').toBe(1)
+    expect(face.writes).toEqual([{ key: 'toolFilter.deny', after: null }])
+    // The count arm must be an ACTIVE statement in the gate, never a commented-out
+    // token (same discipline as the NG01/SHAPE-MARKER pins above).
+    const gateSrc = readFileSync(join(REPO_ROOT, 'scripts', 'verify-concerto-static.mjs'), 'utf8')
+    expect(/^[ \t]*if \(writeSyncCount > 1\) \{$/m.test(gateSrc), 'the >1 count arm must be active code').toBe(true)
+    expect(/^[ \t]*c24Problems\.push\(\.\.\.childFace\.problems\)$/m.test(gateSrc), 'c24 must consume the accounting problems').toBe(true)
+    expect(gateSrc).toMatch(/writeSyncCount > 1/)
   })
 })
 

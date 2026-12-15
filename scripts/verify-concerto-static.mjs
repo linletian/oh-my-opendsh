@@ -1069,6 +1069,116 @@ const C10_NAMES = new Map(C10_ASSERTIONS)
 // Exported so the census companion test pins the list by name.
 export const C10_RETIRED_IDS = Object.freeze(['c10.3', 'c10.4', 'c10.5', 'c10.6', 'c10.8'])
 
+// ══ P7-T3 — c24's fixture-source readers and the child-lift write-face audit ══
+//
+// HOISTED OUT OF c24 as pure exports (no fs, no globals) so the gate's judgement
+// and the vitest face in `tests/omo-agents/concerto-static-child-preset.test.ts`
+// are literally the SAME code — the T5-B2 same-code discipline, applied to c24
+// after p65t12b/del-r2 F-1 measured that "legal lift + a second undeclared write"
+// stayed 44/44 GREEN with nothing but the static gate to catch it.
+//   · stripJsComments — de-commenting, run BEFORE any structural read: a comment
+//     can never satisfy a check and can never be counted as a write;
+//   · jsFunctionBody — the brace/string-matched body c24 reads a fixture through;
+//   · c24ChildLiftWriteFace — the child-face write accounting for ONE fixture
+//     body: recognised worker-lift pair → one reconcilable write; unrecognised
+//     child-face spelling → LOUD; recognised body with a SECOND `writeFileSync(`
+//     → LOUD with the count named (the F-1 reversal).
+
+/** Strip line and block comments; string contents are never touched. */
+export function stripJsComments(src) {
+  let out = ''
+  let quote = null
+  let inBlock = false
+  for (let k = 0; k < src.length; k += 1) {
+    const ch = src[k]
+    const next = src[k + 1]
+    if (inBlock) {
+      if (ch === '*' && next === '/') { inBlock = false; k += 1 }
+      else if (ch === '\n') out += '\n'
+      continue
+    }
+    if (quote !== null) {
+      out += ch
+      if (ch === '\\') { out += next ?? ''; k += 1 }
+      else if (ch === quote) quote = null
+      continue
+    }
+    if (ch === '/' && next === '*') { inBlock = true; k += 1; continue }
+    if (ch === '/' && next === '/') {
+      while (k < src.length && src[k] !== '\n') k += 1
+      out += '\n'
+      continue
+    }
+    if (ch === '"' || ch === "'" || ch === '`') quote = ch
+    out += ch
+  }
+  return out
+}
+
+/** The `{ … }` body of `function name(` — string-aware brace matching, or null. */
+export function jsFunctionBody(src, name) {
+  const start = src.indexOf(`function ${name}(`)
+  if (start < 0) return null
+  const open = src.indexOf('{', start)
+  if (open < 0) return null
+  let depth = 0
+  let quote = null
+  for (let k = open; k < src.length; k += 1) {
+    const ch = src[k]
+    if (quote !== null) {
+      if (ch === '\\') k += 1
+      else if (ch === quote) quote = null
+      continue
+    }
+    if (ch === '"' || ch === "'" || ch === '`') { quote = ch; continue }
+    if (ch === '{') depth += 1
+    else if (ch === '}') {
+      depth -= 1
+      if (depth === 0) return src.slice(open + 1, k)
+    }
+  }
+  return null
+}
+
+/**
+ * c24's child-carrier-LIFT accounting for ONE fixture body (the body may arrive
+ * raw — it is de-commented here, so a comment-disguised write counts as nothing).
+ * Returns `{ problems, writes, writeSyncCount }`:
+ *  · the EXACT worker-lift spelling (`toolFsRow(entry.class)` → `entry.id ===
+ *    'prometheus' ? 'worker' : entry.class`, written by a replace()+writeFileSync
+ *    pair) contributes the single write c24 can reconcile 1:1 — `toolFilter.deny
+ *    → null`. This recognition arm is byte-for-byte the T12b-B1e one;
+ *  · P7-T3 (F-1 reversal): inside a RECOGNISED body every `writeFileSync(` is
+ *    enumerated, and a count > 1 is LOUD — the extra child-face write cannot
+ *    ride the recognised pair undeclared;
+ *  · a body that touches the child face without the exact spelling stays LOUD
+ *    (unchanged), which is also what reddens a lift that lost its write.
+ * RESIDUAL BOUNDARY, stated not pretended away: the enumeration is the
+ * `writeFileSync(` literal over the de-commented body, so a second write spelled
+ * `appendFileSync`/`writeFile`/`createWriteStream`/`openSync`, or performed
+ * inside a helper the fixture calls, is NOT counted here.
+ */
+export function c24ChildLiftWriteFace(body, fixtureName) {
+  const clean = stripJsComments(body)
+  const writeSyncCount = (clean.match(/writeFileSync\s*\(/g) ?? []).length
+  const touchesChildFace = /child-presets\.ts/.test(clean)
+  const recognised = touchesChildFace
+    && writeSyncCount > 0
+    && /toolFsRow\(entry\.class\)/.test(clean)
+    && /entry\.id === 'prometheus' \? 'worker' : entry\.class/.test(clean)
+  const problems = []
+  const writes = []
+  if (recognised) {
+    writes.push({ key: 'toolFilter.deny', after: null })
+    if (writeSyncCount > 1) {
+      problems.push(`fixture \`${fixtureName}\` performs ${writeSyncCount} \`writeFileSync(\` call(s) in a recognised child-lift body — c24 reconciles ONLY the exact replace()+writeFileSync worker-lift pair against the declared \`toolFilter.deny → null\`, so ${writeSyncCount - 1} further write(s) in that body ride the recognised pair undeclared and uncompared — declare every write or split the fixture (p65t12b/del-r2 F-1)`)
+    }
+  } else if (touchesChildFace && (writeSyncCount > 0 || /toolFsRow\(/.test(clean))) {
+    problems.push(`fixture \`${fixtureName}\` touches child-presets.ts / toolFsRow without the exact recognised worker-lift spelling — an unrecognized child-face write cannot be reconciled against a declaration`)
+  }
+  return { problems, writes, writeSyncCount }
+}
+
 async function run() {
   const results = []
   let agentRows = null
@@ -3495,36 +3605,10 @@ async function run() {
     if (!/declaredSandboxEdits\(\s*def,\s*def\.augmentMaterialized\(sandbox\)\s*\)/.test(c24Drive)) {
       c24Problems.push('tests/e2e/drive.mjs no longer CAPTURES the return value of `def.augmentMaterialized(sandbox)` through `declaredSandboxEdits` — the edit would be undeclared again')
     }
-    // Comment-free source, so a comment can never satisfy a structural check.
-    const stripJs = (src) => {
-      let out = ''
-      let quote = null
-      let inBlock = false
-      for (let k = 0; k < src.length; k += 1) {
-        const ch = src[k]
-        const next = src[k + 1]
-        if (inBlock) {
-          if (ch === '*' && next === '/') { inBlock = false; k += 1 }
-          else if (ch === '\n') out += '\n'
-          continue
-        }
-        if (quote !== null) {
-          out += ch
-          if (ch === '\\') { out += next ?? ''; k += 1 }
-          else if (ch === quote) quote = null
-          continue
-        }
-        if (ch === '/' && next === '*') { inBlock = true; k += 1; continue }
-        if (ch === '/' && next === '/') {
-          while (k < src.length && src[k] !== '\n') k += 1
-          out += '\n'
-          continue
-        }
-        if (ch === '"' || ch === "'" || ch === '`') quote = ch
-        out += ch
-      }
-      return out
-    }
+    // Comment-free source, so a comment can never satisfy a structural check and
+    // can never be counted as a write. The stripper is the module-level export
+    // `stripJsComments` (P7-T3 hoist: c24 and the vitest face in
+    // tests/omo-agents/ judge through the SAME function).
     // Complete string literals only — prose inside a longer literal (an error
     // message quoting `'        toolFilter:'`) is not an edit locator.
     const literalsOf = (src) => {
@@ -3543,29 +3627,8 @@ async function run() {
       }
       return out
     }
-    const bodyOf = (src, name) => {
-      const start = src.indexOf(`function ${name}(`)
-      if (start < 0) return null
-      const open = src.indexOf('{', start)
-      if (open < 0) return null
-      let depth = 0
-      let quote = null
-      for (let k = open; k < src.length; k += 1) {
-        const ch = src[k]
-        if (quote !== null) {
-          if (ch === '\\') k += 1
-          else if (ch === quote) quote = null
-          continue
-        }
-        if (ch === '"' || ch === "'" || ch === '`') { quote = ch; continue }
-        if (ch === '{') depth += 1
-        else if (ch === '}') {
-          depth -= 1
-          if (depth === 0) return src.slice(open + 1, k)
-        }
-      }
-      return null
-    }
+    // The body reader is the module-level export `jsFunctionBody` (P7-T3 hoist,
+    // same-code discipline with the vitest face).
     const constOf = (src, name) => {
       const m = src.match(new RegExp(`(?:const|let|var)\\s+${name}\\s*=\\s*'([^']*)'`))
       return m === null ? null : m[1]
@@ -3574,16 +3637,19 @@ async function run() {
     if (fixtureNames.length === 0) {
       c24Problems.push('no scenario declares `augmentMaterialized` — either the fixtures were removed (then c24 is stale) or the key was renamed (then the call site is dead)')
     }
-    const c24DriveClean = stripJs(c24Drive)
-    // FIX-C24-D2: which fixtures answered ZERO behind a recognised shape gate —
-    // named in the PASS banner, because "green" must never hide how many zeros it
-    // accepted and on which face.
+    const c24DriveClean = stripJsComments(c24Drive)
+    // P7-T3: the recognised child-lift bodies and how many `writeFileSync(` each
+    // one performs, collected for the PASS banner — "green" must name what it
+    // counted. (The FIX-C24-D2 line this replaced tracked fixtures answering ZERO
+    // behind a shape gate; that gate died with the legacy shape in T12b-B1e, so
+    // there are no sanctioned zeros left to count.)
+    const childLiftWriteCounts = []
     for (const fixtureName of fixtureNames) {
-      // stripJs FIRST: an apostrophe in a comment (`dsh's`) otherwise opens a
+      // stripJsComments FIRST: an apostrophe in a comment (`dsh's`) otherwise opens a
       // phantom string, the brace counter loses the function's real close, and
       // the 'body' runs into the next function — measured: it picked up an
       // unrelated `'Error: …'` literal and reported a write that does not exist.
-      const body = bodyOf(c24DriveClean, fixtureName)
+      const body = jsFunctionBody(c24DriveClean, fixtureName)
       if (body === null) {
         c24Problems.push(`could not parse the body of fixture \`${fixtureName}\` to check its return`)
         continue
@@ -3629,18 +3695,15 @@ async function run() {
       }
       const topReturns = topReturnSitesOf(body)
       const liveReturns = topReturns.filter((r) => !r.falseGuard)
-      // T12b-B1e: every live top-level return MUST declare triples — the
-      // shape-gated ZERO split (FIX-C24-D2) is deleted with the shape.
-      // FIX-C24-D2 — split the live returns into SHAPE-GATED ZERO answers and the
-      // EDITING returns. A gated zero counts ONLY when (i) its expression is exactly
-      // `[]` (a non-empty array behind a "this face edits nothing" gate is a lie),
-      // (ii) the fixture STILL has an editing return, so the face that DOES edit
-      // declares (without this term the gate would be the fixture's only exit and the
-      // WP2 MAJOR-1 hole reopens on the other face), and (iii) EVERY write in the
-      // body sits AFTER the last gated zero, so a face that short-circuits here has
-      // written nothing by the time it returns (the attack this term closes: an
-      // unconditional `writeFileSync` above the gate, then `return []` under it —
-      // green on both faces, edit undeclared).
+      // T12b-B1e MONOMORPH: every live top-level return MUST declare triples.
+      // `zeroExpression` + the push below do the OPPOSITE of what FIX-C24-D2 used
+      // them for — a top-level `return []` is a PROBLEM now, not a sanctioned zero:
+      // with one face left, a fixture attached to a scenario always edits, so it
+      // declares its triples or fails here. The attack FIX-C24-D2 closed (an
+      // unconditional `writeFileSync` above a "this face edits nothing" gate, then
+      // `return []` under it) survives as history; on the single child-preset face
+      // the same shape is caught twice — by this line and, for the child face, by
+      // the P7-T3 `writeFileSync` count arm below.
       const zeroExpression = (r) => {
         const tail = body.slice(r.at + 'return'.length).replace(/^[ \t]*/, '')
         return /^\[\s*\](?=$|[;\n])/.test(tail) ? tail.slice(0, tail.indexOf(']') + 1) : null
@@ -3709,7 +3772,11 @@ async function run() {
           }
         }
       }
-      // (c) declared-vs-WRITTEN reconciliation, both directions
+      // (c) declared-vs-WRITTEN reconciliation, both directions — over the
+      // RECOGNISED WRITE SHAPES ONLY (P7-T3 wording): the shapes counted below are
+      // all c24 can see, which is exactly why an unrecognised child-face spelling
+      // and — since P7-T3 — a SECOND `writeFileSync(` inside a recognised lift are
+      // LOUD instead of silently outside the set.
       // removal shape: a `.splice(` plus the locator literals it navigated by
       const writes = []
       const locators = literalsOf(body)
@@ -3729,24 +3796,28 @@ async function run() {
         const asgn = m[1].match(/^\s*([A-Za-z_][\w.]*):\s*(.*)$/)
         if (asgn) writes.push({ key: asgn[1], after: asgn[2].trim() })
       }
-      // T12b-B1e CHILD-CARRIER LIFT shape (monomorph): the fixture rewires the
-      // `toolFsRow(entry.class)` call of the sandbox copy's child-presets.ts to
-      // `entry.id === 'prometheus' ? 'worker' : entry.class` — for prometheus the
-      // read-only deny set disappears (worker knobs write/edit=true). The write is
-      // the replace()+writeFileSync PAIR spelled exactly; it maps 1:1 onto the
-      // declared `prometheus.toolFilter.deny → null`. Nothing else counts.
-      if (/child-presets\.ts/.test(body)
-          && /writeFileSync\s*\(/.test(body)
-          && /toolFsRow\(entry\.class\)/.test(body)
-          && /entry\.id === 'prometheus' \? 'worker' : entry\.class/.test(body)) {
-        writes.push({ key: 'toolFilter.deny', after: null })
-      } else if (/child-presets\.ts/.test(body)
-          && (/writeFileSync\s*\(/.test(body) || /toolFsRow\(/.test(body))) {
-        c24Problems.push(`fixture \`${fixtureName}\` touches child-presets.ts / toolFsRow without the exact recognised worker-lift spelling — an unrecognized child-face write cannot be reconciled against a declaration`)
-      }
+      // T12b-B1e CHILD-CARRIER LIFT shape (monomorph) + P7-T3 COUNT ARM: the
+      // fixture rewires the `toolFsRow(entry.class)` call of the sandbox copy's
+      // child-presets.ts to `entry.id === 'prometheus' ? 'worker' : entry.class` —
+      // for prometheus the read-only deny set disappears (worker knobs
+      // write/edit=true). The write is the replace()+writeFileSync PAIR spelled
+      // exactly; it maps 1:1 onto the declared `prometheus.toolFilter.deny → null`.
+      // The accounting is the exported pure function `c24ChildLiftWriteFace`, so
+      // the vitest negatives in tests/omo-agents/ exercise the SAME code the gate
+      // runs. P7-T3 closes p65t12b/del-r2 F-1 ("legal lift + a second undeclared
+      // write stayed 44/44 GREEN"): inside a RECOGNISED body EVERY `writeFileSync(`
+      // of the de-commented text is enumerated, and a count > 1 fails HERE by name —
+      // the extra child-face write can no longer ride the recognised pair.
+      // RESIDUAL, stated not hidden: the enumeration is that literal, so a second
+      // write spelled `appendFileSync`/`writeFile`/`createWriteStream`/`openSync`,
+      // or one performed inside a helper the fixture calls, is not counted here.
+      const childFace = c24ChildLiftWriteFace(body, fixtureName)
+      c24Problems.push(...childFace.problems)
+      writes.push(...childFace.writes)
+      if (childFace.writes.length > 0) childLiftWriteCounts.push(`${fixtureName}=${childFace.writeSyncCount}`)
       const leafWrites = writes.filter((w) => !writes.some((other) => other !== w && other.key.startsWith(`${w.key}.`)))
       if (leafWrites.length === 0) {
-        c24Problems.push(`fixture \`${fixtureName}\` declares ${declared.length} edit(s) but c24 cannot see a single write in its body (no \`.splice(\` with locators, no \`lines[i] = 'key: value'\`) — an unverifiable declaration`)
+        c24Problems.push(`fixture \`${fixtureName}\` declares ${declared.length} edit(s) but c24 cannot see a single write in its body (no \`.splice(\` with locators, no \`lines[i] = 'key: value'\`, no exact child-lift \`replace()+writeFileSync\` pair) — an unverifiable declaration`)
       }
       for (const d of declared) {
         const hit = leafWrites.find((w) => w.key === d.key)
@@ -3839,7 +3910,7 @@ async function run() {
       c24Problems.length === 0,
       c24Problems.length > 0
         ? c24Problems.join('; ')
-        : `validator REQUIRES expectations.sandboxEdits over a parsed LEAF vocabulary [${(c24Vocab ?? []).join(', ')}] with no container key; drive captures \`def.augmentMaterialized(sandbox)\` and passes \`sandboxEdits: declaredEdits\`; ${fixtureNames.length} fixture(s) (${fixtureNames.join(', ')}) each parsed to a non-empty \`return [{ row, key, after }]\` AT THE TOP LEVEL of its body — no \`return\` under a literal-false guard, none nested in a block — whose keys sit inside that vocabulary AND whose \`after\` matches what the body writes, in both directions; the probe declares [] and of the ${touching.length} line(s) that touch the materialized face (aliases [${[...probeAlias].join(', ')}]) 0 match any write shape. RESIDUAL BOUNDARY, not claimed closed: c24 reads TEXT, it does not execute — a \`return\` guarded by a runtime condition that happens never to hold is not evaluated here (it fails closed at gate 3, where declaredSandboxEdits throws), and the write net is this fixed pattern set over the lines that name the face, so a write performed inside a helper the probe calls, or by a command whose name arrives through a variable, is not a shape matched here. T12b-B1e MONOMORPH: the shape-gated ZERO (FIX-C24-D2) is DELETED — there is one face, and a fixture that edits declares triples or fails closed here.`))
+        : `validator REQUIRES expectations.sandboxEdits over a parsed LEAF vocabulary [${(c24Vocab ?? []).join(', ')}] with no container key; drive captures \`def.augmentMaterialized(sandbox)\` and passes \`sandboxEdits: declaredEdits\`; ${fixtureNames.length} fixture(s) (${fixtureNames.join(', ')}) each parsed to a non-empty \`return [{ row, key, after }]\` AT THE TOP LEVEL of its body — no \`return\` under a literal-false guard, none nested in a block — whose keys sit inside that vocabulary AND whose \`after\` matches what the body writes, in both directions FOR THE RECOGNISED WRITE SHAPES ONLY — the locator \`.splice(\` set, the \`lines[i] = 'key: value'\` assignment set, and the exact child-lift \`replace()+writeFileSync\` pair; c24 does NOT claim the child face write-face-closed, and what P7-T3 adds on top of that coverage is a count: the ${childLiftWriteCounts.length} recognised child-lift body/bodies each perform EXACTLY ONE \`writeFileSync(\` (${childLiftWriteCounts.join(', ') || 'none'}), so a SECOND write anywhere in a recognised child-lift body can no longer ride the recognised lift, and a child-face write in any other spelling THAT STILL USES \`writeFileSync(\` or \`toolFsRow(\` is named a problem instead of reconciled — a child-face write spelled \`appendFileSync\`/\`writeFile\`/\`createWriteStream\`/\`openSync\` is NOT counted (RESIDUAL, restated below), it is not named here; the probe declares [] and of the ${touching.length} line(s) that touch the materialized face (aliases [${[...probeAlias].join(', ')}]) 0 match any write shape. RESIDUAL BOUNDARY, not claimed closed: c24 reads TEXT, it does not execute — a \`return\` guarded by a runtime condition that happens never to hold is not evaluated here (it fails closed at gate 3, where declaredSandboxEdits throws), and the write net is this fixed pattern set over the lines that name the face, so a write performed inside a helper the probe calls, or by a command whose name arrives through a variable, is not a shape matched here. The SAME fixed pattern set bounds the FIXTURE side: a child-face write spelled \`appendFileSync\`/\`writeFile\`/\`createWriteStream\`/\`openSync\`, or performed inside a helper the fixture calls, sits outside both the \`writeFileSync(\` count and the reconciliation — such a write is NOT counted here, and whether the e2e read-face gate (gate 3) surfaces it is out of this check's scope (UNVERIFIED; c24 claims nothing about it). T12b-B1e MONOMORPH: the shape-gated ZERO (FIX-C24-D2) is DELETED — there is one face, and a fixture that edits declares triples or fails closed here.`))
   } catch (e) {
     results.push(check('c24', 'sandboxEdits declaration contract holds across validator, drive and probe', false,
       `the sandboxEdits contract check could not run: ${String(e.message ?? e)}`))
