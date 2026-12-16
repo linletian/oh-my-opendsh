@@ -386,7 +386,13 @@ export function activationShapeProblems({ shape = E2E_SHAPE_ACTIVATION, events =
 }
 
 const TOOL_CALL_ID_PREFIX = "mock-llm-tool-";
-const ROLE_MARKER = /MOCKROLE=([A-Za-z0-9_-]+)/;
+// R2-F03 (P7-T9 批3): line-START anchored. The old unanchored rule let a persona that
+// merely MENTIONS MOCKROLE=x claim lane x, and let the composition-owner seam (which marks
+// the first line) and the server disagree about who owns a request. Anchoring at a line
+// start keeps every authored lane working (both drivers put the marker at the head of a
+// line) and makes a mid-line mention inert. Deliberately NO end anchor: scenario bodies
+// put anchor text after the marker on the same line.
+const ROLE_MARKER = /^MOCKROLE=([A-Za-z0-9_-]+)/m;
 const CREATED = 0;
 // Messages-dialect stop reasons. The adapter maps exactly these four and
 // MALFORMEDs anything else (installed dsh-llm-deepseek lib/index.js:1901-1909);

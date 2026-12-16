@@ -117,7 +117,8 @@ curl -fsSL https://linletian.github.io/oh-my-opendsh/install | sh
 
 可选环境变量（管道前加前缀即可）：`NO_PIAI=1`（跳过 pi-ai 段）、
 `EXPLORE_PROVIDER`/`EXPLORE_MODEL`（覆盖 explore 第二路由）——`CONCERTO_TAG`、`DSH_HOME`
-在（唯一的、声明式）安装形态下语义都不变：
+在（唯一的、声明式）安装形态下语义都不变。注意：`OMO_TEST_MOCKROLE` / `OMO_TEST_MOCKROLE_MAP`
+是 e2e 驱动专用测试缝（D27），**不是**安装配置项——安装器与 release 工件都不消费它们：
 
 ```bash
 curl -fsSL https://linletian.github.io/oh-my-opendsh/install | NO_PIAI=1 EXPLORE_MODEL=my-model sh

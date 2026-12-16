@@ -7555,9 +7555,9 @@ export async function stampMockRoleMarkersIntoPluginCopy(sandbox, roles) {
     }
     const before = readFileSync(targetPath, 'utf8')
     // Line-anchored at byte 0: `MOCKROLE=sisyphus` is not satisfied by a
-    // leading `MOCKROLE=sisyphus-junior` line, and a mid-file marker would
-    // still be found by the mock's unanchored scan but is not what this
-    // driver promises.
+    // leading `MOCKROLE=sisyphus-junior` line. Since P7-T9 批3 the mock scans
+    // line-START anchored too (/^MOCKROLE=…/m), so a mid-file marker is now
+    // inert on BOTH sides rather than merely not promised by this driver.
     if (!before.startsWith(`${marker}\n`)) {
       writeFileSync(targetPath, `${marker}\n${before}`)
     }

@@ -279,7 +279,7 @@ describe("mock-llm-server (T17 L2 core)", () => {
     };
     const server: MockLlmServer = await startMockLlmServer({ script });
     try {
-      const response = await postChat(server.baseUrl, openAiBody("you are the lead. MOCKROLE=lead"));
+      const response = await postChat(server.baseUrl, openAiBody("you are the lead.\nMOCKROLE=lead")) // R2-F03: the marker rides at a line start;
       expect(response.status).toBe(200);
       expect(response.headers.get("content-type")).toContain("text/event-stream");
 
@@ -713,3 +713,40 @@ describe("P5-T6 mock context capture ({{teamRunId}})", () => {
     }
   });
 });
+
+// ── R2-F03 (P7-T9 批3): the lane marker is line-START anchored ────────────────
+// The seam (installed omo-agents/src/mock-lane-marker.ts) marks the FIRST line of a
+// persona, so the server must honour exactly that rule. Before 批3 the matcher was
+// unanchored: a persona that merely MENTIONS the marker claimed a lane, and the two
+// sides could disagree about who owns a request.
+describe('ROLE_MARKER is line-start anchored (R2-F03)', () => {
+  it('a mid-line MOCKROLE mention claims no lane ⇒ LOUD 400 mock_role_missing', async () => {
+    const server = await startMockLlmServer({ script: { lead: [{ type: 'text', text: 'never reached' }] } })
+    try {
+      const res = await postChat(server.baseUrl, openAiBody('the persona must never write MOCKROLE=lead inside its own body'))
+      expect(res.status).toBe(400)
+      const rej = (server as unknown as { rejections?: Array<{ reason: string }> }).rejections ?? []
+      expect(rej.some((r) => r.reason === 'mock_role_missing')).toBe(true)
+    } finally {
+      await server.close()
+    }
+  })
+  it('a marker at the head of a LATER line still routes (anchored, not string-start)', async () => {
+    const server = await startMockLlmServer({ script: { lead: [{ type: 'text', text: 'routed' }] } })
+    try {
+      const res = await postChat(server.baseUrl, openAiBody('persona preamble line\nMOCKROLE=lead\nbody after'))
+      expect(res.status).toBe(200)
+    } finally {
+      await server.close()
+    }
+  })
+  it('marker plus same-line trailing text still routes (no end anchor)', async () => {
+    const server = await startMockLlmServer({ script: { lead: [{ type: 'text', text: 'routed' }] } })
+    try {
+      const res = await postChat(server.baseUrl, openAiBody('MOCKROLE=lead — and the scenario asked for this turn'))
+      expect(res.status).toBe(200)
+    } finally {
+      await server.close()
+    }
+  })
+})

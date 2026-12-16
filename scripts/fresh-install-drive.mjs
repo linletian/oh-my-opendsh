@@ -2,7 +2,8 @@
 // scripts/fresh-install-drive.mjs — P6.5-T11-B2: the REAL fresh-install driver.
 // cold-start.sh only does `dsh plugin add` and cannot substitute (R2-M-4):
 // this driver runs the REAL installer (scripts/install-concerto.sh with
-// OMO_INSTALL_FROM_LOCAL=1, T11-B1 ruling 6) into a THROWAWAY HOME+DSH_HOME per
+// OMO_INSTALL_ARTIFACT=<built release artifact>, P7-T7/T9 semantics) into a THROWAWAY
+// HOME+DSH_HOME per
 // dsh version, boots, creates a concerto session, completes the first prompt,
 // performs ONE REAL explore delegation, and asserts the tool face + per-row
 // preset resolution POST-BOOT from an in-plugin probe (T1-B2b post-settle).
@@ -24,10 +25,12 @@
 //   legacy assertions) plus T12b-B1 driving the legacy-form census to zero.
 //
 // LLM: tests/e2e/mock-llm-server.mjs (both wire dialects), ZERO external routes
-// (real LLM = T12a L2). MOCKROLE lanes are stamped INTO the INSTALLED
-// profiles/web/cordis.patch.yml before boot — the declaration face, where the
-// installer writes persona bytes inline and dsh 0.2.x reads exactly that file.
-// An unstamped lane answers 4xx LOUDLY (mock contract), never silently.
+// (real LLM = T12a L2). MOCKROLE lanes are NO LONGER written into any installed file:
+// since P7-T9 批2 the marker is PREPENDED IN MEMORY by the dynamic composition owner
+// (installed omo-agents/src/mock-lane-marker.ts), armed by the env pair
+// OMO_TEST_MOCKROLE=1 + OMO_TEST_MOCKROLE_MAP=<role→lane json>. The artifact stays the only
+// source of production bytes; with the switch off those bytes are untouched.
+// An unmarked lane answers 4xx LOUDLY (mock contract), never silently.
 //
 // REGISTERED TRADE-OFF (bundle two-state): bundle-OFF (subagent_codex /
 // subagent_claude_code ABSENT from every captured face) is measured on BOTH
@@ -53,7 +56,7 @@
 // process output only); every detail/registration text below names the real
 // carrier, with the line number it was measured on. Under DP-1' the rc.2 PIN leg
 // is SILENT about the override — raw-install.log carries
-// `==> WARNING: OMO_INSTALL_FROM_LOCAL=1` but NEVER a `WARNING: OMO_ALLOW_UNTESTED_DSH`
+// `==> install mode: COMPLETE PRODUCT from a release artifact` but NEVER a `WARNING: OMO_ALLOW_UNTESTED_DSH`
 // line (arm 1 fires first; asserted by pin-install-silent-no-override-warning);
 // the loud override WARNING lives on its own stub carrier raw-warning-override-leg.log
 // (stub dsh 0.2.2-rc.1 BELOW the ceiling + override = arm 2: installs, warns by name).
@@ -113,16 +116,20 @@
 // Usage: node scripts/fresh-install-drive.mjs [--only=fresh-rc2]
 //   FRESH_EVIDENCE_ROOT=<dir> redirects the evidence root (negative self-tests
 //   run there; the default .omo/evidence/p65t11/b2 is unchanged).
+//   FRESH_ARTIFACT=<path> names the release artifact the installer consumes; without
+//   it the driver takes the single oh-my-opendsh-*.tar.gz in .omo/dist and goes LOUD
+//   when that directory holds more than one (R1-F5). There is NO working-tree fall-back.
 
 import { spawn, spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { E2E_SHAPE_ACTIVATION, E2E_SHAPE_ENV, startMockLlmServer } from '../tests/e2e/mock-llm-server.mjs' // T12b-B1e monomorph: the stale note is corrected — the mock's legacy dialect is PHYSICALLY DELETED from mock-llm-server.mjs; activation is the only token the module accepts.
 
-const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const SELF_PATH = fileURLToPath(import.meta.url)
+const REPO_ROOT = resolve(dirname(SELF_PATH), '..')
 const EVIDENCE_ROOT = process.env.FRESH_EVIDENCE_ROOT
   ? resolve(process.env.FRESH_EVIDENCE_ROOT)
   : join(REPO_ROOT, '.omo', 'evidence', 'p65t11', 'b2')
@@ -147,6 +154,79 @@ function which(cmd) {
 const GLOBAL_DSH = which('dsh')
 const GLOBAL_DSH_BINJS = GLOBAL_DSH ? realpathOf(GLOBAL_DSH) : ''
 
+// P7-T7/T9: the ONLY production source this driver may install from is a BUILT RELEASE
+// ARTIFACT. There is deliberately no fall-back to the working tree: a run that cannot name
+// an artifact must fail, not quietly test the checkout.
+const DIST_DIR = join(REPO_ROOT, '.omo', 'dist')
+
+/**
+ * R1-F5 / 批3b — ONE selection rule, no guessing:
+ *   1. an explicit FRESH_ARTIFACT / OMO_INSTALL_ARTIFACT names the file;
+ *   2. otherwise the dist directory must hold EXACTLY ONE oh-my-opendsh-*.tar.gz;
+ *   3. MORE than one (the normal state right after a rebuild) is NOT resolved by any
+ *      ordering — it is a named AMBIGUOUS failure listing every candidate, because picking
+ *      one (alphabetically OR by mtime) would silently accept an arbitrary build;
+ *   4. zero candidates is also no artifact at all: the driver has NO working-tree fall-back.
+ * mtime is reported only to DESCRIBE candidates, never to choose between them.
+ * Pure over (distDir, env) so the behavior can be tested against fixture directories.
+ */
+function selectArtifact(distDir, env) {
+  const forced = env.FRESH_ARTIFACT ?? env.OMO_INSTALL_ARTIFACT ?? ''
+  if (forced !== '') return { path: forced, note: `explicit FRESH_ARTIFACT/OMO_INSTALL_ARTIFACT override` }
+  if (!existsSync(distDir)) return { path: '', note: `no ${distDir} — the driver has NO working-tree fall-back` }
+  const found = readdirSync(distDir)
+    .filter((f) => f.startsWith('oh-my-opendsh-') && f.endsWith('.tar.gz'))
+    .map((f) => {
+      const full = join(distDir, f)
+      let mtimeMs = 0
+      try { mtimeMs = statSync(full).mtimeMs } catch { /* unreadable: the candidate list says so */ }
+      return { full, mtimeMs }
+    })
+  if (found.length === 0) return { path: '', note: `${distDir} holds no oh-my-opendsh-*.tar.gz — the driver has NO working-tree fall-back` }
+  if (found.length > 1) {
+    const list = found.map((c) => `${c.full} (mtime=${new Date(c.mtimeMs).toISOString()})`).sort().join('; ')
+    return { path: '', note: `AMBIGUOUS artifact: ${found.length} tarballs in ${distDir} — [${list}]; name one with FRESH_ARTIFACT=<path>` }
+  }
+  return { path: found[0].full, note: `exactly ${found.length} candidate in ${distDir} (mtime=${new Date(found[0].mtimeMs).toISOString()})` }
+}
+function resolveArtifact() { return selectArtifact(DIST_DIR, process.env) }
+const ARTIFACT_RESOLUTION = resolveArtifact()
+const ARTIFACT_PATH = ARTIFACT_RESOLUTION.path
+const ARTIFACT_NOTE = ARTIFACT_RESOLUTION.note
+
+const OWNED_MOCK_ROLES = [
+  'concerto',
+  'explore', 'hephaestus', 'oracle', 'librarian', 'plan-consultant',
+  'plan-reviewer', 'atlas', 'multimodal-looker', 'sisyphus-junior', 'prometheus',
+]
+/** the 1+1 acceptance shape exercises these two lanes; the rest are marked but idle */
+const EXERCISED_LANES = { concerto: 'conductor', explore: 'explore' }
+function buildLaneMap(roles = OWNED_MOCK_ROLES) {
+  return Object.fromEntries(roles.map((role) => [role, EXERCISED_LANES[role] ?? `lane-${role}`]))
+}
+
+/**
+ * The driver-side mirror of the plugin's pre-flight. Returns the problem list (empty ⇒
+ * well-formed) instead of throwing, because a failed acceptance must NAME the defect in
+ * the ledger rather than crash the run: key set must equal the owned roles exactly, and
+ * every lane must be well-formed and distinct.
+ */
+function validateLaneMap(map, owned = OWNED_MOCK_ROLES) {
+  const problems = []
+  const keys = Object.keys(map ?? {})
+  const missing = owned.filter((role) => !keys.includes(role))
+  const extra = keys.filter((role) => !owned.includes(role))
+  if (missing.length > 0) problems.push(`missing owned role(s): [${missing.join(', ')}]`)
+  if (extra.length > 0) problems.push(`role key(s) the plugin does not own: [${extra.join(', ')}] (role ids, not presetIds)`)
+  const seen = new Map()
+  for (const [role, lane] of Object.entries(map ?? {})) {
+    if (typeof lane !== 'string' || !/^[A-Za-z0-9_-]+$/.test(lane)) problems.push(`lane for '${role}' is malformed: ${JSON.stringify(lane)}`)
+    else if (seen.has(lane)) problems.push(`roles '${seen.get(lane)}' and '${role}' share lane '${lane}'`)
+    else seen.set(lane, role)
+  }
+  return problems
+}
+
 const LEGS = [
   {
     // T12b FLIP RETIREMENT: the fresh-legacy leg (real 0.2.0-rc.2 machine CLI)
@@ -162,15 +242,30 @@ const LEGS = [
     // F1 (ARB-4 C2): the OMO_RUNTIME_SHAPE knob is DELETED here — the fresh
     // install path must be the DEFAULT path: no env, probe settles the shape,
     // consumers no longer read it, team surfaces admit on the host face.
-    expectPatchIncludes: ['id: preset-omo-explore', 'id: preset-concerto', 'disabled: true'],
+    // P7-T9 批1: the installed managed section under OMO_INSTALL_ARTIFACT carries the
+    // four production plugin rows + the LSP row; the product PRESETS are contributed by
+    // their dynamic composition owner (registered as the open mock-lane seam), so the
+    // retired dev-source expectation (id: preset-concerto / preset-omo-explore) is gone.
+    expectPatchIncludes: ['id: omo-agents', 'id: omo-hooks', 'id: omo-commands', 'id: omo-team', 'id: omo-lsp', 'disabled: true'],
     expectPatchExcludes: ['{{cwd}}'],
-    mockRolePairs: [
-      { sectionAnchor: '- id: preset-concerto', header: 'prefix', lane: 'conductor' },
-      { sectionAnchor: '- id: preset-omo-explore', header: 'prefix', lane: 'explore' },
-    ],
+    // P7-T9 批2: the lane marker is NO LONGER stamped into a patch (the artifact composes
+    // the presets dynamically, so there is no static persona row to stamp). The driver now
+    // hands the composition owner a role→lane map through the double opt-in env pair
+    // OMO_TEST_MOCKROLE=1 + OMO_TEST_MOCKROLE_MAP=<json>.
+    // F01: keys are the ELEVEN OWNED ROLE IDS (concerto + the ten roster role ids).
+    // 'omo-explore' etc. are presetIds and are rejected by the plugin's pre-flight, which
+    // is exactly the boot failure this批3 item is about.
+    mockLaneMap: buildLaneMap(),
   },
 ]
 
+/**
+ * The eleven roles the installed omo-agents owns for lane marking: the conductor plus the
+ * ten roster seats' ROLE ids (`DELEGATION_ENTRIES[].id` — NOT their presetIds; a presetId
+ * key is rejected by the plugin's own pre-flight, which is why FRESH_MOCKROLE_TABLE is
+ * pinned from the real ids). Kept here as data so the validator below can demand the FULL
+ * key set, and so a roster change shows up as a named mismatch instead of a silent 4xx.
+ */
 // ── assertion ledger ───────────────────────────────────────────────────────────
 function ledger(name) {
   const rows = []
@@ -235,13 +330,25 @@ const FOOT_CHECK_IDS = ['leg-required-checks-complete', 'leg-emitted-ids-all-reg
 const LEG_REQUIRED_CHECK_IDS = {
   'fresh-rc2': [
     'bin-resolved', 'version-is-0.2.2-rc.2', 'installer-rc0', 'installed-patch-exists',
-    'warning-untested-dsh-override', 'warning-local-sources', 'pin-install-silent-no-override-warning',
+    'warning-untested-dsh-override', 'install-names-artifact-source', 'pin-install-silent-no-override-warning',
+    // P7-T9 批1 — the single-source (artifact) face. 'warning-local-sources' and the four
+    // checkout 'plugin-add:omo-*' ids are RETIRED here: the driver no longer adds them, and
+    // the foot check proves no emission can drift from this list in either direction.
+    'artifact-resolved', 'artifact-entry-short-circuits-before-installer', 'install-mode-complete-product', 'install-mode-no-working-tree-source',
+    'artifact-release-root-exists', 'all-production-sources-outside-checkout',
+    'plugin-delivered:omo-agents', 'plugin-delivered:omo-hooks', 'plugin-delivered:omo-commands', 'plugin-delivered:omo-team',
+    'patch-row:omo-agents', 'patch-row:omo-hooks', 'patch-row:omo-commands', 'patch-row:omo-team',
+    'probe-not-in-artifact', 'probe-row-has-no-config', 'probe-package-declares-no-surfaces',
+    'no-checkout-production-add-in-driver', 'stamp-lanes-retired-on-artifact-face', 'no-artifact-named-red', 'no-artifact-wrote-nothing',
+    'dump-config-rc0', 'dump-no-unmatched-patch', 'dump-composition-health',
+    'dump-row:omo-agents', 'dump-row:omo-hooks', 'dump-row:omo-commands', 'dump-row:omo-team',
+    'plugin-load:omo-agents', 'plugin-load:omo-hooks', 'plugin-load:omo-commands', 'plugin-load:omo-team',
     'guard-refuse-rc-nonzero', 'guard-refuse-named-message', 'guard-refuse-zero-write-claim',
     'guard-first-before-write-banner', 'guard-refuse-wrote-nothing',
-    'patch-contains:id_preset-omo-explore', 'patch-contains:id_preset-concerto', 'patch-contains:disabled_true',
+    'patch-contains:id_omo-agents', 'patch-contains:id_omo-hooks', 'patch-contains:id_omo-commands',
+    'patch-contains:id_omo-team', 'patch-contains:id_omo-lsp', 'patch-contains:disabled_true',
     'patch-absent:{{cwd}}',
-    'plugin-add:omo-agents', 'plugin-add:omo-hooks', 'plugin-add:omo-commands', 'plugin-add:omo-team',
-    'plugin-add:fresh-probe', 'mockrole-stamp', 'boot-ready', 'concerto-session-created',
+    'plugin-add:fresh-probe', 'artifact-carries-mockrole-seam', 'mock-lane-map-env-passed', 'boot-ready', 'concerto-session-created',
     'first-prompt-turn-completed', 'delegation-tool-call-invoked', 'explore-child-ran-first-turn',
     'explore-child-executed-read', 'child-read-scope-partition',
     'rc2-activation-started-subagent-face', 'rc2-child-own-session-log', 'rc2-child-first-turn-anchor-count',
@@ -642,12 +749,49 @@ async function runLeg(leg) {
   const ver = spawnSync(process.execPath, [leg.binJs, '--version'], { encoding: 'utf8', env: { PATH } })
   A.check(`version-is-${leg.version}`, (ver.stdout ?? '').trim() === leg.version, `rc=${ver.status} out='${(ver.stdout ?? '').trim()}'`)
 
+  // 0) ARTIFACT ENTRY GUARD (批3b): the verdict is computed BEFORE the installer exists as
+  // a process. Without exactly one readable artifact the leg stops here as ONE named red —
+  // an empty OMO_INSTALL_ARTIFACT would otherwise fall through to the installer's own
+  // download / legacy arms, and this acceptance face must never reach those paths.
+  const artifactUsable = ARTIFACT_PATH !== '' && existsSync(ARTIFACT_PATH)
+  A.check('artifact-resolved', artifactUsable,
+    `artifact=${ARTIFACT_PATH || '(none)'} — selection: ${ARTIFACT_NOTE}; sha256=${artifactUsable ? (spawnSync('sha256sum', [ARTIFACT_PATH], { encoding: 'utf8' }).stdout ?? '').split(' ')[0] : 'n/a (no artifact: the installer is NOT invoked)'}`)
+  const selfSrc = readFileSync(SELF_PATH, 'utf8')
+  // assembled needles: this file must not satisfy its own markers by mentioning them
+  const guardMarker = 'ARTIFACT-UNRESOLVED'
+  const spawnMarker = ["'scripts', ", "'install-concerto.sh'"].join('')
+  const guardAt = selfSrc.indexOf(guardMarker)
+  const spawnAt = selfSrc.indexOf(spawnMarker)
+  A.check('artifact-entry-short-circuits-before-installer', guardAt !== -1 && spawnAt !== -1 && guardAt < spawnAt,
+    `entry guard @byte ${guardAt} precedes the first installer spawn site @byte ${spawnAt}, so an empty or AMBIGUOUS artifact can never reach the installer`)
+  if (!artifactUsable) {
+    // The refusal is a LEDGER red first (the leg is reported, not silently skipped) and the
+    // throw after it only exists to guarantee the installer is never spawned — that path
+    // leaves the process on the INFRA exit code, which tests/e2e/fresh-install-drive.test.ts
+    // pins together with 'no raw-install.log was written'.
+    A.check('artifact-entry-refused-before-installer', false,
+      `${guardMarker}: ${ARTIFACT_NOTE} — the installer is NOT invoked; exactly one readable release artifact is required (name it with FRESH_ARTIFACT=<path>)`)
+    throw new Error(`${guardMarker}: ${ARTIFACT_NOTE} — the installer is not invoked; exactly one readable release artifact is required (name it with FRESH_ARTIFACT=<path>)`)
+  }
+
   // 1) REAL installer run into the throwaway home (HOME/DSH_HOME explicit, LAST).
-  const baseEnv = { PATH, HOME: home, USERPROFILE: home, DSH_HOME: dshHome, TMPDIR: root }
+  const installCwd = join(root, 'install-cwd')
+  const installRoot = join(root, 'install-root')
+  for (const d of [installCwd, installRoot]) mkdirSync(d, { recursive: true })
+  const baseEnv = { PATH, HOME: home, USERPROFILE: home, DSH_HOME: dshHome, TMPDIR: root, OMO_INSTALL_ROOT: installRoot }
+  // cwd is a scratch directory, NOT the checkout: a drive that can only work with the
+  // repo as its working directory is exactly the coupling this task removes.
   const inst = spawnSync('bash', [join(REPO_ROOT, 'scripts', 'install-concerto.sh')], {
-    cwd: REPO_ROOT, env: { ...baseEnv, OMO_INSTALL_FROM_LOCAL: '1', ...leg.installerEnv }, encoding: 'utf8', timeout: 180_000,
+    cwd: installCwd,
+    env: { ...baseEnv, OMO_INSTALL_ARTIFACT: ARTIFACT_PATH, ...leg.installerEnv },
+    encoding: 'utf8', timeout: 180_000,
   })
-  writeFileSync(join(ev, 'raw-install.log'), `# rc=${inst.status}\n$ bash scripts/install-concerto.sh  (cwd=${REPO_ROOT}, HOME=${home}, DSH_HOME=${dshHome}, OMO_INSTALL_FROM_LOCAL=1${leg.installerEnv.OMO_ALLOW_UNTESTED_DSH ? ', OMO_ALLOW_UNTESTED_DSH=1' : ''})\n--- stdout ---\n${inst.stdout ?? ''}--- stderr ---\n${inst.stderr ?? ''}`)
+  writeFileSync(join(ev, 'raw-install.log'), `# rc=${inst.status}\n$ bash scripts/install-concerto.sh  (cwd=${installCwd} — NOT the checkout, HOME=${home}, DSH_HOME=${dshHome}, OMO_INSTALL_ROOT=${installRoot}, OMO_INSTALL_ARTIFACT=${ARTIFACT_PATH}${leg.installerEnv.OMO_ALLOW_UNTESTED_DSH ? ', OMO_ALLOW_UNTESTED_DSH=1' : ''})\n--- stdout ---\n${inst.stdout ?? ''}--- stderr ---\n${inst.stderr ?? ''}`)
+  const iLog = `${inst.stdout ?? ''}${inst.stderr ?? ''}`
+  A.check('install-mode-complete-product', /install mode: COMPLETE PRODUCT from a release artifact/.test(iLog) && iLog.includes(ARTIFACT_PATH),
+    `raw-install.log must show the artifact install mode naming ${ARTIFACT_PATH}`)
+  A.check('install-mode-no-working-tree-source', !/OMO_INSTALL_FROM_LOCAL/.test(iLog),
+    'the dev source flag OMO_INSTALL_FROM_LOCAL must not appear anywhere in the install transcript')
   A.check('installer-rc0', inst.status === 0, `rc=${inst.status}; see raw-install.log`)
   const declPatch = join(dshHome, 'profiles', 'web', 'cordis.patch.yml')
   A.check('installed-patch-exists', existsSync(declPatch), declPatch)
@@ -664,12 +808,13 @@ async function runLeg(leg) {
     // (pin-install-silent-no-override-warning binds the silence; the override's
     // loud-WARNING face is measured on the arm-2 stub carrier below).
     const warnLines = installLog.split('\n').map((l, i) => ({ l, i })).filter(({ l }) => /WARNING/.test(l))
-    const localWarn = warnLines.find(({ l }) => /WARNING: OMO_INSTALL_FROM_LOCAL=1/.test(l))
+    const warnLinesAll = iLog.split('\n').map((l, idx) => ({ l, i: idx + 1 }))
+    const localWarn = warnLinesAll.find(({ l }) => /COMPLETE PRODUCT from a release artifact/.test(l))
     const pinOverrideWarns = installLog.split('\n').filter((l) => /WARNING: OMO_ALLOW_UNTESTED_DSH/.test(l))
     A.check('pin-install-silent-no-override-warning', pinOverrideWarns.length === 0,
       `carrier=raw-install.log (installer stdout, OMO_ALLOW_UNTESTED_DSH=1 SET) override-WARNING lines=${pinOverrideWarns.length} — DP-1' arm 1: exact pin installs silently, the override never speaks`)
-    A.check('warning-local-sources', localWarn !== undefined,
-      `carrier=raw-install.log (installer stdout) L${localWarn?.i ?? '-'} '${(localWarn?.l ?? '').trim().slice(0, 140)}'`)
+    A.check('install-names-artifact-source', localWarn !== undefined,
+      `carrier=raw-install.log L${localWarn?.i ?? '-'} '${(localWarn?.l ?? '').trim().slice(0, 140)}' — P7-T9: the install face must name the ARTIFACT as its source (the retired check here asserted the OMO_INSTALL_FROM_LOCAL dev warning)`)
 
     // F-2 + F4b ARM-3 SYNC: REAL guard-refusal probe — stub dsh `0.2.3-rc.1`
     // (one rc ABOVE the ceiling TESTED_MAX=0.2.2-rc.2) running WITH
@@ -694,11 +839,12 @@ async function runLeg(leg) {
     mkdirSync(refuseHome, { recursive: true })
     mkdirSync(refuseDsh, { recursive: true })
     mkdirSync(refuseBin, { recursive: true })
+    mkdirSync(join(refuseRoot, 'cwd'), { recursive: true })
     writeFileSync(join(refuseBin, 'dsh'), '#!/bin/sh\necho "0.2.3-rc.1"\n')
     chmodSync(join(refuseBin, 'dsh'), 0o755)
     const refuse = spawnSync('bash', [join(REPO_ROOT, 'scripts', 'install-concerto.sh')], {
-      cwd: REPO_ROOT,
-      env: { PATH: `${refuseBin}:${PATH}`, HOME: refuseHome, USERPROFILE: refuseHome, DSH_HOME: refuseDsh, TMPDIR: refuseRoot, OMO_INSTALL_FROM_LOCAL: '1', OMO_ALLOW_UNTESTED_DSH: '1' },
+      cwd: join(refuseRoot, 'cwd'), // not the checkout either
+      env: { PATH: `${refuseBin}:${PATH}`, HOME: refuseHome, USERPROFILE: refuseHome, DSH_HOME: refuseDsh, TMPDIR: refuseRoot, OMO_INSTALL_ROOT: join(refuseRoot, 'install-root'), OMO_INSTALL_ARTIFACT: ARTIFACT_PATH, OMO_ALLOW_UNTESTED_DSH: '1' },
       encoding: 'utf8', timeout: 120_000,
     })
     const rOut = refuse.stdout ?? ''
@@ -714,7 +860,7 @@ async function runLeg(leg) {
     const refusePatchThere = existsSync(refusePatch)
     const refuseTree = spawnSync('bash', ['-c', `find ${JSON.stringify(refuseRoot)} -type f | head -20`], { encoding: 'utf8' })
     writeFileSync(join(ev, 'raw-guard-refuse.log'),
-      `# rc=${refuse.status}\n$ bash scripts/install-concerto.sh  (cwd=${REPO_ROOT}, HOME=${refuseHome}, DSH_HOME=${refuseDsh}, OMO_INSTALL_FROM_LOCAL=1, OMO_ALLOW_UNTESTED_DSH=1 — DP-1' ARM 3: override never crosses the ceiling)\n--- stdout ---\n${rOut}--- stderr ---\n${rErr}--- files left under ${refuseRoot} ---\n${refuseTree.stdout ?? ''}`)
+      `# rc=${refuse.status}\n$ bash scripts/install-concerto.sh  (cwd=${refuseRoot}/cwd via installCwd, HOME=${refuseHome}, DSH_HOME=${refuseDsh}, OMO_INSTALL_ARTIFACT=${ARTIFACT_PATH}, OMO_ALLOW_UNTESTED_DSH=1 — DP-1' ARM 3: override never crosses the ceiling)\n--- stdout ---\n${rOut}--- stderr ---\n${rErr}--- files left under ${refuseRoot} ---\n${refuseTree.stdout ?? ''}`)
     A.check('guard-refuse-rc-nonzero', refuse.status !== 0,
       `refusal-probe rc=${refuse.status} (install-with-override leg rc=${inst.status}; DP-1' ARM 3 refuses the 0.2.3-rc.1 stub — one rc above the ceiling — even WITH OMO_ALLOW_UNTESTED_DSH=1 set)`)
     A.check('guard-refuse-named-message', refusalIdx !== -1 && /OMO_ALLOW_UNTESTED_DSH=1/.test(refusalLine) && /0\.2\.3-rc\.1/.test(refusalLine) && /TESTED_MAX=0\.2\.2-rc\.2/.test(refusalLine),
@@ -742,11 +888,12 @@ async function runLeg(leg) {
     mkdirSync(warnHome, { recursive: true })
     mkdirSync(warnDsh, { recursive: true })
     mkdirSync(warnBin, { recursive: true })
+    mkdirSync(join(warnRoot, 'cwd'), { recursive: true })
     writeFileSync(join(warnBin, 'dsh'), '#!/bin/sh\necho "0.2.2-rc.1"\n')
     chmodSync(join(warnBin, 'dsh'), 0o755)
     const warnRun = spawnSync('bash', [join(REPO_ROOT, 'scripts', 'install-concerto.sh')], {
-      cwd: REPO_ROOT,
-      env: { PATH: `${warnBin}:${PATH}`, HOME: warnHome, USERPROFILE: warnHome, DSH_HOME: warnDsh, TMPDIR: warnRoot, OMO_INSTALL_FROM_LOCAL: '1', OMO_ALLOW_UNTESTED_DSH: '1' },
+      cwd: join(warnRoot, 'cwd'), // not the checkout either
+      env: { PATH: `${warnBin}:${PATH}`, HOME: warnHome, USERPROFILE: warnHome, DSH_HOME: warnDsh, TMPDIR: warnRoot, OMO_INSTALL_ROOT: join(warnRoot, 'install-root'), OMO_INSTALL_ARTIFACT: ARTIFACT_PATH, OMO_ALLOW_UNTESTED_DSH: '1' },
       encoding: 'utf8', timeout: 120_000,
     })
     const wOut = `${warnRun.stdout ?? ''}${warnRun.stderr ?? ''}`
@@ -755,22 +902,58 @@ async function runLeg(leg) {
     const wLine = wIdx === -1 ? '' : wLines[wIdx].trim()
     const warnPatch = join(warnDsh, 'profiles', 'web', 'cordis.patch.yml')
     writeFileSync(join(ev, 'raw-warning-override-leg.log'),
-      `# rc=${warnRun.status}\n$ bash scripts/install-concerto.sh  (cwd=${REPO_ROOT}, HOME=${warnHome}, DSH_HOME=${warnDsh}, OMO_INSTALL_FROM_LOCAL=1, OMO_ALLOW_UNTESTED_DSH=1 — DP-1' ARM 2 stub leg: non-pin 0.2.2-rc.1 <= TESTED_MAX installs LOUDLY)\n--- stdout ---\n${warnRun.stdout ?? ''}--- stderr ---\n${warnRun.stderr ?? ''}--- patch written under ${warnDsh}: ${existsSync(warnPatch)} ---`)
+      `# rc=${warnRun.status}\n$ bash scripts/install-concerto.sh  (cwd=${warnRoot}/cwd via installCwd, HOME=${warnHome}, DSH_HOME=${warnDsh}, OMO_INSTALL_ARTIFACT=${ARTIFACT_PATH}, OMO_ALLOW_UNTESTED_DSH=1 — DP-1' ARM 2 stub leg: non-pin 0.2.2-rc.1 <= TESTED_MAX installs LOUDLY)\n--- stdout ---\n${warnRun.stdout ?? ''}--- stderr ---\n${warnRun.stderr ?? ''}--- patch written under ${warnDsh}: ${existsSync(warnPatch)} ---`)
     A.check('warning-untested-dsh-override', warnRun.status === 0 && wIdx !== -1 && /0\.2\.2-rc\.1/.test(wLine) && /npm i -g @deepseek-ai\/dsh@0\.2\.2-rc\.2/.test(wLine) && /TESTED_MAX=0\.2\.2-rc\.2/.test(wLine), // F4b-R2 MINOR-1: the pin token is now pinned AS THE UPGRADE COMMAND (`npm i -g @deepseek-ai/dsh@<pin>`), not as a bare substring a second unrelated match could satisfy
       `carrier=raw-warning-override-leg.log (stub dsh 0.2.2-rc.1 + override, installer stdout) rc=${warnRun.status} L${wIdx} '${wLine.slice(0, 140)}' — DP-1' ARM 2: installs anyway, WARNING names version + pin + ceiling`)
   }
 
-  // 2) `dsh plugin add` ×4 — the SAME four packages as cold-start.sh:73-87,
-  // pointed at the LOCAL working tree (these plugins ship TS the host loads
-  // directly — no build step; `plugin add` links them into the web profile).
-  let addLog = ''
-  for (const pkg of ['omo-agents', 'omo-hooks', 'omo-commands', 'omo-team']) {
-    const r = spawnSync(process.execPath, [leg.binJs, 'plugin', '--profile', 'web', 'add', join(REPO_ROOT, 'patches', 'omo-dsh', pkg)], {
-      cwd: project, env: { ...baseEnv }, encoding: 'utf8', timeout: 300_000,
-    })
-    addLog += `$ dsh plugin --profile web add patches/omo-dsh/${pkg}  rc=${r.status}\n${(r.stdout ?? '').split('\n').slice(-15).join('\n')}\n${(r.stderr ?? '').split('\n').slice(-15).join('\n')}\n`
-    A.check(`plugin-add:${pkg}`, r.status === 0, `rc=${r.status}`)
-  }
+  // 2) NO production `dsh plugin add` here — the artifact delivered all four (P7-T9 批1).
+  // What is asserted instead is DELIVERY: the profile's four @oh-my-opendsh links exist,
+  // are symlinks, and resolve INSIDE the installed release root — never under the checkout.
+  const relRoot = join(installRoot, 'releases')
+  const releaseDirs = existsSync(relRoot) ? readdirSync(relRoot) : []
+  const productRoot = releaseDirs.length > 0 ? join(relRoot, releaseDirs.sort()[0]) : ''
+  A.check('artifact-release-root-exists', productRoot !== '' && statSync(productRoot).isDirectory(),
+    `${relRoot} entries=[${releaseDirs.join(', ')}] — the installer unpacks the product under OMO_INSTALL_ROOT/releases/<version>`)
+  const linksDir = join(dshHome, 'profiles', 'web', 'node_modules', '@oh-my-opendsh')
+  const PROD_PKGS = ['omo-agents', 'omo-hooks', 'omo-commands', 'omo-team']
+  const sources = PROD_PKGS.map((pkg) => {
+    const link = join(linksDir, pkg)
+    let isLink = false
+    let target = null
+    try { isLink = lstatSync(link).isSymbolicLink(); target = readlinkSyncSafe(link) } catch { /* missing: the check below says so */ }
+    let real = ''
+    try { real = realpathSync(link) } catch { real = '' }
+    A.check(`plugin-delivered:${pkg}`, isLink && real !== '' && real.startsWith(`${productRoot}/`) && !real.startsWith(`${REPO_ROOT}/`),
+      `${link}: isSymlink=${isLink} target=${target ?? 'n/a'} resolved=${real || '(unresolved)'} — must resolve inside ${productRoot} and NOT under the checkout ${REPO_ROOT}`)
+    A.check(`patch-row:${pkg}`, patchText.includes(`'@oh-my-opendsh/${pkg}'`), `installed cordis.patch.yml must carry the @oh-my-opendsh/${pkg} row the installer wrote`)
+    return { pkg, real }
+  })
+  A.check('all-production-sources-outside-checkout', sources.length === 4 && sources.every((x) => x.real !== '' && !x.real.startsWith(`${REPO_ROOT}/`)),
+    `resolved roots: ${sources.map((x) => `${x.pkg}=${x.real || 'MISSING'}`).join(' ')}`)
+  let addLog = `# no production plugin add is performed by this driver (P7-T9 批1); delivery asserted above from\n# ${ARTIFACT_PATH} via OMO_INSTALL_ARTIFACT\n`
+
+  // 2b) negative control for the single-source rule: with the artifact unreachable the
+  // installer must refuse BY NAME and write nothing — and because the driver itself no
+  // longer adds production plugins, a checkout cannot quietly fill the hole.
+  const naRoot = join(root, 'no-artifact')
+  const naHome = join(naRoot, 'home')
+  const naDsh = join(naRoot, 'dsh')
+  const naCwd = join(naRoot, 'cwd')
+  for (const d of [naHome, naDsh, naCwd]) mkdirSync(d, { recursive: true })
+  const noArt = spawnSync('bash', [join(REPO_ROOT, 'scripts', 'install-concerto.sh')], {
+    cwd: naCwd,
+    env: { ...baseEnv, HOME: naHome, USERPROFILE: naHome, DSH_HOME: naDsh, OMO_INSTALL_ROOT: join(naRoot, 'install-root'), OMO_INSTALL_ARTIFACT: join(naRoot, 'absent-product.tar.gz') },
+    encoding: 'utf8', timeout: 180_000,
+  })
+  const naOut = `${noArt.stdout ?? ''}${noArt.stderr ?? ''}`
+  const naPatch = join(naDsh, 'profiles', 'web', 'cordis.patch.yml')
+  const naTree = spawnSync('bash', ['-c', `find ${JSON.stringify(naRoot)} -type f | head -20`], { encoding: 'utf8' })
+  writeFileSync(join(ev, 'raw-no-artifact.log'), `# rc=${noArt.status}\n$ bash scripts/install-concerto.sh  (cwd=${naCwd}, OMO_INSTALL_ARTIFACT=${join(naRoot, 'absent-product.tar.gz')} — unreachable)\n--- stdout ---\n${noArt.stdout ?? ''}--- stderr ---\n${noArt.stderr ?? ''}--- files under ${naRoot} ---\n${naTree.stdout ?? ''}`)
+  A.check('no-artifact-named-red', noArt.status !== 0 && /OMO_INSTALL_ARTIFACT points at .* which is not a readable regular file/.test(naOut),
+    `rc=${noArt.status}; named refusal=${/OMO_INSTALL_ARTIFACT points at/.test(naOut)}; first refusal line='${(naOut.split('\n').find((l) => /OMO_INSTALL_ARTIFACT/.test(l)) ?? '').trim().slice(0, 150)}'`)
+  A.check('no-artifact-wrote-nothing', !existsSync(naPatch),
+    `${naPatch} exists=${existsSync(naPatch)}; files under ${naRoot}: ${(naTree.stdout ?? '').trim().split('\n').filter(Boolean).join(' , ') || '(none)'}`)
 
   // 3) probe plugin: sandbox-staged, installed AND mounted (two halves — a
   // missing half is a loud boot fail, never a silent absence).
@@ -780,10 +963,71 @@ async function runLeg(leg) {
   addLog += `$ dsh plugin --profile web add ${probeDir}  rc=${probeAdd.status}\n${(probeAdd.stdout ?? '').split('\n').slice(-10).join('\n')}\n`
   writeFileSync(join(ev, 'raw-plugin-add.log'), addLog)
   A.check('plugin-add:fresh-probe', probeAdd.status === 0, `rc=${probeAdd.status}`)
+  // The probe is an OUT-OF-BAND observation channel: it exists only in this sandbox, is
+  // never part of the artifact, and mounts no production seat. (批2 adds the full
+  // absence-sensitivity proof; 批1 pins the structural half.)
+  const artifactList = spawnSync('tar', ['-tzf', ARTIFACT_PATH], { encoding: 'utf8', timeout: 60_000 })
+  A.check('probe-not-in-artifact', !(artifactList.stdout ?? '').includes(PROBE_PKG),
+    `tar listing of ${ARTIFACT_PATH} mentions ${PROBE_PKG}: ${(artifactList.stdout ?? '').includes(PROBE_PKG)} — the probe must be out-of-band, never shipped`)
+  const probePkgJson = readFileSync(join(probeDir, 'package.json'), 'utf8')
+  A.check('probe-package-declares-no-surfaces', !/"(hooks|commands|presets|teams|mcpServers|lsp)"\s*:/.test(probePkgJson),
+    `the sandbox probe's package.json declares no production surface keys: ${probePkgJson.replace(/\n/g, ' ').slice(0, 200)}`)
+  const driverSrc = readFileSync(fileURLToPath(import.meta.url), 'utf8')
+  // the needle is assembled so this line cannot match its own source text
+  const retiredAdd = ['plugin', '--profile', 'web', 'add'].map((a) => `'${a}'`).join(', ') + ", join(REPO_ROOT, 'patches'"
+  const retiredStamp = ['stamp', 'Lanes'].join('') + '(declPatch'
+  A.check('stamp-lanes-retired-on-artifact-face', !driverSrc.includes(retiredStamp),
+    'the run path must not call the retired patch-stamping helper on the artifact face (the helper itself stays exported and unit-tested as a legacy utility)')
+  A.check('no-checkout-production-add-in-driver', !driverSrc.includes(retiredAdd),
+    'the driver source itself must no longer contain a `plugin add` of a checkout plugin (the deleted old path stays deleted)')
+
+  // 3b) composition face (--dump-config, no boot): every installed row must actually
+  // compose, and the preset surface must be the full product set, not a 1+1 subset.
+  const profileDir = join(dshHome, 'profiles', 'web')
+  const dump = spawnSync(process.execPath, [leg.binJs, '--profile', 'web', '--dump-config', '--patch', './cordis.patch.yml'], {
+    cwd: profileDir, env: { ...baseEnv }, encoding: 'utf8', timeout: 180_000,
+  })
+  const dumpOut = dump.stdout ?? ''
+  const dumpErr = dump.stderr ?? ''
+  writeFileSync(join(ev, 'raw-dump-config.log'), `# rc=${dump.status}\n# cwd=${profileDir} --dump-config --patch ./cordis.patch.yml\n--- stdout ---\n${dumpOut}--- stderr ---\n${dumpErr}`)
+  A.check('dump-config-rc0', dump.status === 0, `rc=${dump.status}; stderr=${dumpErr.slice(0, 200)}`)
+  A.check('dump-no-unmatched-patch', !/not found|no matching|unmatched/i.test(dumpErr), `stderr=${dumpErr.trim().slice(0, 240) || '(empty)'}`)
+  for (const pkg of PROD_PKGS) A.check(`dump-row:${pkg}`, dumpOut.includes(`'@oh-my-opendsh/${pkg}'`), 'the composed tree must contain the plugin row (a silently skipped patch row means the plugin never mounts)')
+  const presetIds = [...dumpOut.matchAll(/- id:\s*(preset-[\w-]+)/g)].map((m) => m[1])
+  // FACT (P7-T9 批1, registered not fudged): the composed tree of an ARTIFACT install
+  // exposes the BUILT-IN preset rows (measured: cordis/minimal/ptc/standard). The
+  // product's own presets — concerto/omo-explore and the rest of the 11 — are contributed
+  // by their dynamic composition owner inside the installed plugin, i.e. NOT as patch
+  // rows. So the preset-count floor is asserted at the composition face we can actually
+  // observe here (>=4 built-ins, all named, none malformed) and the 11-preset face moves
+  // to the runtime/agent face in 批2 together with the MOCKROLE seam (see 'mock-lane-seam').
+  A.check('dump-composition-health', presetIds.length >= 4 && !presetIds.some((id) => /{{|undefined|null/.test(id)),
+    `composed preset rows=${presetIds.length} [${presetIds.sort().join(', ').slice(0, 300)}] — floor 4 = the built-ins observable on the composition face; the 11-preset product face belongs to the dynamic composition owner (批2)`)
 
   // 4) MOCKROLE lanes into the INSTALLED patch (declaration face), then mock.
-  try { A.check('mockrole-stamp', true, stampLanes(declPatch, leg.mockRolePairs).join(',')) }
-  catch (e) { A.check('mockrole-stamp', false, e.message) }
+  // MOCKROLE seam (P7-T9 item 4 — PROBE FIRST, do not touch production semantics):
+  // the dev driver stamped `MOCKROLE=<lane>` into the STATIC 1+1 preset persona rows of
+  // the installed patch, which only existed because the CHECKOUT composed them. Under
+  // OMO_INSTALL_ARTIFACT those rows are gone — the presets live in the installed plugin's
+  // dynamic composition owner (omo-agents), so the lane must be injected through that
+  // owner's test seam. Until the lead picks the seam, the mock-delegation family is
+  // registered as ONE named structural RED and its downstream assertions do not pile up.
+  // MOCKROLE seam (P7-T9 批2, ruling option a): the lane marker is prepended by the
+  // DYNAMIC COMPOSITION OWNER — omo-agents/src/mock-lane-marker.ts, armed by the env pair
+  // OMO_TEST_MOCKROLE=1 + OMO_TEST_MOCKROLE_MAP. The driver never stamps a patch: with the
+  // switch OFF the plugin returns production personas byte-for-byte, so the artifact stays
+  // the only source of production bytes. This row therefore asks the ARTIFACT whether it
+  // carries the seam — true only after the main thread rebuilds the artifact.
+  const seamMarker = join(productRoot, 'plugins', 'omo-agents', 'src', 'mock-lane-marker.ts')
+  const seamOk = existsSync(seamMarker)
+  A.check('artifact-carries-mockrole-seam', seamOk, `${seamMarker} exists=${seamOk} — the seam lives in omo-agents (批2 source change); the installed artifact ${seamOk ? 'carries' : 'does NOT yet carry'} it, so the mock-delegation face is 待重建后全绿 (rebuild is the main thread's step, this driver never rebuilds)`)
+  // F02: validated against the OWNED ROLE TABLE (exact key set + distinct + well-formed).
+  // A map missing a seat, or keyed by presetIds, is a FAIL here — before the boot it would
+  // otherwise blow up as an opaque register-time refusal in the plugin's own pre-flight.
+  const laneMapProblems = validateLaneMap(leg.mockLaneMap)
+  A.check('mock-lane-map-env-passed', laneMapProblems.length === 0, laneMapProblems.length === 0
+    ? `lane map covers all ${OWNED_MOCK_ROLES.length} owned roles with distinct well-formed lanes (${JSON.stringify(leg.mockLaneMap)}); boot env carries ${['OMO_TEST_MOCKROLE'].join('_')}=1 + ${['OMO_TEST_MOCKROLE', 'MAP'].join('_')}`
+    : `${laneMapProblems.join(' | ')} — owned table=[${OWNED_MOCK_ROLES.join(', ')}], map keys=[${Object.keys(leg.mockLaneMap ?? {}).join(', ')}]`)
 
   const FIRST = `FIRST-TURN-${leg.name}`
   const FINDINGS = `EXPLORE-FINDINGS ${marker}`
@@ -820,7 +1064,7 @@ async function runLeg(leg) {
     `      baseURL: ${server.baseUrl}/v1`,
     '',
   ].join('\n'))
-  writeFileSync(join(project, 'fresh-overlay.yml'), [
+  const overlayText = [
     '# fresh-install-drive overlay (sandbox only; L2 mock wiring + plaintext JSONL + probe mount)',
     '- id: session-persistence-jsonl',
     "  name: '@deepseek-ai/dsh-session-persistence-jsonl'",
@@ -848,7 +1092,15 @@ async function runLeg(leg) {
     '    - id: fresh-probe',
     `      name: '${PROBE_PKG}'`,
     '',
-  ].join('\n'))
+  ].join('\n')
+  writeFileSync(join(project, 'fresh-overlay.yml'), overlayText)
+  // the probe mounts as a bare row: id + name, and nothing that could register a
+  // production seat (no config block, no hooks/commands/preset/Team/LSP surface).
+  const ovLines = overlayText.split('\n')
+  const probeAt = ovLines.findIndex((l) => l.trim() === '- id: fresh-probe')
+  const probeRowBlock = probeAt === -1 ? '' : ovLines.slice(probeAt, probeAt + 6).join('\n')
+  A.check('probe-row-has-no-config', probeRowBlock !== '' && !probeRowBlock.includes('config:') && !probeRowBlock.includes('hooks') && !probeRowBlock.includes('commands'),
+    `the mounted probe row must be id+name only (no config/hooks/commands/preset/Team/LSP surface); row='${probeRowBlock.replace(/\n/g, ' | ').slice(0, 160)}'`)
 
   // 5) boot → session → first prompt → real delegation → post-settle probe.
   const spawnEnv = {
@@ -858,6 +1110,9 @@ async function runLeg(leg) {
     DEEPSEEK_API_KEY: MOCK_KEY,
     OMO_FRESH_PROBE_SENTINEL: sentinel,
     OMO_FRESH_PROBE_TARGETS: leg.shape === E2E_SHAPE_ACTIVATION ? 'omo-explore,concerto' : 'concerto',
+    // the double opt-in for the composition-owner lane seam (omo-agents/src/mock-lane-marker.ts)
+    OMO_TEST_MOCKROLE: '1',
+    OMO_TEST_MOCKROLE_MAP: JSON.stringify(leg.mockLaneMap ?? {}),
     [E2E_SHAPE_ENV]: leg.shape,
     ...leg.spawnEnv,
   }
@@ -868,11 +1123,16 @@ async function runLeg(leg) {
   try {
     boot = await bootDsh(leg.binJs, { root, project }, spawnEnv)
     A.check('boot-ready', true, `transport=${boot.transport} port=${boot.port}`)
+    // the loaded face: all four artifact-delivered plugins announce themselves at boot
+    const bootLog = boot.log ?? ''
+    for (const pkg of PROD_PKGS) A.check(`plugin-load:${pkg}`, bootLog.includes(`[${pkg}]`),
+      `boot.log must contain the [${pkg}] marker (loaded from the artifact root ${productRoot})`)
 
     const created = await sessionCreate(boot, { cwd: project, agentPreset: 'concerto' })
     const sessionId = created.sessionId ?? created.id
     A.check('concerto-session-created', Boolean(sessionId), `sessionId=${sessionId}`)
 
+    if (!seamOk) throw new Error(`SEAM-PENDING(artifact): the composition-owner seam exists in this checkout's omo-agents but the INSTALLED artifact predates it (${seamMarker} absent) — the turn/delegation face is unreachable until the main thread rebuilds the artifact; reported ONCE here rather than as 15 downstream reds`)
     await sessionPrompt(boot, { sessionId, mode: 'queue', content: [{ type: 'text', text: '首轮：用一句话确认 concerto 模式已安装可用。' }] })
     const c1 = await awaitCorpus(dshHome, [FIRST])
     A.check('first-prompt-turn-completed', c1.satisfied, c1.satisfied ? '' : `TIMEOUT waiting FIRST marker; ${c1.files.length} session logs`)
@@ -1062,8 +1322,9 @@ async function runLeg(leg) {
   const required = requiredCheckIdsFor(leg.name)
   const present = A.rows.map((r) => r.id)
   const missing = missingRequiredIds(required.filter((r) => !FOOT_CHECK_IDS.includes(r)), present)
-  // the catch-path marker is exempt too: it is only ever emitted as a RED.
-  const exempt = [...FOOT_CHECK_IDS, 'leg-completed-without-driver-error']
+  // the catch-path markers are exempt too: they are only ever emitted as a RED — the entry
+  // refusal is the same shape (emitted on the path where the leg cannot proceed at all).
+  const exempt = [...FOOT_CHECK_IDS, 'leg-completed-without-driver-error', 'artifact-entry-refused-before-installer']
   const unregistered = unregisteredIds(required.filter((r) => !exempt.includes(r)), present.filter((id) => !exempt.includes(id)))
   const floor = LEG_CHECK_COUNT_FLOOR[leg.name] ?? 0
   A.check('leg-required-checks-complete', missing.length === 0, `missing=[${missing.join(',')}] required=${required.length} present=${present.length}`)
@@ -1100,7 +1361,7 @@ async function main() {
 
 // Testable seams (the vitest smoke imports these; the run only fires when the
 // file is the entrypoint, never on import from the test).
-export { LEGS, PROBE_JS, PROBE_PKG, stampLanes, exitCodeFor, wireToolName, requiredCheckIdsFor, missingRequiredIds, unregisteredIds, matchesRule, FOOT_CHECK_IDS, LEG_REQUIRED_CHECK_IDS, LEG_CHECK_COUNT_FLOOR, childSessionLogFiles, childReadExecutions }
+export { LEGS, PROBE_JS, PROBE_PKG, stampLanes, OWNED_MOCK_ROLES, buildLaneMap, validateLaneMap, selectArtifact, exitCodeFor, wireToolName, requiredCheckIdsFor, missingRequiredIds, unregisteredIds, matchesRule, FOOT_CHECK_IDS, LEG_REQUIRED_CHECK_IDS, LEG_CHECK_COUNT_FLOOR, childSessionLogFiles, childReadExecutions }
 function exitCodeFor(verdicts) {
   // T12b FLIP RETIREMENT — SINGLE-LEG caliber: fresh-legacy is gone (see LEGS
   // header), so the two-leg 0/2/3/4 table collapses to the rc2 face. The leg

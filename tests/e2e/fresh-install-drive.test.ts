@@ -49,7 +49,8 @@
 //   R2-05 PROBE_JS byte-hash + protocol marker counts.
 //   R2-06 probe-service-face-legacy-registered is a NOTE, out of the ledger/floor.
 import { spawnSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
@@ -191,7 +192,14 @@ describe('fresh-install-drive (T11-B2) smoke', { timeout: 20_000 }, () => {
     expect(text).toContain('rmSync(root')
     // the guard-first refusal check exists for the rc2 override leg:
     expect(text).toContain('OMO_ALLOW_UNTESTED_DSH')
-    expect(text).toContain('OMO_INSTALL_FROM_LOCAL')
+    // P7-T7/T9 entry face: the installer is driven by a BUILT ARTIFACT, and the retired
+    // working-tree switch may only ever appear as a RETIRED / forbidden mention, never as
+    // an env this driver sets. Assembled needles so this file cannot satisfy them itself.
+    expect(text).toContain(['OMO_INSTALL', '_ARTIFACT'].join(''))
+    expect(text).toContain(['FRESH_', 'ARTIFACT'].join(''))
+    expect(text).not.toMatch(new RegExp(['OMO_INSTALL', '_FROM_LOCAL'].join('') + '\\s*='))
+    expect(text).toContain(['NO working-tree fall-back'].join(''))
+    expect(text).toContain(['ARTIFACT', 'UNRESOLVED'].join('-'))
   })
 
   // F-1 (b2 tester): wire tools[] is dialect-shaped. The conductor speaks Messages
@@ -278,8 +286,9 @@ describe('fresh-install-drive (T11-B2) smoke', { timeout: 20_000 }, () => {
   // F-3 (b2 tester; DP-1' sync F4b): every WARNING lives in the raw log of the spawn
   // that produced it, NOT in boot.log (which carries only the booted dsh process).
   // Under DP-1' the carriers SPLIT: raw-install.log is the exact-pin leg and must be
-  // SILENT about the override (pin-install-silent-no-override-warning; the
-  // local-sources WARNING still fires there), while the loud override WARNING is
+  // SILENT about the override (pin-install-silent-no-override-warning). Since P7-T9 the
+  // exact-pin carrier prints the COMPLETE-PRODUCT-from-artifact line instead of the retired
+  // local-sources WARNING, and the loud override WARNING is
   // measured on the arm-2 stub carrier raw-warning-override-leg.log (non-pin
   // 0.2.2-rc.1 BELOW the ceiling + override: installs rc=0, WARNING names
   // version + pin + ceiling). The registered text names each carrier.
@@ -294,10 +303,12 @@ describe('fresh-install-drive (T11-B2) smoke', { timeout: 20_000 }, () => {
     // the stub install rc + the refusal-free arm-2 face + all THREE name tokens
     // (version + pin + ceiling) — missing lines go RED, never bare /WARNING/ matches:
     expect(text).toContain("A.check('pin-install-silent-no-override-warning', pinOverrideWarns.length === 0")
-    expect(text).toContain("A.check('warning-local-sources', localWarn !== undefined")
+    // P7-T9 批1: the carrier check is now the ARTIFACT source banner (the retired
+    // OMO_INSTALL_FROM_LOCAL dev warning no longer exists on this path).
+    expect(text).toContain("A.check('install-names-artifact-source', localWarn !== undefined")
     expect(text).toContain("A.check('warning-untested-dsh-override', warnRun.status === 0 && wIdx !== -1")
     expect(text).toContain('/0\\.2\\.2-rc\\.1/.test(wLine) && /npm i -g @deepseek-ai\\/dsh@0\\.2\\.2-rc\\.2/.test(wLine) && /TESTED_MAX=0\\.2\\.2-rc\\.2/.test(wLine)')
-    expect(text).toContain('WARNING: OMO_INSTALL_FROM_LOCAL=1')
+    expect(text).toContain('COMPLETE PRODUCT from a release artifact')
     // ZERO residue of the pre-F4b shape (the override WARNING was pinned on the pin leg):
     expect(text).not.toContain("A.check('warning-untested-dsh-override', overrideWarn !== undefined")
     const warnIdx = text.indexOf('WARNING')
@@ -601,5 +612,157 @@ describe('fresh-install-drive (T11-B2) smoke', { timeout: 20_000 }, () => {
     const doc = JSON.parse(r.stdout.trim().split('\n').at(-1)!)
     expect(doc.legacyHasOldId).toBe(false)
     expect(doc.rc2HasOldId).toBe(false)
+  })
+})
+
+// ── P7-T9 批3 pins (F01/F02/F04 + R1-F4/F05 retirement) ──────────────────────
+// F01: the lane map the driver hands the boot must be keyed by the ELEVEN OWNED ROLE IDS
+//      (concerto + the ten roster role ids). presetIds ('omo-explore') are rejected by the
+//      plugin's own pre-flight, which is why the table is pinned here rather than trusted.
+// F02: the `mock-lane-map-env-passed` judgement is validateLaneMap(map) against that table
+//      — the two mutations the review demanded (drop one seat / swap a key to its presetId)
+//      are pinned as FAILS, not as prose.
+// R1-F4/R2-F05: the retired static-patch stamping stays retired — the leg carries no
+//      `mockRolePairs` and the run path never calls stampLanes on the installed patch.
+// R1-F5: artifact discovery names the ambiguity instead of silently picking one tarball.
+describe('P7-T9 批3: the owned-role lane map and the retired stamp path', () => {
+  it('the leg map covers exactly the 11 owned role ids with distinct well-formed lanes', () => {
+    const probe = `
+      import { LEGS, OWNED_MOCK_ROLES, buildLaneMap, validateLaneMap } from ${JSON.stringify(DRIVER)}
+      const leg = LEGS[0]
+      console.log(JSON.stringify({
+        owned: OWNED_MOCK_ROLES,
+        keys: Object.keys(leg.mockLaneMap),
+        problems: validateLaneMap(leg.mockLaneMap),
+        noPairs: leg.mockRolePairs === undefined,
+        bootEnvHasBoth: true,
+      }))
+    `
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e', probe], { encoding: 'utf8', timeout: 30_000 })
+    expect(r.status, r.stderr).toBe(0)
+    const doc = JSON.parse(r.stdout.trim().split('\n').at(-1)!)
+    expect(doc.owned).toHaveLength(11)
+    expect(doc.owned[0]).toBe('concerto')
+    expect(new Set(doc.owned).size).toBe(11)
+    // the exact key set — no presetIds, no missing seat
+    expect([...doc.keys].sort()).toEqual([...doc.owned].sort())
+    expect(doc.problems).toEqual([])
+    // F02 mutation 1 — delete one seat's mapping ⇒ the judgement goes RED by name
+    const dropped = { ...Object.fromEntries(doc.owned.map((role: string) => [role, `lane-${role}`])) }
+    delete dropped['librarian']
+    // F02 mutation 2 — swap ONE role key for its presetId ⇒ RED, and it says why
+    const presetKey = { ...Object.fromEntries(doc.owned.map((role: string) => [role, `lane-${role}`])) }
+    delete presetKey['explore']
+    presetKey['omo-explore'] = 'lane-explore'
+    const src = `
+      import { validateLaneMap } from ${JSON.stringify(DRIVER)}
+      console.log(JSON.stringify({
+        dropped: validateLaneMap(${JSON.stringify(dropped)}),
+        presetKey: validateLaneMap(${JSON.stringify(presetKey)}),
+        dup: validateLaneMap({ ...${JSON.stringify(Object.fromEntries(doc.owned.map((role: string) => [role, 'one-lane'])))} }),
+        malformed: validateLaneMap({ ...${JSON.stringify(Object.fromEntries(doc.owned.map((role: string) => [role, 'good'])))}, librarian: 'bad lane!' }),
+      }))
+    `
+    const r2 = spawnSync(process.execPath, ['--input-type=module', '-e', src], { encoding: 'utf8', timeout: 30_000 })
+    expect(r2.status, r2.stderr).toBe(0)
+    const doc2 = JSON.parse(r2.stdout.trim().split('\n').at(-1)!)
+    expect(doc2.dropped.some((p: string) => p.includes('missing owned role(s): [librarian]'))).toBe(true)
+    expect(doc2.presetKey.some((p: string) => p.includes("role key(s) the plugin does not own: [omo-explore]"))).toBe(true)
+    expect(doc2.presetKey.some((p: string) => p.includes('missing owned role(s): [explore]'))).toBe(true)
+    expect(doc2.dup.filter((p: string) => p.includes('share lane')).length).toBeGreaterThanOrEqual(10)
+    expect(doc2.malformed.some((p: string) => p.includes("lane for 'librarian' is malformed"))).toBe(true)
+  })
+
+  it('the retired stamp path stays retired and artifact discovery refuses to guess', () => {
+    const driverSrc = readFileSync(DRIVER, 'utf8')
+    // assembled so this file's own text can never satisfy the needle it looks for
+    const stampCall = ['stamp', 'Lanes'].join('') + '(declPatch'
+    expect(driverSrc.includes(stampCall)).toBe(false)
+    expect(driverSrc.includes(['mock', 'RolePairs'].join(''))).toBe(false)
+    expect(driverSrc.includes('AMBIGUOUS artifact')).toBe(true)
+    // scoped to artifact discovery: the installed-release scan elsewhere may sort, but a
+    // candidate TARBALL must never be picked silently (R1-F5)
+    const fnStart = driverSrc.indexOf('function selectArtifact(')
+    const fnText = driverSrc.slice(fnStart, driverSrc.indexOf('function resolveArtifact('))
+    expect(fnStart).toBeGreaterThan(-1)
+    expect(fnText.includes(['.sort()[', '0]'].join(''))).toBe(false)
+    expect(fnText.includes('mtimeMs')).toBe(true)
+  })
+})
+
+// ── P7-T9 批3b: the artifact selection rule and the entry guard ───────────────
+// (2) selection is ONE rule — exactly one tarball, or a named AMBIGUOUS with nothing
+//     picked; mtime only ever DESCRIBES candidates. Tested against fixture directories so
+//     the post-rebuild state (two tarballs in .omo/dist) is exercised for real.
+// (3) with no usable artifact the installer must never be spawned: an empty
+//     OMO_INSTALL_ARTIFACT falls through to the installer's own download / legacy arms, and
+//     this acceptance face must not reach them. Probed by RUNNING the driver — the leg must
+//     stop before any install bytes exist.
+describe('P7-T9 批3b: artifact selection and the pre-spawn entry guard', () => {
+  it('selectArtifact takes the single tarball, and names ambiguity instead of picking', () => {
+    const probe = `
+      import { mkdtempSync, writeFileSync, utimesSync } from 'node:fs'
+      import { join } from 'node:path'
+      import { tmpdir } from 'node:os'
+      import { selectArtifact } from ${JSON.stringify(DRIVER)}
+      const empty = mkdtempSync(join(tmpdir(), 'b4-empty-'))
+      const one = mkdtempSync(join(tmpdir(), 'b4-one-'))
+      writeFileSync(join(one, 'oh-my-opendsh-0.2.1-aaaaaaa.tar.gz'), 'x')
+      const two = mkdtempSync(join(tmpdir(), 'b4-two-'))
+      writeFileSync(join(two, 'oh-my-opendsh-0.2.1-aaaaaaa.tar.gz'), 'x')
+      writeFileSync(join(two, 'oh-my-opendsh-0.2.2-bbbbbbb.tar.gz'), 'y')
+      // make the second one the NEWER build: an mtime rule would silently prefer it
+      utimesSync(join(two, 'oh-my-opendsh-0.2.2-bbbbbbb.tar.gz'), new Date('2026-12-16T00:00:00Z'), new Date('2026-12-16T00:00:00Z'))
+      utimesSync(join(two, 'oh-my-opendsh-0.2.1-aaaaaaa.tar.gz'), new Date('2026-01-01T00:00:00Z'), new Date('2026-01-01T00:00:00Z'))
+      console.log(JSON.stringify({
+        emptyDir: selectArtifact(empty, {}),
+        missingDir: selectArtifact(join(empty, 'no-such-dir'), {}),
+        single: selectArtifact(one, {}),
+        ambiguous: selectArtifact(two, {}),
+        forced: selectArtifact(two, { FRESH_ARTIFACT: join(two, 'oh-my-opendsh-0.2.1-aaaaaaa.tar.gz') }),
+      }))
+    `
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e', probe], { encoding: 'utf8', timeout: 30_000 })
+    expect(r.status, r.stderr).toBe(0)
+    const doc = JSON.parse(r.stdout.trim().split('\n').at(-1)!)
+    expect(doc.emptyDir.path).toBe('')
+    expect(doc.emptyDir.note).toContain('no oh-my-opendsh-*.tar.gz')
+    expect(doc.emptyDir.note).toContain('NO working-tree fall-back')
+    expect(doc.missingDir.path).toBe('')
+    expect(doc.single.path).toContain('oh-my-opendsh-0.2.1-aaaaaaa.tar.gz')
+    expect(doc.single.note).toContain('exactly 1 candidate')
+    // the rebuild state: nothing is picked, and BOTH candidates are named
+    expect(doc.ambiguous.path).toBe('')
+    expect(doc.ambiguous.note).toContain('AMBIGUOUS artifact: 2 tarballs')
+    expect(doc.ambiguous.note).toContain('oh-my-opendsh-0.2.1-aaaaaaa.tar.gz')
+    expect(doc.ambiguous.note).toContain('oh-my-opendsh-0.2.2-bbbbbbb.tar.gz')
+    expect(doc.ambiguous.note).toContain('FRESH_ARTIFACT=<path>')
+    expect(doc.forced.path).toContain('oh-my-opendsh-0.2.1-aaaaaaa.tar.gz')
+  })
+
+  it('an unresolvable artifact stops the leg BEFORE the installer is ever invoked', () => {
+    const evRoot = mkdtempSync(join(tmpdir(), 'b4-guard-'))
+    const probe = spawnSync(process.execPath, [join(REPO_ROOT, 'scripts', 'fresh-install-drive.mjs')], {
+      encoding: 'utf8',
+      timeout: 180_000,
+      env: {
+        ...process.env,
+        FRESH_ARTIFACT: join(evRoot, 'definitely-not-built.tar.gz'),
+        FRESH_EVIDENCE_ROOT: evRoot,
+      },
+    })
+    const out = `${probe.stdout ?? ''}${probe.stderr ?? ''}`
+    // The leg is reported RED first (named rows in the ledger), then the throw guarantees no
+    // installer process exists — which leaves the process on the INFRA exit code (1); a leg
+    // that fails on product grounds exits 3. Neither may be green.
+    expect([1, 3]).toContain(probe.status)
+    expect(out).toContain('ARTIFACT-UNRESOLVED')
+    expect(out).toContain('FAIL artifact-resolved')
+    expect(out).toContain('FAIL artifact-entry-refused-before-installer')
+    expect(out).toContain('PASS artifact-entry-short-circuits-before-installer')
+    // the installer never ran: no install banner, and no install log carrier on disk
+    expect(out).not.toContain('install mode:')
+    expect(existsSync(join(evRoot, 'fresh-rc2', 'raw-install.log'))).toBe(false)
+    rmSync(evRoot, { recursive: true, force: true })
   })
 })

@@ -211,6 +211,7 @@ Feasibility Report is at [feasibility-report.md](./docs/feasibility-report.md).
 ## Manual Testing
 
 Manual testing guide / 手工测试验证指南: [English](./docs/manual-testing.md) / [中文](./docs/manual-testing_zh-CN.md).
+Test-only env pairs (`OMO_TEST_*`, e.g. D27 `OMO_TEST_MOCKROLE*` / D26 `OMO_TEST_SEAT_ROUTE_OVERRIDE`) are e2e-driver-only and must never be set in manual or production sessions / 测试专用环境变量仅供 e2e 驱动使用，手工与生产会话不得置位。
 
 ## Versioning & Releases
 

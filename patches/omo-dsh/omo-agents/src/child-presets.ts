@@ -55,6 +55,13 @@ import {
   type DelegationRosterEntry,
 } from './roster.ts'
 import { resolveModelRoutes, type ModelRouteEnv } from './model-routes.ts'
+import {
+  CONCERTO_MOCKROLE_ROLE,
+  applyMockLanePersona,
+  mockLaneArmed,
+  readMockLaneMap,
+  validateMockLaneMap,
+} from './mock-lane-marker.ts'
 import { buildAgentPersona } from './persona-prompts.ts'
 
 /** One composition row, loose by design (same shape concerto-preset.ts uses). */
@@ -212,11 +219,16 @@ function childPresetDescription(entry: DelegationRosterEntry): string {
 }
 
 /** The persona row: the roster markdown persona, embedded straight (no YAML sentinel). */
-function personaRow(seatId: string): ChildPresetRow {
+/**
+ * The seat's persona row. `applyMockLanePersona` is the only test seam in this path:
+ * with `OMO_TEST_MOCKROLE` not exactly '1' it returns the persona byte-for-byte and
+ * never reads the lane map (P7-T9 批2; negative-pinned in mock-lane-marker.test.ts).
+ */
+function personaRow(seatId: string, env: ModelRouteEnv): ChildPresetRow {
   return {
     id: 'persona',
     name: '@deepseek-ai/dsh-persona',
-    config: { prefix: buildAgentPersona(seatId) },
+    config: { prefix: applyMockLanePersona(seatId, buildAgentPersona(seatId), env) },
   }
 }
 
@@ -286,7 +298,7 @@ export function buildChildPresetDefinition(
   env: ModelRouteEnv = process.env,
 ): ChildPresetDefinition {
   const plugins: ChildPresetRow[] = [
-    personaRow(entry.id),
+    personaRow(entry.id, env),
     toolFsRow(entry.class),
   ]
   if (entry.class !== ALLOWLIST_CLASS) {
@@ -318,6 +330,11 @@ export function buildChildPresetDefinition(
  * like the legacy renderer, so an OMO_<SEAT>_{PROVIDER,MODEL} override is honoured.
  */
 export function buildChildPresetDefinitions(env: ModelRouteEnv = process.env): readonly ChildPresetDefinition[] {
+  // Pre-flight (armed only): an unknown role key or a duplicated lane must fail BEFORE
+  // any seat registers, so a half-marked roster is never observable.
+  if (mockLaneArmed(env)) {
+    validateMockLaneMap(readMockLaneMap(env), [...DELEGATION_ENTRIES.map((entry) => entry.id), CONCERTO_MOCKROLE_ROLE])
+  }
   return DELEGATION_ENTRIES.map((entry, index) => buildChildPresetDefinition(entry, index, env))
 }
 

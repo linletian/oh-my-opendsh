@@ -28,6 +28,8 @@
 // so the assembled prompt is rejected at build time if any section smuggles
 // a `{{` sequence in (none of the five markdown files contains one today).
 import { loadSystemSections, type SystemSections } from './system-sections.ts'
+import type { ModelRouteEnv } from './model-routes.ts'
+import { CONCERTO_MOCKROLE_ROLE, applyMockLanePersona } from './mock-lane-marker.ts'
 
 /** Fixed assembly order — the ONLY order the omo-sisyphus prompt is built in. */
 export const SISYPHUS_SECTION_ORDER = [
@@ -79,6 +81,7 @@ export function buildSisyphusSystemPrompt(
 export function renderPersonaIntoComposition(
   template: string,
   prompt: string = buildSisyphusSystemPrompt(),
+  env: ModelRouteEnv = process.env,
 ): string {
   const sentinelValue = `prefix: ${PERSONA_TEXT_SENTINEL}`
   const occurrences = template.split(sentinelValue).length - 1
@@ -88,7 +91,10 @@ export function renderPersonaIntoComposition(
       + `\`prefix: ${PERSONA_TEXT_SENTINEL}\` value position; found ${occurrences}`,
     )
   }
-  const block = prompt
+  // P7-T9 批2 test seam for the conductor seat (role key 'concerto'). OFF ⇒ the prompt
+  // bytes are untouched and the lane map is never read.
+  const marked = applyMockLanePersona(CONCERTO_MOCKROLE_ROLE, prompt, env)
+  const block = marked
     .split('\n')
     .map((line) => (line.length > 0 ? `      ${line}` : ''))
     .join('\n')

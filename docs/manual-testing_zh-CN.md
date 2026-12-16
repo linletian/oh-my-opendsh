@@ -18,6 +18,7 @@
 - 指挥 `omo-sisyphus` + 只读子代理 `omo-explore`（工具名 `explore`，toolFilter 拒绝 `[write, edit, explore]`——F1 之后委派工具本身也被拒绝，子代理在物理上无法再委派；maxDepth 1 保留为纵深防御）。
 - Hard-blocks 注入 + 双模型路由。
 - 默认路由：sisyphus 走 `deepseek-official/deepseek-v4-pro`（环境变量 `OMO_SISYPHUS_PROVIDER` / `OMO_SISYPHUS_MODEL`）；explore 经 llm-pi-ai 走 `deepseek/deepseek-flash`（环境变量 `OMO_EXPLORE_PROVIDER` / `OMO_EXPLORE_MODEL`）。
+- 测试专用（e2e 驱动专用，手工/生产会话不得置位）：`OMO_TEST_MOCKROLE=1` + `OMO_TEST_MOCKROLE_MAP`（D27，MOCKROLE 泳道注入缝；详见 decisions D27）。
 
 ## 前置条件
 

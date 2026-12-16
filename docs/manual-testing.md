@@ -18,6 +18,7 @@ A 5th run mode, 协奏模式 / **Concerto Mode** (preset id `concerto`, trust us
 - Conductor `omo-sisyphus` + read-only subagent `omo-explore` (tool name `explore`, toolFilter deny `[write, edit, explore]` — post-F1 the delegation tool itself is also denied, so the child physically cannot delegate; maxDepth 1 stays as defense-in-depth).
 - Hard-blocks injection + dual model routes.
 - Defaults: sisyphus on `deepseek-official/deepseek-v4-pro` (env `OMO_SISYPHUS_PROVIDER` / `OMO_SISYPHUS_MODEL`); explore on `deepseek/deepseek-flash` via llm-pi-ai (env `OMO_EXPLORE_PROVIDER` / `OMO_EXPLORE_MODEL`).
+- Test-only (e2e driver only; never set in manual/production sessions): `OMO_TEST_MOCKROLE=1` + `OMO_TEST_MOCKROLE_MAP` (D27, MOCKROLE lane injection seam; see decisions D27).
 
 ## Prerequisites
 
