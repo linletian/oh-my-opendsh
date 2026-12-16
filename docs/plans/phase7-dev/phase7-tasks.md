@@ -41,8 +41,8 @@
 | P7-T9 | 工件隔离的完整 fresh-install 驱动与 bundle/升级负例 | [x] | 227 checks 全绿+20/20 矩阵（标准/倒序）+bundle ON 拒绝臂+D-1 时序闭环；双 APPROVE；见 T9 证据栏 |
 | P7-T10 | fallback/retry 裁定与必要实现 | [x] | 原生接缝有且默认有界同路由（探针 11 例）；我方零改动+recorded-difference 材料（拟议 D28）+6 钉测试；见 T10 证据栏 |
 | P7-T11 | 视觉/S-30/图片预算与 prompt 成本 | [x] | 真读图链路（内容寻址附件+原生降采样 715,686B≤2MiB）+S-30 recorded-difference（仲裁终裁）+prompt 基线 v2；双 APPROVE；见 T11 证据栏 |
-| P7-T12 | 历史 deferred 总对账、vendor/监控接线与维护面清理 | [ ] | 待填 |
-| P7-T13 | tracked 全能力验收驱动与正式验收工件 | [ ] | 待填 |
+| P7-T12 | 历史 deferred 总对账、vendor/监控接线与维护面清理 | [~] | 批1主账56项+批2落账（IMPL 16/RULED 21/TODO 10/PROP-RD 5/OPEN 1/MIXED 3）；vendor 454/0、上游321/321 verbatim；22组清理清单已固化，批3/批4未做；见T12证据栏 |
+| P7-T13 | tracked 全能力验收驱动与正式验收工件 | [x] | 驱动+评分源五形态+绑定+验收闭包入工件（仓外 dry-run rc=0）；双 APPROVE；31 占位=T14/T15/T16 承接；见 T13 证据栏 |
 | P7-T14 | L0/L1 与完整真实安装矩阵 | [ ] | 待填 |
 | P7-T15 | 真实模型、真实工具、UI 与连续复跑 | [ ] | 待填 |
 | P7-T16 | 决策、使用说明与 FAQ、文档、矩阵与发布候选 | [ ] | 待填 |
@@ -461,7 +461,7 @@
 
 ---
 
-### [ ] P7-T12 — 历史 deferred 总对账、vendor/监控接线与维护面清理
+### [~] P7-T12 — 历史 deferred 总对账、vendor/监控接线与维护面清理
 
 **产出**
 
@@ -487,7 +487,15 @@
 - 监控与发布文档一致；
 - 当前运行文档无旧 API 误导，受影响静态/docs 门全绿。
 
-**证据栏**：待填（终态对账表、vendor 输出、tag 对照、清理清单、docs/static 退出码）。
+**证据栏**（2026-12-16 批1对账 + 批2 docs 落账；批3清理、批4收口未做，故保持 `[~]`）：
+- **对账主账与计数**：主件=`.omo/evidence/p7t12/RECONCILIATION.md`（56 项主账 + 12 项条件观察 + 22 组清理定位），批2落账说明=`.omo/evidence/p7t12/b2/REPORT.md`。按 `arbiter/RULING-TEAM6.md` 将 P2 由 OPEN 派生为 RULED 后，56 项唯一批2口径=**IMPL 16 / RULED 21 / TODO 10 / PROP-RD 5 / OPEN 1 / MIXED 3**；12 项条件观察不冒充 OPEN，22 组清理不混入主账。T10/T11 回链只补证据，不在本批重算其他行状态。
+- **五项拟议 recorded-difference（正式登记均归 T16）**：统一判据=现有核心面已覆盖且不属于已承诺 census，只有新证据证明核心场景缺它不可运行才回 T1 增列切片。①S-36 comment-checker 在 14 hooks 外且有外部二进制/合规成本；须核心工作流可重复正确性/安全失败且内层 listener 可消除才重议，仍不默认带二进制。②S-39 atlas/boulder 由 H-32+`/ulw-execute` 覆盖核心；须可重复失败归因具体 S-39 缺失且现有面无法修复才重议，60 条目/boulder/notepad/checkbox/完整 E 续行机不落地。③`/refactor` 不在六命令，skill+legacy+LSP/SG/edit 已在；须证明核心重构只能由 slash 完成且现有面不能完成才重议，并先改 CMD census/计划。④`/init-deep` 未列 ROADMAP，skill 已 vendor，AGENTS 原生注入不等于必须新增生成命令；须核心 AGENTS 流程证明必须生成且现有面不能完成才重议。⑤D19-C 按类 edit-recovery 提示由 persona+响亮原生拒绝缓解；若改逐字上游提醒块须独立行为/真实对照，不在清理批偷做。**五项均未达到升级门槛，本轮零新增实现切片**；D21 `(G-B)` 是既有正式差异，不列入新拟议组。
+- **原 OPEN 两项与 TEAM-6 澄清**：P2 原为 C1“原 owner 同 token 迟到 settle，此外仅 team_delete”与 TEAM-6 泛称“不拆队恢复”的文本冲突；`RULING-TEAM6.md` 已绑定为存活 owner+同 token 可不拆队迟到 settle，owner 死亡/token 不可用只能 team_delete，同 ID 不自动交权，换 ID 仅为可能重复的 best-effort 补发，故 P2 转 RULED，C2 工具仍未授权。唯一剩余 OPEN=P8 时钟：D-C=KEEP 且未缓解，回拨使停滞告警/stalledInFlight 双失明、前跳提前封存；T16 写两向运维风险并由业主调和 ROADMAP 关闭措辞，T12 不得关闭。§6 TEAM-6/对账行本批不动，T14 填实际验收。
+- **fallback / 视觉回链**：S-13/S-29 → P7-T10 证据栏与 `.omo/evidence/p7t10/DECISION.md`（原生有界同路由 retry 默认开启，我方不另造 retry/第二模型系统；D28 正式登记归 T16，真实 429/5xx 归 T15）。S-30 → P7-T11 证据栏与 `.omo/evidence/p7t11/arbiter/RULING.md`（原生降采样/质量梯/2MiB 编码目标覆盖，不移植第二套 resizer；D29 归 T16，真实模型读图等归 T15）；prompt 成本基线 v2 同见 T11。
+- **刻意 pending 特例**：P4-07 `/ulw-plan` manifest `status:'pending'` 表示原生手势桥零代码、刻意不注册同名 handler，不是能力未交付；e2e=`ulw-plan-loads-prometheus-skill`。保持 RULED/“已解释 pending”，**不得翻成 ported 或诱发同名命令注册**；T14 复用此说明验收。
+- **vendor 对照读数**：批1实际 `node scripts/vendor-manifest.mjs --json` exit=0，六包 **454 files / 0 violations**（T6 五包工件 425 为刻意排除未消费 hashline-core，不是漂移）；固定 OMO `v4.19.4`、commit/npm gitHead=`b072d279110bdda2c6ac2525d0d24dc54d16148a`，固定 tag 三方 SHA-256 **321/321 origin=verbatim、failed=[]**。raw=`vendor-manifest.json`、`upstream-verbatim-report.json`、`npm-omo-4.19.4.txt`、`npm-omo-upstream.txt`；vendored AGENTS 失效链接保留 verbatim 边界，不改字节/hash，T16 补读者说明。
+- **清理清单固化**：22 组详见 `.omo/evidence/p7t12/b2/CLEANUP-LIST.md`。T12 批3 builder 实际修改 **12 组**=CL-01…06/10/11/13/17/20/22，另只核或批4登记 **6 组**=CL-12/14/15/16/18/19；T16 文档清理 **4 组**=CL-07/08/09/21。legacy 负例、旧宿主拒绝钉、正确“旧臂已删”注记及历史 PASS 原文不得误删；CL-13 默认只修注释，CL-22 不把五包 425 机械改成六包 454。
+- **compat 与未完成边界**：结构证据确认哨兵读 DSH+OMO 全部 dist-tags 指向版本（非 latest-only、非所有历史版本）；release-process 旧散文按主账 §10.2 归 T16，附加面不占 22 组计数。本批只写台账/证据，未执行清理或 docs/static 门，不预填 PASS；批3实际清理与门证据、批4逐项复核收口仍待做。
 
 **依赖**：P7-T1；可与 WP-2 并行。**量级**：1.5–2 天。
 
@@ -495,7 +503,7 @@
 
 ## WP-4 全能力验收
 
-### [ ] P7-T13 — tracked 全能力验收驱动与正式验收工件
+### [x] P7-T13 — tracked 全能力验收驱动与正式验收工件
 
 **产出**
 
@@ -521,7 +529,15 @@
 - 工件 dry-run 与 mock/live/reanalyze 的机器可读证据格式可审计，完整 mock 不在此任务提前冒称完成；
 - T6/T13 无循环等待，工件清单明确区分生产闭包与验收闭包。
 
-**证据栏**：待填（驱动路径、自测输出、注册表求差、最终工件清单/hash、dry-run、来源绑定负例、样例 verdict）。
+**证据栏**（2026-12-16/17 批1–批8 完成 `[x]`；7 轮评审 2 份仲裁 RULING；双 APPROVE 于批8 绑定修复后）：
+- **驱动**：`scripts/full-acceptance-drive.mjs`（tracked）——骨架 import+subprocess 复用 T9 驱动（不复制）；参数 `--dry-run/--mode=mock|live/--evidence-root/--only/--reanalyze(从=归档)/--skip-mock-subrun/--expect-artifact-sha/--e2e-verdict/--static-archive(+binding sidecar)/--sources` 全 fail-closed（未知参数/无 mode/bogus/live 无绑定/reanalyze 无 from/空检查集全 rc=1+具名）；评分源五形态（t9 spawn/static census/vitest 标题/log witness/e2e-scenarios 新鲜 verdict）+伪造源具名（coverage-ids-exist-in-source-registry）；registry 120=卫生+79 cov+14 族，双向求差为空；NOT_IMPLEMENTED 31 条带 plannedEvidence 零伪造。
+- **来源绑定（仲裁要求+双评审 2 MAJOR 实证后修复）**：--e2e-verdict/--static-archive 均须 binding（commit+artifactSha+dsh+generatedAt）比对 sourceBinding——剥旗 sample/外来单场景/两行 PASS c13+c29 无 sidecar 全部具名红（E2E_VERDICT_NOT_CURRENT/STATIC_ARCHIVE_NOT_CURRENT）；正确绑定仍绿（T14 正路不堵）；样例 integrity（scenarioCounts/状态/篡改/删除/改名/裸跑字段红）。
+- **L2 归档语义（仲裁）**：脱敏结构样例 `tests/e2e/fixtures/e2e-verdict-sanitized-sample.json`（notCurrentEvidence=true+sanitizer 自述）只用于解析/registry/反假绿，永不判绿；T14 须在同一最终工件重跑场景集（e2ePolicy/e2eMappedIds=16 机器化入 verdict）；件内边界登记：只到 dry-run/NO_RUN+运行时 faces，coverage-ids-exist 在件内具名红=设计（工件永不全绿，T14 全绿回仓内）。
+- **件内 static 源（仲裁 C）**：设计性 NO_RUN（REPOSITORY_SOURCE_FACE_NOT_IN_ARTIFACT owner=T14 ci-local）——dry-run 标注 rc=0；scored 缺同候选档案 ⇒ 非零+无 canonical PASS；--static-archive 注入通道（新鲜 44 行⇒绿；伪造/陈旧⇒红）；STATIC_AUTHORITY 入 verdict。
+- **验收闭包入构建器**：ACCEPTANCE_CLOSURE（full-acceptance-drive/fresh-install-drive/mock-llm-server/verify-concerto-static+doctor-lite×2+ast-grep-specifiers+phase7-tasks.md+样例+README×2+fixtures）+ACCEPTANCE_REWRITES 锚定拒建；throwaway 候选两连跑字节相同（批8 sha acde2ac4e185248a…）+仓外 dry-run rc=0（79 ID 解析+样例可读+NO_RUN 标注）。
+- **评审链**：7 轮（批1 骨架→批2 族映射+live/reanalyze/卫生→批3 e2e-scenarios 源+闭包→仲裁①结构样例语义→批4 fixture 化→批6 件内 static→批8 绑定修复）；tester 三轮（批1-3 PASS 限定+移动靶流程教训=批与测并行须冻结 sha 已入 REPORT；全量终测 PASS）。
+- **完成判定核对**：①fresh clone 可直接运行同一驱动 ✔（本仓 tracked+候选件 acceptance/ 双形态）；②最终工件仓外运行正式验收工具 ✔（dry-run rc=0+scored 运行时 faces 可跑，全绿须回仓内=已登记边界）；③驱动自测全绿+反假绿变异全红 ✔（105/105+绑定反例+mutA-D/J/I）；④证据格式可审计 ✔（verdict.json machine-readable+sourceBinding+digests）；⑤完整 mock 不提前冒称 ✔（31 占位带 plannedEvidence；T14 承接）。
+- **残留（登记，不阻批）**：R2-4 vitest 证人不带 suite 归属（潜在碰撞面，T14/T15 重钉时保留 title→suite）；R2-3 修复缺回归钉测试（行为已探针实证）；digests.e2eVerdict 已算未写入 verdict.json。
 
 **依赖**：P7-T2、P7-T9、P7-T12。**量级**：2–3 天。
 

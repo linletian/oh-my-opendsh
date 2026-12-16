@@ -1,0 +1,462 @@
+/**
+ * tests/scripts/full-acceptance-drive.test.ts — P7-T13 driver self-tests (批1 + 批2).
+ *
+ * What is pinned is the fail-closed CONTRACT of scripts/full-acceptance-drive.mjs:
+ *  - the 79 acceptance IDs / 14 families of phase7-tasks.md §6 are the authority, and the hand
+ *    registry must agree with the parsed plan table in BOTH directions;
+ *  - every acceptance ID needs an explicit SOURCE (t9 / static census / named vitest title /
+ *    frozen log) and a witness that cannot be found is a named RED — placeholders never pass;
+ *  - unknown argument / missing mode / live without source binding / a false SHA claim / empty
+ *    check set ⇒ non-zero, named;
+ *  - --reanalyze re-scores ONLY from archived logs and says so when an archive is missing;
+ *  - the emitted-id vs registry diff must be empty in both directions.
+ * The multi-minute mock run (spawning the frozen T9 driver + census gate + family suites) is NOT
+ * run here; its reading lives in .omo/evidence/p7t13/b2/.
+ */
+import { afterAll, describe, expect, it } from 'vitest'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+
+const REPO = new URL('../..', import.meta.url).pathname
+// an injected archive must name the candidate it came from, so the tests need the same binding
+// the driver measures: git HEAD of the repo + the installed dsh version
+const GIT_HEAD = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: REPO, encoding: 'utf8' }).stdout.trim()
+const DSH_VERSION = (() => {
+  const root = (spawnSync('npm', ['root', '-g'], { encoding: 'utf8' }).stdout ?? '').trim()
+  try { return JSON.parse(readFileSync(join(root, '@deepseek-ai/dsh/package.json'), 'utf8')).version as string } catch { return 'unknown' }
+})()
+const bindingBlock = (over: Record<string, string> = {}) => ({
+  boundGitHead: GIT_HEAD, boundArtifactSha: 'ab'.repeat(32), boundDshVersion: DSH_VERSION, boundGeneratedAt: new Date().toISOString(), ...over,
+})
+const DRIVER = join(REPO, 'scripts', 'full-acceptance-drive.mjs')
+const ARTIFACT = join(REPO, '.omo', 'dist', 'oh-my-opendsh-0.2.1-2a477b9.tar.gz')
+
+const D: any = await import(pathToFileURL(DRIVER).href)
+const T9: any = await import(pathToFileURL(join(REPO, 'scripts', 'fresh-install-drive.mjs')).href)
+const PLAN = readFileSync(join(REPO, 'docs', 'plans', 'phase7-dev', 'phase7-tasks.md'), 'utf8')
+
+function runDrive(args: string[], timeout = 180_000) {
+  const res = spawnSync(process.execPath, [DRIVER, ...args], { cwd: REPO, encoding: 'utf8', timeout })
+  return { rc: res.status ?? -1, out: `${res.stdout ?? ''}${res.stderr ?? ''}` }
+}
+
+describe('P7-T13: the acceptance-ID registry is the plan table, in both directions', () => {
+  it('parses the locked 79 IDs across 14 families with the locked per-family counts', () => {
+    const rows = D.parseAcceptanceTable(PLAN)
+    expect(rows.length).toBe(79)
+    expect(D.validateTable(rows)).toEqual([])
+    expect(D.FAMILIES).toHaveLength(14)
+    expect((Object.values(D.EXPECTED_FAMILY_COUNTS) as number[]).reduce((a, b) => a + b, 0)).toBe(79)
+    const ins1 = rows.find((r: any) => r.id === 'INS-1')
+    expect(ins1.family).toBe('INS')
+    expect(ins1.level).toBe('L1')
+    expect(ins1.owner).toContain('T7')
+    expect(ins1.evidence).toContain('.omo/evidence/')
+  })
+
+  it('the hand registry covers every acceptance ID plus hygiene and family rollups', () => {
+    expect(D.LOCKED_ACCEPTANCE_IDS).toHaveLength(79)
+    expect(new Set(D.LOCKED_ACCEPTANCE_IDS).size).toBe(79)
+    const registry = D.buildRegistry()
+    expect(registry).toHaveLength(D.HYGIENE_ROWS.length + 79 + 14)
+    expect(new Set(registry).size).toBe(registry.length)
+    for (const id of D.LOCKED_ACCEPTANCE_IDS) expect(registry).toContain(`cov-${id}`)
+    for (const fam of D.FAMILIES) expect(registry).toContain(`family-${fam}-coverage`)
+    const planIds = D.parseAcceptanceTable(PLAN).map((r: any) => `cov-${r.id}`)
+    const locked = D.LOCKED_ACCEPTANCE_IDS.map((id: string) => `cov-${id}`)
+    expect(T9.missingRequiredIds(planIds, locked)).toEqual([])
+    expect(T9.missingRequiredIds(locked, planIds)).toEqual([])
+  })
+
+  it('every mapped witness exists in the source it claims (fabrication is named)', () => {
+    expect(D.mappingAgainstSourceRegistries()).toEqual([])
+    for (const spec of Object.values(D.COVERAGE_MAP) as any[]) {
+      expect(['t9', 'static', 'vitest', 'log', 'e2e']).toContain(spec.source)
+    }
+    const t9registry = T9.LEG_REQUIRED_CHECK_IDS['fresh-rc2']
+    expect(t9registry).toContain('installer-rc0')
+    // a forged t9 witness, a malformed census id and a missing suite dir must all be named
+    const probe = {
+      'X-1': { source: 't9', ids: ['totally-invented-check'] },
+      'X-2': { source: 'static', ids: ['not-a-census-id'] },
+      'X-3': { source: 'vitest', ids: ['tests/nope-such-dir', 'whatever'] },
+      'X-4': { source: 'vitest', ids: ['tests/omo-hooks'] },
+      'X-5': { source: 'nope', ids: ['x'] },
+    }
+    const bad = D.mappingAgainstSourceRegistries(probe)
+    expect(bad.some((b: string) => b.includes('t9:totally-invented-check'))).toBe(true)
+    expect(bad.some((b: string) => b.includes('static:not-a-census-id'))).toBe(true)
+    expect(bad.some((b: string) => b.includes('vitest suite dir'))).toBe(true)
+    expect(bad.some((b: string) => b.includes('vitest needs [suiteDir'))).toBe(true)
+    expect(bad.some((b: string) => b.includes('nope'))).toBe(true)
+  })
+})
+
+describe('P7-T13: fail-closed contract', () => {
+  it('unknown argument is refused by name', () => {
+    const { rc, out } = runDrive(['--frobnicate', '--dry-run'])
+    expect(rc).not.toBe(0)
+    expect(out).toContain('unknown argument "--frobnicate"')
+  })
+
+  it('no mode selected is refused (the driver never guesses a channel)', () => {
+    const { rc, out } = runDrive([])
+    expect(rc).not.toBe(0)
+    expect(out).toContain('no --mode given')
+  })
+
+  it('an invalid mode value is refused', () => {
+    const { rc, out } = runDrive(['--mode=bogus', '--dry-run'])
+    expect(rc).not.toBe(0)
+    expect(out).toContain('--mode requires mock|live')
+  })
+
+  it('--reanalyze without an archive directory is refused', () => {
+    const { rc, out } = runDrive(['--reanalyze', '--dry-run'])
+    expect(rc).not.toBe(0)
+    expect(out).toContain('--reanalyze requires --reanalyze-from')
+  })
+
+  it('live mode without source binding is refused, and a false SHA claim is named', () => {
+    const unbound = runDrive(['--mode=live', '--dry-run'])
+    expect(unbound.rc).not.toBe(0)
+    expect(unbound.out).toContain('NOT_BOUND_FOR_MODE: no --candidate-artifact given')
+    expect(unbound.out).toContain('live binding is mandatory')
+    const wrongClaim = runDrive(['--mode=live', '--dry-run', `--candidate-artifact=${ARTIFACT}`, '--expect-artifact-sha=deadbeef'])
+    expect(wrongClaim.rc).not.toBe(0)
+    expect(wrongClaim.out).toContain('source-artifact-sha —')
+    expect(wrongClaim.out).toContain('CLAIM MISMATCH')
+    expect(wrongClaim.out).toMatch(/fefd8014[0-9a-f]{4}/)
+  })
+
+  it('a real artifact digest is measured, and the honest claim binds (git HEAD + dsh version)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'p7t13-bind-'))
+    try {
+      const { out } = runDrive(['--mode=live', '--dry-run', `--candidate-artifact=${ARTIFACT}`, '--evidence-root', dir])
+      expect(out).toMatch(/PASS source-artifact-sha — fefd8014/)
+      expect(out).toMatch(/PASS source-git-head — [0-9a-f]{40} \(git rev-parse HEAD/)
+      expect(out).toMatch(/PASS source-dsh-version — dsh 0\.2\.2-rc\.2 from /)
+      const verdict = JSON.parse(readFileSync(join(dir, 'verdict.json'), 'utf8'))
+      expect(verdict.sourceBinding.artifactSha).toMatch(/^fefd8014[0-9a-f]{56}$/)
+      expect(verdict.sourceBinding.gitHead).toMatch(/^[0-9a-f]{40}$/)
+      expect(verdict.sourceBinding.dshVersion).toBe('0.2.2-rc.2')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('the canonical PASS marker is withheld while anything is red or unbound', () => {
+    const { out } = runDrive(['--dry-run', '--mode=mock', `--evidence-root=${mkdtempSync(join(tmpdir(), 'p7t13-mark-'))}`])
+    expect(out).toContain('FULL-ACCEPTANCE-CANDIDATE-RED')
+    expect(out).not.toContain(D.CANONICAL_PASS_MARKER)
+  })
+
+  it('secret scan and real-home digest are their own named rows', () => {
+    const { out } = runDrive(['--dry-run', '--mode=mock', `--evidence-root=${mkdtempSync(join(tmpdir(), 'p7t13-hyg-'))}`])
+    expect(out).toContain('PASS hygiene-secret-scan')
+    expect(out).toContain('FAIL hygiene-real-dsh-home-untouched — NOT_BOUND_FOR_MODE')
+    expect(out).toContain('PASS hygiene-process-cleanup')
+    // a home that does not exist cannot be certified
+    const missing = runDrive(['--dry-run', '--mode=mock', '--dsh-home=/nonexistent-dsh-home', `--evidence-root=${mkdtempSync(join(tmpdir(), 'p7t13-hyg2-'))}`])
+    expect(missing.out).toContain('digest mismatch or home unreadable')
+  })
+
+  it('an empty check set is refused', () => {
+    const { rc, out } = runDrive(['--dry-run', '--mode=mock', '--only=NOSUCHID,NOSUCHFAMILY'])
+    expect(rc).not.toBe(0)
+    expect(out).toContain('check-set-non-empty')
+    expect(out).toContain('selected 0/')
+  })
+
+  it('a truncated plan table is named by count AND by family drift', () => {
+    const truncated = D.parseAcceptanceTable(PLAN).slice(0, 40)
+    const fails = D.validateTable(truncated)
+    expect(fails.some((f: string) => f.includes('locked count is 79'))).toBe(true)
+    expect(fails.some((f: string) => f.startsWith('family '))).toBe(true)
+    const dup = [...truncated, truncated[0]]
+    expect(D.validateTable(dup).some((f: string) => f.includes('duplicated acceptance ID'))).toBe(true)
+  })
+
+  it('dry-run certifies only the plan/registry contract, and never claims coverage', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'p7t13-dry-'))
+    try {
+      const { rc, out } = runDrive(['--dry-run', '--mode=mock', `--evidence-root=${dir}`])
+      expect(rc).toBe(0)
+      expect(out).toContain('plan-table-id-count')
+      expect(out).toContain('bidirectional emitted/registry diff is empty')
+      expect(out).toContain('NOT_IMPLEMENTED')
+      expect(out).toContain('dry-run: source=t9 witness=[installer-rc0')
+      expect(out).toContain('FAIL source-t9-run — dry-run: no source executed')
+      const verdict = JSON.parse(readFileSync(join(dir, 'verdict.json'), 'utf8'))
+      expect(verdict.dryRun).toBe(true)
+      expect(verdict.acceptanceIdsParsed).toBe(79)
+      expect(verdict.rows).toBe(D.buildRegistry().length)
+      expect(verdict.reds.some((r: any) => r.id === 'cov-HOOK-1' && r.detail.startsWith('NOT_IMPLEMENTED'))).toBe(false)
+      // a mapped ID is NOT green when its source did not run: the wiring is named, evidence absent
+      expect(verdict.reds.some((r: any) => r.id === 'cov-HOOK-1' && r.detail.startsWith('dry-run:'))).toBe(true)
+      expect(verdict.reds.some((r: any) => r.id === 'cov-TEAM-9' && r.detail.startsWith('NOT_IMPLEMENTED'))).toBe(true)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('without sources the mapped IDs are NOT silently green (skip-mock-subrun is red)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'p7t13-norun-'))
+    try {
+      const { rc, out } = runDrive(['--mode=mock', '--skip-mock-subrun', '--only=INS-1', `--evidence-root=${dir}`])
+      expect(rc).not.toBe(0)
+      expect(out).toContain('--skip-mock-subrun: no source executed')
+      expect(out).toContain('NOT scored, NOT green')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('reanalyze re-scores only from archived logs, and a missing archive is named', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'p7t13-rean-'))
+    try {
+      writeFileSync(join(dir, 't9-driver.log'), ['[fresh-rc2] PASS installer-rc0 — rc=0', '[fresh-rc2] PASS artifact-resolved — x', '[fresh-rc2] PASS artifact-release-root-exists — x', '[fresh-rc2] PASS install-mode-complete-product — x', '[fresh-rc2] PASS child-session-attribution@omo:explore — y', '[fresh-rc2] PASS seat-returns-landed-before-attribution — z', '[fresh-rc2] PASS seat-fan-out-order-matches — z'].join('\n') + '\n')
+      writeFileSync(join(dir, 'static.log'), 'PASS c13 — manifest ↔ src/hooks file set: 14 ↔ 14\n')
+      writeFileSync(join(dir, 'vitest.json'), JSON.stringify({ testResults: [{ assertionResults: [{ title: '② fires for EVERY DSH target tool and for NO other tool', status: 'passed' }, { title: '① appends the reminder VERBATIM to a target tool result', status: 'failed' }] }] }))
+      const full = runDrive(['--reanalyze', `--reanalyze-from=${dir}`, '--only=INS-1,HOOK-1,HOOK-3,HOOK-4', `--evidence-root=${join(dir, 'out')}`], 120_000)
+      expect(full.out).toContain('PASS cov-INS-1 — source=t9 green')
+      expect(full.out).toContain('PASS cov-HOOK-1 — source=static green')
+      expect(full.out).toContain('PASS cov-HOOK-3 — source=vitest green')
+      // a named vitest title that did NOT pass must not be counted
+      expect(full.out).toMatch(/FAIL cov-HOOK-4 . vitest witnesses missing=\[title "appends the reminder VERBATIM"]/)
+      rmSync(join(dir, 'static.log'), { force: true })
+      const missing = runDrive(['--reanalyze', `--reanalyze-from=${dir}`, '--only=INS-1,HOOK-1', `--evidence-root=${join(dir, 'out2')}`], 120_000)
+      expect(missing.rc).not.toBe(0)
+      expect(missing.out).toContain('FAIL source-static-run — REANALYZE_ARCHIVE_MISSING')
+      expect(missing.out).toMatch(/FAIL cov-HOOK-1 — static witnesses missing=\[static source did not run \(REANALYZE_ARCHIVE_MISSING/)
+      expect(missing.out).toContain('PASS cov-INS-1')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('the emitted-row readers separate PASS from FAIL (the scoring input is not guesswork)', () => {
+    const { passed, failed } = D.readEmittedRows([
+      '[fresh-rc2] PASS installer-rc0 — rc=0',
+      '[fresh-rc2] FAIL corrupt-artifact-rc-nonzero — rc=0 expected non-zero',
+      '[fresh-rc2] SUMMARY checks=1',
+    ].join('\n'))
+    expect([...passed]).toEqual(['installer-rc0'])
+    expect([...failed]).toEqual(['corrupt-artifact-rc-nonzero'])
+    expect([...D.readStaticRows('PASS c13 — x\nFAIL c14 — y\nverify-concerto-static: 1/2').passed]).toEqual(['c13'])
+    const v = D.readVitestTitles('not json')
+    expect(v.ok).toBe(false)
+  })
+
+  it('the driver output carries no secret-shaped strings', () => {
+    expect(D.secretScan('nothing sensitive here')).toEqual([])
+    expect(D.secretScan('x sk-ABCDEFGHIJKLMNOPQRST y').length).toBe(1)
+    expect(D.secretScan('Authorization: Bearer abcdefghijklmnopqrstuvwxyz01').length).toBe(1)
+  })
+
+  it('the verdict does not leak machine paths in the binding face beyond the installed dsh path', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'p7t13-hyg3-'))
+    try {
+      runDrive(['--dry-run', '--mode=mock', `--evidence-root=${dir}`])
+      expect(existsSync(join(dir, 'verdict.json'))).toBe(true)
+      const text = readFileSync(join(dir, 'verdict.json'), 'utf8')
+      expect(/(api[_-]?key|token|secret)\s*[:=]/i.test(text)).toBe(false)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+  describe('the sanitized e2e sample never certifies an acceptance ID (arbitration RULING.md)', () => {
+    const SAMPLE = join(REPO, 'tests', 'e2e', 'fixtures', 'e2e-verdict-sanitized-sample.json')
+    const run = (args: string[]) => runDrive(['--mode=mock', '--skip-mock-subrun', '--only=TEAM-3,WEB-1,SKILL-3', ...args], 60_000)
+
+    it('the sample is read for structure and announces itself as not current evidence', () => {
+      const { out } = run([])
+      expect(out).toContain('PASS source-e2e-scenarios — structural sample parsed')
+      expect(out).toContain('PASS e2e-sample-flagged-not-current')
+    })
+
+    it('without this run fresh verdict the mapped IDs are NO_RUN red, not green', () => {
+      const { out } = run([])
+      expect(out).toMatch(/FAIL cov-TEAM-3 — NO_RUN: SOURCE=e2e-scenarios needs the fresh verdict/)
+      expect(out).not.toContain('PASS cov-TEAM-3')
+      expect(out).not.toContain('PASS cov-WEB-1')
+    })
+
+    it('pointing --e2e-verdict at the sample or at the old archive is refused by name', () => {
+      const asSample = run([`--e2e-verdict=${SAMPLE}`])
+      expect(asSample.out).toMatch(/--e2e-verdict points at the structural sample/)
+      const asArchive = run(['--e2e-verdict=.omo/evidence/p5t12/e2e-verdict-final.json'])
+      expect(asArchive.out).toMatch(/points at the archived \.omo\/evidence\/p5t12\/e2e-verdict-final\.json/)
+    })
+
+    it('a fresh verdict from this run does score the mapped IDs, and a flagged file inside it does not', () => {
+      const dir = mkdtempSync(join(tmpdir(), 'p7t13-fresh-'))
+      try {
+        const fresh = join(dir, 'fresh-verdict.json')
+        writeFileSync(fresh, JSON.stringify({ ...bindingBlock(), result: 'PASS', scenarios: [{ name: 'team-create-and-message', result: 'PASS' }, { name: 'webfetch-private-target-unprobed', result: 'PASS' }] }))
+        const good = run([`--e2e-verdict=${fresh}`])
+        expect(good.out).toContain('PASS cov-TEAM-3 — source=e2e green')
+        expect(good.out).toContain('PASS cov-WEB-1 — source=e2e green')
+        expect(good.out).toMatch(/FAIL cov-SKILL-3 — e2e witnesses missing=\[scenario "skills-catalog-visible" absent from the fresh verdict]/)
+        const flagged = join(dir, 'flagged.json')
+        writeFileSync(flagged, JSON.stringify({ notCurrentEvidence: true, result: 'PASS', scenarios: [{ name: 'team-create-and-message', result: 'PASS' }] }))
+        expect(run([`--e2e-verdict=${flagged}`]).out).toMatch(/carries notCurrentEvidence=true: it is a sample, not this run's verdict/)
+      } finally {
+        rmSync(dir, { recursive: true, force: true })
+      }
+    })
+  })
+
+  describe('--sources selects which sources run, and process hygiene stays hermetic', () => {
+    it('a static-only run scores the static mappings and names the un-run sources', () => {
+      const dir = mkdtempSync(join(tmpdir(), 'p7t13-src-'))
+      try {
+        const { out } = runDrive(['--mode=mock', '--sources=static', '--only=HOOK-1,INS-1', `--evidence-root=${dir}`], 180_000)
+        expect(out).toContain('PASS source-static-run')
+        expect(out).toContain('PASS cov-HOOK-1 — source=static green')
+        expect(out).toMatch(/FAIL cov-INS-1 — t9 witnesses missing=\[t9 source did not run \(NOT_SELECTED/)
+      } finally {
+        rmSync(dir, { recursive: true, force: true })
+      }
+    })
+
+    it('an invalid --sources list is refused by name', () => {
+      const { rc, out } = runDrive(['--mode=mock', '--sources=static,bogus', '--dry-run'])
+      expect(rc).not.toBe(0)
+      expect(out).toContain('--sources takes a comma list of t9,static,vitest,log')
+    })
+
+    it('the cleanup row judges only this run, never the global process table', () => {
+      const { out } = runDrive(['--dry-run', '--mode=mock', `--evidence-root=${mkdtempSync(join(tmpdir(), 'p7t13-pid-'))}`])
+      expect(out).toContain('PASS hygiene-process-cleanup — hermetic: this run started 0 subprocess(es)')
+      expect(out).not.toContain('pgrep')
+    })
+  })
+
+  describe('SOURCE=static inside an artifact is a designed NOT_RUN owned by T14 ci-local (arbitration C)', () => {
+    // a minimal UNPACKED face: no patches/, no tests/, no dev-time typescript -> exactly what a
+    // release artifact looks like to this driver
+    const face = mkdtempSync(join(tmpdir(), 'p7t13-face-'))
+    const faceDir = join(face, 'acceptance')
+    mkdirSync(faceDir, { recursive: true })
+    const cp = (from: string, to: string, rewrite?: [string, string]) => {
+      let text = readFileSync(from, 'utf8')
+      if (rewrite) text = text.split(rewrite[0]).join(rewrite[1])
+      writeFileSync(join(faceDir, to), text)
+    }
+    cp(join(REPO, 'scripts', 'full-acceptance-drive.mjs'), 'full-acceptance-drive.mjs')
+    cp(join(REPO, 'scripts', 'fresh-install-drive.mjs'), 'fresh-install-drive.mjs', ["'../tests/e2e/mock-llm-server.mjs'", "'./mock-llm-server.mjs'"])
+    cp(join(REPO, 'tests', 'e2e', 'mock-llm-server.mjs'), 'mock-llm-server.mjs')
+    cp(join(REPO, 'docs', 'plans', 'phase7-dev', 'phase7-tasks.md'), 'phase7-tasks.md')
+    cp(join(REPO, 'tests', 'e2e', 'fixtures', 'e2e-verdict-sanitized-sample.json'), 'e2e-verdict-sanitized-sample.json')
+    const runFace = (args: string[]) => {
+      const out = spawnSync(process.execPath, [join(faceDir, 'full-acceptance-drive.mjs'), ...args], { cwd: face, encoding: 'utf8', timeout: 120_000 })
+      return { rc: out.status ?? -1, text: (out.stdout ?? '') + (out.stderr ?? '') }
+    }
+
+    afterAll(() => rmSync(face, { recursive: true, force: true }))
+
+    it('dry-run annotates the static source as a designed NOT_RUN instead of launching a doomed gate', () => {
+      const { rc, text } = runFace(['--dry-run', '--mode=mock', `--evidence-root=${join(face, 'dry')}`])
+      expect(rc).toBe(0)
+      expect(text).toContain('FAIL source-static-run — NO_RUN: REPOSITORY_SOURCE_FACE_NOT_IN_ARTIFACT (owner=T14 ci-local)')
+    })
+
+    it('scored mode without this candidate census log exits non-zero and withholds the canonical PASS', () => {
+      const { rc, text } = runFace(['--mode=mock', '--sources=static', '--only=HOOK-1,SG-1', `--evidence-root=${join(face, 'sc')}`])
+      expect(rc).not.toBe(0)
+      expect(text).toContain('FAIL source-static-run — REPOSITORY_SOURCE_FACE_NOT_IN_ARTIFACT')
+      expect(text).toMatch(/FAIL cov-HOOK-1 — static witnesses missing=\[static source did not run \(REPOSITORY_SOURCE_FACE_NOT_IN_ARTIFACT/)
+      expect(text).not.toContain('PASS canonical-verdict-marker')
+    })
+
+    it('a fresh census log for this candidate (injected by T14 ci-local) does score the mappings', () => {
+      const log = join(face, 'fresh-static.log')
+      writeFileSync(log, 'PASS c13 — listener census\nPASS c29 — sg provisioning layer\n')
+      writeFileSync(`${log}.binding.json`, JSON.stringify(bindingBlock()))
+      const { text } = runFace(['--mode=mock', '--sources=static', '--only=HOOK-1,SG-1', '--static-archive=fresh-static.log', `--evidence-root=${join(face, 'inj')}`])
+      expect(text).toContain('PASS source-static-run — injected static census log')
+      expect(text).toContain('PASS cov-HOOK-1 — source=static green')
+      expect(text).toContain('PASS cov-SG-1 — source=static green')
+    })
+
+    it('a forged or stale census log is refused: the witness is named missing, never green', () => {
+      const bogus = join(face, 'stale-static.log')
+      writeFileSync(bogus, 'PASS c99 — unrelated row\nFAIL c98 — unrelated failing row\n')
+      const { rc, text } = runFace(['--mode=mock', '--sources=static', '--only=HOOK-1,SG-1', '--static-archive=stale-static.log', `--evidence-root=${join(face, 'forge')}`])
+      expect(rc).not.toBe(0)
+      expect(text).toContain('STATIC_ARCHIVE_NOT_CURRENT: no binding sidecar')
+      expect(text).toMatch(/FAIL cov-HOOK-1 — static witnesses missing=\[static source did not run \(STATIC_ARCHIVE_NOT_CURRENT/)
+      expect(text).not.toContain('PASS cov-HOOK-1')
+      // right row names, wrong provenance (repo face, where the commit can be compared):
+      // the sidecar names a different candidate, and a stale one predates the candidate commit
+      for (const [name, over] of [['wrongcommit', { boundGitHead: 'ffffffffffffffffffffffffffffffffffffffff' }], ['stalecommit', { boundGeneratedAt: '2000-01-01T00:00:00Z' }]] as [string, Record<string, string>][]) {
+        const log2 = join(face, `${name}.log`)
+        writeFileSync(log2, 'PASS c13 — listener census\nPASS c29 — sg provisioning layer\n')
+        writeFileSync(`${log2}.binding.json`, JSON.stringify(bindingBlock(over)))
+        const bad = runDrive(['--mode=mock', '--sources=static', '--only=HOOK-1,SG-1', `--static-archive=${log2}`, `--evidence-root=${join(face, name)}`], 180_000)
+        expect(bad.out).toContain(`STATIC_ARCHIVE_NOT_CURRENT: ${name === 'wrongcommit' ? 'commit mismatch' : 'stale'}`)
+        expect(bad.out).not.toContain('PASS cov-HOOK-1')
+        expect(bad.out).not.toContain('PASS canonical-verdict-marker')
+      }
+    })
+  })
+
+  describe('the sanitized sample is integrity-checked: tampering, deletion, renaming go red (R1-5)', () => {
+    const SAMPLE = join(REPO, 'tests', 'e2e', 'fixtures', 'e2e-verdict-sanitized-sample.json')
+    const dir = mkdtempSync(join(tmpdir(), 'p7t13-tamper-'))
+    afterAll(() => rmSync(dir, { recursive: true, force: true }))
+    const tampered = (name: string, mutate: (j: any) => void) => {
+      const j = JSON.parse(readFileSync(SAMPLE, 'utf8'))
+      mutate(j)
+      const f = join(dir, name)
+      writeFileSync(f, JSON.stringify(j))
+      return f
+    }
+    const probe = (file: string) => runDrive(['--dry-run', '--mode=mock', '--only=TEAM-3', `--e2e-sample=${file}`, `--evidence-root=${join(dir, 'ev')}`], 60_000)
+
+    it('the untouched sample passes integrity and flags itself as not current evidence', () => {
+      const { out } = runDrive(['--dry-run', '--mode=mock', `--evidence-root=${join(dir, 'clean')}`])
+      expect(out).toContain('PASS e2e-sample-internally-consistent — sample integrity ok: 41 scenarios, scenarioCounts total=41')
+    })
+    it('a flipped scenario status against a PASS top level is tampering', () => {
+      const f = tampered('flip.json', (j) => { j.scenarios[0].result = 'FAIL' })
+      expect(probe(f).out).toMatch(/FAIL e2e-sample-internally-consistent — tampered: top-level result=PASS while \d+ scenario\(s\) are not PASS/)
+    })
+    it('a deleted scenario breaks the declared counts', () => {
+      const f = tampered('delete.json', (j) => { j.scenarios.splice(3, 5) })
+      expect(probe(f).out).toMatch(/scenarioCounts\.total=41 but 36 scenarios are present/)
+    })
+    it('a renamed scenario leaves a mapping naming a scenario that does not exist', () => {
+      const f = tampered('rename.json', (j) => { const s = j.scenarios.find((x: any) => x.name === 'team-create-and-message'); s.name = 'team-create-and-message-v2' })
+      expect(probe(f).out).toMatch(/mapped scenario names not present in the sample: team-create-and-message/)
+    })
+    it('a raw verdict with run-specific fields is refused as a structural stand-in', () => {
+      const f = tampered('raw.json', (j) => { j.scenarios[0].sessionId = 'session-123'; j.scenarios[0].logPath = '/home/someone/.dsh/run.log' })
+      expect(probe(f).out).toMatch(/run-specific field\(s\) reappeared in the sample \(sessionId, logPath\)/)
+    })
+    it('dropping the declared counts or the flag is refused', () => {
+      const noCounts = tampered('nocounts.json', (j) => { delete j.scenarioCounts })
+      expect(probe(noCounts).out).toMatch(/sample\.scenarioCounts is missing/)
+      const noFlag = tampered('noflag.json', (j) => { delete j.notCurrentEvidence })
+      expect(probe(noFlag).out).toContain('FAIL e2e-sample-flagged-not-current — the sanitized sample must carry notCurrentEvidence=true')
+    })
+    it('a stripped copy of the sample used as a fresh verdict is red on binding, not green on names', () => {
+      const f = tampered('stripped.json', (j) => { delete j.notCurrentEvidence })
+      const { out } = runDrive(['--mode=mock', '--skip-mock-subrun', '--only=TEAM-3', `--e2e-verdict=${f}`, `--evidence-root=${join(dir, 'stripped')}`], 60_000)
+      expect(out).toMatch(/E2E_VERDICT_NOT_CURRENT: missing binding field\(s\) \[boundGitHead, boundDshVersion, boundGeneratedAt\]/)
+      expect(out).not.toContain('PASS cov-TEAM-3')
+    })
+    it('a bound verdict of a foreign single scenario scores only the mappings it really names', () => {
+      const f = join(dir, 'foreign.json')
+      writeFileSync(f, JSON.stringify({ ...bindingBlock(), result: 'PASS', scenarios: [{ name: 'team-create-and-message', result: 'PASS' }] }))
+      const { out } = runDrive(['--mode=mock', '--skip-mock-subrun', '--only=TEAM-3,WEB-1', `--e2e-verdict=${f}`, `--evidence-root=${join(dir, 'foreign')}`], 60_000)
+      expect(out).toContain('PASS cov-TEAM-3 — source=e2e green')
+      expect(out).toMatch(/FAIL cov-WEB-1 — e2e witnesses missing=\[scenario "webfetch-private-target-unprobed" absent from the fresh verdict\]/)
+    })
+  })

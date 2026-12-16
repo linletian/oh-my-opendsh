@@ -1,0 +1,876 @@
+#!/usr/bin/env node
+/**
+ * P7-T13 — tracked full-capability acceptance driver (segments 1–6).
+ *
+ * WHAT THIS FILE IS: the productised acceptance driver. It does NOT re-implement the
+ * install/boot/roster/census assertions. Those live in the frozen T9 install driver
+ * (scripts/fresh-install-drive.mjs), the static census gate (scripts/verify-concerto-static.mjs)
+ * and the family suites under tests/. This driver answers one question per acceptance ID of
+ * docs/plans/phase7-dev/phase7-tasks.md §6: "which emitted witness carries this ID, and did it
+ * really pass?" — and refuses to answer at all when a source is missing.
+ *
+ * SCOPE OF AN UNPACKED RELEASE (registered, not implied): from inside an artifact this driver
+ * reaches dry-run/NO_RUN plus the RUNTIME faces only (the installed tree, the mock channel, the
+ * sanitized structural sample). A green T14 run exists only in the repository, on the candidate,
+ * with the census gate, the family suites and the scenario set executed there - see acceptance/README.md.
+ *
+ * DESIGN CHOICES (reported, not hidden):
+ *  - reuse-by-import over copy: missingRequiredIds/unregisteredIds/matchesRule/
+ *    LEG_REQUIRED_CHECK_IDS are imported from the T9 driver; copying its 2 300 lines would
+ *    fork the install face into two disagreeing truths.
+ *  - SOURCES are explicit: 't9' (spawn the frozen install driver, mock channel), 'static'
+ *    (spawn the census gate), 'vitest' (spawn a targeted suite and require NAMED test titles to
+ *    pass), 'log' (read a FROZEN evidence log and require named witnesses). A mapped witness
+ *    that cannot be found is a FAIL naming it — never a pass-by-silence.
+ *  - the acceptance ID authority is BOTH parsed from the plan table and pinned as LOCKED_*
+ *    here; a plan edit that adds/renames an ID without registering it goes RED.
+ *  - fail-closed: unknown argument, no mode, empty check set, missing source, count drift,
+ *    unbound live source — all non-zero with a named reason.
+ *  - --reanalyze re-scores ONLY from archived files in --reanalyze-from (no subprocess, no
+ *    model); a source whose archive is absent is a named RED, not a skip.
+ */
+import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import {
+  LEG_REQUIRED_CHECK_IDS,
+  LEG_CHECK_COUNT_FLOOR,
+  missingRequiredIds,
+  unregisteredIds,
+  matchesRule,
+} from './fresh-install-drive.mjs'
+
+export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+/** Dev face first, artifact face second: the acceptance driver runs the same way from an
+ *  unpacked release (acceptance/) as it does from a repo checkout (scripts/). */
+const findTool = (names) => names.map((n) => join(REPO_ROOT, n)).find((p) => existsSync(p)) ?? join(REPO_ROOT, names[0])
+export const T9_DRIVER = findTool(['scripts/fresh-install-drive.mjs', 'acceptance/fresh-install-drive.mjs'])
+export const STATIC_GATE = findTool(['scripts/verify-concerto-static.mjs', 'acceptance/verify-concerto-static.mjs'])
+// the §6 acceptance-ID table is the registry authority: repo checkout face first,
+// the artifact's acceptance/ copy second
+export const PLAN_TABLE = findTool(['docs/plans/phase7-dev/phase7-tasks.md', 'acceptance/phase7-tasks.md'])
+// Division of labour (arbitration C): T14 ci-local executes the SOURCE=static census gate
+// authoritatively ON THE SAME CANDIDATE; the in-artifact acceptance tool covers runtime faces.
+export const STATIC_AUTHORITY = 'T14 ci-local executes SOURCE=static authoritatively on the same candidate; the in-artifact acceptance tool covers runtime faces only'
+// The census gate asserts against the repository dev face (patches/, tests/, the dev-time
+// typescript API). A release artifact deliberately excludes exactly those, so its absence is a
+// designed NOT_RUN, not a crash to be discovered by launching the gate.
+export const REPO_SOURCE_FACE = existsSync(join(REPO_ROOT, 'patches')) && existsSync(join(REPO_ROOT, 'tests'))
+export const FAMILIES = ['INS', 'BOOT', 'ROSTER', 'HOOK', 'CMD', 'SKILL', 'TEAM', 'LSP', 'SG', 'WEB', 'EDIT', 'SEC', 'UI', 'REL']
+/** The T1-locked counts. A plan-table edit that changes them must go RED, never silently re-scope. */
+export const EXPECTED_FAMILY_COUNTS = { INS: 8, BOOT: 5, ROSTER: 7, HOOK: 5, CMD: 4, SKILL: 4, TEAM: 9, LSP: 5, SG: 5, WEB: 6, EDIT: 4, SEC: 5, UI: 4, REL: 8 }
+export const EXPECTED_TOTAL = 79
+/**
+ * The sanitized structural sample (tracked, version-controlled): it proves the verdict shape
+ * and that every mapped scenario name is real. It is flagged notCurrentEvidence and is NEVER a
+ * scoring source. Scoring SOURCE=e2e-scenarios consumes the FRESH verdict of the run being
+ * certified (--e2e-verdict, injected by T14 on the final artifact). Old archives (the pre-fix
+ * .omo/p5t12 file) are kept as a named negative example only.
+ */
+export const E2E_SAMPLE = ['tests/e2e/fixtures/e2e-verdict-sanitized-sample.json', 'acceptance/e2e-verdict-sanitized-sample.json']
+  .map((n) => join(REPO_ROOT, n)).find((p) => existsSync(p)) ?? join(REPO_ROOT, 'tests/e2e/fixtures/e2e-verdict-sanitized-sample.json')
+export const E2E_FROZEN_ARCHIVE = '.omo/evidence/p5t12/e2e-verdict-final.json'
+/** repo-relative so the same map works from a checkout and from an unpacked artifact */
+const E2E_SAMPLE_REL = 'tests/e2e/fixtures/e2e-verdict-sanitized-sample.json'
+export const E2E_POLICY = 'T14 must re-run the scenario set on the SAME final artifact; neither an archived verdict nor the sanitized sample may fill the e2e-scenarios mappings'
+
+export const CANONICAL_PASS_MARKER = 'FULL-ACCEPTANCE-CANDIDATE-PASS'
+export const CANONICAL_RED_MARKER = 'FULL-ACCEPTANCE-CANDIDATE-RED'
+
+/**
+ * Acceptance ID -> the witness that carries it. `source` selects the scorer:
+ *   t9     witness = an emitted check id of the frozen install driver (must exist in its registry)
+ *   static witness = a cNN check id of scripts/verify-concerto-static.mjs (census faces)
+ *   vitest witness = a test TITLE substring that must PASS in the named suite file
+ *   log    witness = a substring that must appear in the named frozen evidence log
+ * `note` marks a knowingly PARTIAL mapping: it covers part of the ID's criterion and the rest
+ * is registered in the verdict, never counted as the whole.
+ */
+export const COVERAGE_MAP = {
+  'INS-1': { source: 't9', ids: ['installer-rc0', 'artifact-resolved', 'artifact-release-root-exists', 'install-mode-complete-product'] },
+  'INS-2': { source: 't9', ids: ['no-artifact-named-red', 'no-artifact-wrote-nothing', 'guard-refuse-rc-nonzero', 'guard-refuse-wrote-nothing', 'guard-first-before-write-banner'], note: 'covers the pre-write refusal half; the exact dependency roster is a T14 leg' },
+  'INS-3': { source: 't9', ids: ['artifact-entry-short-circuits-before-installer', 'probe-not-in-artifact', 'probe-absent-from-artifact-manifest', 'probe-installed-payload-registers-zero-surfaces'] },
+  'INS-4': { source: 't9', ids: ['reinstall-idempotent-rc0', 'reinstall-zero-drift'] },
+  'INS-5': { source: 't9', ids: ['corrupt-artifact-rc-nonzero', 'corrupt-artifact-named-failure', 'corrupt-artifact-wrote-nothing', 'bundle-on-refuses-before-write', 'bundle-on-wrote-nothing'], note: 'covers refuse-before-write and zero-write; the full reverse-order rollback walk is a T14 leg' },
+  'INS-8': { source: 't9', ids: ['reinstall-nested-cwd-rc0', 'restart-boot-ready', 'restart-plugin-load-replayed'] },
+  'BOOT-1': { source: 't9', ids: ['plugin-load:omo-agents', 'plugin-load:omo-hooks', 'plugin-load:omo-commands', 'plugin-load:omo-team', 'dump-composition-health'], note: 'four project plugins asserted; the MCP client face is a T14 leg' },
+  'BOOT-2': { source: 't9', ids: ['resolve-concerto-present', 'resolve-concerto-not-broken', 'resolve-concerto-not-threw'] },
+  'BOOT-3': { source: 't9', ids: ['dump-no-unmatched-patch', 'patch-row:omo-agents', 'patch-row:omo-hooks', 'patch-row:omo-commands', 'patch-row:omo-team'], note: 'single-owner asserted through the patch roster; duplicate-owner negatives are a T14 leg' },
+  'ROSTER-1': { source: 't9', ids: ['mock-lane-covers-all-seat-lanes', 'wire-faces-cover-all-seat-lanes', 'delegation-invokes-cover-all-seats'] },
+  'ROSTER-2': { source: 't9', ids: ['child-session-attribution@*', 'seat-returns-landed-before-attribution', 'seat-fan-out-order-matches'] },
+  'ROSTER-3': { source: 't9', ids: ['ac6b-child-no-delegation-face@*', 'wire-ac6b-explore-no-delegation-face', 'f10-child-no-apply_patch@*'], note: 'per-class tool restriction witnessed on the wire face for the explore/child classes; the remaining classes are a T15 leg' },
+  'HOOK-1': { source: 'static', ids: ['c13'], note: 'census: 14 top-level listener files <-> 14 manifest ids (bidirectional)' },
+  'HOOK-2': { source: 'static', ids: ['c12'], note: 'every listener carries the upstream provenance header' },
+  'HOOK-3': { source: 'vitest', ids: ['tests/omo-hooks', 'fires for EVERY DSH target tool and for NO other tool'] },
+  'HOOK-4': { source: 'vitest', ids: ['tests/omo-hooks', 'appends the reminder VERBATIM'] },
+  'HOOK-5': { source: 'vitest', ids: ['tests/omo-hooks', 'the tool match is lowercase-normalized'] },
+  'CMD-1': { source: 'static', ids: ['c17'], note: 'census: 6 manifest ids each with both src/commands faces' },
+  'CMD-2': { source: 'static', ids: ['c18', 'c20'], note: 'manifest <-> coverage baseline rows plus rename consistency of the six bare command names' },
+  'CMD-3': { source: 'vitest', ids: ['tests/omo-commands', 'renders the REAL manifest as the hard-coded line above'] },
+  'CMD-4': { source: 'vitest', ids: ['tests/omo-commands', 'derives the status counts from the roster'] },
+  'SKILL-1': { source: 'static', ids: ['c19'], note: 'census: 19 vendored skills, NOTICES/manifest/count agreement + zero dsh-skill patch' },
+  'SKILL-2': { source: 'static', ids: ['c21'], note: 'counts are DERIVED from manifest + filesystem, not transcribed (anti fake-green)' },
+  'TEAM-1': { source: 'static', ids: ['c26', 'c27'], note: 'team manifest <-> src/vendor file set and vendor self-consistency; live 3-member collaboration is a T15 leg' },
+  'TEAM-2': { source: 't9', ids: ['f11-probe-face-captured-no-team-task@*', 'ac6b-child-no-delegation-face@*'], note: 'nesting/delegation refusal faces; the stop/delete/cold-recovery chain is a T15 leg' },
+  'LSP-1': { source: 't9', ids: ['patch-absent:{{cwd}}', 'artifact-release-root-exists'], note: 'the installed patch carries no repo-cwd dependence; the live definition query from an outside cwd is a T14 leg' },
+  'LSP-2': { source: 'vitest', ids: ['tests/omo-lsp', 'textDocument/definition answers the canned LocationLink'], note: 'canned fixture server, not a real language server — the real-server face is a T15 leg' },
+  'LSP-3': { source: 'vitest', ids: ['tests/omo-lsp', 'textDocument/didOpen PUSHES the canned diagnostic'], note: 'same canned-server caveat' },
+  'LSP-4': { source: 'vitest', ids: ['tests/omo-lsp', 'initialize advertises the three load-bearing capabilities'] },
+  'SG-1': { source: 'static', ids: ['c29'], note: 'ast-grep provisioning layer <-> seam wiring <-> NOTICES; the pinned real sg hash is a T14 leg' },
+  'SEC-1': { source: 'log', ids: ['.omo/evidence/p7t11/b4/budget/drive.log', 'PASS looker-image-budget-named-or-absent', 'budgetError=true offloadImages=1'], note: 'named structured route-budget failure on the request face; SSRF/rebinding is a T15 leg' },
+  'EDIT-1': { source: 't9', ids: ['wire-f10-explore-no-apply_patch', 'f10-child-no-apply_patch@*'], note: 'native-edit tool-face restriction on the wire; the edit-then-read-back chain is a T15 leg' },
+  'EDIT-2': { source: 'e2e', ids: [E2E_SAMPLE_REL, 'edit-error-recovery-reminder'], note: 'a failing edit produces the recovery reminder on the real profile; the read-back/undo chain is a T15 leg' },
+  'TEAM-3': { source: 'e2e', ids: [E2E_SAMPLE_REL, 'team-create-and-message'], note: 'frozen L2 scenario verdict (P5 era); T14 re-runs the scenario set on the final artifact - neither the archive nor the sanitized sample may fill this mapping' },
+  'TEAM-4': { source: 'e2e', ids: [E2E_SAMPLE_REL, 'team-nested-create-denied'] },
+  'TEAM-5': { source: 'e2e', ids: [E2E_SAMPLE_REL, 'team-shutdown-handshake'], note: 'stop path witnessed; cold-restart-after-stop is a T15 leg' },
+  'TEAM-6': { source: 'e2e', ids: [E2E_SAMPLE_REL, 'team-teardown-no-orphans'] },
+  'TEAM-7': { source: 'e2e', ids: [E2E_SAMPLE_REL, 'team-task-claim'] },
+  'TEAM-8': { source: 'e2e', ids: [E2E_SAMPLE_REL, 'stop-continuation-team'] },
+  'ROSTER-4': { source: 'e2e', ids: [E2E_SAMPLE_REL, 'roster-parade'], note: 'all eleven seats exercised in one scenario; per-seat real model calls are T15' },
+  'SEC-2': { source: 'e2e', ids: [E2E_SAMPLE_REL, 'webfetch-private-target-unprobed'], note: 'the refusal half of the SSRF/rebinding face: a private target is never probed; the live rebinding probe is T15' },
+  'SEC-3': { source: 'e2e', ids: [E2E_SAMPLE_REL, 'explore-write-denied', 'plan-reviewer-write-denied'], note: 'per-seat write refusal on the real profile' },
+  'SKILL-3': { source: 'e2e', ids: [E2E_SAMPLE_REL, 'skills-catalog-visible'] },
+  'SKILL-4': { source: 'e2e', ids: [E2E_SAMPLE_REL, 'ulw-plan-loads-prometheus-skill'] },
+  'UI-1': { source: 'e2e', ids: [E2E_SAMPLE_REL, 'empty-task-response-corrected'], note: 'error/actionability face on the real profile; preset presentation is adjudicated separately' },
+  'UI-2': { source: 'e2e', ids: [E2E_SAMPLE_REL, 'tool-output-truncated'] },
+  'UI-3': { source: 'e2e', ids: [E2E_SAMPLE_REL, 'hyperplan-degraded-noted'] },
+  'WEB-1': { source: 'e2e', ids: [E2E_SAMPLE_REL, 'webfetch-private-target-unprobed'], note: 'the no-key/no-endpoint refusal half only; the mandatory real search/public fetch is a T15 live leg' },
+}
+
+/** The driver's own mechanical + hygiene rows. */
+export const HYGIENE_ROWS = [
+  'plan-table-parses',
+  'plan-table-id-count',
+  'plan-table-family-counts',
+  'registry-matches-plan-table',
+  'emitted-ids-all-registered',
+  'registered-ids-all-emitted',
+  'coverage-ids-exist-in-source-registry',
+  't9-driver-present',
+  'evidence-root-writable',
+  'check-set-non-empty',
+  'mode-is-known',
+  'source-t9-run',
+  'source-static-run',
+  'source-vitest-run',
+  'source-log-reads',
+  'source-e2e-scenarios',
+  'e2e-sample-flagged-not-current',
+  'e2e-sample-internally-consistent',
+  'source-artifact-sha',
+  'source-git-head',
+  'source-dsh-version',
+  'source-binding-complete',
+  'source-artifact-sha-matches-claim',
+  'hygiene-secret-scan',
+  'hygiene-real-dsh-home-untouched',
+  'hygiene-process-cleanup',
+  'canonical-verdict-marker',
+]
+
+/**
+ * The hand-maintained authority (the T1-locked 79 acceptance IDs). The plan table is parsed
+ * separately and MUST agree with this list.
+ */
+export const LOCKED_ACCEPTANCE_IDS = ["INS-1", "INS-2", "INS-3", "INS-4", "INS-5", "INS-6", "INS-7", "INS-8", "BOOT-1", "BOOT-2", "BOOT-3", "BOOT-4", "BOOT-5", "ROSTER-1", "ROSTER-2", "ROSTER-3", "ROSTER-4", "ROSTER-5", "ROSTER-6", "ROSTER-7", "HOOK-1", "HOOK-2", "HOOK-3", "HOOK-4", "HOOK-5", "CMD-1", "CMD-2", "CMD-3", "CMD-4", "SKILL-1", "SKILL-2", "SKILL-3", "SKILL-4", "TEAM-1", "TEAM-2", "TEAM-3", "TEAM-4", "TEAM-5", "TEAM-6", "TEAM-7", "TEAM-8", "TEAM-9", "LSP-1", "LSP-2", "LSP-3", "LSP-4", "LSP-5", "SG-1", "SG-2", "SG-3", "SG-4", "SG-5", "WEB-1", "WEB-2", "WEB-3", "WEB-4", "WEB-5", "WEB-6", "EDIT-1", "EDIT-2", "EDIT-3", "EDIT-4", "SEC-1", "SEC-2", "SEC-3", "SEC-4", "SEC-5", "UI-1", "UI-2", "UI-3", "UI-4", "REL-1", "REL-2", "REL-3", "REL-4", "REL-5", "REL-6", "REL-7", "REL-8"]
+
+/** Everything this driver may emit: hygiene rows + one coverage row per locked ID + family rollups. */
+export function buildRegistry() {
+  return [...HYGIENE_ROWS, ...LOCKED_ACCEPTANCE_IDS.map((id) => `cov-${id}`), ...FAMILIES.map((f) => `family-${f}-coverage`)]
+}
+
+/** Parse the §6 acceptance-ID table straight out of the plan (read-only). */
+/** Every acceptance ID currently routed through SOURCE=e2e-scenarios. */
+export const E2E_MAPPED_IDS = Object.keys(COVERAGE_MAP).filter((id) => COVERAGE_MAP[id].source === 'e2e')
+
+export function parseAcceptanceTable(text) {
+  const rows = []
+  for (const line of text.split('\n')) {
+    if (!line.startsWith('| ')) continue
+    const cells = line.split('|').map((x) => x.trim())
+    // the row's trailing pipe leaves an empty last cell; drop it before counting from the end
+    if (cells.length > 1 && cells[cells.length - 1] === '') cells.pop()
+    // | fam | ID | criteria | owner | evidence | level |  (cells[0] is empty before the first pipe;
+    // the criteria cell may itself contain '|', so the trailing fields are counted from the end)
+    if (cells.length < 7) continue
+    const fam = cells[1]
+    const id = cells[2]
+    if (!FAMILIES.includes(fam) || !/^[A-Z]+-\d+$/.test(id)) continue
+    rows.push({ family: fam, id, criteria: cells[3], owner: cells[cells.length - 3], evidence: cells[cells.length - 2], level: cells[cells.length - 1] })
+  }
+  return rows
+}
+
+export function validateTable(rows) {
+  const fail = []
+  if (rows.length !== EXPECTED_TOTAL) fail.push(`table has ${rows.length} acceptance IDs, the locked count is ${EXPECTED_TOTAL}`)
+  const counts = {}
+  for (const r of rows) counts[r.family] = (counts[r.family] ?? 0) + 1
+  for (const fam of FAMILIES) {
+    if ((counts[fam] ?? 0) !== EXPECTED_FAMILY_COUNTS[fam]) {
+      fail.push(`family ${fam} has ${counts[fam] ?? 0} IDs, expected ${EXPECTED_FAMILY_COUNTS[fam]}`)
+    }
+  }
+  const dupes = rows.length - new Set(rows.map((r) => r.id)).size
+  if (dupes > 0) fail.push(`${dupes} duplicated acceptance ID(s)`)
+  return fail
+}
+
+/** Argument parsing. Unknown flags and bad values are NAMED, never ignored. */
+export function parseArgs(argv) {
+  const opts = { mode: null, dryRun: false, reanalyze: false, evidenceRoot: null, only: null, skipSubRun: false, reanalyzeFrom: null, candidateArtifact: null, expectArtifactSha: null, dshHome: null, e2eVerdict: null, sources: null, staticArchive: null, e2eSample: null }
+  const unknown = []
+  const val = (i) => (argv[i].includes('=') ? { v: argv[i].slice(argv[i].indexOf('=') + 1), used: 0 } : { v: argv[i + 1], used: 1 })
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]
+    const bare = a.split('=')[0]
+    if (a === '--dry-run') opts.dryRun = true
+    else if (a === '--reanalyze') opts.reanalyze = true
+    // registry/self-test face: score the mappings against an EMPTY source set instead of
+    // spending an install run. It never turns a mapped ID green — it says NO_RUN.
+    else if (a === '--skip-mock-subrun') opts.skipSubRun = true
+    else if (bare === '--mode') {
+      const { v, used } = val(i); i += used
+      if (v !== 'mock' && v !== 'live') unknown.push(`--mode requires mock|live, got ${JSON.stringify(v ?? '(missing)')}`)
+      else opts.mode = v
+    } else if (bare === '--evidence-root') {
+      const { v, used } = val(i); i += used
+      if (!v || v.startsWith('--')) unknown.push('--evidence-root requires a path')
+      else opts.evidenceRoot = resolve(v)
+    } else if (bare === '--reanalyze-from') {
+      const { v, used } = val(i); i += used
+      if (!v || v.startsWith('--')) unknown.push('--reanalyze-from requires a directory of archived source logs')
+      else opts.reanalyzeFrom = resolve(v)
+    } else if (bare === '--e2e-sample') {
+      const { v, used } = val(i); i += used
+      if (!v || v.startsWith('--')) unknown.push('--e2e-sample requires an alternative structural sample (for tamper and anti-forgery self-tests only)')
+      else opts.e2eSample = resolve(v)
+    } else if (bare === '--static-archive') {
+      const { v, used } = val(i); i += used
+      if (!v || v.startsWith('--')) unknown.push('--static-archive requires the fresh static census log of this candidate (injected by T14 ci-local)')
+      else opts.staticArchive = resolve(v)
+    } else if (bare === '--sources') {
+      const { v, used } = val(i); i += used
+      const list = (v ?? '').split(',').map((x) => x.trim()).filter(Boolean)
+      const bad = list.filter((x) => !['t9', 'static', 'vitest', 'log'].includes(x))
+      if (!list.length || bad.length) unknown.push(`--sources takes a comma list of t9,static,vitest,log (got ${JSON.stringify(v ?? '(missing)')})`)
+      else opts.sources = list
+    } else if (bare === '--e2e-verdict') {
+      const { v, used } = val(i); i += used
+      if (!v || v.startsWith('--')) unknown.push('--e2e-verdict requires the fresh verdict file of this run')
+      else opts.e2eVerdict = resolve(v)
+    } else if (bare === '--candidate-artifact') {
+      const { v, used } = val(i); i += used
+      if (!v || v.startsWith('--')) unknown.push('--candidate-artifact requires the artifact file to bind')
+      else opts.candidateArtifact = resolve(v)
+    } else if (bare === '--expect-artifact-sha') {
+      const { v, used } = val(i); i += used
+      if (!v || v.startsWith('--')) unknown.push('--expect-artifact-sha requires the claimed SHA-256')
+      else opts.expectArtifactSha = v
+    } else if (bare === '--dsh-home') {
+      const { v, used } = val(i); i += used
+      if (!v || v.startsWith('--')) unknown.push('--dsh-home requires the real dsh home to digest')
+      else opts.dshHome = resolve(v)
+    } else if (bare === '--only') {
+      const { v, used } = val(i); i += used
+      if (!v || v.startsWith('--')) unknown.push('--only requires a family or ID list')
+      else opts.only = v.split(',').map((x) => x.trim()).filter(Boolean)
+    } else unknown.push(`unknown argument ${JSON.stringify(a)}`)
+  }
+  return { opts, unknown }
+}
+
+/** Read the emitted PASS/FAIL rows of a finished run out of its log text. */
+export function readEmittedRows(logText) {
+  const passed = new Set()
+  const failed = new Set()
+  for (const line of logText.split('\n')) {
+    const m = /(?:^|\]) (PASS|FAIL) ([^\s—]+)/.exec(line)
+    if (!m) continue
+    if (m[1] === 'PASS') passed.add(m[2])
+    else failed.add(m[2])
+  }
+  return { passed, failed }
+}
+
+/** The static census gate prints `PASS cNN — label`; ids are matched exactly. */
+export function readStaticRows(logText) {
+  const passed = new Set()
+  const failed = new Set()
+  for (const line of logText.split('\n')) {
+    const m = /^(PASS|FAIL) (c[\d.]+) —/.exec(line)
+    if (!m) continue
+    if (m[1] === 'PASS') passed.add(m[2])
+    else failed.add(m[2])
+  }
+  return { passed, failed }
+}
+
+/** the candidate commit's committer time (seconds), used to spot an archive older than the candidate */
+export function commitTime(head, root = REPO_ROOT) {
+  if (!head) return null
+  const r = spawnSync('git', ['log', '-1', '--format=%ct', head], { cwd: root, encoding: 'utf8' })
+  const n = Number.parseInt((r.stdout ?? '').trim(), 10)
+  return Number.isFinite(n) ? n : null
+}
+
+/**
+ * An injected archive (the e2e verdict, the static census log) must say WHICH run produced it,
+ * otherwise it is only a text file that happens to contain the right row names. Compared field by
+ * field against this run's binding; every problem is named so the red explains itself.
+ */
+export function bindingCheck(b, binding, label) {
+  const missing = ['boundGitHead', 'boundDshVersion', 'boundGeneratedAt'].filter((k) => !b?.[k])
+  if (missing.length) return `${label}: missing binding field(s) [${missing.join(', ')}] - an injected archive must state boundGitHead, boundArtifactSha, boundDshVersion and boundGeneratedAt of the run that produced it`
+  const t = Date.parse(b.boundGeneratedAt)
+  if (!Number.isFinite(t)) return `${label}: boundGeneratedAt is not a parseable timestamp (${JSON.stringify(b.boundGeneratedAt)})`
+  if (t > Date.now() + 15 * 60_000) return `${label}: boundGeneratedAt lies in the future (${b.boundGeneratedAt})`
+  if (binding.gitHead && b.boundGitHead !== binding.gitHead) return `${label}: commit mismatch (the archive says ${b.boundGitHead}, this run is ${binding.gitHead})`
+  if (binding.artifactSha && b.boundArtifactSha !== binding.artifactSha) return `${label}: artifactSha mismatch (the archive says ${JSON.stringify(b.boundArtifactSha ?? null)}, this run measured ${binding.artifactSha})`
+  if (!binding.artifactSha && !b.boundArtifactSha) return `${label}: boundArtifactSha is absent while this run has no artifact SHA either, so the archive cannot prove which artifact it came from`
+  if (binding.dshVersion && b.boundDshVersion !== binding.dshVersion) return `${label}: dsh mismatch (the archive says ${b.boundDshVersion}, this run is ${binding.dshVersion})`
+  const ct = commitTime(binding.gitHead)
+  if (Number.isFinite(ct) && t / 1000 < ct) return `${label}: stale - the archive was generated at ${b.boundGeneratedAt}, before the candidate commit ${binding.gitHead} (${new Date(ct * 1000).toISOString()})`
+  return null
+}
+/**
+ * The sanitized sample is only allowed to prove STRUCTURE, so its own consistency must be
+ * checkable: a tampered, truncated, renamed or raw-substituted fixture has to go RED by name.
+ */
+export function sampleIntegrity(sample) {
+  if (!sample || typeof sample !== 'object') return { ok: false, why: 'E2E_SAMPLE_UNPARSABLE: the sanitized sample is not a readable JSON object' }
+  const sc = sample.scenarios ?? []
+  const counts = sample.scenarioCounts
+  if (!counts || typeof counts !== 'object') return { ok: false, why: 'sample.scenarioCounts is missing: without declared counts a deleted or duplicated scenario cannot be detected' }
+  if (counts.total !== sc.length) return { ok: false, why: `sample scenarioCounts.total=${counts.total} but ${sc.length} scenarios are present: scenarios were added or removed after the sample was generated` }
+  const tally = (counts.pass ?? 0) + (counts.skipped ?? 0) + (counts.red ?? 0)
+  if (tally !== counts.total) return { ok: false, why: `sample scenarioCounts pass+skipped+red=${tally} does not equal total=${counts.total}` }
+  const known = ['PASS', 'FAIL', 'SKIP', 'TIMEOUT', 'BLOCKED']
+  const badStatus = sc.filter((x) => !known.includes(x?.result)).map((x) => x?.name ?? '(unnamed)')
+  if (badStatus.length) return { ok: false, why: `${badStatus.length} scenario(s) lack a recognised status: ${badStatus.slice(0, 5).join(', ')}` }
+  const names = sc.map((x) => x?.name)
+  if (new Set(names).size !== names.length) return { ok: false, why: 'duplicate scenario names in the sample: a renamed scenario was re-added instead of renamed' }
+  const notPass = sc.filter((x) => x?.result !== 'PASS').length
+  if (sample.result === 'PASS' && notPass > 0) return { ok: false, why: `tampered: top-level result=PASS while ${notPass} scenario(s) are ${notPass ? 'not PASS' : ''}` }
+  const dropped = sample?.sanitizer?.droppedPerScenario ?? []
+  for (const key of ['sessionId', 'logPath', 'timeline']) if (!dropped.includes(key)) return { ok: false, why: `sanitizer.droppedPerScenario no longer declares ${key}: the fixture must state which run-specific fields it stripped` }
+  const leaked = sc.flatMap((x) => Object.keys(x ?? {}).filter((k) => ['sessionId', 'logPath', 'timeline', 'composedLlmWiring'].includes(k)))
+  if (leaked.length) return { ok: false, why: `run-specific field(s) reappeared in the sample (${[...new Set(leaked)].join(', ')}): the sanitized fixture was replaced by a raw verdict` }
+  return { ok: true, why: `sample integrity ok: ${sc.length} scenarios, scenarioCounts total=${counts.total} (pass=${counts.pass} skipped=${counts.skipped} red=${counts.red}), every status recognised, no run-specific field present, top-level result agrees with the scenario statuses` }
+}
+/** vitest --reporter=json gives titles + results; a named title must exist AND pass. */
+export function readVitestTitles(jsonText) {
+  let parsed
+  try { parsed = JSON.parse(jsonText) } catch { return { ok: false, why: 'vitest json output unparsable', passed: [], failed: [] } }
+  const titles = []
+  for (const t of parsed.testResults ?? []) for (const a of t.assertionResults ?? []) titles.push(a)
+  return {
+    ok: true,
+    why: `${titles.length} test(s)`,
+    passed: titles.filter((a) => a.status === 'passed').map((a) => a.title),
+    failed: titles.filter((a) => a.status !== 'passed').map((a) => a.title),
+  }
+}
+
+/** A mapped witness is honoured only when the SOURCE registry can carry it at all. */
+export function mappingAgainstSourceRegistries(map = COVERAGE_MAP) {
+  const bad = []
+  for (const [id, spec] of Object.entries(map)) {
+    if (spec.source === 't9') {
+      const registry = LEG_REQUIRED_CHECK_IDS['fresh-rc2']
+      for (const c of spec.ids) if (!registry.some((r) => matchesRule(r, c) || r === c)) bad.push(`${id} -> t9:${c}`)
+    } else if (spec.source === 'static') {
+      for (const c of spec.ids) if (!/^c[\d.]+$/.test(c)) bad.push(`${id} -> static:${c} is not a census check id`)
+    } else if (spec.source === 'vitest') {
+      if (spec.ids.length < 2) bad.push(`${id} -> vitest needs [suiteDir, title substring]`)
+      else if (!existsSync(join(REPO_ROOT, spec.ids[0]))) bad.push(`${id} -> vitest suite dir ${spec.ids[0]} does not exist`)
+    } else if (spec.source === 'log' || spec.source === 'e2e') {
+      if (spec.ids.length < 2) bad.push(`${id} -> ${spec.source} needs [archive path, witness]`)
+      else if (spec.source === 'e2e' && !existsSync(resolve(REPO_ROOT, spec.ids[0]))) bad.push(`${id} -> e2e archive ${spec.ids[0]} does not exist`)
+    } else {
+      bad.push(`${id} -> unknown source ${JSON.stringify(spec.source)} (t9|static|vitest|log only)`)
+    }
+  }
+  return bad
+}
+
+export function sha256File(path) {
+  return createHash('sha256').update(readFileSync(path)).digest('hex')
+}
+
+export function gitHead(root = REPO_ROOT) {
+  const res = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' })
+  return res.status === 0 ? res.stdout.trim() : null
+}
+
+/** The exact dsh version the acceptance face runs against. No machine paths are baked in:
+ *  DSH_ROOT (if exported) or the global npm root of this machine's prefix is asked for it. */
+export function installedDshVersion() {
+  const candidates = []
+  if (process.env.DSH_ROOT) candidates.push(join(process.env.DSH_ROOT, 'package.json'))
+  const gr = spawnSync('npm', ['root', '-g'], { encoding: 'utf8' })
+  if (gr.status === 0 && gr.stdout.trim()) candidates.push(join(gr.stdout.trim(), '@deepseek-ai', 'dsh', 'package.json'))
+  for (const p of candidates) {
+    if (!existsSync(p)) continue
+    try {
+      const pkg = JSON.parse(readFileSync(p, 'utf8'))
+      if (pkg?.name === '@deepseek-ai/dsh' && pkg.version) return { version: pkg.version, path: p }
+    } catch { /* try next */ }
+  }
+  return null
+}
+
+/** Secret patterns over everything this driver writes/prints (paths + tokens, never values). */
+export const SECRET_PATTERNS = [
+  /sk-[A-Za-z0-9]{16,}/,
+  /api[_-]?key\s*[:=]\s*["']?[A-Za-z0-9+/_-]{12,}/i,
+  /AKIA[0-9A-Z]{16}/,
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
+  /Bearer\s+[A-Za-z0-9._-]{20,}/,
+]
+export function secretScan(text) {
+  return SECRET_PATTERNS.filter((re) => re.test(text)).map(String)
+}
+
+/** Digest of the REAL dsh home: name+size+mtime of its top-level entries. Read-only. */
+export function realDshHomeDigest(home) {
+  if (!home || !existsSync(home)) return null
+  const entries = []
+  for (const name of readdirSync(home).sort()) {
+    try {
+      const st = statSync(join(home, name))
+      entries.push(`${name}|${st.size}|${Math.round(st.mtimeMs)}`)
+    } catch { entries.push(`${name}|unreadable`) }
+  }
+  return { digest: createHash('sha256').update(entries.join('\n')).digest('hex'), entries: entries.length }
+}
+
+export function run({ argv, log = console.log }) {
+  const t0 = Date.now()
+  const { opts, unknown } = parseArgs(argv)
+  const rows = []
+  const emit = (id, ok, detail) => {
+    rows.push({ id, ok, detail })
+    log(`[full-rc2] ${ok ? 'PASS' : 'FAIL'} ${id}${detail ? ` — ${detail}` : ''}`)
+  }
+  const sourceText = []
+
+  for (const u of unknown) emit('mode-is-known', false, u)
+  if (!opts.mode && !opts.dryRun && !opts.reanalyze) {
+    emit('mode-is-known', false, 'no --mode given (mock|live) and no --reanalyze; refusing to guess')
+  }
+  if (unknown.length === 0 && (opts.mode || opts.dryRun || opts.reanalyze)) {
+    emit('mode-is-known', true, `mode=${opts.mode ?? '(none)'} dryRun=${opts.dryRun} reanalyze=${opts.reanalyze}`)
+  }
+  if (opts.reanalyze && !opts.reanalyzeFrom) {
+    emit('mode-is-known', false, '--reanalyze requires --reanalyze-from <dir of archived source logs>; refusing')
+  }
+  if (!opts.mode && !opts.dryRun && !opts.reanalyze) {
+    // no channel was chosen: refuse BEFORE touching any source, and name every red so far
+    return finish(rows, Date.now(), opts, log)
+  }
+
+  if (!existsSync(PLAN_TABLE)) {
+    emit('plan-table-parses', false, `missing plan table at ${PLAN_TABLE}`)
+    emit('check-set-non-empty', false, 'no acceptance IDs could be read')
+    return finish(rows, t0, opts, log)
+  }
+  const table = parseAcceptanceTable(readFileSync(PLAN_TABLE, 'utf8'))
+  const tableFails = validateTable(table)
+  emit('plan-table-parses', table.length > 0, `parsed ${table.length} acceptance IDs from ${PLAN_TABLE.replace(REPO_ROOT + '/', '')}`)
+  emit('plan-table-id-count', table.length === EXPECTED_TOTAL, `count=${table.length} locked=${EXPECTED_TOTAL}`)
+  emit('plan-table-family-counts', tableFails.length === 0, tableFails.length ? tableFails.join('; ') : `${FAMILIES.length} families, per-family counts match the locked table`)
+
+  const registry = buildRegistry()
+  const planIds = table.map((r) => `cov-${r.id}`)
+  const lockedIds = LOCKED_ACCEPTANCE_IDS.map((id) => `cov-${id}`)
+  // (unscoped on purpose: --only narrows what is scored, never what is registered)
+  const planDiff = [...missingRequiredIds(planIds, lockedIds), ...missingRequiredIds(lockedIds, planIds)]
+  emit('registry-matches-plan-table', planDiff.length === 0, planDiff.length ? `drift=${planDiff.join(',')}` : `locked registry (${lockedIds.length} cov- ids) == plan §6 table (${planIds.length}); driver registry total ${registry.length} rows`)
+  const mappingBad = mappingAgainstSourceRegistries()
+  emit('coverage-ids-exist-in-source-registry', mappingBad.length === 0, mappingBad.length ? `mapped witness absent from its source registry: ${mappingBad.join(', ')}` : `t9 witness ids exist in LEG_REQUIRED_CHECK_IDS['fresh-rc2'] (${LEG_REQUIRED_CHECK_IDS['fresh-rc2'].length} ids, floor ${LEG_CHECK_COUNT_FLOOR['fresh-rc2']}); census ids are cNN; vitest suite dirs exist`)
+  emit('t9-driver-present', existsSync(T9_DRIVER) && existsSync(STATIC_GATE), `${T9_DRIVER.replace(REPO_ROOT + '/', '')} + ${STATIC_GATE.replace(REPO_ROOT + '/', '')}`)
+
+  const evidenceRoot = opts.evidenceRoot ?? join(REPO_ROOT, '.omo', 'evidence', 'p7t13', 'run')
+  let writable = false
+  try {
+    mkdirSync(evidenceRoot, { recursive: true })
+    writeFileSync(join(evidenceRoot, '.probe'), '')
+    writable = true
+  } catch (error) {
+    log(`[full-rc2] evidence root not writable: ${error.message}`)
+  }
+  emit('evidence-root-writable', writable, evidenceRoot.replace(REPO_ROOT + '/', ''))
+
+  const selected = opts.only
+    ? table.filter((r) => opts.only.some((o) => r.id === o || r.family === o))
+    : table
+  emit('check-set-non-empty', selected.length > 0, `selected ${selected.length}/${table.length} acceptance IDs`)
+
+  // ── sources ───────────────────────────────────────────────────────────────
+  // live: the frozen T9 driver refuses to run against an unbound candidate; mock: spawn it.
+  const needSources = !opts.dryRun && !opts.reanalyze && !opts.skipSubRun
+  const realHomeBefore = opts.dshHome ? realDshHomeDigest(opts.dshHome) : null
+
+  // hermetic process hygiene: THIS run records the pids it started; it never pattern-matches
+  // the whole process table, so a concurrent run by someone else is not our red
+  // what this run injected, so a reviewer can re-hash it independently
+  const digests = {}
+  const spawnedPids = []
+  const notePid = (r) => { if (r && r.pid) spawnedPids.push(r.pid) }
+  const sources = { e2e: { ran: false, why: 'frozen verdict archives are read per mapping' }, t9: { passed: new Set(), failed: new Set(), ran: false, why: 'NOT_RUN' }, static: { passed: new Set(), failed: new Set(), ran: false, why: 'NOT_RUN' }, vitest: { titles: [], failedTitles: [], ran: false, why: 'NOT_RUN' }, log: { texts: new Map(), ran: false, why: 'NOT_RUN' } }
+
+  // ── source binding (live face) ─────────────────────────────────────────────
+  const binding = { artifactSha: null, artifactPath: opts.candidateArtifact ?? null, gitHead: null, dshVersion: null, dshVersionPath: null }
+  if (opts.candidateArtifact) {
+    if (!existsSync(opts.candidateArtifact)) emit('source-artifact-sha', false, `candidate artifact missing: ${opts.candidateArtifact}`)
+    else {
+      binding.artifactSha = sha256File(opts.candidateArtifact)
+      emit('source-artifact-sha', true, `${binding.artifactSha.slice(0, 16)}… ${opts.candidateArtifact.replace(REPO_ROOT + '/', '')} (${statSync(opts.candidateArtifact).size} B)`)
+    }
+  } else emit('source-artifact-sha', opts.mode !== 'live', `NOT_BOUND_FOR_MODE: no --candidate-artifact given (mode=${opts.mode ?? 'none'}; live binding is mandatory)`)
+
+  binding.gitHead = gitHead()
+  emit('source-git-head', !!binding.gitHead, binding.gitHead ? `${binding.gitHead} (git rev-parse HEAD of ${REPO_ROOT})` : 'git rev-parse HEAD failed')
+
+  const ver = installedDshVersion()
+  binding.dshVersion = ver?.version ?? null
+  binding.dshVersionPath = ver?.path ?? null
+  emit('source-dsh-version', !!binding.dshVersion, binding.dshVersion ? `dsh ${binding.dshVersion} from ${binding.dshVersionPath}` : 'installed dsh version could not be read')
+
+  const bound = !!(binding.artifactSha && binding.gitHead && binding.dshVersion)
+  emit('source-binding-complete', bound || opts.mode !== 'live', bound ? 'artifact sha + git HEAD + dsh version all bound' : `NOT_BOUND_FOR_MODE: artifact sha missing (mode=${opts.mode ?? 'none'}; live requires all three values in the verdict)`)
+  if (opts.expectArtifactSha) {
+    const ok = !!binding.artifactSha && binding.artifactSha === opts.expectArtifactSha
+    emit('source-artifact-sha-matches-claim', ok, ok ? `claimed SHA-256 ${opts.expectArtifactSha.slice(0, 16)}… equals the measured digest` : `CLAIM MISMATCH: claimed=${opts.expectArtifactSha} measured=${binding.artifactSha ?? '(none)'} — a live verdict may not be issued on a mismatched source`)
+  } else emit('source-artifact-sha-matches-claim', opts.mode !== 'live', 'NOT_BOUND_FOR_MODE: no --expect-artifact-sha claim to check (live mode must supply the claim)')
+  if (opts.reanalyze) {
+    // re-analysis: ONLY archived files, no subprocess at all
+    const from = opts.reanalyzeFrom
+    const need = { t9: existsSync(join(from, 't9-driver.log')), static: existsSync(join(from, 'static.log')), vitest: existsSync(join(from, 'vitest.json')), log: true }
+    for (const [name, present] of Object.entries(need)) {
+      if (!present) continue
+      sources[name].ran = true
+      sources[name].why = 'archive'
+    }
+    if (need.t9) {
+      const t = readFileSync(join(from, 't9-driver.log'), 'utf8')
+      const e = readEmittedRows(t)
+      sources.t9 = { ...e, ran: true, why: `archive ${join(from, 't9-driver.log')}` }
+        sourceText.push(t)
+      } else sources.t9.why = `REANALYZE_ARCHIVE_MISSING: ${join(from, 't9-driver.log')}`
+      if (need.static) {
+        const t = readFileSync(join(from, 'static.log'), 'utf8')
+        const e = readStaticRows(t)
+        sources.static = { ...e, ran: true, why: `archive ${join(from, 'static.log')}` }
+        sourceText.push(t)
+      } else sources.static.why = `REANALYZE_ARCHIVE_MISSING: ${join(from, 'static.log')}`
+    if (need.vitest) {
+      const t = readFileSync(join(from, 'vitest.json'), 'utf8')
+      const v = readVitestTitles(t)
+      sources.vitest = { titles: v.passed, failedTitles: v.failed, ran: v.ok, why: `${v.why} from archive` }
+      sourceText.push(t)
+    } else sources.vitest.why = `REANALYZE_ARCHIVE_MISSING: ${join(from, 'vitest.json')}`
+    sources.log.ran = true
+    sources.log.why = 'archive files are read per mapping'
+  } else if (needSources) {
+    if ((opts.mode === 'mock' || opts.mode === 'live') && (!opts.sources || opts.sources.includes('t9'))) {
+      const runDir = join(evidenceRoot, 't9')
+      mkdirSync(runDir, { recursive: true })
+      log(`[full-rc2] spawning the frozen T9 driver (mock channel) into ${runDir.replace(REPO_ROOT + '/', '')}`)
+      const res = spawnSync(process.execPath, [T9_DRIVER], { cwd: REPO_ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env: { ...process.env, FRESH_EVIDENCE_ROOT: runDir } })
+      notePid(res)
+      writeFileSync(join(evidenceRoot, 't9-driver.log'), res.stdout ?? '')
+      const e = readEmittedRows(res.stdout ?? '')
+      sources.t9 = { ...e, ran: res.status === 0, why: `subprocess rc=${res.status}, rows=${e.passed.size + e.failed.size}` }
+      sourceText.push(res.stdout ?? '')
+      log(`[full-rc2] T9 sub-run rc=${res.status} rows=${e.passed.size + e.failed.size}`)
+    } else if (opts.mode === 'mock' || opts.mode === 'live') sources.t9.why = `NOT_SELECTED: --sources=${opts.sources.join(',')} excluded the T9 install sub-run`
+    const want = (name) => !opts.sources || opts.sources.includes(name)
+    if (want('static')) {
+      if (opts.staticArchive) {
+        const txt = existsSync(opts.staticArchive) ? readFileSync(opts.staticArchive, 'utf8') : ''
+        const inj = readStaticRows(txt)
+        writeFileSync(join(evidenceRoot, 'static.log'), txt)
+        sourceText.push(txt)
+        digests.staticArchive = existsSync(opts.staticArchive) ? sha256File(opts.staticArchive) : null
+        const sidecarPath = `${opts.staticArchive}.binding.json`
+        let side = null
+        try { side = JSON.parse(readFileSync(sidecarPath, 'utf8')) } catch { side = null }
+        // row names alone prove nothing: an archive must state the candidate that produced them
+        const bprob = side === null
+          ? `STATIC_ARCHIVE_NOT_CURRENT: no binding sidecar at ${sidecarPath.replace(REPO_ROOT + '/', '')} - the census rows must say which candidate (commit + artifact SHA + dsh + generatedAt) they came from`
+          : bindingCheck(side, binding, 'STATIC_ARCHIVE_NOT_CURRENT')
+        if (bprob) sources.static = { ...inj, ran: false, why: bprob }
+        else sources.static = { ...inj, ran: inj.passed.size + inj.failed.size > 0, why: inj.passed.size + inj.failed.size > 0 ? `injected static census log ${opts.staticArchive.replace(REPO_ROOT + '/', '')} (${STATIC_AUTHORITY}); rows=${inj.passed.size + inj.failed.size} digest=${(digests.staticArchive ?? '').slice(0, 16)} bound=${side.boundGitHead} @${side.boundGeneratedAt}` : `static archive ${opts.staticArchive.replace(REPO_ROOT + '/', '')} carries no census rows` }
+      } else if (!REPO_SOURCE_FACE) {
+        // designed NOT_RUN, but fail-closed in scored mode: the detail does NOT carry a soft
+        // prefix, so the run exits non-zero and withholds the canonical PASS marker
+        sources.static = { passed: new Set(), failed: new Set(), ran: false, why: `REPOSITORY_SOURCE_FACE_NOT_IN_ARTIFACT: the SOURCE=static census gate reads the repository dev face (patches/, tests/, dev-time typescript API) that this artifact deliberately excludes. owner=T14 ci-local (${STATIC_AUTHORITY}); inject this candidate's log with --static-archive to score these mappings` }
+      } else {
+      const st = spawnSync(process.execPath, [STATIC_GATE], { cwd: REPO_ROOT, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 })
+    notePid(st)
+    writeFileSync(join(evidenceRoot, 'static.log'), st.stdout ?? '')
+    const e2 = readStaticRows(st.stdout ?? '')
+    sources.static = { ...e2, ran: st.status === 0, why: `subprocess rc=${st.status}, rows=${e2.passed.size + e2.failed.size}` }
+    sourceText.push(st.stdout ?? '')
+        sources.static.why = `${sources.static.why} (${STATIC_GATE.replace(REPO_ROOT + '/', '')})`
+      }
+    } else sources.static.why = `NOT_SELECTED: --sources=${opts.sources.join(',')} excluded the static census gate`
+
+    if (!want('vitest')) sources.vitest.why = `NOT_SELECTED: --sources=${opts.sources.join(',')} excluded the vitest suites`
+    const suites = [...new Set(Object.values(COVERAGE_MAP).filter((s) => s.source === 'vitest').map((s) => s.ids[0]))]
+    const titles = new Set()
+    const failedTitles = new Set()
+    // the archive MUST be re-readable by --reanalyze, so it is written in the SAME shape the
+    // vitest json reporter produced (testResults[].assertionResults[]), not a summary.
+    const rawResults = []
+    let vitestRc = 0
+    for (const dir of (want('vitest') ? suites : [])) {
+      const res = spawnSync('npx', ['vitest', 'run', dir, '--reporter=json', '--silent'], { cwd: REPO_ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: 900_000 })
+      notePid(res)
+      if (res.status !== 0) vitestRc = res.status ?? -1
+      const v = readVitestTitles(res.stdout ?? '')
+      if (!v.ok) { vitestRc = vitestRc || 1; failedTitles.add(`${dir}: ${v.why}`) }
+      else { try { rawResults.push(...(JSON.parse(res.stdout).testResults ?? [])) } catch { /* already counted */ } }
+      for (const t of v.passed) titles.add(t)
+      for (const t of v.failed) failedTitles.add(t)
+    }
+    writeFileSync(join(evidenceRoot, 'vitest.json'), JSON.stringify({ suites, numTotalTestSuites: rawResults.length, testResults: rawResults }, null, 1))
+    if (want('vitest')) sources.vitest = { titles: [...titles], failedTitles: [...failedTitles], ran: vitestRc === 0, why: `${suites.length} suite(s) rc=${vitestRc}, ${titles.size} green title(s)` }
+    if (want('log')) { sources.log.ran = true; sources.log.why = 'frozen evidence logs are read per mapping' }
+    else sources.log.why = `NOT_SELECTED: --sources=${opts.sources.join(',')} excluded the frozen evidence logs`
+  } else {
+    const why = opts.dryRun ? 'dry-run: no source executed, no coverage claimed' : '--skip-mock-subrun: no source executed, mapped IDs are NOT green'
+    for (const name of ['t9', 'static', 'vitest', 'log', 'e2e']) sources[name].why = why
+    // arbitration C: in a release artifact the static source is a DESIGNED NOT_RUN (soft, named,
+    // never a launch failure), because its subject faces are excluded by design
+    if (!REPO_SOURCE_FACE) sources.static.why = `NO_RUN: REPOSITORY_SOURCE_FACE_NOT_IN_ARTIFACT (owner=T14 ci-local): the census gate reads the repository dev face (patches/, tests/, dev-time typescript API); the in-artifact tool covers runtime faces only, and T14 ci-local supplies this candidate's census log`
+  }
+  // SOURCE=e2e-scenarios face: the tracked sample certifies STRUCTURE only (it parses, its
+  // scenario names are real, and it is flagged notCurrentEvidence). Scoring green needs the
+  // fresh verdict of this run, which only T14 can produce on the final artifact.
+  {
+    const specs = Object.values(COVERAGE_MAP).filter((sp) => sp.source === 'e2e')
+    let sample = null
+    try { sample = JSON.parse(readFileSync(opts.e2eSample ?? E2E_SAMPLE, 'utf8')) } catch (e) { sample = null }
+    const names = new Set((sample?.scenarios ?? []).map((sc) => sc.name ?? sc.id ?? ''))
+    const unknown = [...new Set(specs.flatMap((sp) => sp.ids.slice(1)))].filter((n) => !names.has(n))
+    sources.e2e.ran = !!sample && sample.result === 'PASS' && sample.notCurrentEvidence === true && unknown.length === 0
+    sources.e2e.why = !sample ? `E2E_SAMPLE_UNPARSABLE: ${opts.e2eSample ?? E2E_SAMPLE}`
+      : sample.result !== 'PASS' ? `sample top-level result=${sample.result}`
+      : sample.notCurrentEvidence !== true ? 'sample is missing the notCurrentEvidence flag: it must announce that it is not current evidence'
+      : unknown.length ? `mapped scenario names not present in the sample: ${unknown.join(', ')}`
+      : `structural sample parsed (${names.size} scenarios, notCurrentEvidence=true): ${specs.length} mapping(s) name real scenarios; green scoring still needs this run's fresh verdict (${E2E_POLICY})`
+    emit('e2e-sample-flagged-not-current', sample?.notCurrentEvidence === true, sample?.notCurrentEvidence === true
+      ? `the sample at ${(opts.e2eSample ?? E2E_SAMPLE).replace(REPO_ROOT + '/', '')} carries notCurrentEvidence=true, so it can never certify an acceptance ID`
+      : 'the sanitized sample must carry notCurrentEvidence=true; refusing to treat an unflagged file as a structural stand-in')
+    const integrity = sampleIntegrity(sample)
+    emit('e2e-sample-internally-consistent', integrity.ok, integrity.why)
+  }
+  // one emission block so the mode can never forget a registered row
+  for (const [name, rowId] of [['t9', 'source-t9-run'], ['static', 'source-static-run'], ['vitest', 'source-vitest-run'], ['log', 'source-log-reads'], ['e2e', 'source-e2e-scenarios']]) {
+    const src = sources[name]
+    emit(rowId, src.ran, src.why)
+  }
+
+
+  // ── scoring ────────────────────────────────────────────────────────────────
+  const byFamily = {}
+  for (const row of selected) {
+    const spec = COVERAGE_MAP[row.id]
+    let ok
+    let detail
+    if (!spec) {
+      ok = false
+      detail = `NOT_IMPLEMENTED family=${row.family} owner=${row.owner} plannedEvidence=${row.evidence} level=${row.level}`
+    } else if (opts.dryRun || (opts.skipSubRun && spec.source !== 'e2e')) {
+      // a mapped ID whose source did not execute is NOT green: the wiring is named, the
+      // evidence is absent. (e2e is the exception: it scores from this run's fresh verdict,
+      // which does not depend on the mock sub-run.)
+      ok = false
+      detail = `${opts.dryRun ? 'dry-run' : 'skip-subrun'}: source=${spec.source} witness=[${spec.ids.join(',')}]${spec.note ? ` (${spec.note})` : ''} — NOT scored, NOT green`
+    } else {
+      const miss = []
+      if (spec.source === 't9' || spec.source === 'static') {
+        const src = sources[spec.source]
+        if (!src.ran) miss.push(`${spec.source} source did not run (${src.why})`)
+        for (const id of spec.ids) {
+          if (!src.ran) continue
+          if (!(src.passed.has(id) || [...src.passed].some((p) => matchesRule(p, id)))) miss.push(id)
+        }
+      } else if (spec.source === 'vitest') {
+        const src = sources.vitest
+        if (!src.ran) miss.push('vitest source did not run clean')
+        else for (const needle of spec.ids.slice(1)) {
+          if (!src.titles.some((t) => t.includes(needle))) miss.push(`title "${needle}"`)
+        }
+      } else if (spec.source === 'e2e') {
+        // arbitration (RULING.md): a sanitized sample or an archived verdict never certifies an
+        // acceptance ID. Scoring needs the FRESH verdict of the run being certified.
+        const [path, ...needles] = spec.ids
+        const full = resolve(REPO_ROOT, path)
+        if (!opts.e2eVerdict) {
+          miss.push(`NO_RUN: SOURCE=e2e-scenarios needs the fresh verdict of this run (--e2e-verdict, T14 on the final artifact); the structural sample at ${path} and any archived verdict cannot substitute (${E2E_POLICY})`)
+        } else if (!existsSync(opts.e2eVerdict)) miss.push(`fresh verdict absent: ${opts.e2eVerdict}`)
+        else if (resolve(opts.e2eVerdict) === resolve(full) || (opts.e2eSample && resolve(opts.e2eVerdict) === resolve(opts.e2eSample))) miss.push(`--e2e-verdict points at the structural sample (${path}); that file is flagged notCurrentEvidence and cannot certify`)
+        else if (resolve(opts.e2eVerdict) === resolve(REPO_ROOT, E2E_FROZEN_ARCHIVE)) miss.push(`--e2e-verdict points at the archived ${E2E_FROZEN_ARCHIVE}; an archive from an earlier run cannot certify`)
+        else {
+          let fresh = null
+          try { fresh = JSON.parse(readFileSync(opts.e2eVerdict, 'utf8')) } catch (e) { miss.push(`fresh verdict unparseable: ${opts.e2eVerdict} (${e.message})`) }
+          const bprob = bindingCheck(fresh, binding, 'E2E_VERDICT_NOT_CURRENT')
+          if (bprob) miss.push(bprob)
+          digests.e2eVerdict = sha256File(opts.e2eVerdict)
+          try { writeFileSync(join(evidenceRoot, 'e2e-verdict.json'), readFileSync(opts.e2eVerdict)) } catch { /* evidence copy is best-effort */ }
+          if (fresh?.notCurrentEvidence === true) miss.push(`${opts.e2eVerdict} carries notCurrentEvidence=true: it is a sample, not this run's verdict`)
+          if (fresh && fresh.result !== 'PASS') miss.push(`fresh verdict top-level result=${fresh.result}`)
+          const freshNames = new Map((fresh?.scenarios ?? []).map((sc) => [sc.name ?? sc.id ?? '', sc.result ?? sc.status ?? '']))
+          for (const n of needles) {
+            const st = freshNames.get(n)
+            if (st === undefined) miss.push(`scenario "${n}" absent from the fresh verdict`)
+            else if (st !== 'PASS') miss.push(`scenario "${n}" result=${st} in the fresh verdict`)
+          }
+        }
+        // the structural sample is still parsed here, but only to prove the map names real
+        // scenarios; a name that does not exist in the sample is a named fabrication
+        if (existsSync(full)) {
+          let sample = null
+          try { sample = JSON.parse(readFileSync(full, 'utf8')) } catch (e) { miss.push(`E2E_SAMPLE_UNPARSABLE: ${path} (${e.message})`) }
+          const sampleNames = new Set((sample?.scenarios ?? []).map((sc) => sc.name ?? sc.id ?? ''))
+          for (const n of needles) if (!sampleNames.has(n)) miss.push(`mapped scenario "${n}" is not a real scenario name (absent from ${path})`)
+        }
+      } else if (spec.source === 'log') {
+        const [path, ...needles] = spec.ids
+        if (opts.sources && !opts.sources.includes('log')) miss.push(`log source not selected (--sources=${opts.sources.join(',')})`)
+        const full = resolve(REPO_ROOT, path)
+        if (!existsSync(full)) miss.push(`frozen log absent: ${path}`)
+        else {
+          const text = readFileSync(full, 'utf8')
+          sourceText.push(text)
+          for (const n of needles) if (!text.includes(n)) miss.push(`witness "${n}" in ${path}`)
+        }
+      }
+      ok = miss.length === 0
+      // a NO_RUN placeholder keeps its own prefix so it classifies as an unscored placeholder
+      if (!ok && spec.source === 'e2e' && miss.length === 1 && miss[0].startsWith('NO_RUN:')) detail = miss[0]
+      else
+      detail = ok
+        ? `source=${spec.source} green: ${spec.ids.length} witness(es)${spec.note ? `; partial: ${spec.note}` : ''}`
+        : `${spec.source} witnesses missing=[${miss.join(', ')}]`
+    }
+    emit(`cov-${row.id}`, ok, detail)
+    byFamily[row.family] = byFamily[row.family] ?? { total: 0, green: 0 }
+    byFamily[row.family].total++
+    if (ok) byFamily[row.family].green++
+  }
+  for (const fam of FAMILIES) {
+    const seen = byFamily[fam]
+    emit(`family-${fam}-coverage`, !!seen && seen.green === seen.total && seen.total > 0,
+      seen ? `${seen.green}/${seen.total} green${seen.green < seen.total ? ` — placeholders: ${selected.filter((r) => r.family === fam && !COVERAGE_MAP[r.id]).map((r) => r.id).join(',')}` : ''}` : 'no rows selected for this family')
+  }
+
+  // ── hygiene ────────────────────────────────────────────────────────────────
+  const verdictPreview = JSON.stringify({ rows: rows.map((r) => `${r.id} ${r.detail ?? ''}`), binding })
+  const hits = secretScan([verdictPreview, ...sourceText].join('\n'))
+  emit('hygiene-secret-scan', hits.length === 0, hits.length ? `secret pattern(s) hit: ${hits.join(', ')}` : `${sourceText.length} source/log document(s) + the verdict preview scanned against ${SECRET_PATTERNS.length} patterns, zero hits`)
+
+  if (opts.dshHome) {
+    const after = realDshHomeDigest(opts.dshHome)
+    const ok = !!realHomeBefore && !!after && realHomeBefore.digest === after.digest
+    emit('hygiene-real-dsh-home-untouched', ok, ok ? `${opts.dshHome}: ${after.entries} top-level entries, digest ${after.digest.slice(0, 16)}… identical before/after the run` : `digest mismatch or home unreadable (before=${realHomeBefore?.digest?.slice(0, 16) ?? 'none'} after=${after?.digest?.slice(0, 16) ?? 'none'})`)
+  } else emit('hygiene-real-dsh-home-untouched', false, `NOT_BOUND_FOR_MODE: no --dsh-home digest was captured, so the run cannot prove the real dsh home was untouched`)
+
+  // hermetic: judge only THIS run's own process tree. A global pattern match turned a
+  // CONCURRENT run (or someone else's driver) into our red, which is not our mess to clean.
+  const alive = spawnedPids.filter((pid) => { try { process.kill(pid, 0); return true } catch { return false } })
+  // /proc gives our own children without spawning a probe (a probe would be its own child)
+  let liveKids = []
+  try { liveKids = readFileSync(`/proc/${process.pid}/task/${process.pid}/children`, 'utf8').trim().split(/\s+/).filter(Boolean) }
+  catch {
+    const kids = spawnSync('ps', ['--ppid', String(process.pid), '-o', 'pid='], { encoding: 'utf8' })
+    liveKids = (kids.stdout ?? '').split('\n').map((x) => x.trim()).filter((x) => /^\d+$/.test(x))
+  }
+  emit('hygiene-process-cleanup', alive.length === 0 && liveKids.length === 0,
+    alive.length === 0 && liveKids.length === 0
+      ? `hermetic: this run started ${spawnedPids.length} subprocess(es), all exited; no live children of pid ${process.pid} (the process table is not pattern-matched, so a concurrent run by anyone else is not counted)`
+      : `leftover processes from THIS run: still-alive started pids=[${alive.join(', ') || '-'}], live children of ${process.pid}=[${liveKids.join(', ') || '-'}]`)
+
+  // the two diff rows score every OTHER row; they cannot be their own evidence
+  const SELF_REFERENTIAL = ['emitted-ids-all-registered', 'registered-ids-all-emitted', 'canonical-verdict-marker']
+  const scopedRegistry = opts.only
+    ? [...HYGIENE_ROWS, ...selected.map((r) => `cov-${r.id}`), ...FAMILIES.map((f) => `family-${f}-coverage`)]
+    : registry
+  const scopeReg = scopedRegistry.filter((x) => !SELF_REFERENTIAL.includes(x))
+  const emittedIds = rows.map((r) => r.id).filter((id) => !SELF_REFERENTIAL.includes(id))
+  const unreg = unregisteredIds(scopeReg, emittedIds)
+  const missing = missingRequiredIds(scopeReg, emittedIds)
+  emit('emitted-ids-all-registered', unreg.length === 0, unreg.length ? `unregistered=${unreg.join(',')}` : `emitted ${emittedIds.length} ids, scoped registry ${scopeReg.length}`)
+  emit('registered-ids-all-emitted', missing.length === 0, missing.length ? `missing=${missing.join(',')}` : 'bidirectional emitted/registry diff is empty')
+
+  const redsBefore = rows.filter((r) => !r.ok)
+  const canIssuePass = redsBefore.length === 0 && bound
+  emit('canonical-verdict-marker', canIssuePass, canIssuePass
+    ? `${CANONICAL_PASS_MARKER} commit=${binding.gitHead} artifact=${binding.artifactSha} dsh=${binding.dshVersion} rows=${rows.length}`
+    : `${CANONICAL_RED_MARKER} reds=${redsBefore.length} bound=${bound} — no canonical PASS marker may be emitted`)
+
+  return finish(rows, t0, opts, log, { evidenceRoot, injectedDigests: digests, byFamily, table: table.length, binding, sources: { t9: sources.t9.why, static: sources.static.why, vitest: sources.vitest.why, log: sources.log.why } })
+}
+
+// NO_RUN = a mapping whose source face was not executed for this mode: red, counted, marker
+// withheld — but it is an unscored placeholder, not a broken run (misusing the sample or an old
+// archive does NOT carry this prefix and stays a hard failure)
+const SOFT_PREFIXES = ['NO_RUN:', 'NOT_SELECTED:', 'NOT_IMPLEMENTED', 'NOT_BOUND_FOR_MODE', 'REANALYZE_ARCHIVE_MISSING', 'dry-run']
+
+function finish(rows, t0, opts, log, extra = {}) {
+  const reds = rows.filter((r) => !r.ok)
+  const green = rows.length - reds.length
+  log(`[full-rc2] SUMMARY rows=${rows.length} green=${green} red=${reds.length} mode=${opts.mode ?? '(none)'} dryRun=${opts.dryRun} reanalyze=${opts.reanalyze} elapsedMs=${Date.now() - t0}`)
+  for (const r of reds) log(`[full-rc2] RED-REASON ${r.id}: ${r.detail}`)
+  if (extra.evidenceRoot) {
+    writeFileSync(join(extra.evidenceRoot, 'verdict.json'), JSON.stringify({
+      generatedAt: new Date().toISOString(),
+      mode: opts.mode ?? 'none',
+      dryRun: opts.dryRun,
+      reanalyze: opts.reanalyze,
+      reanalyzeFrom: opts.reanalyzeFrom ?? null,
+      rows: rows.length,
+      green,
+      red: reds.length,
+      reds,
+      families: extra.byFamily,
+      acceptanceIdsParsed: extra.table,
+      sourceBinding: extra.binding ?? null,
+      sources: extra.sources ?? null,
+      evidenceRoot: extra.evidenceRoot,
+      staticSourceAuthority: STATIC_AUTHORITY,
+      staticSourceFacePresent: REPO_SOURCE_FACE,
+      e2ePolicy: E2E_POLICY,
+      e2eFreshVerdict: opts.e2eVerdict ?? 'NOT_SUPPLIED_FOR_THIS_RUN',
+      e2eMappedIds: E2E_MAPPED_IDS,
+    }, null, 1) + '\n')
+    log(`[full-rc2] verdict JSON -> ${join(extra.evidenceRoot, 'verdict.json')}`)
+  }
+  // A dry-run certifies the plan/registry contract only; a scored mode must be fully covered.
+  // family rollups and the canonical marker are derived statements, not independent evidence
+  // a refused invocation (unknown argument, bad mode, empty check set) is fatal in EVERY mode
+  const DRY_RUN_CONTRACT = new Set(['mode-is-known', 'check-set-non-empty', 'plan-table-parses', 'plan-table-id-count', 'plan-table-family-counts',
+    'registry-matches-plan-table', 'emitted-ids-all-registered', 'registered-ids-all-emitted'])
+  const hard = reds.filter((r) => !SOFT_PREFIXES.some((p) => (r.detail ?? '').startsWith(p)) && !r.id.startsWith('family-') && r.id !== 'canonical-verdict-marker' &&
+    // in the dry form only the plan/registry contract is certified: a source face that is not
+    // shipped (a repo-unpacked artifact has no tests/ tree, no git HEAD, no census gate) is
+    // named but not scored. Every real mode keeps every one of those rows hard.
+    !(opts.dryRun && !DRY_RUN_CONTRACT.has(r.id)))
+  // live source binding is not optional: an unbound or falsely claimed live run never exits 0,
+  // even in --dry-run form (the dry form only certifies the plan/registry contract)
+  const liveUnbound = opts.mode === 'live' && (!extra.binding?.artifactSha || !extra.binding?.gitHead || !extra.binding?.dshVersion)
+  const claimMismatch = rows.some((r) => r.id === 'source-artifact-sha-matches-claim' && !r.ok && (r.detail ?? '').startsWith('CLAIM MISMATCH'))
+  if (hard.length > 0 || liveUnbound || claimMismatch) return 1
+  if (!opts.dryRun && !opts.skipSubRun && reds.length > 0) return 2
+  return 0
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))) {
+  process.exitCode = run({ argv: process.argv.slice(2) })
+}

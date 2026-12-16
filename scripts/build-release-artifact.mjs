@@ -88,6 +88,42 @@ export const THIRD_PARTY = ['zod', 'undici']
 /** Repo dev-time faces that must never reach the artifact. */
 export const EXCLUDE_TOP = ['tests', '.omo', 'docs', 'scripts', 'node_modules', 'patches/omo-dsh/omo-agents-current', 'patches/omo-dsh/vendor/hashline-core']
 const SKIP_DIR_NAMES = new Set(['node_modules', '.git'])
+
+/**
+ * P7-T13 acceptance closure. The production payload stays production; the two FORMAL
+ * acceptance drivers plus the mock LLM server they import ship under `acceptance/` so a
+ * clean unpack (no repo checkout) can run `node acceptance/full-acceptance-drive.mjs
+ * --dry-run`. The list is explicit: an accidental leak of any other dev-time tree still
+ * trips the dev-face gate, and a missing entry here is a named build failure.
+ */
+export const ACCEPTANCE_CLOSURE = [
+  // the in-artifact README states the scope and the division of labour, so the artifact carries
+  // its own limits next to the tools
+  { src: 'acceptance/README.md', dest: 'acceptance/README.md' },
+  { src: 'scripts/full-acceptance-drive.mjs', dest: 'acceptance/full-acceptance-drive.mjs' },
+  { src: 'scripts/fresh-install-drive.mjs', dest: 'acceptance/fresh-install-drive.mjs' },
+  { src: 'tests/e2e/mock-llm-server.mjs', dest: 'acceptance/mock-llm-server.mjs' },
+  // the §6 acceptance-ID table is what the driver parses to build its registry, so the
+  // out-of-repo run needs it; without this entry the driver fails closed, it does not guess
+  { src: 'docs/plans/phase7-dev/phase7-tasks.md', dest: 'acceptance/phase7-tasks.md' },
+  // the sanitized structural sample is tracked (unlike the evidence tree), so an unpacked
+  // release can still validate the registry wiring. It is flagged notCurrentEvidence and the
+  // driver refuses to score any acceptance ID from it.
+  { src: 'tests/e2e/fixtures/e2e-verdict-sanitized-sample.json', dest: 'acceptance/e2e-verdict-sanitized-sample.json' },
+  // the census gate SOURCE=static must be executable from an unpacked release too. Its import
+  // closure is four self-contained files (no repo-tree imports), all landing in acceptance/ so
+  // the sibling './' specifiers keep resolving. Which of its 44 checks can actually see their
+  // subject face inside the artifact is a separate, named question (see b6 REPORT).
+  { src: 'scripts/verify-concerto-static.mjs', dest: 'acceptance/verify-concerto-static.mjs' },
+  { src: 'scripts/doctor-lite.mjs', dest: 'acceptance/doctor-lite.mjs' },
+  { src: 'scripts/doctor-lite-core.ts', dest: 'acceptance/doctor-lite-core.ts' },
+  { src: 'scripts/ast-grep-module-specifiers.mjs', dest: 'acceptance/ast-grep-module-specifiers.mjs' },
+  // NOT shipped: the frozen L2 scenario verdict archive lives in the gitignored evidence
+  // tree, so a commit-sourced build cannot carry it. Shipping it would first mean committing
+  // it as a test fixture; until then an out-of-repo run names E2E_ARCHIVE_MISSING per mapping.
+]
+/** The one path rewrite the acceptance copy needs (the driver keeps a relative import). */
+export const ACCEPTANCE_REWRITES = [["'../tests/e2e/mock-llm-server.mjs'", "'./mock-llm-server.mjs'"]]
 const SKIP_PLUGIN_BASENAMES = [/^tsconfig(\..*)?\.json$/, /^vitest\.config\.ts$/]
 
 /** Secret patterns. Measured against the pinned closure: zero hits (raw run log). */
@@ -325,6 +361,24 @@ export function planClosure({ repoRoot, src, productPrefix = '' }) {
     dependencies: Object.fromEntries(THIRD_PARTY.map((d) => [d, depRanges[d]]).filter(([, range]) => typeof range === 'string')),
   }
   plan.push({ path: P('package.json'), content: Buffer.from(JSON.stringify(productPkg, null, 2) + '\n', 'utf8') })
+
+  // 6b) P7-T13 acceptance closure — the formal acceptance tooling, content-embedded (not
+  //     srcPath-sourced) so the dev-face leak gate keeps its bite on everything else.
+  for (const { src: accSrc, dest } of ACCEPTANCE_CLOSURE) {
+    if (!src.exists(accSrc)) { problems.push(`acceptance closure: ${accSrc} is declared but absent from the source face`); continue }
+    let content = src.read(accSrc)
+    for (const [from, to] of ACCEPTANCE_REWRITES) {
+      if (!content.toString('utf8').includes(from)) continue
+      content = Buffer.from(content.toString('utf8').replace(from, to), 'utf8')
+    }
+    // The rewrite anchor must survive in the driver that carries the import, else the
+    // acceptance copy would import a path the artifact does not contain.
+    if (accSrc.endsWith('fresh-install-drive.mjs') && !content.toString('utf8').includes("'./mock-llm-server.mjs'")) {
+      problems.push(`acceptance closure: ${accSrc} imports the mock LLM server but none of the declared rewrite anchors matched`)
+      continue
+    }
+    plan.push({ path: P(dest), content, acceptance: true })
+  }
 
   // 6) @oh-my-opencode/* links: the workspace:* replacement, product-relative.
   for (const v of VENDORS) plan.push({ path: P(`node_modules/@oh-my-opencode/${v}`), link: `../../plugins/vendor/${v}` })

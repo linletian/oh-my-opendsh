@@ -59,6 +59,7 @@ type Api = {
   storeContent(o: { storeDir: string; entry: string; name: string }): { name?: string; version?: string; contentSha256?: string; fileCount?: number; problem?: string }
   PLUGINS: string[]
   VENDORS: string[]
+  ACCEPTANCE_CLOSURE: { src: string; dest: string }[]
 }
 type CandidateReport = { commit: string; hookCommitSha256: string | null; hookWorktreeSha256: string | null; thirdParty: Record<string, unknown>[]; manifestHookSha256?: string | null; declaredExceptions?: { manifest: string[]; authorized: string[] }; recheckDir?: string; recheckKept?: boolean; rebuiltArtifactSha256?: string | null; rebuiltVendorHook?: string | null }
 type ReleasePlanned = { currentVersion: string | null; version: string; trackedChanges: string[]; untrackedCount: number; parentCommit: string; candidateCommit: string | null; artifactName: string | null; artifactNameBasis: string }
@@ -102,6 +103,18 @@ function fixtureFiles(extra: Record<string, string> = {}): Record<string, string
       '        failOnStartupError: false',
       '',
     ].join('\n'),
+    // P7-T13 acceptance closure (the real files are pinned elsewhere in this suite; the
+    // fixture carries stand-ins so the closure requirement is exercised by every leg).
+    'acceptance/README.md': '# acceptance closure\n',
+    'scripts/full-acceptance-drive.mjs': "#!/usr/bin/env node\nexport const driver = 'acceptance'\n",
+    'scripts/fresh-install-drive.mjs': "#!/usr/bin/env node\nimport { startMockLlmServer } from '../tests/e2e/mock-llm-server.mjs'\n",
+    'tests/e2e/mock-llm-server.mjs': 'export const startMockLlmServer = () => 1\n',
+    'docs/plans/phase7-dev/phase7-tasks.md': '# plan\n',
+    'tests/e2e/fixtures/e2e-verdict-sanitized-sample.json': '{"notCurrentEvidence":true,"result":"PASS","scenarios":[]}\n',
+    'scripts/verify-concerto-static.mjs': "import { loadYamlDialect } from './doctor-lite.mjs'\nexport const main = () => 1\n",
+    'scripts/doctor-lite.mjs': 'export const REPO_ROOT = "."\n',
+    'scripts/doctor-lite-core.ts': 'export const EXPECTED_INSERT_ROW_IDS: string[] = []\n',
+    'scripts/ast-grep-module-specifiers.mjs': 'export const collectModuleSpecifiers = () => []\n',
     LICENSE: 'MIT OR SUL-1.0',
     'THIRD_PARTY_NOTICES.md': '# notices\n',
     'LICENSES/SUL-1.0.txt': 'SUL',
@@ -1235,5 +1248,48 @@ describe('B2-10 the CLI names the exception it was given', () => {
     expect(wrong.rc).toBe(1)
     expect(wrong.out).toContain('patches/omo-dsh/omo-agents/src/index.ts:url-basic-auth is declared but no longer matches')
     expect(wrong.out).not.toContain('undefined:undefined')
+  })
+})
+
+describe('P7-T13: the acceptance closure is a declared part of the artifact', () => {
+  it('carries the two formal drivers plus the mock LLM server, with the import rewritten', async () => {
+    const A = await api()
+    const out = A.planClosure({ repoRoot: '', src: fixtureSource() })
+    expect(out.problems).toEqual([])
+    const wanted = new Set(A.ACCEPTANCE_CLOSURE.map((e: { dest: string }) => `acceptance/${e.dest.split('/')[1]}`))
+    for (const w of wanted) expect(out.plan.some((e: { path: string }) => e.path === w)).toBe(true)
+    const driver = out.plan.find((e) => e.path === 'acceptance/fresh-install-drive.mjs') as { path: string; content?: Buffer } | undefined
+    // the relative import must point at a path the artifact actually contains
+    expect(String(driver?.content)).toContain("'./mock-llm-server.mjs'")
+    expect(String(driver?.content)).not.toContain("'../tests/e2e/mock-llm-server.mjs'")
+    // production payload is untouched by the acceptance section
+    expect(out.plan.some((e: { path: string }) => e.path === 'plugins/omo-agents/src/index.ts')).toBe(true)
+    expect(out.plan.some((e: { path: string }) => e.path.startsWith('acceptance/'))).toBe(true)
+    // the shipped sample keeps its notCurrentEvidence marker: shipping an unflagged sample
+    // would let an out-of-repo run mistake structure for evidence
+    const sample = out.plan.find((e) => e.path === 'acceptance/e2e-verdict-sanitized-sample.json') as { path: string; content?: Buffer } | undefined
+    expect(String(sample?.content)).toContain('"notCurrentEvidence":true')
+    // the static census gate ships with its whole import closure, in one directory, so the
+    // sibling './' specifiers resolve from an unpacked release
+    for (const f of ['verify-concerto-static.mjs', 'doctor-lite.mjs', 'doctor-lite-core.ts', 'ast-grep-module-specifiers.mjs']) {
+      expect(out.plan.some((e) => e.path === `acceptance/${f}`)).toBe(true)
+    }
+  })
+
+  it('a declared acceptance file that is absent from the source face is a named build failure', async () => {
+    const A = await api()
+    const out = A.planClosure({ repoRoot: '', src: fixtureSource({ drop: ['tests/e2e/mock-llm-server.mjs'] }) })
+    expect(out.problems.some((p: string) => p.includes('acceptance closure: tests/e2e/mock-llm-server.mjs'))).toBe(true)
+    const missingDriver = A.planClosure({ repoRoot: '', src: fixtureSource({ drop: ['scripts/full-acceptance-drive.mjs'] }) })
+    expect(missingDriver.problems.some((p: string) => p.includes('acceptance closure: scripts/full-acceptance-drive.mjs'))).toBe(true)
+  })
+
+  it('an unrewritten mock-server import is refused instead of shipping a broken driver', async () => {
+    const A = await api()
+    const out = A.planClosure({
+      repoRoot: '',
+      src: fixtureSource({ extra: { 'scripts/fresh-install-drive.mjs': "import { x } from './somewhere-else.mjs'\n" } }),
+    })
+    expect(out.problems.some((p: string) => p.includes('none of the declared rewrite anchors matched'))).toBe(true)
   })
 })
