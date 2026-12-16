@@ -41,9 +41,9 @@
 | P7-T9 | 工件隔离的完整 fresh-install 驱动与 bundle/升级负例 | [x] | 227 checks 全绿+20/20 矩阵（标准/倒序）+bundle ON 拒绝臂+D-1 时序闭环；双 APPROVE；见 T9 证据栏 |
 | P7-T10 | fallback/retry 裁定与必要实现 | [x] | 原生接缝有且默认有界同路由（探针 11 例）；我方零改动+recorded-difference 材料（拟议 D28）+6 钉测试；见 T10 证据栏 |
 | P7-T11 | 视觉/S-30/图片预算与 prompt 成本 | [x] | 真读图链路（内容寻址附件+原生降采样 715,686B≤2MiB）+S-30 recorded-difference（仲裁终裁）+prompt 基线 v2；双 APPROVE；见 T11 证据栏 |
-| P7-T12 | 历史 deferred 总对账、vendor/监控接线与维护面清理 | [~] | 批1主账56项+批2落账（IMPL 16/RULED 21/TODO 10/PROP-RD 5/OPEN 1/MIXED 3）；vendor 454/0、上游321/321 verbatim；22组清理清单已固化，批3/批4未做；见T12证据栏 |
+| P7-T12 | 历史 deferred 总对账、vendor/监控接线与维护面清理 | [x] | 56 项对账+批3 12 组清理+批4 双 APPROVE（CL-07/08/09/21 四组文档清理随 T16 执行）；D28-D35 正式登记归 T16 sweep；见 T12 证据栏 |
 | P7-T13 | tracked 全能力验收驱动与正式验收工件 | [x] | 驱动+评分源五形态+绑定+验收闭包入工件（仓外 dry-run rc=0）；双 APPROVE；31 占位=T14/T15/T16 承接；见 T13 证据栏 |
-| P7-T14 | L0/L1 与完整真实安装矩阵 | [ ] | 待填 |
+| P7-T14 | L0/L1 与完整真实安装矩阵 | [~] | 八门基线（冻结树 3352dc0 exit 0 全绿+批1 2847 tests/e2e 47/47）+full mock cov 60/79（19 占位=T15/T16/T17 承接）+fresh 237/237；c24/MU-1/SSRF/installer/artifact/bundle 变异已随各任务落；见 T14 证据栏 |
 | P7-T15 | 真实模型、真实工具、UI 与连续复跑 | [ ] | 待填 |
 | P7-T16 | 决策、使用说明与 FAQ、文档、矩阵与发布候选 | [ ] | 待填 |
 | P7-T17 | 不可变候选发布、别名实装、回滚与结项 | [ ] | 待填 |
@@ -495,7 +495,10 @@
 - **刻意 pending 特例**：P4-07 `/ulw-plan` manifest `status:'pending'` 表示原生手势桥零代码、刻意不注册同名 handler，不是能力未交付；e2e=`ulw-plan-loads-prometheus-skill`。保持 RULED/“已解释 pending”，**不得翻成 ported 或诱发同名命令注册**；T14 复用此说明验收。
 - **vendor 对照读数**：批1实际 `node scripts/vendor-manifest.mjs --json` exit=0，六包 **454 files / 0 violations**（T6 五包工件 425 为刻意排除未消费 hashline-core，不是漂移）；固定 OMO `v4.19.4`、commit/npm gitHead=`b072d279110bdda2c6ac2525d0d24dc54d16148a`，固定 tag 三方 SHA-256 **321/321 origin=verbatim、failed=[]**。raw=`vendor-manifest.json`、`upstream-verbatim-report.json`、`npm-omo-4.19.4.txt`、`npm-omo-upstream.txt`；vendored AGENTS 失效链接保留 verbatim 边界，不改字节/hash，T16 补读者说明。
 - **清理清单固化**：22 组详见 `.omo/evidence/p7t12/b2/CLEANUP-LIST.md`。T12 批3 builder 实际修改 **12 组**=CL-01…06/10/11/13/17/20/22，另只核或批4登记 **6 组**=CL-12/14/15/16/18/19；T16 文档清理 **4 组**=CL-07/08/09/21。legacy 负例、旧宿主拒绝钉、正确“旧臂已删”注记及历史 PASS 原文不得误删；CL-13 默认只修注释，CL-22 不把五包 425 机械改成六包 454。
-- **compat 与未完成边界**：结构证据确认哨兵读 DSH+OMO 全部 dist-tags 指向版本（非 latest-only、非所有历史版本）；release-process 旧散文按主账 §10.2 归 T16，附加面不占 22 组计数。本批只写台账/证据，未执行清理或 docs/static 门，不预填 PASS；批3实际清理与门证据、批4逐项复核收口仍待做。
+- **compat 与未完成边界**：结构证据确认哨兵读 DSH+OMO 全部 dist-tags 指向版本（非 latest-only、非所有历史版本）；release-process 旧散文按主账 §10.2 归 T16，附加面不占 22 组计数。
+- **批3 实际清理（12 组执行完毕，2026-12-16）**：CL-01…06/10/11/13/17/20/22 全落——CL-05=唯一功能差量（shape 默认参删除，缺省即 unknown fail-loud；变异 A 删标签短路 ⇒ FAIL c30+门 43/44、B 删 fail-loud ⇒ 门仍 44/44 但 junk-label 测试红=牙在套件侧如实登记）；CL-13 只修注释（两调用点仍缺省 0，"宁可红"未接线=如实）；CL-22 五包 425 未改六包；锚点去行号改符号/内容锚；CL-23 四处 startContinuable→startActivation+历史限定（批4 补齐）；startContinuable audit=代码面 A 类当前态错误 0（口径=命中数：全仓 103(HEAD 104)/代码 44(45)/文档 59 未分类）；护栏守住（legacy 负例/旧宿主拒绝钉/历史 PASS 原文/D18 理由未删）；phase6.5 §6 INFO ①③闭合④归 T16⑤未接线⑥保留原文。变更 19 文件 +150/−83。
+- **批4 收口复核（R1/R2 最终双 APPROVE，2026-12-17）**：R1 精确锚点三轮（修错位置→逐处落实）；MAJOR 双清（样例脱敏回归 childLogPath+值级 scrub epoch/sessionId+sampleIntegrity 路径/UUID 护栏+跨 run --check content-identical rc=0；concerto-mode-probe.sh 执行位归正 100755）；CL-23 原项四处落实；b3 REPORT/INDEX 口径订正（命中数）。tester 合并 PASS（24 文件 delta：变异 A/B 独立复现、护栏 grep、e2e 绑定注入/剥离、47 场景样例幂等）。
+- **T12 完成判定核对**：①对账无遗漏每项有归属 ✔（56 项主账+TEAM-6 口径澄清+零升级切片+P2 转 RULED）；②vendor 漂移零 ✔（454/0+321/321 verbatim）；③监控与发布文档一致 ✔（哨兵读全部 dist-tags 证据；release-process 旧散文=CL-07 归 T16 文档清理批）；④当前运行文档无旧 API 误导 ✔（批3 audit 代码面 A 类 0+CL-23 四处修+CL-01/02/03 注释清理）。T12 标 [x]（正式 D 登记 D28-D35 归 T16 sweep；CL-07/08/09/21 四组文档清理=同一批 T16 执行）。
 
 **依赖**：P7-T1；可与 WP-2 并行。**量级**：1.5–2 天。
 
@@ -543,7 +546,7 @@
 
 ---
 
-### [ ] P7-T14 — L0/L1 与完整真实安装矩阵
+### [~] P7-T14 — L0/L1 与完整真实安装矩阵
 
 **产出**
 
