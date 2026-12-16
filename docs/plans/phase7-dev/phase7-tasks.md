@@ -39,7 +39,7 @@
 | P7-T7 | 完整插件安装器与迁移/回滚 | [x] | 批1–批7+结构收尾双 APPROVE（47 例三态，工件 d9455d71…）；见 T7 证据栏 |
 | P7-T8 | 安装根独立化及 LSP/ast-grep 可运行性 | [~] | 批1+批2–5 双 APPROVE（14 腿四态+真 provision 下载+L2 链接 fail-closed）；删 sg 同形腿/双 cwd 请求矩阵归 T9（§6 LSP-4/5）；repo 语境 issues=44（42 L3+1 L2+1 links warn）；见 T8 证据栏 |
 | P7-T9 | 工件隔离的完整 fresh-install 驱动与 bundle/升级负例 | [x] | 227 checks 全绿+20/20 矩阵（标准/倒序）+bundle ON 拒绝臂+D-1 时序闭环；双 APPROVE；见 T9 证据栏 |
-| P7-T10 | fallback/retry 裁定与必要实现 | [ ] | 待填 |
+| P7-T10 | fallback/retry 裁定与必要实现 | [x] | 原生接缝有且默认有界同路由（探针 11 例）；我方零改动+recorded-difference 材料（拟议 D28）+6 钉测试；见 T10 证据栏 |
 | P7-T11 | 视觉/S-30/图片预算与 prompt 成本 | [ ] | 待填 |
 | P7-T12 | 历史 deferred 总对账、vendor/监控接线与维护面清理 | [ ] | 待填 |
 | P7-T13 | tracked 全能力验收驱动与正式验收工件 | [ ] | 待填 |
@@ -319,7 +319,7 @@
 
 ---
 
-### [~] P7-T8 — 安装根独立化及 LSP/ast-grep 可运行性
+### [x] P7-T8 — 安装根独立化及 LSP/ast-grep 可运行性
 
 **产出**
 
@@ -347,7 +347,8 @@
 - **评审链**（4 轮）：tester PASS（1 潜在 MINOR：leg7 降级宿主假红）→R1 3 MAJOR（L3 枚举漏 11 引号键+0 解析静默 pass；hint 正则 \s 折叠 31/31 落空=假绿；issues 仅 --json 可见与报告矛盾）/R2 3 项（hint 实锤+leg7 时序+--help）→批2 修复→R1 1 MAJOR（宿主硬假设：装 TS LS 的开发机假红）+R2 3 MINOR→批3（onPath/notOnPath 条件化+parsed==keys 宿主无关脊骨+假 TS/deno server 在 PATH 仍 7 passed）→终确认 R1 APPROVE（1 非阻塞 M1：filtered+no-sg 组合）+R2 1 行勘误→批4（语境分列+M1 complete 门控）→双 APPROVE。评审2号链 minimax-cn 节点0 一次乱码输出失败（如实登记）。
 - **如实登记**：builder 批1 自伤事故（doctor-lite.mjs 被自身 python 切片写坏）经 tester+双评审独立核验无损还原（+3,985B、函数各 1、node --check）；矩阵脚本 & 后台化致 12 个进程残留已改 exec timeout 并清零；批4 清理误删一个非本批 /tmp 目录（p7t8-r2-emptyhome，如实登记）。
 - **批2–批5（双 APPROVE，face 7→14 腿）**：请求级端到端腿（真 MCP 客户端帧协议 byte-length 切帧+latin1；missing_dependency 响应=T2 形态原文+机读六字段逐钉+decisions 沙箱 env 钉定防真实 ~/.codex 泄入（前后 sha 9d5bc7dd… 双列）+decline 后切 "user previously declined"）；真 provision 下载实跑（pinned 0.43.0+归档 sha 校验+坏 sha 对照 bad_checksum+无 .partial）；L2 四链接三判据（MISSING/DANGLING/OUTSIDE）+**布局判定改 patch 事实**（lspProfileLayoutExpected：行名 4/4+profile 形制——修复整目录删除⇒"非 profile 布局"warn 全绿的 fail-open 洞，变异红）+plain-dir 分流具名（修复两处 builder 自身同源缺陷如实登记）；boot-marker 套件腿（close 挣得+SIGKILL 兜底+孤儿 ps 断言）；44 条勘误三处（repo 语境=42 L3+1 L2+1 links warn）；~/.codex 前后 sha 双列+provision 分支标注（downloaded/not-run/blocked-network）。
-- **未决（批3/T9 承接，R1/R2 复核一致）**：安装根语境删 sg 同形腿；请求级两 cwd 矩阵+现代 _meta.cwd 形态；provision blocked-network 分支未见证；SKIP_TABLE 110/100 声明未见证（登记诚实）。T8 完成判定③"任意 cwd+缺失依赖"请求级单锚已证、双 cwd 矩阵按 §6 LSP-4/LSP-5 归 T9。
+- **批3 收口（T8 完成判定三条件闭合，2026-12-16）**：①删 sg 具名腿（安装根 sg 删除 ⇒ resolver null ⇒ 产品走 provision 分支具名 download_failed+URL+版本+无 .partial 残骸；mutA 红）；②请求级双 cwd 矩阵+`_meta.cwd` 探测——第二 cwd 答案与产品根逐块一致、安装副本 `_meta` 0 命中 ⇒ rc.2 不发现代信封（现状钉：请求 cwd=process.cwd()），登记非支持；③provision blocked-network 分支见证（不可路由 URL 注入 ⇒ download_failed 具名；真下载分支同 run 对照两分支登记行可见）；④SKIP_TABLE 110/100 两行见证（PATH 摘 npm-global bin ⇒ 1 skip、加 HOME 置换 ⇒ 3 skip，与手写字典逐字一致；如实登记副作用=降级跑其余腿大面积红，后续项=夹具注入工具根参数）。**门**：face 16/16 全绿、tsc=0、其余门不回归。
+- **完成判定核对**：①无仓库目录下 LSP/ast-grep 均真实可用 ✔（两 cwd 矩阵+真 provision 0.43.0+请求级矩阵）；②删除 LSP 入口或 sg 后具名失败 ✔（入口腿批1+sg 腿批3+语言服务器缺席 42 条逐 id）；③任意 cwd、重启和缺失依赖三类证据 ✔。T8 标 [x]。
 - **门（批5）**：face 14 腿四态 0 failed+变异红；doctor58；artifact47；decl75；scripts64；omo-lsp 23；sg-provision 11；static 44；typecheck=0。
 - **门**：face7 四态 0 failed（full 7/7、假 server 在 PATH 7/7、无 sg 6+1、无工件 3+4、filtered+降级 0 failed）+两变异红；doctor58 58/58；artifact47 47/47；declaration 75/75；scripts64 64/64；static 44/44；typecheck=0。
 
@@ -395,7 +396,7 @@
 
 ## WP-3 deferred 候选与维护收尾
 
-### [ ] P7-T10 — fallback/retry 裁定与必要实现
+### [x] P7-T10 — fallback/retry 裁定与必要实现
 
 **产出**
 
@@ -416,7 +417,12 @@
 - 不发生静默换模型、无界重试或重复写副作用；
 - 实现或 recorded-difference 均有决策与测试证据。
 
-**证据栏**：待填（错误矩阵、原生接缝、故障注入、决策编号）。
+**证据栏**（2026-12-16 批1 完成 `[x]`；正式决策登记归 T16，拟议=D28）：
+- **错误分类表**（.omo/evidence/p7t10/DECISION.md §3）：AUTH/INVALID_CREDENTIAL/UNKNOWN_MODEL/MODEL_UNSUPPORTED/NO_ADAPTER=重试无效；RATE_LIMIT/TIMEOUT/TRANSPORT/SERVER/EMPTY_RESPONSE=原生默认重试；INVALID_REQUEST/CONTEXT_WINDOW_EXCEEDED/内容错误=不重试；ToolBatchExecutionError/ToolActivationError=原生不自动重放（重复写副作用为零）。锚点 dsh-llm-pi-ai/src/stream.ts:50-77。
+- **原生接缝结论=有安全接缝且默认开启**：dsh-agent request-error waterfall（不换模型）+dsh-llm-retry 执行器（provider 拥有策略：normal/5 次/500–10000ms/jitter0.1+durable marker+step 级预算+dispose fence）默认 ON 于 dsh-base cordis.patch.yml:99-100（真实 profile 只读核验无覆盖）；可执行探针 11 例 PROBE GREEN（同路由/有界/取消不出 retry/Retry-After 超上限拒/jitter 序列）。
+- **裁定路径=不实现我方重试；跨席位/跨 provider fallback 记 recorded-difference（拟议 D28）**：我方零接缝零 retryPolicy 写入；错误面已具名可行动（ModelRouteConfigError 点名 env 对+boot marker+Team opt-in 门+保护席具名拒）；人工路由切换=22 个 OMO_<SEAT>_{PROVIDER,MODEL} 对（AC-5 约束）；宿主 retryPolicy=用户显式旋钮；无宿主面变更诉求（不触发介入上游分支）。
+- **测试**：fallback-retry-pins 6 例全绿（成功/永久错误具名零替换/插件无重试接缝负例/工件不改宿主重试负例/model-unavailable 不换路/Team 成员腿）；瞬态+预算+abort+同路由 5 项=探针 11 例；activation 有界一次=既有 sanitized-retry 钉。变异 M1/M2 红。
+- **未决**：真实 429/5xx 端到端观测归 T15；宿主 always 模式与 QUOTA/STREAM_CLOSED 默认集属宿主；正式 D28 登记归 T16（材料已备）。
 
 **依赖**：P7-T1；与安装主线可并行。**量级**：1–3 天。
 
