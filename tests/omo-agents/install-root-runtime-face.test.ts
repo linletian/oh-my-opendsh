@@ -701,6 +701,97 @@ describe('P7-T8 批1: absence is named, and the doctor separates three layers', 
   })
 })
 
+describe('P7-T8 批3: no-sg in the install-root context, request level from a second cwd, blocked network by name', { timeout: T7_TEST_TIMEOUT }, () => {
+  t7('sg deleted from the install-root runtimeDir resolves to null and the provision branch then names download_failed with the URL it tried', ['tarball', 'manifest', 'sg'], async () => {
+    // T8 完成判定② in the install-root语境: the sandbox HOME the fixture installs into gets the
+    // pinned sg, the resolver resolves it; the sg is then DELETED and the resolver — with no env
+    // override and PATH scrubbed — must return null (it is a total function, it never diagnoses),
+    // so the named failure can only come from the branch the product then takes: the provisioner.
+    // The blocked network is INJECTED (an unroutable URL on port 9), so the leg is deterministic
+    // on any host instead of depending on whether this machine happens to be offline.
+    const { home } = installed()
+    const man = await import('../../patches/omo-dsh/omo-hooks/src/ast-grep/sg-manifest.ts')
+    const res = await import('../../patches/omo-dsh/omo-hooks/src/ast-grep/sg-resolver.ts')
+    const prov = await import('../../patches/omo-dsh/omo-hooks/src/ast-grep/sg-provisioner.ts')
+    const slug = man.runtimeSlug(process.platform, process.arch)
+    const runtimeDir = join(home, '.omo', 'runtime', 'ast-grep', slug)
+    mkdirSync(runtimeDir, { recursive: true })
+    const pinned = join(process.env.HOME ?? '', '.omo', 'runtime', 'ast-grep', slug, 'sg')
+    copyFileSync(pinned, join(runtimeDir, 'sg'))
+    chmodSync(join(runtimeDir, 'sg'), 0o755)
+    const scrubbed = { env: {}, which: () => null } as any
+    expect(res.findSgBinarySync({ runtimeDir, ...scrubbed }), 'the install-root runtimeDir must resolve its own sg').toBe(join(runtimeDir, 'sg'))
+    rmSync(join(runtimeDir, 'sg'))
+    expect(res.findSgBinarySync({ runtimeDir, ...scrubbed }), 'with sg deleted and no override/PATH the resolver is silent (null), it does not diagnose').toBeNull()
+    let err: any
+    try {
+      await prov.provisionSgBinary({
+        targetDir: runtimeDir,
+        releaseAssets: { [slug]: { ...(man.SG_RELEASE_ASSETS as any)[slug], url: 'http://127.0.0.1:9/p7t8-injected-blocked/ast-grep.tar.gz' } },
+      })
+    } catch (e) { err = e }
+    expect(err, 'the provision branch must fail').toBeInstanceOf(prov.SgProvisionError)
+    expect(err.code, 'the named code must be download_failed').toBe('download_failed')
+    expect(String(err.message), 'the failure must name the URL it tried').toContain('http://127.0.0.1:9/p7t8-injected-blocked/ast-grep.tar.gz')
+    expect(String(err.message)).toContain(String(man.SG_PINNED_VERSION))
+    expect(readdirSync(runtimeDir).filter((f: string) => f.includes('.partial')), 'a blocked download leaves no partial binary behind').toEqual([])
+    console.warn('[p7t8][NO-SG] install-root runtimeDir: sg present ⇒ resolved; sg deleted ⇒ resolver null; the branch taken then names download_failed with the injected blocked URL and leaves no debris')
+  })
+
+  t7('the request-level diagnostics answer is identical from a SECOND process cwd, and _meta.cwd is registered as NOT the form this client speaks', ['tarball', 'manifest'], () => {
+    const { productRoot } = installed()
+    const box = temp('reqcwd')
+    const inner = join(box, 'inner')
+    const outside = join(box, 'outside')
+    mkdirSync(inner, { recursive: true })
+    mkdirSync(outside, { recursive: true })
+    const insideFile = join(inner, 'b.ts')
+    const outsideFile = join(outside, 'c.ts')
+    writeFileSync(insideFile, 'export const u = greet("u")\n')
+    writeFileSync(outsideFile, 'export const v = greet("v")\n')
+    const state = temp('reqcwd-state')
+    const emptyBin = temp('reqcwd-bin')
+    mkdirSync(emptyBin, { recursive: true })
+    const frame = (m: any) => { const b = JSON.stringify(m); return `Content-Length: ${Buffer.byteLength(b, 'utf8')}\r\n\r\n${b}` }
+    const init = { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'p7t8-b3', version: '0' } } }
+    const ready = { jsonrpc: '2.0', method: 'notifications/initialized' }
+    // one call whose file IS inside the second process cwd, and one whose file is NOT — the
+    // second carries the MODERN envelope params._meta.cwd pointing at the inside box, so if the
+    // server honored _meta.cwd the answer would move and the refusal would vanish.
+    const msgs = [init, ready,
+      { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'diagnostics', arguments: { filePath: insideFile } } },
+      { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'diagnostics', arguments: { filePath: outsideFile }, _meta: { cwd: inner } } },
+    ].map(frame).join('')
+    // the ENTRY comes from the install root (absolute), the process cwd is the SECOND cwd —
+    // that is the whole point of the leg, so a relative entry would resolve against `inner`.
+    const run = spawnSync(process.execPath, [join(productRoot, 'plugins', 'vendor', 'lsp-core', 'src', 'cli.ts')], {
+      cwd: inner, input: msgs, encoding: 'utf8', timeout: 120_000,
+      env: {
+        ...process.env as Record<string, string>,
+        DSH_PROFILE_DIR: productRoot,
+        LSP_TOOLS_MCP_USER_CONFIG: join(state, 'lsp-client.json'),
+        LSP_TOOLS_MCP_INSTALL_DECISIONS: join(state, 'lsp-install-decisions.json'),
+        PATH: emptyBin,
+      },
+    })
+    const frames = readJsonRpcFrames(run.stdout)
+    const inside = frames.find((j: any) => j?.id === 2) as any
+    expect(inside, `the server must answer inside the second cwd (stdout ${run.stdout.slice(0, 300)} stderr ${run.stderr.slice(0, 300)})`).toBeTruthy()
+    expect(inside.result?.details?.errorKind, 'the request-level answer must be the same missing_dependency from the SECOND cwd').toBe('missing_dependency')
+    const moved = frames.find((j: any) => j?.id === 3) as any
+    expect(moved, 'the server must answer the out-of-cwd call too').toBeTruthy()
+    const movedText: string = (moved.result?.content?.[0]?.text ?? JSON.stringify(moved.error ?? moved)).slice(0, 400)
+    expect(movedText, 'params._meta.cwd must NOT relocate the request: the out-of-cwd path is still refused').toMatch(/inside request cwd|outside|not allowed|refus/i)
+    expect(movedText).not.toMatch(/is NOT INSTALLED/)
+    // the vendor copy the artifact ships reads no _meta envelope at all — that is the CURRENT
+    // shape being pinned, and the honest registration of what dsh rc.2 does NOT do.
+    const reqCtx = readFileSync(join(productRoot, 'plugins', 'vendor', 'lsp-core', 'src', 'request-context.ts'), 'utf8')
+    expect(reqCtx.match(/_meta/g), 'the installed request-context.ts speaks no _meta envelope').toBeNull()
+    console.warn('[p7t8][CWD] request level answered identically from a second process cwd (missing_dependency, machine block intact); `params._meta.cwd` did not move the request and request-context.ts contains 0 `_meta` reads — dsh rc.2 does NOT send the modern _meta.cwd form, the no-envelope process.cwd() shape is pinned')
+    rmSync(box, { recursive: true, force: true })
+  })
+})
+
 const REG_LEG = 'every leg registers through t7 and the skip table matches the hand-written truth'
 
 t7('every leg registers through t7 and the skip table matches the hand-written truth', [], () => {
@@ -708,9 +799,9 @@ t7('every leg registers through t7 and the skip table matches the hand-written t
   // (artifact, manifest, pinned sg, resolvable dsh) — a drift between a leg's declared
   // needs and its realised skips shows up as a mismatch against this table.
   const needKey = `${NEED_READY.tarball && NEED_READY.manifest ? 1 : 0}${NEED_READY.sg ? 1 : 0}${NEED_READY.dsh ? 1 : 0}`
-  const SKIP_TABLE: Record<string, number> = { '111': 0, '101': 1, '110': 1, '100': 2, '011': 10, '001': 10, '010': 10, '000': 10 }
+  const SKIP_TABLE: Record<string, number> = { '111': 0, '101': 1, '110': 1, '100': 3, '011': 12, '001': 12, '010': 12, '000': 12 }
   const state = needKey === '111' ? 'full' : needKey === '101' ? 'no-sg' : needKey === '110' ? 'no-dsh' : needKey === '100' ? 'no-sg+no-dsh' : 'no-artifact'
-  const expectTotal = 14
+  const expectTotal = 16
   const expectSkipped = SKIP_TABLE[needKey] as number
   expect(LEG_NEEDS.size, 'the hand-written leg count').toBe(expectTotal)
   if (SEEN_LEGS.size === expectTotal) {
@@ -732,9 +823,9 @@ afterAll(() => {
   // (artifact, manifest, pinned sg, resolvable dsh) — a drift between a leg's declared
   // needs and its realised skips shows up as a mismatch against this table.
   const needKey = `${NEED_READY.tarball && NEED_READY.manifest ? 1 : 0}${NEED_READY.sg ? 1 : 0}${NEED_READY.dsh ? 1 : 0}`
-  const SKIP_TABLE: Record<string, number> = { '111': 0, '101': 1, '110': 1, '100': 2, '011': 10, '001': 10, '010': 10, '000': 10 }
+  const SKIP_TABLE: Record<string, number> = { '111': 0, '101': 1, '110': 1, '100': 3, '011': 12, '001': 12, '010': 12, '000': 12 }
   const state = needKey === '111' ? 'full' : needKey === '101' ? 'no-sg' : needKey === '110' ? 'no-dsh' : needKey === '100' ? 'no-sg+no-dsh' : 'no-artifact'
-  const expectTotal = 14
+  const expectTotal = 16
   const expectSkipped = SKIP_TABLE[needKey] as number
   const complete = SEEN_LEGS.size === expectTotal
   if (complete) expect(SKIP_LOG.size, `realised skips in state «${state}» must match the hand-written table`).toBe(expectSkipped)
