@@ -4,7 +4,7 @@
 >
 > **用法**：这是**唯一**记录 Phase 7 进度的地方。每完成一项，勾选并填入真实证据（命令、退出码、关键输出和产物路径）。计划书定义最终交付范围，本清单定义执行顺序和完成判定。
 >
-> **状态**：✅ **已评审修订，5/17 完成（P7-T1/T2/T3/T5/T6）+T4/T7 主体收口进行中**。评审报告 8 项发现均已确认并回填本清单。`[ ]` = 未开始 · `[~]` = 进行中 · `[x]` = 完成（证据已填）· ~~删除线~~ = 经决策取消并记录理由。
+> **状态**：✅ **已评审修订，6/17 完成（P7-T1/T2/T3/T5/T6/T7）+T4 主体收口进行中**。评审报告 8 项发现均已确认并回填本清单。`[ ]` = 未开始 · `[~]` = 进行中 · `[x]` = 完成（证据已填）· ~~删除线~~ = 经决策取消并记录理由。
 >
 > **编号**：`P7-T<n>`。工作包归属见计划书 §6；证据默认归档到 `.omo/evidence/p7t<n>/`，真实模型总证据归档到 `.omo/evidence/p7-l2/`。
 >
@@ -36,7 +36,7 @@
 | P7-T4 | MU-1 dispose、Team 消息投递终态与 Team 回归 | [~] | MU-1 段+消息投递终态+三项裁定收口（两段各自双 APPROVE）；完整真机三联链按 TEAM-3 归属移交 T13/T14；见 T4 证据栏 |
 | P7-T5 | SSRF DNS rebinding 终态 | [x] | 同址核心+provider+统一默认（仲裁 B′）；私网零到达；7 项评审发现闭环；47/47 e2e 三次独立全绿；见 T5 证据栏 |
 | P7-T6 | 生产 release artifact、构建器与候选准备基础 | [x] | 构建器+候选验证+prepare/publish 双 APPROVE；干净环境 boot 健康；zod/dsh.bundle 取舍裁定保留现状；见 T6 证据栏 |
-| P7-T7 | 完整插件安装器与迁移/回滚 | [~] | 批1–批7 双 APPROVE（46 例三态）；结构收尾=工件重建+新段禁用行腿待提交后执行；见 T7 证据栏 |
+| P7-T7 | 完整插件安装器与迁移/回滚 | [x] | 批1–批7+结构收尾双 APPROVE（47 例三态，工件 d9455d71…）；见 T7 证据栏 |
 | P7-T8 | 安装根独立化及 LSP/ast-grep 可运行性 | [ ] | 待填 |
 | P7-T9 | 工件隔离的完整 fresh-install 驱动与 bundle/升级负例 | [ ] | 待填 |
 | P7-T10 | fallback/retry 裁定与必要实现 | [ ] | 待填 |
@@ -281,7 +281,7 @@
 
 ---
 
-### [~] P7-T7 — 完整插件安装器与迁移/回滚
+### [x] P7-T7 — 完整插件安装器与迁移/回滚
 
 **产出**
 
@@ -311,7 +311,8 @@
 - **批1 校验面**：入口 `OMO_INSTALL_ARTIFACT=<tar.gz>`(+可选 manifest/root 覆盖)——写盘前预检（dsh 精确 pin 沿用 override 上界、T2 依赖清单版本预检 curl/python3/PyYAML+Node/pnpm 存在性、manifest 必备键+scriptSha256 fail-closed+artifactSha256/tarSha256）；解包只进 .staging（tar 成员安全校验）→ 逐文件双向 sha/counts 三口径/zod+undici 冻结自证/5 vendor 链接/四插件 exports 解析 → 落位 releases/<version>-<candidate>；缺件/漂移/断链具名失败+零半套；**禁 install 门**（B2-11 裁定②：node_modules 缺即具名拒、PATH stub 全程零 install/update 调用、唯一包管理器调用=pnpm --version 探针）；未设变量 ⇒ 1+1 路径字节不变（75/75 零回归）。
 - **批2 profile/迁移/回滚**：releases/current 原子指针；profile 受管行=四插件 link: 指安装根+node_modules/@oh-my-opendsh/omo-* 四符号链接（T7-1）+MANAGED SECTION（段内逐字取自工件 cordis.yml+唯一 cwd 替换为可求值标量（T7-2）+MCP 行+web 覆盖行+原生 Team 禁用行进根 cordis.yml 经工件单源（T7-6 工件侧裁定））；1+1 清理=字节形识别+段外限定（T7-4/X6：真实 27 行块 retired 1+2 overlay、迁后 0 preset- 行）；用户自有行逐字保留（文本级最小编辑保缩进/非 ASCII/尾换行（T7-7），同形块按 SEM-1 裁定①剪+备份先行+.bak 恢复逐字节）；备份链+逆序回滚+FAIL_AT 五点+中断重入幂等+异常路径统一回滚（EACCES/IsADirectory/rc=2 独立文案，X5）；FROM_LOCAL 旧语义具名拒（RETIRED）；越界拒绝 realpath 矩阵（T7-8）；双 owner dump/boot 读回验证（R1 raw/12：四插件 loaded+[lsp-mcp] 起动，负对照敏感）。
 - **评审链**（7 轮，链切换如实记录）：tester FAIL（D1 timeout 基建）→修复；R1 首轮 5 BLOCKER+2 MAJOR+8 MINOR（真实 boot/迁移/回滚揭示）/R2 APPROVE（dump 面）→仲裁 T7-1…T7-15 全 VALID-本批+T7-6 工件侧裁定→批4 修复（32 例）→第 2 轮 R1/R2 双 REQUEST_CHANGES（收敛：skip 计数恒真+root 清扫+rc=2 假成功+重入自剪假退役）→批5（44 例+SEM-1 裁定①）→第 3 轮双 REQUEST_CHANGES（4 例 needs 误声明+尾随空格 JSON 边界+反引号二次探针）→批6（45 例双态）→第 4 轮 R1 1 MINOR+R2 3 MINOR（全测试/文案面）→批7（46 例三态+json.loads 守卫腿变异红）→第 5 轮确认双 APPROVE。评审2号链：minimax-cn 节点0 多次无输出失败（如实登记），多次切 opencode-go-openai/minimax-m3.1-flash。
-- **结构收尾（本批提交后主线程执行，R1-F1/R2-#3 登记）**：①候选提交后 `node scripts/build-release-artifact.mjs --commit <新基线>` 两连跑 cmp ⇒ 新 artifactSha256/manifest sha 登记（T6 构建器）；②face suite 以新工件复跑（含两行禁用行）；③补腿"安装后新段含两行+compose 后 disabled:true"（builder，R2-#3 指认当前无腿按缺省绿）；④T6 双构建 cmp 证据更新。
+- **结构收尾（已执行，R2 round6 APPROVE）**：候选提交 7f8d5f9 重建工件——`--commit 7f8d5f9` 两连跑 cmp 逐字节一致（TAR+MANIFEST），**新 artifactSha256=d9455d719e0d558d76a6df9cb3beca33d7fb19259e1c965c74e9837f77aed28c、manifest=c377df7502f90edeeab08a48dd926e5e2518fc2d05a93298e2f7a6d2e9ead6ea**；--verify PASS 1599 files/192 dirs(tar 含 root)/5 symlinks（manifest counts.dirs=191 为 product-relative 口径差，与安装器实打一致）；tests/scripts 64/64、static 44/44、typecheck=0 复跑；builder 补缺省绿腿"安装后 MANAGED SECTION 含两行 native-team 禁用+dump 逐 id disabled: true"（face 47/47 三态对表 0/45/5；3 处旧工件断言失配修复+硬编码 sha 全改派生）；真机 boot 腿以新工件复跑（四插件行+cwd 求值=产品根）；R2 变异复核：丢弃两行 ⇒ 腿红；反向对照（删 tool-agent-team 块）⇒ base 默认未禁用行回落 ⇒ 断言必红（受管段禁用是唯一来源）；登记注：腿注释引用的 dsh 报错文案在 rc.2 运行时不存在，承重断言=合成项 disabled: true（注释口径随批订正）。
+- **完成判定核对**：①干净安装完整 11 preset/四插件 ✔（boot+dump+face suite，模块解析 boot 驱动归 T9）；②旧 1+1 升级无重复 id/工具/通知、用户配置逐字保留 ✔（真实迁移腿+字节级 fixture）；③注入失败点恢复/回滚 ✔（FAIL_AT 五点+EACCES/IsADirectory/rc=2 变异红）；④local 工件模式=远程同拓扑、checkout 不可用仍装 ✔（FROM_LOCAL=工件语义+RETIRED 旧语义）；⑤1+1 LKG 回退唯一 owner/降级具名 ✔（受管剪净+双 owner WARNING+卸载指引）；⑥安装器静态真值表与默认路径一致 ✔（declaration-face 75/75+真值表批1-批2 行）。T7 标 [x]。
 - **门**：installer-artifact-face 46 例三态全绿（有工件 46/46、无工件 2|44|0、无钉版 dsh 42|4|0）、declaration-face 75/75、tests/scripts 64/64、static 44/44、doctor-lite-shape 34/34、typecheck=0。
 
 **依赖**：P7-T6。**量级**：3–4 天。

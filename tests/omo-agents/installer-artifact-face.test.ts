@@ -17,7 +17,7 @@ import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync, chmodSync, cpSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { beforeAll, afterAll, describe, expect, it } from 'vitest'
 import { gunzipSync } from 'node:zlib'
@@ -27,9 +27,27 @@ const INSTALLER = join(REPO_ROOT, 'scripts', 'install-concerto.sh')
 // The real release artifact from P7-T6 (gitignored .omo/dist). Rows that use it
 // skip — never fail — when no artifact has been built in this checkout.
 const REAL_ARTIFACT_DIR = join(REPO_ROOT, '.omo/dist')
-const REAL_ARTIFACT = join(REAL_ARTIFACT_DIR, 'oh-my-opendsh-0.2.1-9e71af8.tar.gz')
+// The artifact is DISCOVERED, not named: every candidate commit rebuilds it under a new
+// release id (0.2.1-<sha>), and a hand-copied file name is how a suite ends up asserting
+// against a stale artifact while the checkout ships a different one.
+const REAL_ARTIFACT = (() => {
+  const found = (existsSync(REAL_ARTIFACT_DIR) ? readdirSync(REAL_ARTIFACT_DIR) : [])
+    .filter((n) => n.endsWith('.tar.gz')).sort()
+  return join(REAL_ARTIFACT_DIR, found[0] ?? 'no-artifact-in-this-checkout.tar.gz')
+})()
 const REAL_MANIFEST = `${REAL_ARTIFACT}.manifest.json`
 const ARTIFACT_READY = existsSync(REAL_ARTIFACT) && existsSync(REAL_MANIFEST)
+const ARTIFACT_NAME = basename(REAL_ARTIFACT)                    // oh-my-opendsh-0.2.1-<id>.tar.gz
+const MANIFEST_NAME = `${ARTIFACT_NAME}.manifest.json`
+// the release id == the tarball's top-level directory minus its prefix
+const RELEASE = ARTIFACT_NAME.replace(/^oh-my-opendsh-/, '').replace(/\.tar\.gz$/, '')
+const TOP = `oh-my-opendsh-${RELEASE}`
+// the digests the green path must print, read from the manifest that ships with the tarball
+const REAL_MANIFEST_DOC: { artifactSha256?: string; counts?: Record<string, number> } = (() => {
+  try { return JSON.parse(readFileSync(REAL_MANIFEST, 'utf8')) } catch { return {} }
+})()
+const ART_SHA = String(REAL_MANIFEST_DOC.artifactSha256 ?? '')
+const COUNTS = REAL_MANIFEST_DOC.counts ?? {}
 
 // WHY EVERY CASE CARRIES `{ timeout: T7_TEST_TIMEOUT }` (tester D1, same fix as
 // tests/omo-agents/installer-declaration-face.test.ts — same reason, same form).
@@ -174,9 +192,9 @@ function t7(name: string, needs: Need[], fn: (ctx: any) => void | Promise<void>)
 
 function artifactBox(): { dir: string; artifact: string; manifest: string; } {
   const dir = temp('art')
-  cpSync(REAL_ARTIFACT, join(dir, 'oh-my-opendsh-0.2.1-9e71af8.tar.gz'))
-  cpSync(REAL_MANIFEST, join(dir, 'oh-my-opendsh-0.2.1-9e71af8.tar.gz.manifest.json'))
-  return { dir, artifact: join(dir, 'oh-my-opendsh-0.2.1-9e71af8.tar.gz'), manifest: join(dir, 'oh-my-opendsh-0.2.1-9e71af8.tar.gz.manifest.json') }
+  cpSync(REAL_ARTIFACT, join(dir, ARTIFACT_NAME))
+  cpSync(REAL_MANIFEST, join(dir, MANIFEST_NAME))
+  return { dir, artifact: join(dir, ARTIFACT_NAME), manifest: join(dir, MANIFEST_NAME) }
 }
 function readManifest(path: string) { return JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown> }
 function writeManifest(path: string, man: Record<string, unknown>) { writeFileSync(path, JSON.stringify(man, null, 2) + '\n') }
@@ -234,7 +252,7 @@ async function tampered(
     content: e.type === 'file' ? (overrideFor(e.path) ?? read(e.path)) : Buffer.alloc(0),
   })), { epochSeconds: 1_700_000_000 })
   const box = temp('tamper')
-  const artifact = join(box, 'oh-my-opendsh-0.2.1-9e71af8.tar.gz')
+  const artifact = join(box, ARTIFACT_NAME)
   const manifest = `${artifact}.manifest.json`
   writeFileSync(artifact, A.gzipStable(made.tar))
   cpSync(REAL_MANIFEST, manifest)
@@ -370,13 +388,13 @@ describe('artifact face: container tamper arms (re-signed container, stale closu
     expect(run.rc).toBe(1)
     // Refused at the member-validation gate, BEFORE anything is unpacked: a link
     // that escapes the artifact root never reaches the filesystem at all.
-    expect(run.out).toContain('unsafe tar member(s): oh-my-opendsh-0.2.1-9e71af8/node_modules/@oh-my-opencode/lsp-core -> ../../../../etc (escapes the artifact root)')
+    expect(run.out).toContain(`unsafe tar member(s): ${TOP}/node_modules/@oh-my-opencode/lsp-core -> ../../../../etc (escapes the artifact root)`)
     expect(run.out).toContain('the staging dir is removed, releases/ is untouched')
     expect(existsSync(join(run.root, 'releases'))).toBe(false)
   })
   t7('a broken exports["."] target is named (broken chain, not something to install around)', ['tarball', 'manifest'], async (ctx: any) => {
     const { dir } = await unpacked()
-    const doc = JSON.parse(readFileSync(join(dir, 'oh-my-opendsh-0.2.1-9e71af8/plugins/omo-agents/package.json'), 'utf8')) as { exports: Record<string, string> }
+    const doc = JSON.parse(readFileSync(join(dir, `${TOP}/plugins/omo-agents/package.json`), 'utf8')) as { exports: Record<string, string> }
     doc.exports['.'] = './src/not-shipped.ts'
     const patched = Buffer.from(JSON.stringify(doc, null, 2) + '\n', 'utf8')
     // the per-file digest is re-signed to the edited bytes, so the ONLY thing left
@@ -398,7 +416,7 @@ describe('artifact face: container tamper arms (re-signed container, stale closu
   })
   t7('a drifted file inside zod is caught twice: per-file AND the frozen dependency digest', ['tarball', 'manifest'], async (ctx: any) => {
     const { dir } = await unpacked()
-    const original = readFileSync(join(dir, 'oh-my-opendsh-0.2.1-9e71af8/node_modules/zod/package.json'))
+    const original = readFileSync(join(dir, `${TOP}/node_modules/zod/package.json`))
     const patched = Buffer.from(original.toString('utf8').replace(/"version"\s*:\s*"4\.6\.5"/, '"version": "4.1.0"'), 'utf8')
     expect(patched.toString('utf8')).toContain('4.1.0')
     const t = await tampered((entries) => entries, {
@@ -434,22 +452,25 @@ describe('artifact face: container tamper arms (re-signed container, stale closu
 })
 
 describe('artifact face: the green path leaves a ready install root and nothing else', { timeout: T7_TEST_TIMEOUT }, () => {
-  t7('the real 8bf496f0 artifact verifies end to end and is promoted once', ['tarball', 'manifest'], async (ctx: any) => {
+  t7('the real artifact verifies end to end and is promoted once', ['tarball', 'manifest'], async (ctx: any) => {
     expect(ARTIFACT_READY).toBe(true)
     const a = artifactBox()
     const run = runInstaller({ artifact: a.artifact, pmMarkers: true })
     expect(run.rc, run.out).toBe(0)
-    expect(run.out).toContain('==> artifact sha256 verified: 8bf496f03b29c14c')
-    expect(run.out).toContain('per-file verification: 1599 files / 191 dirs / 5 symlinks')
+    // read from the manifest that ships beside the tarball, so a rebuilt artifact moves
+    // these expectations instead of breaking them
+    expect(ART_SHA, 'the manifest must carry the container digest').toMatch(/^[0-9a-f]{64}$/)
+    expect(run.out).toContain(`==> artifact sha256 verified: ${ART_SHA.slice(0, 16)}`)
+    expect(run.out).toContain(`per-file verification: ${COUNTS.files} files / ${COUNTS.dirs} dirs / ${COUNTS.symlinks} symlinks`)
     expect(run.out).toContain('frozen dependency zod@4.6.5: 840 files')
     expect(run.out).toContain('frozen dependency undici@8.11.2: 214 files')
     expect(run.out).toContain('vendor links: 5/5 resolve inside the product root')
     expect(run.out).toContain('plugin faces: exports')
     expect(run.out).toContain('校验通过 (artifact verified)')
-    const rel = join(run.root, 'releases', '0.2.1-9e71af8')
+    const rel = join(run.root, 'releases', RELEASE)
     expect(existsSync(join(rel, 'plugins/omo-agents/src/index.ts'))).toBe(true)
     expect(existsSync(join(rel, 'node_modules/zod/package.json'))).toBe(true)
-    expect(readdirSync(join(run.root, 'releases')).sort()).toEqual(['0.2.1-9e71af8', 'current'])
+    expect(readdirSync(join(run.root, 'releases')).sort()).toEqual([RELEASE, 'current'])
     // no half-set machinery left behind
     expect(existsSync(join(run.root, '.staging'))).toBe(false)
     // batch 2 by design: the profile face is written, but NOTHING else in the
@@ -473,7 +494,7 @@ describe('artifact face: the green path leaves a ready install root and nothing 
     const again = runInstaller({ artifact: a.artifact, root: run.root })
     expect(again.rc, again.out).toBe(0)
     expect(again.out).toContain('was already installed and re-verified against the manifest')
-    expect(existsSync(join(run.root, 'releases', '0.2.1-9e71af8', 'plugins/omo-team/src/index.ts'))).toBe(true)
+    expect(existsSync(join(run.root, 'releases', RELEASE, 'plugins/omo-team/src/index.ts'))).toBe(true)
   })
 })
 
@@ -571,15 +592,15 @@ describe('batch 2: profile face, migration, rollback (real artifact)', { timeout
     expect(run.out).toContain('retired 1 legacy 1+1 preset block(s) + 1 MANAGED native-team overlay row(s)')
     expect(run.out).toContain('migrated a legacy 1+1 face out of the checkout: omo-agents')
     // releases layout + atomic current pointer
-    expect(readFileSync(join(root, 'releases', 'current'), 'utf8').trim()).toBe('0.2.1-9e71af8')
-    expect(existsSync(join(root, 'releases', '0.2.1-9e71af8', 'plugins/omo-team/src/index.ts'))).toBe(true)
+    expect(readFileSync(join(root, 'releases', 'current'), 'utf8').trim()).toBe(RELEASE)
+    expect(existsSync(join(root, 'releases', RELEASE, 'plugins/omo-team/src/index.ts'))).toBe(true)
     // profile read back: four link: faces inside the install root, user face + bundles kept
     const doc = JSON.parse(readFileSync(seed.pkg, 'utf8')) as {
       dependencies: Record<string, string>
       dsh: { profile: { bundles: string[] } }
     }
     for (const p of ['omo-agents', 'omo-hooks', 'omo-commands', 'omo-team']) {
-      expect(doc.dependencies[`@oh-my-opendsh/${p}`]).toBe(`link:${join(root, 'releases', '0.2.1-9e71af8', 'plugins', p)}`)
+      expect(doc.dependencies[`@oh-my-opendsh/${p}`]).toBe(`link:${join(root, 'releases', RELEASE, 'plugins', p)}`)
     }
     expect(doc.dependencies['@local/dsh-tone-notify']).toBe('link:/home/user/checkout/dsh-tone-notify')
     expect(doc.dsh.profile.bundles).toEqual(['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app'])
@@ -591,11 +612,15 @@ describe('batch 2: profile face, migration, rollback (real artifact)', { timeout
     expect(patch).toContain('# my own trailing comment, must survive verbatim')
     expect(patch).toContain('roster: my-own-static-roster')
     expect(patch).not.toContain("name: '@deepseek-ai/dsh-agent-preset'")
-    expect(patch).not.toContain('- id: agent-team')
+    // 断言订正（新工件 7f8d5f9）：候选提交的产品 cordis.yml 自己声明两条 native-team 禁用行
+    // (D18/F-11 ruling 3)，所以完整产品安装的受管段现在**应当**带上它们——旧断言写的是
+    // 「profile 里没有 agent-team 行」，那只对不含这两行的旧工件成立。
+    expect(patch.match(/^- id: agent-team$/gm)?.length).toBe(1)
+    expect(patch.match(/^- id: tool-agent-team$/gm)?.length).toBe(1)
     // T7-2: the pinned cwd must be an EVALUABLE JS expression under the cordis
     // !!js tag — YAML hands the constructor the scalar CONTENT, which dsh then
     // evaluates, so the content has to be a string literal, not bare path text.
-    const relDir = join(root, 'releases', '0.2.1-9e71af8')
+    const relDir = join(root, 'releases', RELEASE)
     expect(patch).toContain(`cwd: !!js '"${relDir}"'`)
     const jsScalar = patch.match(/cwd: !!js '(.*)'/)?.[1] ?? ''
     // Same evaluation dsh does: the scalar content evaluated as JS yields the
@@ -637,7 +662,7 @@ describe('batch 2: profile face, migration, rollback (real artifact)', { timeout
     expect(readFileSync(seed.patch, 'utf8')).toBe(patch1)
     expect(readFileSync(seed.pkg, 'utf8')).toBe(pkg1)
     expect(existsSync(join(root, 'releases', 'current'))).toBe(false)
-    expect(existsSync(join(root, 'releases', '0.2.1-9e71af8'))).toBe(false)
+    expect(existsSync(join(root, 'releases', RELEASE))).toBe(false)
   })
   t7('failure injected after package.json rolls everything back in reverse order', ['tarball', 'manifest'], async (ctx: any) => {
     const step = 'pkg'
@@ -652,7 +677,7 @@ describe('batch 2: profile face, migration, rollback (real artifact)', { timeout
     expect(readFileSync(seed.patch, 'utf8')).toBe(patch1)
     expect(readFileSync(seed.pkg, 'utf8')).toBe(pkg1)
     expect(existsSync(join(root, 'releases', 'current'))).toBe(false)
-    expect(existsSync(join(root, 'releases', '0.2.1-9e71af8'))).toBe(false)
+    expect(existsSync(join(root, 'releases', RELEASE))).toBe(false)
   })
   t7('failure injected after the patch file rolls everything back in reverse order', ['tarball', 'manifest'], async (ctx: any) => {
     const step = 'patch'
@@ -667,7 +692,7 @@ describe('batch 2: profile face, migration, rollback (real artifact)', { timeout
     expect(readFileSync(seed.patch, 'utf8')).toBe(patch1)
     expect(readFileSync(seed.pkg, 'utf8')).toBe(pkg1)
     expect(existsSync(join(root, 'releases', 'current'))).toBe(false)
-    expect(existsSync(join(root, 'releases', '0.2.1-9e71af8'))).toBe(false)
+    expect(existsSync(join(root, 'releases', RELEASE))).toBe(false)
   })
   t7('a plugin face owned by someone else is refused, profile untouched', ['tarball', 'manifest'], async (ctx: any) => {
     const a = artifactBox()
@@ -679,21 +704,21 @@ describe('batch 2: profile face, migration, rollback (real artifact)', { timeout
     expect(run.rc, run.out).not.toBe(0)
     expect(run.out).toContain('a dependency this installer does not own')
     expect(readFileSync(seed.pkg, 'utf8')).toBe(pkg1)
-    expect(existsSync(join(root, 'releases', '0.2.1-9e71af8'))).toBe(false)
+    expect(existsSync(join(root, 'releases', RELEASE))).toBe(false)
   })
   t7('a corrupted installed release is re-derived and refused, nothing else changes', ['tarball', 'manifest'], async (ctx: any) => {
     const a = artifactBox()
     const seed = seededBox()
     const root = join(seed.home, '..', 'root')
     expect(runInto({ home: seed.home, artifact: a.artifact, root }).rc).toBe(0)
-    const face = join(root, 'releases', '0.2.1-9e71af8', 'node_modules', 'zod', 'package.json')
+    const face = join(root, 'releases', RELEASE, 'node_modules', 'zod', 'package.json')
     writeFileSync(face, Buffer.concat([readFileSync(face), Buffer.from('tampered')]))
     const patch1 = readFileSync(seed.patch, 'utf8')
     const run = runInto({ home: seed.home, artifact: a.artifact, root })
     expect(run.rc, run.out).not.toBe(0)
     expect(run.out).toContain('does NOT re-verify against this manifest')
     expect(run.out).toContain('file sha256 mismatch: node_modules/zod/package.json')
-    expect(readFileSync(join(root, 'releases', 'current'), 'utf8').trim()).toBe('0.2.1-9e71af8')
+    expect(readFileSync(join(root, 'releases', 'current'), 'utf8').trim()).toBe(RELEASE)
     expect(readFileSync(seed.patch, 'utf8')).toBe(patch1)
   })
   t7('the four plugin faces are materialized in the profile node_modules, inside the install root', ['tarball', 'manifest'], async (ctx: any) => {
@@ -706,7 +731,7 @@ describe('batch 2: profile face, migration, rollback (real artifact)', { timeout
     for (const plugin of ['omo-agents', 'omo-hooks', 'omo-commands', 'omo-team']) {
       const link = join(nm, plugin)
       expect(lstatSync(link).isSymbolicLink(), `${plugin} face must be a symlink: ${run.out}`).toBe(true)
-      expect(readlinkSync(link)).toBe(join(root, 'releases', '0.2.1-9e71af8', 'plugins', plugin))
+      expect(readlinkSync(link)).toBe(join(root, 'releases', RELEASE, 'plugins', plugin))
       expect(existsSync(link), `${plugin} face must resolve to a real plugin dir`).toBe(true)
     }
     // no package manager ran: the only thing in node_modules is what we linked
@@ -756,7 +781,7 @@ describe('batch 2: profile face, migration, rollback (real artifact)', { timeout
     expect(readFileSync(pkgPath, 'utf8')).toBe(pkgBefore)
     expect(readFileSync(patchPath, 'utf8')).toBe(patchBefore)
     expect(existsSync(join(root, 'releases', 'current'))).toBe(false)
-    expect(existsSync(join(root, 'releases', '0.2.1-9e71af8'))).toBe(false)
+    expect(existsSync(join(root, 'releases', RELEASE))).toBe(false)
     expect(existsSync(join(b.home, '.dsh', 'profiles', 'web', 'node_modules', '@oh-my-opendsh', 'omo-agents'))).toBe(false)
     expect(existsSync(patchPath + '.tmp.' + process.pid)).toBe(false)
   })
@@ -795,10 +820,10 @@ describe('batch 2: profile face, migration, rollback (real artifact)', { timeout
       expect(after, 'user byte kept: ' + line).toContain(line)
     }
     // the three existing managed values moved IN PLACE (their 8-space indent kept)
-    expect(after).toContain('        "@oh-my-opendsh/omo-agents": "link:' + join(root, 'releases', '0.2.1-9e71af8', 'plugins', 'omo-agents') + '",')
-    expect(after).toContain('        "@oh-my-opendsh/omo-hooks": "link:' + join(root, 'releases', '0.2.1-9e71af8', 'plugins', 'omo-hooks') + '"')
+    expect(after).toContain('        "@oh-my-opendsh/omo-agents": "link:' + join(root, 'releases', RELEASE, 'plugins', 'omo-agents') + '",')
+    expect(after).toContain('        "@oh-my-opendsh/omo-hooks": "link:' + join(root, 'releases', RELEASE, 'plugins', 'omo-hooks') + '"')
     // the missing fourth key was inserted, not a whole-file rewrite
-    expect(after).toContain('        "@oh-my-opendsh/omo-team": "link:' + join(root, 'releases', '0.2.1-9e71af8', 'plugins', 'omo-team') + '"')
+    expect(after).toContain('        "@oh-my-opendsh/omo-team": "link:' + join(root, 'releases', RELEASE, 'plugins', 'omo-team') + '"')
     expect(run.out).toContain('migrated a legacy 1+1 face out of the checkout')
     // still parses, and the parsed shape is what dsh needs
     const doc = JSON.parse(after) as { dependencies: Record<string, string>; dsh: { profile: { bundles: string[] } } }
@@ -835,7 +860,7 @@ describe('batch 2: profile face, migration, rollback (real artifact)', { timeout
     }
     // the MCP client row is mounted AND its cwd is an evaluable JS string that
     // names the installed product root — the value dsh actually composes
-    const relDir = join(root, 'releases', '0.2.1-9e71af8')
+    const relDir = join(root, 'releases', RELEASE)
     expect(text).toContain(`cwd: !!js '"${relDir}"'`)
     expect(text).toContain("- id: omo-lsp\n  name: '@deepseek-ai/dsh-mcp-client'")
     // MEASURED SCOPE OF THIS LEG (named, not glossed): a negative control in
@@ -894,14 +919,22 @@ describe('batch 2: profile face, migration, rollback (real artifact)', { timeout
     expect(after).not.toMatch(/^\s*- id: preset-/m)
     expect(after).not.toContain('preset-concerto')
     expect(after).not.toContain('preset-omo-explore')
-    expect(after).not.toContain('# OMO-INSTALLER:MANAGED native-team-disable')
+    // 订正（新工件）：1+1 面写过的两行被按字节形剪除，但工件面追加的受管段**又**声明同一对
+    // 同形行（这是裁定要求的统一字节形）。所以判据不是「文件里没有 marker」，而是
+    // 「段外没有、段内恰有一对」。
+    const secAt = after.indexOf('# ── BEGIN oh-my-opendsh MANAGED SECTION')
+    expect(secAt).toBeGreaterThan(-1)
+    expect(after.slice(0, secAt), 'the 1+1 face wrote no marker row that survives outside the section')
+      .not.toMatch(/^# OMO-INSTALLER:MANAGED native-team-disable id=/m)
+    expect((after.slice(secAt).match(/^# OMO-INSTALLER:MANAGED native-team-disable id=/gm) ?? []).length,
+      'the product section keeps exactly its own pair').toBe(2)
     expect(run.out).toContain('retired 1 legacy 1+1 preset block(s) + 2 MANAGED native-team overlay row(s)')
     // the four checkout faces re-point inside the install root (package.json and node_modules)
     const pkgAfter = readFileSync(join(pd, 'package.json'), 'utf8')
     expect(pkgAfter).not.toContain('/patches/omo-dsh/')
-    expect(pkgAfter).toContain('link:' + join(root, 'releases', '0.2.1-9e71af8', 'plugins', 'omo-agents'))
+    expect(pkgAfter).toContain('link:' + join(root, 'releases', RELEASE, 'plugins', 'omo-agents'))
     expect(readlinkSync(join(pd, 'node_modules', '@oh-my-opendsh', 'omo-agents')))
-      .toBe(join(root, 'releases', '0.2.1-9e71af8', 'plugins', 'omo-agents'))
+      .toBe(join(root, 'releases', RELEASE, 'plugins', 'omo-agents'))
     // re-entry stays a no-op on the migrated profile
     const before = { patch: after, pkg: pkgAfter }
     const again = runInto({ home, artifact: a.artifact, root })
@@ -985,7 +1018,7 @@ t7('an injected rollback failure exits 2 and keeps the scene (X5)', ['tarball', 
   // the clean-rollback sentence must not appear anywhere in a status-2 run
   expect(run.out).not.toContain('profile files restored byte-for-byte from the bytes read before the first write')
   expect(existsSync(join(root, 'releases', 'current')), 'status 2 must NOT revoke the pointer').toBe(true)
-  expect(existsSync(join(root, 'releases', '0.2.1-9e71af8')), 'status 2 must leave the release in place').toBe(true)
+  expect(existsSync(join(root, 'releases', RELEASE)), 'status 2 must leave the release in place').toBe(true)
   expect(run.out).toContain('NOT restored')
   // the second shape: the patch restore itself fails, so the patched file is left as
   // the run wrote it (scene preserved) and the release is still there for reference
@@ -994,7 +1027,7 @@ t7('an injected rollback failure exits 2 and keeps the scene (X5)', ['tarball', 
   const run2 = runInto({ home: seed2.home, artifact: a.artifact, root: root2, failAt: 'patch', extraEnv: { OMO_T7_FAIL_ROLLBACK: 'patch' } })
   expect(run2.rc, run2.out).toBe(2)
   expect(run2.out).toContain('INCOMPLETE reverse-order rollback')
-  expect(existsSync(join(root2, 'releases', '0.2.1-9e71af8')), 'status 2 must leave the release in place').toBe(true)
+  expect(existsSync(join(root2, 'releases', RELEASE)), 'status 2 must leave the release in place').toBe(true)
   expect(readFileSync(seed2.patch, 'utf8')).not.toBe(SEEDED_PATCH)
   expect(readFileSync(seed2.patch, 'utf8')).toContain('BEGIN oh-my-opendsh MANAGED SECTION')
 })
@@ -1058,7 +1091,16 @@ t7('the retirement pass never reaches inside the product section (X6)', ['tarbal
   const run2 = runInto({ home: seed2.home, artifact: a.artifact, root: root2 })
   expect(run2.rc, run2.out).toBe(0)
   expect(run2.out).toContain(`+ ${outsideBefore + 2} MANAGED native-team overlay row(s)`)
-  expect(readFileSync(seed2.patch, 'utf8')).not.toContain('OMO-INSTALLER:MANAGED native-team-disable')
+  // 订正（新工件）：段外的两对（种子 + 追加的 DISABLE_ROWS）全被剪；段内工件自声明的一对保留
+  const after2 = readFileSync(seed2.patch, 'utf8')
+  const cut2 = after2.indexOf('# ── BEGIN oh-my-opendsh MANAGED SECTION')
+  expect(cut2).toBeGreaterThan(-1)
+  expect(after2.slice(0, cut2), 'every seeded marker pair outside the section is retired')
+    .not.toMatch(/^# OMO-INSTALLER:MANAGED native-team-disable id=/m)
+  // count MARKER ROWS, not the string: the artifact's section also carries a prose
+  // comment that names the marker in backticks, and a substring count reads it as a row
+  expect((after2.slice(cut2).match(/^# OMO-INSTALLER:MANAGED native-team-disable id=/gm) ?? []).length,
+    'the artifact declares its own pair inside the section').toBe(2)
 })
 
 t7('package.json: only the managed value lines move, nothing else (X7)', ['tarball', 'manifest'], async (ctx: any) => {
@@ -1100,7 +1142,7 @@ t7('package.json with trailing spaces/tabs keeps them and still parses (R3-2)', 
   const run = runInto({ home: seed.home, artifact: artifactBox().artifact, root })
   expect(run.rc, run.out).toBe(0)
   const after = readFileSync(seed.pkg, 'utf8')
-  expect(after).toContain('"@oh-my-opendsh/omo-agents": "link:' + join(root, 'releases', '0.2.1-9e71af8', 'plugins', 'omo-agents') + '",  \t')
+  expect(after).toContain('"@oh-my-opendsh/omo-agents": "link:' + join(root, 'releases', RELEASE, 'plugins', 'omo-agents') + '",  \t')
   expect(after.split('\n').filter((l) => /[ \t]+$/.test(l)).length, 'exactly the one seeded line keeps trailing whitespace').toBe(1)
   JSON.parse(after)                                   // what the profile (and dsh) must be able to load
   const A = raw.split('\n'), B = after.split('\n')
@@ -1130,6 +1172,48 @@ t7('the only package-manager call anywhere is `pnpm --version` (X8)', ['tarball'
   expect(lines.length, `the version probe must run exactly once, log: ${JSON.stringify(lines)}`).toBe(1)
   // R3-3: the success line must say what actually happens, in those words.
   expect(run.out).toContain("the only package-manager call anywhere in this installer is the 'pnpm --version' probe")
+})
+
+t7('the installed MANAGED SECTION carries both native-team disable rows and the composer reports them disabled', ['tarball', 'manifest', 'dsh'], async (ctx: any) => {
+  // The whole chain, not one link: the candidate-commit artifact declares the two rows in
+  // its own MANAGED SECTION, the installer must land them in the PROFILE's section, and the
+  // REAL composer must answer with `disabled: true` for both ids. Rows that land where the
+  // composer cannot resolve them (a profile with no base bundle mounted) are a silent
+  // no-op, so the seeded profile here mounts @deepseek-ai/dsh-base exactly like a real one.
+  const a = artifactBox()
+  const seed = seededBox()
+  const root = join(seed.home, '..', 'root')
+  const run = runInto({ home: seed.home, artifact: a.artifact, root })
+  expect(run.rc, run.out).toBe(0)
+  const patch = readFileSync(seed.patch, 'utf8')
+  const cut = patch.indexOf('# ── BEGIN oh-my-opendsh MANAGED SECTION')
+  expect(cut, 'the install must have appended a MANAGED SECTION').toBeGreaterThan(-1)
+  const section = patch.slice(cut)
+  const PAIRS: [string, string][] = [['agent-team', '@deepseek-ai/dsh-agent-team'], ['tool-agent-team', '@deepseek-ai/dsh-tool-agent-team']]
+  for (const [id, name] of PAIRS) {
+    expect(section, `the marker row for ${id} belongs inside the MANAGED SECTION`)
+      .toContain(`# OMO-INSTALLER:MANAGED native-team-disable id=${id} name=${name}`)
+    expect(section).toContain(`- id: ${id}\n  name: '${name}'\n  disabled: true`)
+  }
+  if (DSH_BIN === null) throw new Error('registry inconsistency: the `dsh` need failed to gate this leg')
+  const dump = spawnSync(DSH_BIN.path, ['--profile', 'web', '--dump-config'], {
+    env: { ...process.env as Record<string, string>, HOME: seed.home, DSH_HOME: join(seed.home, '.dsh') },
+    encoding: 'utf8', timeout: 120_000,
+  })
+  const text = `${dump.stdout ?? ''}`
+  expect(dump.status, `dsh --dump-config failed: ${text}${dump.stderr ?? ''}`).toBe(0)
+  // an unresolvable patch entry (dsh prints `patch: entry "…" not found`) means the row
+  // landed somewhere the composer ignores — that is exactly the缺省绿 this leg exists to kill
+  expect((dump.stderr ?? '').trim(), 'the composer must resolve both disable rows').toBe('')
+  const lines = text.split('\n')
+  for (const [id, name] of PAIRS) {
+    const at = lines.findIndex((l) => l === `- id: ${id}`)
+    expect(at, `the composed config must carry ${id}`).toBeGreaterThan(-1)
+    expect(lines[at + 1], `the ${id} row keeps its product name`).toBe(`  name: '${name}'`)
+    const entry: string[] = []
+    for (let k = at + 1; k < lines.length && /^(\s|\S)/.test(lines[k]) && !lines[k].startsWith('- ') && !lines[k].startsWith('#'); k++) entry.push(lines[k])
+    expect(entry.join('\n'), `composed ${id} must be disabled: true`).toContain('disabled: true')
+  }
 })
 
 t7('a hand-written block with the legacy 1+1 byte-shape is retired and the backup restores it (T7-SEM-1 裁定①)', ['tarball', 'manifest', 'dsh'], async (ctx: any) => {
@@ -1308,7 +1392,7 @@ t7('a product root with spaces and quotes in its path installs with an evaluable
   // YAML single-quoted scalar: strip the outer quotes, then unescape '' -> '.
   const unquoted = scalar!.replace(/^'/, '').replace(/'$/, '').replace(/''/g, "'")
   const evaluated = JSON.parse(unquoted)
-  expect(evaluated).toBe(join(root, 'releases', '0.2.1-9e71af8'))
+  expect(evaluated).toBe(join(root, 'releases', RELEASE))
   expect(/^[A-Za-z0-9_./-]+$/.test(unquoted), 'the scalar content must be a quoted JS string literal, never a bare path').toBe(false)
 })
 
@@ -1319,8 +1403,8 @@ t7('skip registration: the registry, the printed note and an independent count a
   // numbers stop matching on their own.
   const all = [...LEG_NEEDS.entries()]
   const state = (!NEED_READY.tarball || !NEED_READY.manifest) ? 'no-artifact' : (!NEED_READY.dsh ? 'no-boot-dsh' : 'full')
-  const expectTotal = 46
-  const expectSkipped = state === 'full' ? 0 : state === 'no-artifact' ? 44 : 4
+  const expectTotal = 47
+  const expectSkipped = state === 'full' ? 0 : state === 'no-artifact' ? 45 : 5
   // the only two legs that need nothing at all: they must run in EVERY state
   const RUNS_ALWAYS = [
     'a directory passed as the artifact is refused identically under sh, dash and bash (T7-9)',
@@ -1355,6 +1439,7 @@ t7('skip registration: the registry, the printed note and an independent count a
     'the REAL 1+1 declaration face migrates: its own rows go, its checkout faces re-point',
     'a hand-written block with the legacy 1+1 byte-shape is retired and the backup restores it (T7-SEM-1 裁定①)',
     'install-root refusals name their reason, and a missing mktemp is named (T7-8/T7-10)',
+    'the installed MANAGED SECTION carries both native-team disable rows and the composer reports them disabled',
   ]
   for (const n of NEEDS_HOST_DSH) {
     expect(LEG_NEEDS.get(n)?.includes('dsh') ?? false, `leg «${n}» spawns the installer with the ambient PATH and must declare 'dsh'`).toBe(true)
@@ -1371,7 +1456,7 @@ t7('skip registration: the registry, the printed note and an independent count a
   expect(notes.length, `the registry must print exactly one registration line (captured: ${JSON.stringify(CAPTURED_NOTES)})`).toBe(1)
   expect(notes[0]).toContain(`of ${expectTotal} legs`)
   if (expectSkipped === 0) {
-    expect(notes[0]).toContain('0 of 46 legs skipped — artifact, manifest and an ambient dsh at 0.2.2-rc.2 are all present')
+    expect(notes[0]).toContain('0 of 47 legs skipped — artifact, manifest and an ambient dsh at 0.2.2-rc.2 are all present')
   } else {
     expect(notes[0]).toContain(`SKIPPED ${expectSkipped} of ${expectTotal} legs`)
     if (!NEED_READY.tarball && !NEED_READY.manifest) expect(notes[0]).toContain('neither')
