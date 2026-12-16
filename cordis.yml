@@ -29,7 +29,9 @@
 # omo-commands owns the Phase 4 slash-command surface
 # (patches/omo-dsh/omo-commands); omo-team owns the Phase 5 team 组建/协调
 # semantics (patches/omo-dsh/omo-team — fork (B): self-owned team state machine
-# + member creation through ctx.subagents.startContinuable; the experimental
+# + member creation through ctx.subagents.startActivation (the 0.2.0
+# startContinuable arm was deleted by T12b-B1a; an old host is refused, not
+# silently supported); the experimental
 # team bundle is NOT mounted, D18). They are separate packages on purpose
 # (plan §4.1: folding the hooks into omo-agents — or the commands into either —
 # would turn a roster plugin / guardrail plugin into a junk drawer; §4.2 says
@@ -91,12 +93,15 @@
 # P5-T3: the Phase 5 team surface, mounted as the FOURTH row (the 同步网 point
 # whose every other node moved in the same commit — see COUNT COUPLING NET
 # above). fork = (B) (.omo/evidence/p5t1/FORK.md): omo-team self-owns the team
-# state machine and creates members through ctx.subagents.startContinuable; the
+# state machine and creates members through ctx.subagents.startActivation (the
+# 0.2.0 startContinuable arm is deleted — T12b-B1a); the
 # experimental team bundle is NOT mounted — no `ctx.agentTeams`, no scoped team
 # tools (the Q-3 triple-seal chain proved per-member roster routing cannot close
-# on the native spawn path; D18 records the non-adoption). At mount the plugin
-# registers NOTHING yet — its registry is the deliberate empty-table skeleton
-# (P3-T3/P4-T3 precedent) — but it logs ONE line per boot: `[omo-team] loaded:
+# on the native spawn path; D18 records the non-adoption). At mount (P5-T3) the
+# plugin registered NOTHING — the deliberate empty-table skeleton, the P3-T3 /
+# P4-T3 precedent — and later phases filled that skeleton in, so its manifest now
+# carries the team surfaces actually landed (the counts are NOT pasted here, see
+# the rule below). Either way it logs ONE line per boot: `[omo-team] loaded:
 # manifest <N> entries (pending=<n>, ported=<n>, recorded=<n>) — <r>/<N> team
 # surfaces registered`, which is what cold-start.sh / tests/e2e/drive.mjs /
 # scripts/smoke-real.mjs grep by prefix and scripts/concerto-mode-probe.sh

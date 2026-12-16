@@ -231,7 +231,7 @@
 
 **双评审记录**：评审 A（sub-agent）**APPROVE**（0 BLOCKER/0 MAJOR/5 MINOR——S-5 位序登记写反、7 处末节指针、Q-6 行双幂等残留、宿主引用错文件/错标签、drive.mjs 死变量；全部亲核成立并修复）；评审 B（mcode）**REQUEST CHANGES**（1 MAJOR：plan.md:76 行号锚点被 c22 插入推移未同步——仲裁者自身失误；第一轮 +59 行、第二轮范围注释再 +21（累计 +80），两轮均已修正；2 MINOR：c22 范围自洽注释已补、`index.ts:564` 消歧已修）→ 修复后第三轮复核确认锚点全对、+80 独立验证通过、无新增漂移。评审 B 独立复现了 c22 变异自证与四条宿主硬事实。
 
-**遗留登记**：① H-32（ulw-execute）对 one-shot atlas 委派同样受 descriptor 时序窗影响（identity.ts 已登记边界的时序加重）——本轮不改行为（修判定面属 Phase 3 已评审设计）；② c20 扫描面未覆盖 templates/omo-hooks 运行时字符串（两处保留字面量有意且有测试钉住）；③ c22 变异自证的影子文件方案（给门加可选 baseline 路径参数，消除对 docs/ 的临时写竞态）——编码方建议，本轮不实施（行为变更），Phase 5/6 候选；④ `sanitizeDiagnosticLabel` 不处理 C1 区其余字符（U+0080–U+009A/U+009C–U+009F）——注释已如实登记范围，接受现状。
+**遗留登记**：① **（Phase 4 时点的历史登记，非当前态）** H-32（ulw-execute）对 one-shot atlas 委派同样受 descriptor 时序窗影响（identity.ts 已登记边界的时序加重）——本轮不改行为（修判定面属 Phase 3 已评审设计）。当前身份面已迁移：读取入口是 `readChildIdentity`（`hooks/ulw-execute/identity.ts`，T6-B2），委派语义由 child-preset / activation 承载（`startActivation`，T12b-B1a 单形）；此处保留的只是 Phase 4 时点测得的边界与当时的验收结论，不据此推断今天的判定面；② c20 扫描面未覆盖 templates/omo-hooks 运行时字符串（两处保留字面量有意且有测试钉住）；③ c22 变异自证的影子文件方案（给门加可选 baseline 路径参数，消除对 docs/ 的临时写竞态）——编码方建议，本轮不实施（行为变更），Phase 5/6 候选；④ `sanitizeDiagnosticLabel` 不处理 C1 区其余字符（U+0080–U+009A/U+009C–U+009F）——注释已如实登记范围，**接受该既有范围**：清洗面是 C0（U+0000–U+001F）+ DEL（U+007F）+ C1 的 CSI 起点 U+009B（`` 是 CSI 的 8-bit 等价写法，只删 C0 会漏），其余 C1 字符不改；这是登记而非缺陷，任何扩面须另立判据 + 正/负变异，不在文档清理批顺手扩。
 
 ---
 

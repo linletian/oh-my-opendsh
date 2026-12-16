@@ -298,7 +298,9 @@ describe('P7-T13: fail-closed contract', () => {
       const dir = mkdtempSync(join(tmpdir(), 'p7t13-fresh-'))
       try {
         const fresh = join(dir, 'fresh-verdict.json')
-        writeFileSync(fresh, JSON.stringify({ ...bindingBlock(), result: 'PASS', scenarios: [{ name: 'team-create-and-message', result: 'PASS' }, { name: 'webfetch-private-target-unprobed', result: 'PASS' }] }))
+        // P7-T14 批2 (D3): WEB-1 is scored on the search round-trip scenario now, so the crafted
+        // fresh verdict must carry that name (the private-target refusal stays for SEC-2/WEB-4).
+        writeFileSync(fresh, JSON.stringify({ ...bindingBlock(), result: 'PASS', scenarios: [{ name: 'team-create-and-message', result: 'PASS' }, { name: 'webfetch-private-target-unprobed', result: 'PASS' }, { name: 'web-search-fetch-roundtrip', result: 'PASS' }] }))
         const good = run([`--e2e-verdict=${fresh}`])
         expect(good.out).toContain('PASS cov-TEAM-3 — source=e2e green')
         expect(good.out).toContain('PASS cov-WEB-1 — source=e2e green')
@@ -419,10 +421,15 @@ describe('P7-T13: fail-closed contract', () => {
       return f
     }
     const probe = (file: string) => runDrive(['--dry-run', '--mode=mock', '--only=TEAM-3', `--e2e-sample=${file}`, `--evidence-root=${join(dir, 'ev')}`], 60_000)
+    // P7-T14 批2 (D3): the sample is REGENERATED from a real mock-LLM run (scripts/sanitize-e2e-verdict.mjs),
+    // so the integrity pins read the fixture's own declared count instead of a hand-typed 41 —
+    // the pins guard the COUNT-vs-CONTENT relationship, not one frozen run's scenario total.
+    const SAMPLE_TOTAL = (JSON.parse(readFileSync(join(REPO, 'tests', 'e2e', 'fixtures', 'e2e-verdict-sanitized-sample.json'), 'utf8')).scenarios as any[]).length
+    expect(SAMPLE_TOTAL).toBeGreaterThan(0)
 
     it('the untouched sample passes integrity and flags itself as not current evidence', () => {
       const { out } = runDrive(['--dry-run', '--mode=mock', `--evidence-root=${join(dir, 'clean')}`])
-      expect(out).toContain('PASS e2e-sample-internally-consistent — sample integrity ok: 41 scenarios, scenarioCounts total=41')
+      expect(out).toContain(`PASS e2e-sample-internally-consistent — sample integrity ok: ${SAMPLE_TOTAL} scenarios, scenarioCounts total=${SAMPLE_TOTAL}`)
     })
     it('a flipped scenario status against a PASS top level is tampering', () => {
       const f = tampered('flip.json', (j) => { j.scenarios[0].result = 'FAIL' })
@@ -430,7 +437,7 @@ describe('P7-T13: fail-closed contract', () => {
     })
     it('a deleted scenario breaks the declared counts', () => {
       const f = tampered('delete.json', (j) => { j.scenarios.splice(3, 5) })
-      expect(probe(f).out).toMatch(/scenarioCounts\.total=41 but 36 scenarios are present/)
+      expect(probe(f).out).toMatch(new RegExp(`scenarioCounts\\.total=${SAMPLE_TOTAL} but ${SAMPLE_TOTAL - 5} scenarios are present`))
     })
     it('a renamed scenario leaves a mapping naming a scenario that does not exist', () => {
       const f = tampered('rename.json', (j) => { const s = j.scenarios.find((x: any) => x.name === 'team-create-and-message'); s.name = 'team-create-and-message-v2' })
@@ -457,6 +464,181 @@ describe('P7-T13: fail-closed contract', () => {
       writeFileSync(f, JSON.stringify({ ...bindingBlock(), result: 'PASS', scenarios: [{ name: 'team-create-and-message', result: 'PASS' }] }))
       const { out } = runDrive(['--mode=mock', '--skip-mock-subrun', '--only=TEAM-3,WEB-1', `--e2e-verdict=${f}`, `--evidence-root=${join(dir, 'foreign')}`], 60_000)
       expect(out).toContain('PASS cov-TEAM-3 — source=e2e green')
-      expect(out).toMatch(/FAIL cov-WEB-1 — e2e witnesses missing=\[scenario "webfetch-private-target-unprobed" absent from the fresh verdict\]/)
+      // P7-T14 批2 (D3): WEB-1 was re-pointed to the scenario its row actually names
+      // (web-search-fetch-roundtrip); the refusal face lives in SEC-2/WEB-4.
+      expect(out).toMatch(/FAIL cov-WEB-1 — e2e witnesses missing=\[scenario "web-search-fetch-roundtrip" absent from the fresh verdict\]/)
     })
   })
+
+describe('P7-T14 批2: per-suite vitest scoring, the e2e binding, and sample drift', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'p7t14-b2-'))
+  afterAll(() => rmSync(dir, { recursive: true, force: true }))
+
+  // D1 — the defect: one suite exiting non-zero at PROCESS level (archive says every file
+  // passed, zero failed assertions) reddened EVERY vitest-mapped row. Each row is now judged by
+  // the suite it claims, and the reason names that suite.
+  it('a sibling suite’s process-level failure reddens only its own rows, by name', () => {
+    const hookNeedles = D.COVERAGE_MAP['HOOK-3'].ids.slice(1) as string[]
+    writeFileSync(join(dir, 'vitest.json'), JSON.stringify({
+      suites: ['tests/omo-hooks', 'tests/scripts'],
+      suitesDetail: {
+        'tests/omo-hooks': { ok: true, titles: hookNeedles, why: 'rc=0, 1 green title(s)' },
+        'tests/scripts': { ok: false, titles: [], why: 'process rc=1 with 0 failed assertion(s) and 105 green title(s) — a process-level exit, not a test failure' },
+      },
+      testResults: [{ name: 'hooks.test.ts', assertionResults: hookNeedles.map((title) => ({ title, status: 'passed' })) }],
+    }))
+    const { out } = runDrive(['--reanalyze', `--reanalyze-from=${dir}`, '--only=HOOK-3,REL-2', `--evidence-root=${join(dir, 'out')}`], 120_000)
+    expect(out).toContain('PASS cov-HOOK-3 — source=vitest green')
+    expect(out).toMatch(/FAIL cov-REL-2 — vitest witnesses missing=\[suite tests\/scripts did not report success: process rc=1/)
+  })
+  it('a witness cannot be borrowed across suites', () => {
+    const dir2 = join(dir, 'borrow')
+    mkdirSync(dir2, { recursive: true })
+    writeFileSync(join(dir2, 'vitest.json'), JSON.stringify({
+      suites: ['tests/omo-hooks', 'tests/scripts'],
+      suitesDetail: {
+        'tests/omo-hooks': { ok: false, titles: [], why: 'not run clean' },
+        'tests/scripts': { ok: true, titles: D.COVERAGE_MAP['REL-2'].ids.slice(1) as string[], why: 'rc=0' },
+      },
+      testResults: [],
+    }))
+    const { out } = runDrive(['--reanalyze', `--reanalyze-from=${dir2}`, '--only=HOOK-3,REL-2', `--evidence-root=${join(dir, 'out2')}`], 120_000)
+    expect(out).toContain('PASS cov-REL-2 — source=vitest green')
+    expect(out).toMatch(/FAIL cov-HOOK-3 — vitest witnesses missing=\[suite tests\/omo-hooks did not report success/)
+  })
+  it('a suite the run never produced is named, not silently green', () => {
+    const dir3 = join(dir, 'no-scripts-suite')
+    mkdirSync(dir3, { recursive: true })
+    writeFileSync(join(dir3, 'vitest.json'), JSON.stringify({
+      suites: ['tests/omo-hooks'],
+      suitesDetail: { 'tests/omo-hooks': { ok: true, titles: D.COVERAGE_MAP['HOOK-3'].ids.slice(1) as string[], why: 'rc=0' } },
+      testResults: [],
+    }))
+    const { out } = runDrive(['--reanalyze', `--reanalyze-from=${dir3}`, '--only=HOOK-3,REL-2', `--evidence-root=${join(dir, 'out3')}`], 120_000)
+    expect(out).toContain('PASS cov-HOOK-3 — source=vitest green')
+    expect(out).toMatch(/FAIL cov-REL-2 — vitest witnesses missing=\[suite tests\/scripts was not run in this mode/)
+  })
+
+  // D3 — fixture drift pin: a mapped e2e witness that the tracked sample does not carry is a
+  // stale mapping (this is exactly how SG-2/WEB-3/LSP-2 were unreachable for two phases).
+  it('every SOURCE=e2e witness name exists in the tracked sanitized sample', () => {
+    const sample = JSON.parse(readFileSync(join(REPO, 'tests', 'e2e', 'fixtures', 'e2e-verdict-sanitized-sample.json'), 'utf8'))
+    const names = new Set((sample.scenarios ?? []).map((s: any) => s.name))
+    expect(names.size).toBeGreaterThan(0)
+    for (const [id, spec] of Object.entries(D.COVERAGE_MAP)) {
+      if ((spec as any).source !== 'e2e') continue
+      for (const name of (spec as any).ids.slice(1) as string[]) {
+        expect(names.has(name), `${id} maps e2e scenario "${name}" that the tracked sample does not carry — regenerate it with scripts/sanitize-e2e-verdict.mjs from a fresh verdict`).toBe(true)
+      }
+    }
+  })
+
+  // D2 — the producer side of the binding the drive’s bindingCheck consumes.
+  it('the e2e driver publishes the four binding fields and the sanitizer never carries them', () => {
+    const driver = readFileSync(join(REPO, 'tests', 'e2e', 'drive.mjs'), 'utf8')
+    for (const key of ['boundGitHead', 'boundArtifactSha', 'boundDshVersion', 'boundGeneratedAt']) {
+      expect(driver, `tests/e2e/drive.mjs must publish ${key} in its verdict`).toContain(key)
+    }
+    expect(driver).toContain('...verdictBinding,')
+    const out = join(dir, 'sanitized.json')
+    const run = spawnSync(process.execPath, [join(REPO, 'scripts', 'sanitize-e2e-verdict.mjs'), `--from=${join(REPO, 'tests', 'e2e', 'fixtures', 'e2e-verdict-sanitized-sample.json')}`, `--out=${out}`], { cwd: REPO, encoding: 'utf8', timeout: 60_000 })
+    expect(run.status, run.stderr).toBe(0)
+    const sample = JSON.parse(readFileSync(out, 'utf8'))
+    expect(sample.notCurrentEvidence).toBe(true)
+    expect(sample.scenarioCounts.total).toBe(sample.scenarios.length)
+    for (const key of ['boundGitHead', 'boundArtifactSha', 'boundArtifactPath', 'boundDshVersion', 'boundGeneratedAt']) {
+      expect(sample[key], `the sanitized sample must never carry ${key}: a stale binding would let an archived verdict score`).toBeUndefined()
+    }
+    const empty = join(dir, 'empty-verdict.json')
+    writeFileSync(empty, JSON.stringify({ result: 'PASS', scenarios: [] }))
+    const refused = spawnSync(process.execPath, [join(REPO, 'scripts', 'sanitize-e2e-verdict.mjs'), `--from=${empty}`, `--out=${join(dir, 'never.json')}`], { cwd: REPO, encoding: 'utf8', timeout: 60_000 })
+    expect(refused.status).toBe(1)
+    expect(`${refused.stdout}${refused.stderr}`).toContain('REFUSED')
+  })
+})
+describe('P7-T14 批3: sanitizer residue guard, per-suite judgement, sidecar generator', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'p7t14-b3-'))
+  afterAll(() => rmSync(dir, { recursive: true, force: true }))
+
+  const cleanSample = () => ({
+    notCurrentEvidence: true,
+    scenarioCounts: { total: 1, pass: 1, skipped: 0, red: 0 },
+    result: 'PASS',
+    sanitizer: { droppedPerScenario: ['sessionId', 'logPath', 'childLogPath', 'timeline', 'composedLlmWiring'] },
+    scenarios: [{ name: 'hello', result: 'PASS', assertions: ['turn end recorded'], checks: { pluginLoaded: true }, failed: [] }],
+  })
+
+  it('the sample guard sees residue the key-name check could not (批3 R1-01/R2-F-02)', () => {
+    expect(D.sampleIntegrity(cleanSample()).ok).toBe(true)
+    const uuid = '512c8480-af4f-4e0c-acdb-1b934adab152'
+    for (const [label, mutation] of [
+      ['absolute path inside detail', (j: any) => { j.scenarios[0].detail = 'wrote /home/linletian/.dsh/profile.yml' }],
+      ['sandbox tmp path', (j: any) => { j.scenarios[0].detail = 'sandbox /tmp/omo-dsh-e2e-GVfKgC' }],
+      ['session dump name', (j: any) => { j.scenarios[0].detail = `see ${uuid}.jsonl` }],
+      ['bare UUID', (j: any) => { j.scenarios[0].assertions = [`session ${uuid} settled`] }],
+      ['childLogPath key back', (j: any) => { j.scenarios[0].childLogPath = '/tmp/x/child.jsonl' }],
+      ['duplicated drop list', (j: any) => { j.sanitizer.droppedPerScenario = ['sessionId', 'sessionId', 'logPath'] }],
+    ] as [string, (j: any) => void][]) {
+      const j = cleanSample()
+      mutation(j)
+      const r = D.sampleIntegrity(j)
+      expect(r.ok, `residue guard must redden: ${label}`).toBe(false)
+      expect(typeof r.why).toBe('string')
+    }
+  })
+
+  it('the TRACKED fixture itself is residue-free and its provenance is repo-relative', () => {
+    const text = readFileSync(join(REPO, 'tests/e2e/fixtures/e2e-verdict-sanitized-sample.json'), 'utf8')
+    const parsed = JSON.parse(text)
+    const hits = [...text.matchAll(/\/tmp\/[A-Za-z0-9._-]*|\/home\/[A-Za-z0-9._/-]*|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[A-Za-z0-9._/-]*\.jsonl/gi)].map((m) => m[0])
+    expect(hits, `fixture carries run-identity residue: ${hits.slice(0, 3).join(', ')}`).toEqual([])
+    expect(String(parsed.sanitizedFrom ?? '')).not.toMatch(/^\//)
+    // R2-F-02 (批4): run-varying VALUE forms must not survive into a tracked fixture either —
+    // they are what made two runs of the same scenario set differ (epoch stamps, session ids).
+    const runVarying = [...text.matchAll(/at=\d{10,}|sessionId=(?!<)[^\s;,')\]}]+|session-[0-9a-z-]{6,}/g)].map((m) => m[0])
+    expect(runVarying, `fixture carries run-varying values: ${runVarying.slice(0, 3).join(', ')}`).toEqual([])
+    expect(D.sampleIntegrity(parsed).ok).toBe(true)
+    // a provenance line carrying an absolute path is reddened by the same guard
+    const j = { ...parsed, sanitizedFrom: '/home/someone/.omo/evidence/x/e2e-verdict.json' }
+    expect(D.sampleIntegrity(j).ok).toBe(false)
+  })
+
+  it('the per-suite judgement states real assertion counts (批3 R1-03)', () => {
+    const okRun = D.perSuiteRecord(0, { ok: true, why: '3 test(s)', passed: ['a', 'b', 'c'], failed: [] })
+    expect(okRun.ok).toBe(true)
+    expect(okRun.why).toBe('rc=0, 3 green title(s)')
+    const realFailures = D.perSuiteRecord(1, { ok: true, why: '5 test(s)', passed: ['a', 'b', 'c'], failed: ['d', 'e'] })
+    expect(realFailures.ok).toBe(false)
+    expect(realFailures.why).toBe('2 failed assertion(s)')
+    expect(realFailures.why).not.toContain('undefined')
+    const processOnly = D.perSuiteRecord(1, { ok: true, why: '3 test(s)', passed: ['a', 'b', 'c'], failed: [] })
+    expect(processOnly.ok).toBe(false)
+    expect(processOnly.why).toContain('process rc=1 with 0 failed assertion(s) and 3 green title(s)')
+    expect(processOnly.why).not.toContain('undefined')
+    const unreadable = D.perSuiteRecord(1, { ok: false, why: 'vitest json output unparsable', passed: [], failed: [] })
+    expect(unreadable.ok).toBe(false)
+    expect(unreadable.why).toContain('archive unreadable')
+  })
+
+  it('--write-static-binding produces the sidecar the scored run demands, or refuses by name', () => {
+    const log = join(dir, 'static.log')
+    writeFileSync(log, 'PASS c13 — manifest ↔ src/hooks file set: 14 ↔ 14\nverify-concerto-static: 44/44 PASS\n')
+    const artifact = join(dir, 'candidate.tar.gz')
+    writeFileSync(artifact, 'not-a-real-artifact-but-a-fixed-byte-source')
+    const run = runDrive(['--write-static-binding=' + log, '--candidate-artifact=' + artifact], 60_000)
+    expect(run.rc).toBe(0)
+    expect(run.out).toContain('PASS static-binding-written')
+    const sidecar = JSON.parse(readFileSync(`${log}.binding.json`, 'utf8'))
+    expect(sidecar.boundGitHead).toBe(GIT_HEAD)
+    expect(sidecar.boundDshVersion).toBe(DSH_VERSION)
+    expect(typeof sidecar.boundGeneratedAt).toBe('string')
+    const measured = spawnSync('sha256sum', [artifact], { encoding: 'utf8' }).stdout.trim().split(' ')[0]
+    expect(sidecar.boundArtifactSha).toBe(measured)
+    const noArtifact = runDrive(['--write-static-binding=' + log], 60_000)
+    expect(noArtifact.rc).not.toBe(0)
+    expect(noArtifact.out).toContain('REFUSED: --write-static-binding requires --candidate-artifact')
+    const missingLog = runDrive(['--write-static-binding=' + join(dir, 'nope.log'), '--candidate-artifact=' + artifact], 60_000)
+    expect(missingLog.rc).not.toBe(0)
+    expect(missingLog.out).toContain('REFUSED: the census log')
+  })
+})

@@ -22757,7 +22757,9 @@ export function analyzeUlwExecuteCommandActivatesAtlas(
 //
 // WHAT THESE TWO SCENARIOS PROVE, and nothing more (plan §4.4 fork (B); task
 // book P5-T5). omo-team self-owns a team state machine over
-// `ctx.subagents.startContinuable`; the experimental `tool-agent-team` bundle is
+// `ctx.subagents.startActivation` (the scenario was written against the 0.2.0
+// `startContinuable` arm, which T12b-B1a deleted — the scenarios it drives are
+// unchanged); the experimental `tool-agent-team` bundle is
 // NOT mounted (mechanism-learning only). A root (lead) session gets `team_create`
 // scoped onto its surface; a team-member child session gets NO team_create
 // (structural absence) plus an injected briefing frame that is a SEPARATE
@@ -23588,8 +23590,11 @@ function probeEvidence(results, rowsFloor = 0) {
     // T12b-F9e · `rowsFloor`（可选，默认 0 = 既有调用点逐字同义）：探针读到的
     // 行数下限。停摆之后仍会**新起**子会话（stop 之后的显式委派），若探针的
     // RPC 在委派子会话起来之前落盘，catalog 快照就不再是"停摆时刻"的面——
-    // 调用点用 expect 行数钉住它，宁可红（`settled=true` 且行数不足）也不
-    // 让快照静默变旧。
+    // 机制在**本函数内**已实现（`settled=true` 且行数不足 ⇒ ok=false、rows 置
+    // 空），但**两个调用点当前都没接线**：`probeEvidence(leadResults)` 与
+    // `probeEvidence(toolResultParts(events))` 都走默认 0，所以"宁可红"今天
+    // **尚未生效**（CL-13 只修注释，零行为变更；接线需 owner 授权 + 变异有牙
+    // + 重跑门3，与 CL-12 的 settle ceiling 同一触发器）。
     const rowCount = (() => {
       const m = / rows=(\d+)/.exec(part.text)
       return m === null ? undefined : Number(m[1])
@@ -28334,7 +28339,8 @@ export function analyzeTeamCreateAndMessage(
 
     // ── P5-T10 可视化 L1 断言 · 目录可达半 + 认领帧半 ──────────────────────
     // Q-7 静态链的机器可证半边（Q7-visualization.md §2.4/§3）：成员经
-    // startContinuable→establishCatalogChild 落 lead 的 durable 目录行
+    // startActivation→establishCatalogChild 落 lead 的 durable 目录行
+    // （T12b-B1a 前该臂名 startContinuable，目录行落点不变）
     // （subagentchat 面板的数据源，无面板注册——(B) 形态）；投递帧被认领后
     // 成为目标会话的 'agent-message' user/message 事件（chat messageDefinition
     // 的**认领面**——是否渲染可见是分类半，归 L2/T16。诚实归因：Q-7 §2.4
@@ -36742,9 +36748,41 @@ async function main() {
     }
   }
 
+  // ── P7-T14 批2 (D2): SOURCE-binding for the acceptance drive. scripts/full-acceptance-drive.mjs
+  // may score a SOURCE=e2e-scenarios acceptance ID ONLY from the FRESH verdict of the run it is
+  // certifying, and its bindingCheck refuses any verdict that does not state the candidate it
+  // came from — until this block existed, EVERY e2e-mapped acceptance ID (TEAM-3…8, ROSTER-4,
+  // SEC-2/3, SKILL-3/4, UI-1…3, WEB-1, EDIT-2 = 15 rows) was permanently NO_RUN with
+  // `E2E_VERDICT_NOT_CURRENT: missing binding field(s)`.
+  //   boundGitHead      — the tracked tree this driver ran from;
+  //   boundDshVersion   — the dsh the scenarios actually booted (the probe harvested it);
+  //   boundGeneratedAt  — this run's UTC wall clock (a stale verdict is named stale, not green);
+  //   boundArtifactSha  — SHA-256 of the candidate artifact under test. In the e2e context the
+  //                       candidate is INJECTED by the caller: OMO_CANDIDATE_ARTIFACT=<path>
+  //                       (measured here) or OMO_E2E_CANDIDATE_SHA=<sha>. Absent ⇒ null, and the
+  //                       acceptance drive then refuses to score instead of guessing a candidate.
+  const verdictBindingFields = () => {
+    const head = (spawnSync('git', ['rev-parse', 'HEAD'], { cwd: REPO_ROOT, encoding: 'utf8' }).stdout ?? '').trim() || null
+    let artifactSha = null
+    let artifactPath = null
+    const injectedPath = process.env.OMO_CANDIDATE_ARTIFACT ?? null
+    if (injectedPath) {
+      try {
+        artifactSha = createHash('sha256').update(readFileSync(injectedPath)).digest('hex')
+        artifactPath = injectedPath
+      } catch { artifactSha = null }
+    } else if (process.env.OMO_E2E_CANDIDATE_SHA) artifactSha = process.env.OMO_E2E_CANDIDATE_SHA.trim()
+    const probed = RUNTIME_CATALOG_PROBE_DOC?.dshVersion ?? null
+    const dshVersion = probed ?? ((spawnSync(process.env.DSH_BIN ?? 'dsh', ['--version'], { encoding: 'utf8' }).stdout ?? '').trim().split('\n')[0] || null)
+    return { boundGitHead: head, boundArtifactSha: artifactSha, boundArtifactPath: artifactPath, boundDshVersion: dshVersion, boundGeneratedAt: new Date().toISOString() }
+  }
+  const verdictBinding = verdictBindingFields()
+  console.error(`drive: verdict binding — gitHead=${(verdictBinding.boundGitHead ?? 'null').slice(0, 12)} dsh=${verdictBinding.boundDshVersion ?? 'null'} artifactSha=${(verdictBinding.boundArtifactSha ?? 'NULL (no candidate injected; the acceptance drive will refuse to score e2e rows)').slice(0, 16)} @${verdictBinding.boundGeneratedAt}`)
+
   console.log(
     JSON.stringify({
       result,
+      ...verdictBinding,
       scenarios,
       // P4.5-T13 — the same counts the stderr banner printed, machine-readable
       // (computed once above; this is a projection, not a second tally).

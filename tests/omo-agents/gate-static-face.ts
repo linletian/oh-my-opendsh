@@ -54,7 +54,7 @@ export type GateStaticFace = {
   deriveVisibleToolFace: (def: unknown, restriction: { allow?: readonly string[]; deny?: readonly string[] } | null | undefined, explicitFsKnobs?: boolean) => DerivedFace
   childSeatFaceProblems: (defs: unknown, entries: readonly any[], tables?: { classTable?: Record<string, Record<string, boolean>>; rc2Deny?: readonly string[]; delegationNames?: readonly string[] }) => string[]
   newShapeCompositionProblems: (defs: unknown, entries: readonly any[]) => string[]
-  newShapeAgentPresetProblems: (rows: unknown, shape?: string) => string[]
+  newShapeAgentPresetProblems: (rows: unknown, shape: string) => string[]
   /**
    * P7-T3 — c24's three hoisted pure readers, exported so the vitest negatives
    * and the static gate judge through the SAME code (see the gate's P7-T3 block

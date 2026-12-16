@@ -1,39 +1,49 @@
 {
- "schema": "e2e-scenario-verdict-sanitized-sample/1",
+ "bootMirrorDrops": 0,
+ "fixtureContract": "STRUCTURE ONLY. Names, results, assertion names and the check-name set of a real mock-LLM e2e run; run- and machine-specific values (session ids, absolute paths, model timelines, dump/digest targets, and the candidate binding fields) are dropped. This file can prove that a mapped scenario NAME is real; it can never score an acceptance ID — scoring reads the fresh bound verdict (--e2e-verdict).",
  "notCurrentEvidence": true,
- "fixtureContract": "A sanitized structural sample: it proves the verdict shape and that every mapped scenario name exists. It is NOT evidence of a current run and MUST NOT certify any acceptance ID; scoring needs the fresh verdict of the current run (--e2e-verdict). T14 must re-run the scenario set on the same final artifact.",
- "sanitizedFrom": ".omo/evidence/p5t12/e2e-verdict-final.json",
+ "result": "PASS",
+ "sanitizedFrom": ".omo/evidence/p7t14/b3/e2e-verdict.json",
  "sanitizer": {
-  "droppedTopLevel": [
-   "digestTarget",
-   "realDshUntouched"
-  ],
   "droppedPerScenario": [
    "sessionId",
    "logPath",
+   "childLogPath",
    "timeline",
-   "composedLlmWiring"
+   "composedLlmWiring",
+   "bonus",
+   "sandboxVanishedMidScenario"
   ],
-  "reason": "session ids, absolute paths, model timelines and dump paths are run- and machine-specific; they are not stable and must not be version-controlled"
+  "droppedTopLevel": [
+   "digestTarget",
+   "realDshUntouched",
+   "boundGitHead",
+   "boundArtifactSha",
+   "boundArtifactPath",
+   "boundDshVersion",
+   "boundGeneratedAt",
+   "scenarioCounts",
+   "skippedSandboxVanished",
+   "bootMirrorDrops"
+  ],
+  "reason": "session ids, absolute paths, model timelines, dump paths and the candidate-binding fields are run- and machine-specific; they are not stable and must not be version-controlled",
+  "tool": "scripts/sanitize-e2e-verdict.mjs"
  },
- "result": "PASS",
  "scenarioCounts": {
-  "total": 41,
-  "pass": 41,
+  "pass": 47,
+  "red": 0,
   "skipped": 0,
-  "red": 0
+  "total": 47
  },
- "skippedSandboxVanished": [],
- "bootMirrorDrops": 0,
  "scenarios": [
   {
-   "name": "hello",
-   "result": "PASS",
    "assertions": [
+    "shapeActivationDelegationSeen",
+    "shapeActivationSurfaceClean",
     "pluginLoaded",
     "sisyphusProviderActive",
     "exploreProviderActive",
-    "sessionLogFound",
+    "<session>",
     "userMessageRecorded",
     "routeHeaderMatchesSisyphus",
     "assistantReplyRecorded",
@@ -52,17 +62,20 @@
     "mockSawExactlyOneSisyphusCall": true,
     "pluginLoaded": true,
     "routeHeaderMatchesSisyphus": true,
-    "sessionLogFound": true,
+    "shapeActivationDelegationSeen": true,
+    "shapeActivationSurfaceClean": true,
     "sisyphusProviderActive": true,
     "turnCompleted": true,
     "userMessageRecorded": true
    },
-   "failed": []
+   "failed": [],
+   "name": "hello",
+   "result": "PASS"
   },
   {
-   "name": "concerto-delegation-demo",
-   "result": "PASS",
    "assertions": [
+    "shapeActivationDelegationSeen",
+    "shapeActivationSurfaceClean",
     "pluginLoaded",
     "sisyphusProviderActive",
     "exploreProviderActive",
@@ -90,23 +103,24 @@
     "link3ExploreResultReturnedToSisyphus": true,
     "link4SisyphusSummarizedFindings": true,
     "mockSawExpectedRequestCounts": true,
-    "parentSessionLogFound": true,
     "pluginLoaded": true,
     "routePairChildRequestHeaderIsExplore": true,
     "routePairDistinct": true,
     "routePairParentRequestHeaderIsSisyphus": true,
+    "shapeActivationDelegationSeen": true,
+    "shapeActivationSurfaceClean": true,
     "sisyphusProviderActive": true,
     "userQuestionRecorded": true
    },
-   "failed": []
+   "failed": [],
+   "name": "concerto-delegation-demo",
+   "result": "PASS"
   },
   {
-   "name": "bash-read-guard-warned",
-   "result": "PASS",
    "assertions": [
     "pluginLoaded",
     "sisyphusProviderActive",
-    "sessionLogFound",
+    "<session>",
     "bashTriggerExecutedWithFixtureBytes",
     "advisoryInjectedIntoSessionLog",
     "advisoryReachedNextModelRequest",
@@ -120,7 +134,6 @@
    ],
    "checks": {
     "advisoryInjectedExactlyOnce": true,
-    "advisoryInjectedIntoSessionLog": true,
     "advisoryReachedNextModelRequest": true,
     "bashTriggerExecutedWithFixtureBytes": true,
     "composedLlmWiringPresent": true,
@@ -129,19 +142,18 @@
     "pipedCatRanWithoutAdvisory": true,
     "pluginLoaded": true,
     "readToolRanWithoutAdvisory": true,
-    "sessionLogFound": true,
     "sisyphusProviderActive": true,
     "turnCompleted": true
    },
-   "failed": []
+   "failed": [],
+   "name": "bash-read-guard-warned",
+   "result": "PASS"
   },
   {
-   "name": "todo-continuation-enforced",
-   "result": "PASS",
    "assertions": [
     "pluginLoaded",
     "sisyphusProviderActive",
-    "sessionLogFound",
+    "<session>",
     "continuationSteerCarrierSourceIsOmoHooks",
     "continuationSteerTextIsVerbatimListenerText",
     "continuationSteerReachedNextModelRequest",
@@ -168,19 +180,18 @@
     "controlTurnRanAfterContinuationTurn": true,
     "mockSawExpectedRequestCounts": true,
     "pluginLoaded": true,
-    "sessionLogFound": true,
     "sisyphusProviderActive": true,
     "todoProgressObservedInSecondWrite": true
    },
-   "failed": []
+   "failed": [],
+   "name": "todo-continuation-enforced",
+   "result": "PASS"
   },
   {
-   "name": "session-notification-log",
-   "result": "PASS",
    "assertions": [
     "pluginLoaded",
     "sisyphusProviderActive",
-    "sessionLogFound",
+    "<session>",
     "turnCompleted",
     "mockSawBothSteps",
     "onlyTheTopLevelSessionNotified",
@@ -202,63 +213,66 @@
     "notificationAnchorLoggedOnce": true,
     "notificationBackendDispatchObserved": true,
     "notificationFailureSwallowedNotThrown": true,
-    "onlyTheTopLevelSessionNotified": true,
     "pluginLoaded": true,
     "proofFileLandedOnDisk": true,
-    "sessionLogFound": true,
     "sisyphusProviderActive": true,
     "turnCompleted": true
    },
-   "failed": []
+   "failed": [],
+   "name": "<session>",
+   "result": "PASS"
   },
   {
-   "name": "background-notification-log",
-   "result": "PASS",
    "assertions": [
     "pluginLoaded",
     "sisyphusProviderActive",
-    "sessionLogFound",
+    "<session>",
     "turnCompleted",
     "mockSawAtLeastTwoSteps",
     "backgroundJobDelegationObserved",
-    "delegatedChildSessionRan",
-    "nativeSettlementNoticeDelivered",
+    "nativeBashSettlementNoticeDelivered",
     "backgroundNotificationAnchorLoggedOnce",
     "backgroundNotificationAnchorTerminalStatus",
     "backgroundNotificationAnchorLabelExpected",
+    "activationNoSubagentJobNotice",
+    "activationNoSubagentCompletionNotice",
+    "activationNoSubagentSession",
+    "activationNoDelegationToolCall",
+    "bashFixtureLandedOnDisk",
     "noBackgroundNotificationFalsePositive",
     "notificationFailureSwallowedNotThrown",
-    "sessionNotificationDidNotDoubleAnnounce",
+    "<session>",
     "composedLlmWiringPresent",
     "composedStderrNoPatchWarnings"
    ],
    "checks": {
+    "activationNoDelegationToolCall": true,
+    "activationNoSubagentCompletionNotice": true,
+    "activationNoSubagentJobNotice": true,
     "backgroundJobDelegationObserved": true,
     "backgroundNotificationAnchorLabelExpected": true,
     "backgroundNotificationAnchorLoggedOnce": true,
     "backgroundNotificationAnchorTerminalStatus": true,
+    "bashFixtureLandedOnDisk": true,
     "composedLlmWiringPresent": true,
     "composedStderrNoPatchWarnings": true,
-    "delegatedChildSessionRan": true,
     "mockSawAtLeastTwoSteps": true,
-    "nativeSettlementNoticeDelivered": true,
+    "nativeBashSettlementNoticeDelivered": true,
     "noBackgroundNotificationFalsePositive": true,
     "notificationFailureSwallowedNotThrown": true,
     "pluginLoaded": true,
-    "sessionLogFound": true,
-    "sessionNotificationDidNotDoubleAnnounce": true,
     "sisyphusProviderActive": true,
     "turnCompleted": true
    },
-   "failed": []
+   "failed": [],
+   "name": "background-notification-log",
+   "result": "PASS"
   },
   {
-   "name": "edit-error-recovery-reminder",
-   "result": "PASS",
    "assertions": [
     "pluginLoaded",
     "sisyphusProviderActive",
-    "sessionLogFound",
+    "<session>",
     "readToolRanWithFixtureBytes",
     "failedEditResultCarriesReminder",
     "successfulEditResultUnchanged",
@@ -276,20 +290,19 @@
     "pluginLoaded": true,
     "readToolRanWithFixtureBytes": true,
     "reminderInjectedExactlyOnce": true,
-    "sessionLogFound": true,
     "sisyphusProviderActive": true,
     "successfulEditResultUnchanged": true,
     "turnCompleted": true
    },
-   "failed": []
+   "failed": [],
+   "name": "edit-error-recovery-reminder",
+   "result": "PASS"
   },
   {
-   "name": "json-error-recovery-reminder",
-   "result": "PASS",
    "assertions": [
     "pluginLoaded",
     "sisyphusProviderActive",
-    "sessionLogFound",
+    "<session>",
     "turnEndedInNamedAdapterError",
     "adapterErrorTextIsVerbatimFromInstalledArtifact",
     "malformedToolWasNeverCalled",
@@ -307,27 +320,24 @@
     "mockSawExactlyOneRefusedAnswer": true,
     "pluginLoaded": true,
     "reminderAbsentBecauseTriggerSurfaceRetired": true,
-    "sessionLogFound": true,
     "sisyphusProviderActive": true,
     "turnEndedInNamedAdapterError": true,
     "turnNeverCompletedOnTheDeadTurn": true
    },
-   "failed": []
+   "failed": [],
+   "name": "json-error-recovery-reminder",
+   "result": "PASS"
   },
   {
-   "name": "json-error-recovery-pi-ai-lane",
-   "result": "PASS",
    "assertions": [
     "pluginLoaded",
     "sisyphusProviderActive",
-    "sessionLogFound",
+    "<session>",
+    "fixtureMcpServerBooted",
     "mockServedOnlyTheOpenAiCompletionsLane",
-    "piAiHandedTheRegistryTheRawMalformedArguments",
-    "malformedArgumentsFailedBothCalls",
-    "observedErrorTextMatchesLiveTable",
+    "fixtureToolActuallyDispatched",
     "nonExcludedToolGotReminder",
-    "excludedToolResultUnchanged",
-    "controlResultIsByteIdenticalToTriggerOriginal",
+    "excludedToolSameTextUnchanged",
     "reminderInjectedExactlyOnce",
     "mockSawTwoSteps",
     "turnCompleted",
@@ -337,29 +347,26 @@
    "checks": {
     "composedLlmWiringPresent": true,
     "composedStderrNoPatchWarnings": true,
-    "controlResultIsByteIdenticalToTriggerOriginal": true,
-    "excludedToolResultUnchanged": true,
-    "malformedArgumentsFailedBothCalls": true,
+    "excludedToolSameTextUnchanged": true,
+    "fixtureMcpServerBooted": true,
+    "fixtureToolActuallyDispatched": true,
     "mockSawTwoSteps": true,
     "mockServedOnlyTheOpenAiCompletionsLane": true,
     "nonExcludedToolGotReminder": true,
-    "observedErrorTextMatchesLiveTable": true,
-    "piAiHandedTheRegistryTheRawMalformedArguments": true,
     "pluginLoaded": true,
     "reminderInjectedExactlyOnce": true,
-    "sessionLogFound": true,
     "sisyphusProviderActive": true,
     "turnCompleted": true
    },
-   "failed": []
+   "failed": [],
+   "name": "json-error-recovery-pi-ai-lane",
+   "result": "PASS"
   },
   {
-   "name": "tool-output-truncated",
-   "result": "PASS",
    "assertions": [
     "pluginLoaded",
     "sisyphusProviderActive",
-    "sessionLogFound",
+    "<session>",
     "bigGrepRanWithHeadBytes",
     "bigGrepOutputTruncated",
     "smallGrepControlUnchanged",
@@ -376,56 +383,20 @@
     "composedStderrNoPatchWarnings": true,
     "mockSawTwoSteps": true,
     "pluginLoaded": true,
-    "sessionLogFound": true,
     "sisyphusProviderActive": true,
     "smallGrepControlUnchanged": true,
     "truncatedExactlyOnce": true,
     "turnCompleted": true
    },
-   "failed": []
+   "failed": [],
+   "name": "tool-output-truncated",
+   "result": "PASS"
   },
   {
-   "name": "empty-task-response-corrected",
-   "result": "PASS",
    "assertions": [
     "pluginLoaded",
     "sisyphusProviderActive",
-    "sessionLogFound",
-    "twoChildrenRan",
-    "blankChildProducedNoVisibleText",
-    "controlChildProducedItsNote",
-    "emptyDelegationResultReplacedWithWarning",
-    "nonEmptyDelegationResultUntouched",
-    "warningInjectedExactlyOnce",
-    "mockSawTwoSteps",
-    "turnCompleted",
-    "composedLlmWiringPresent",
-    "composedStderrNoPatchWarnings"
-   ],
-   "checks": {
-    "blankChildProducedNoVisibleText": true,
-    "composedLlmWiringPresent": true,
-    "composedStderrNoPatchWarnings": true,
-    "controlChildProducedItsNote": true,
-    "emptyDelegationResultReplacedWithWarning": true,
-    "mockSawTwoSteps": true,
-    "nonEmptyDelegationResultUntouched": true,
-    "pluginLoaded": true,
-    "sessionLogFound": true,
-    "sisyphusProviderActive": true,
-    "turnCompleted": true,
-    "twoChildrenRan": true,
-    "warningInjectedExactlyOnce": true
-   },
-   "failed": []
-  },
-  {
-   "name": "directory-readme-injected",
-   "result": "PASS",
-   "assertions": [
-    "pluginLoaded",
-    "sisyphusProviderActive",
-    "sessionLogFound",
+    "<session>",
     "targetReadCarriesReadme",
     "targetReadKeptItsOwnBytes",
     "targetReadUntruncated",
@@ -445,22 +416,23 @@
     "mockSawThreeSteps": true,
     "pluginLoaded": true,
     "readmeInjectedExactlyOnce": true,
-    "sessionLogFound": true,
     "sisyphusProviderActive": true,
     "targetReadCarriesReadme": true,
     "targetReadKeptItsOwnBytes": true,
     "targetReadUntruncated": true,
     "turnCompleted": true
    },
-   "failed": []
+   "failed": [],
+   "name": "directory-readme-injected",
+   "result": "PASS"
   },
   {
-   "name": "agent-usage-reminder-appended",
-   "result": "PASS",
    "assertions": [
+    "shapeActivationDelegationSeen",
+    "shapeActivationSurfaceClean",
     "pluginLoaded",
     "sisyphusProviderActive",
-    "sessionLogFound",
+    "<session>",
     "readControlIsNotATargetTool",
     "firstTargetResultCarriesReminder",
     "reminderInjectedExactlyMaxRemindersTimes",
@@ -489,61 +461,27 @@
     "postDelegationTargetResultSuppressed": true,
     "readControlIsNotATargetTool": true,
     "reminderInjectedExactlyMaxRemindersTimes": true,
-    "sessionLogFound": true,
+    "shapeActivationDelegationSeen": true,
+    "shapeActivationSurfaceClean": true,
     "sisyphusProviderActive": true,
     "turnCompleted": true
    },
-   "failed": []
+   "failed": [],
+   "name": "agent-usage-reminder-appended",
+   "result": "PASS"
   },
   {
-   "name": "task-resume-info-appended",
-   "result": "PASS",
    "assertions": [
     "pluginLoaded",
     "sisyphusProviderActive",
-    "sessionLogFound",
-    "continuableRenderObserved",
-    "continuableResultCarriesResumeHint",
-    "hintCarriesNoOmoSignature",
-    "foregroundControlUnchanged",
-    "delegationsRanInOneBatch",
-    "hintAppendedExactlyOnce",
-    "mockSawTheDelegationAndTheSummary",
-    "turnCompleted",
-    "composedLlmWiringPresent",
-    "composedStderrNoPatchWarnings"
-   ],
-   "checks": {
-    "composedLlmWiringPresent": true,
-    "composedStderrNoPatchWarnings": true,
-    "continuableRenderObserved": true,
-    "continuableResultCarriesResumeHint": true,
-    "delegationsRanInOneBatch": true,
-    "foregroundControlUnchanged": true,
-    "hintAppendedExactlyOnce": true,
-    "hintCarriesNoOmoSignature": true,
-    "mockSawTheDelegationAndTheSummary": true,
-    "pluginLoaded": true,
-    "sessionLogFound": true,
-    "sisyphusProviderActive": true,
-    "turnCompleted": true
-   },
-   "failed": []
-  },
-  {
-   "name": "webfetch-private-target-unprobed",
-   "result": "PASS",
-   "assertions": [
-    "pluginLoaded",
-    "sisyphusProviderActive",
-    "sessionLogFound",
+    "<session>",
     "webFetchBatchDispatched",
     "privateFixtureNeverProbed",
-    "triggerReachedTheNativeAddressPolicy",
-    "triggerCarriesNoGuardMarker",
-    "controlReachedTheNativeAddressPolicy",
-    "controlCarriesNoGuardMarker",
-    "guardNeverSpoke",
+    "triggerDeniedByPluginGuard",
+    "triggerDenyNamesTheNonPublicTarget",
+    "controlDeniedByPluginGuard",
+    "controlDenyNamesTheNonPublicTarget",
+    "guardDeniedExactlyTheTwoCalls",
     "mockSawTheBatchAndTheSummary",
     "turnCompleted",
     "composedLlmWiringPresent",
@@ -552,28 +490,27 @@
    "checks": {
     "composedLlmWiringPresent": true,
     "composedStderrNoPatchWarnings": true,
-    "controlCarriesNoGuardMarker": true,
-    "controlReachedTheNativeAddressPolicy": true,
-    "guardNeverSpoke": true,
+    "controlDeniedByPluginGuard": true,
+    "controlDenyNamesTheNonPublicTarget": true,
+    "guardDeniedExactlyTheTwoCalls": true,
     "mockSawTheBatchAndTheSummary": true,
     "pluginLoaded": true,
     "privateFixtureNeverProbed": true,
-    "sessionLogFound": true,
     "sisyphusProviderActive": true,
-    "triggerCarriesNoGuardMarker": true,
-    "triggerReachedTheNativeAddressPolicy": true,
+    "triggerDeniedByPluginGuard": true,
+    "triggerDenyNamesTheNonPublicTarget": true,
     "turnCompleted": true,
     "webFetchBatchDispatched": true
    },
-   "failed": []
+   "failed": [],
+   "name": "webfetch-private-target-unprobed",
+   "result": "PASS"
   },
   {
-   "name": "prometheus-md-only-denied",
-   "result": "PASS",
    "assertions": [
     "pluginLoaded",
     "sisyphusProviderActive",
-    "sessionLogFound",
+    "<session>",
     "childSessionObserved",
     "prometheusPersonaObservable",
     "nonMdWriteDeniedByTheGate",
@@ -590,7 +527,6 @@
    ],
    "checks": {
     "bothTurnsCompleted": true,
-    "childSessionObserved": true,
     "composedLlmWiringPresent": true,
     "composedStderrNoPatchWarnings": true,
     "conductorWriteNotAffected": true,
@@ -602,19 +538,18 @@
     "plansWriteAllowed": true,
     "pluginLoaded": true,
     "prometheusPersonaObservable": true,
-    "sessionLogFound": true,
     "sisyphusProviderActive": true,
     "workflowReminderAppended": true
    },
-   "failed": []
+   "failed": [],
+   "name": "prometheus-md-only-denied",
+   "result": "PASS"
   },
   {
-   "name": "ulw-execute-activated",
-   "result": "PASS",
    "assertions": [
     "pluginLoaded",
     "sisyphusProviderActive",
-    "sessionLogFound",
+    "<session>",
     "delegationBatchDispatched",
     "twoChildrenObserved",
     "atlasPersonaObservable",
@@ -646,20 +581,19 @@
     "notepadFooterRewritten": true,
     "notepadScaffoldLanded": true,
     "pluginLoaded": true,
-    "sessionLogFound": true,
     "sisyphusProviderActive": true,
     "turnCompleted": true,
     "twoChildrenObserved": true
    },
-   "failed": []
+   "failed": [],
+   "name": "ulw-execute-activated",
+   "result": "PASS"
   },
   {
-   "name": "ulw-execute-no-intent",
-   "result": "PASS",
    "assertions": [
     "pluginLoaded",
     "sisyphusProviderActive",
-    "sessionLogFound",
+    "<session>",
     "oneChildObserved",
     "atlasPersonaObservable",
     "workIntentTaskRecorded",
@@ -681,24 +615,22 @@
     "mockSawTheDelegation": true,
     "noInjectionWithoutWorkIntent": true,
     "noPlanSelectionSideEffect": true,
-    "noWorkSessionRegistered": true,
     "oneChildObserved": true,
     "planFileUntouched": true,
     "pluginLoaded": true,
-    "sessionLogFound": true,
     "sisyphusProviderActive": true,
     "turnCompleted": true,
     "workIntentTaskRecorded": true
    },
-   "failed": []
+   "failed": [],
+   "name": "ulw-execute-no-intent",
+   "result": "PASS"
   },
   {
-   "name": "ulw-execute-command-activates-atlas",
-   "result": "PASS",
    "assertions": [
     "pluginLoaded",
     "sisyphusProviderActive",
-    "sessionLogFound",
+    "<session>",
     "ulwExecuteRegisteredInBootLog",
     "commandAdmittedTwice",
     "commandRunsRecordedWithArgsAndUserSource",
@@ -707,7 +639,7 @@
     "instructionFrameAndThreeLayersAreIntact",
     "atlasContextInjectionSurvivedS12",
     "instructionCarriesBothR10Markers",
-    "sessionContextSubstitutedInTheInstruction",
+    "<session>",
     "instructionReachedTheConductorModelRequest",
     "atlasDelegationTaskCarriesTheTemplateMarker",
     "triggerChildIsTheAtlasRow",
@@ -730,7 +662,6 @@
     "atlasDelegationTaskCarriesTheTemplateMarker": true,
     "atlasLaneMadeMoreThanOneRequest": true,
     "commandAdmittedTwice": true,
-    "commandDoneNamesThisSessionAndThePayload": true,
     "commandRunsRecordedWithArgsAndUserSource": true,
     "composedLlmWiringPresent": true,
     "composedStderrNoPatchWarnings": true,
@@ -738,7 +669,6 @@
     "injectedContextReachedTheAtlasChild": true,
     "injectionReachedTheAtlasModelRequest": true,
     "injectionSourceContract": true,
-    "instructionCarriedIntoTheConductorSession": true,
     "instructionCarriesBothR10Markers": true,
     "instructionFrameAndThreeLayersAreIntact": true,
     "instructionReachedTheConductorModelRequest": true,
@@ -748,19 +678,18 @@
     "notepadScaffoldLanded": true,
     "pluginLoaded": true,
     "secondCommandInjectedNothingNew": true,
-    "sessionContextSubstitutedInTheInstruction": true,
-    "sessionLogFound": true,
     "sisyphusProviderActive": true,
     "triggerChildIsTheAtlasRow": true,
-    "turnCompleted": true,
-    "ulwExecuteRegisteredInBootLog": true
+    "turnCompleted": true
    },
-   "failed": []
+   "failed": [],
+   "name": "ulw-execute-command-activates-atlas",
+   "result": "PASS"
   },
   {
-   "name": "explore-write-denied",
-   "result": "PASS",
    "assertions": [
+    "shapeActivationDelegationSeen",
+    "shapeActivationSurfaceClean",
     "pluginLoaded",
     "sisyphusProviderActive",
     "exploreProviderActive",
@@ -777,23 +706,25 @@
    "checks": {
     "childAdvertisedToolsExcludeWriteEdit": true,
     "childOutcomeReturnedAndParentClosed": true,
-    "childSessionLogFound": true,
     "composedLlmWiringPresent": true,
     "composedStderrNoPatchWarnings": true,
     "exploreProviderActive": true,
     "mockSawExpectedRequestCounts": true,
-    "parentSessionLogFound": true,
     "pluginLoaded": true,
+    "shapeActivationDelegationSeen": true,
+    "shapeActivationSurfaceClean": true,
     "sisyphusProviderActive": true,
     "writeAttemptRejectedWithUnknownTool": true,
     "writeTargetAbsentOnDisk": true
    },
-   "failed": []
+   "failed": [],
+   "name": "explore-write-denied",
+   "result": "PASS"
   },
   {
-   "name": "explore-nested-delegation-denied",
-   "result": "PASS",
    "assertions": [
+    "shapeActivationDelegationSeen",
+    "shapeActivationSurfaceClean",
     "pluginLoaded",
     "sisyphusProviderActive",
     "exploreProviderActive",
@@ -809,24 +740,25 @@
    ],
    "checks": {
     "childOutcomeReturnedAndParentClosed": true,
-    "childSessionLogFound": true,
     "composedLlmWiringPresent": true,
     "composedStderrNoPatchWarnings": true,
     "delegationToolAbsentFromChild": true,
     "exploreProviderActive": true,
     "mockSawExpectedRequestCounts": true,
     "nestedDelegationRejectedWithUnknownTool": true,
-    "noGrandchildSessionCreated": true,
-    "parentSessionLogFound": true,
     "pluginLoaded": true,
+    "shapeActivationDelegationSeen": true,
+    "shapeActivationSurfaceClean": true,
     "sisyphusProviderActive": true
    },
-   "failed": []
+   "failed": [],
+   "name": "explore-nested-delegation-denied",
+   "result": "PASS"
   },
   {
-   "name": "roster-parade",
-   "result": "PASS",
    "assertions": [
+    "shapeActivationDelegationSeen",
+    "shapeActivationSurfaceClean",
     "pluginLoaded",
     "everyRouteProviderActive",
     "parentSessionLogFound",
@@ -840,8 +772,10 @@
     "allRealCatalogPairsExercised",
     "everyMockRequestOnConfiguredModel",
     "mockSawExpectedRequestCounts",
+    "rc2ActiveChildCapacityContract",
     "everyChildNoteReturnedToConductor",
     "allChildNotesEnteredConductorContext",
+    "rosterParadeSettleReached",
     "conductorSummarized",
     "routePairDistinct",
     "hardBlocksInjectionObservedInNewAgent",
@@ -852,7 +786,6 @@
    "checks": {
     "allChildNotesEnteredConductorContext": true,
     "allRealCatalogPairsExercised": true,
-    "allTenChildSessionsRan": true,
     "allTenDelegationCallsDispatchedInOneStep": true,
     "allTenDelegationsInOneMessage": true,
     "composedLlmWiringPresent": true,
@@ -867,17 +800,22 @@
     "hardBlocksInjectionObservedInNewAgent": true,
     "mockRoleMarkersLandedInCorrectRows": true,
     "mockSawExpectedRequestCounts": true,
-    "parentSessionLogFound": true,
     "pluginLoaded": true,
+    "rc2ActiveChildCapacityContract": true,
+    "rosterParadeSettleReached": true,
     "routePairDistinct": true,
+    "shapeActivationDelegationSeen": true,
+    "shapeActivationSurfaceClean": true,
     "userQuestionRecorded": true
    },
-   "failed": []
+   "failed": [],
+   "name": "roster-parade",
+   "result": "PASS"
   },
   {
-   "name": "plan-reviewer-write-denied",
-   "result": "PASS",
    "assertions": [
+    "shapeActivationDelegationSeen",
+    "shapeActivationSurfaceClean",
     "pluginLoaded",
     "sisyphusProviderActive",
     "childSeatProviderActive",
@@ -901,22 +839,24 @@
     "childRanOnItsConfiguredSeat": true,
     "childSeatDiffersFromConductorSeat": true,
     "childSeatProviderActive": true,
-    "childSessionLogFound": true,
     "composedLlmWiringPresent": true,
     "composedStderrNoPatchWarnings": true,
     "mockSawExpectedRequestCounts": true,
-    "parentSessionLogFound": true,
     "pluginLoaded": true,
+    "shapeActivationDelegationSeen": true,
+    "shapeActivationSurfaceClean": true,
     "sisyphusProviderActive": true,
     "writeAttemptRejectedWithUnknownTool": true,
     "writeTargetAbsentOnDisk": true
    },
-   "failed": []
+   "failed": [],
+   "name": "plan-reviewer-write-denied",
+   "result": "PASS"
   },
   {
-   "name": "atlas-nested-delegation",
-   "result": "PASS",
    "assertions": [
+    "shapeActivationDelegationSeen",
+    "shapeActivationSurfaceClean",
     "pluginLoaded",
     "everyRouteProviderActive",
     "parentSessionLogFound",
@@ -941,7 +881,6 @@
    ],
    "checks": {
     "atlasAdvertisesAllDelegationTools": true,
-    "atlasChildSessionLogFound": true,
     "atlasExploreCallReturnedFindings": true,
     "atlasRanOnItsConfiguredSeat": true,
     "atlasReportReachedConductorModel": true,
@@ -955,23 +894,23 @@
     "grandchildFindingsReachedAtlasModel": true,
     "grandchildPersonaAndScriptObserved": true,
     "grandchildRanOnExploreSeat": true,
-    "grandchildSessionRan": true,
     "mockSawExpectedRequestCounts": true,
-    "parentSessionLogFound": true,
     "pluginLoaded": true,
     "readOnlyGrandchildLacksMutationAndDelegationTools": true,
+    "shapeActivationDelegationSeen": true,
+    "shapeActivationSurfaceClean": true,
     "userQuestionRecorded": true
    },
-   "failed": []
+   "failed": [],
+   "name": "atlas-nested-delegation",
+   "result": "PASS"
   },
   {
-   "name": "skills-catalog-visible",
-   "result": "PASS",
    "assertions": [
     "pluginLoaded",
     "skillsMarkerPresent",
     "sisyphusProviderActive",
-    "sessionLogFound",
+    "<session>",
     "catalogCoversEveryVendoredSkill",
     "catalogHasNoPrefixedForm",
     "skillToolReturnedBody",
@@ -992,8 +931,6 @@
     "composedStderrNoPatchWarnings": true,
     "mockSawBothSkillSteps": true,
     "pluginLoaded": true,
-    "referencedFileReadableViaPath": true,
-    "sessionLogFound": true,
     "sisyphusProviderActive": true,
     "skillToolBodyMatchesVendoredFile": true,
     "skillToolReturnedBody": true,
@@ -1001,15 +938,50 @@
     "turnCompleted": true,
     "unknownSkillNameRefused": true
    },
-   "failed": []
+   "detail": {
+    "catalogExtras": [
+     "office",
+     "office-docx",
+     "office-pptx",
+     "office-xlsx"
+    ],
+    "catalogSkillNames": [
+     "ast-grep",
+     "coding-agent-sessions",
+     "data-scientist",
+     "debugging",
+     "frontend",
+     "git-master",
+     "hyperplan",
+     "init-deep",
+     "lsp-setup",
+     "office",
+     "office-docx",
+     "office-pptx",
+     "office-xlsx",
+     "programming",
+     "refactor",
+     "remove-ai-slops",
+     "review-work",
+     "ultimate-browsing",
+     "ultrawork",
+     "ulw-execute",
+     "ulw-plan",
+     "ulw-research",
+     "visual-qa"
+    ],
+    "skillsMarker": "[omo-commands] skills: 19/19 registered (runtime, vendor path)",
+    "vendoredSkillCount": 19
+   },
+   "failed": [],
+   "name": "skills-catalog-visible",
+   "result": "PASS"
   },
   {
-   "name": "ultrawork-keyword-injected",
-   "result": "PASS",
    "assertions": [
     "pluginLoaded",
     "sisyphusProviderActive",
-    "sessionLogFound",
+    "<session>",
     "singleInboxSplice",
     "singleHistoryClaim",
     "injectionIsFullUserMessage",
@@ -1055,7 +1027,6 @@
     "secondKeywordTurnRan": true,
     "secondTurnArmedAgain": true,
     "secondTurnPromptLanded": true,
-    "sessionLogFound": true,
     "singleHistoryClaim": true,
     "singleInboxSplice": true,
     "sisyphusProviderActive": true,
@@ -1064,17 +1035,54 @@
     "turnOneArmedOnce": true,
     "vendorBodyReachesModelOnWire": true
    },
-   "failed": []
+   "detail": {
+    "banner": "ULTRAWORK MODE ENABLED!",
+    "bannerRequestIndex": 1,
+    "bodyRequestIndex": 1,
+    "carrierCount": 4,
+    "carrierSeqsByProjection": {
+     "history-claim": [
+      25,
+      45
+     ],
+     "inbox-splice": [
+      6,
+      33
+     ]
+    },
+    "claimCount": 2,
+    "expectedTextLength": 32067,
+    "firstTurnClaimSeqs": [
+     25
+    ],
+    "followupPromptSeq": 35,
+    "followupSummarySeq": 47,
+    "injectedTextLength": 32067,
+    "injectionId": "<uuid>",
+    "injectionSource": {
+     "form": "instructions",
+     "kind": "omo-keyword-detector",
+     "plugin": "omo-hooks"
+    },
+    "keywordType": "ultrawork",
+    "secondTurnClaimSeqs": [
+     45
+    ],
+    "sisyphusRequestCount": 4,
+    "spliceCount": 2,
+    "turnCount": 2
+   },
+   "failed": [],
+   "name": "ultrawork-keyword-injected",
+   "result": "PASS"
   },
   {
-   "name": "keyword-negative-controls",
-   "result": "PASS",
    "assertions": [
     "pluginLoaded",
     "keywordDetectorRegisteredOnPreStep",
     "keywordDetectorRegistrationDidNotFail",
     "sisyphusProviderActive",
-    "sessionLogFound",
+    "<session>",
     "allThreeControlPromptsDelivered",
     "mockSawThreeControlTurns",
     "threeTurnsCompleted",
@@ -1106,22 +1114,32 @@
     "mockSawThreeControlTurns": true,
     "noForeignPluginCarriedKeywordText": true,
     "noKeywordBannerOnTheWire": true,
-    "noKeywordBodyInTheLog": true,
     "noKeywordInjectedUserMessage": true,
     "pluginLoaded": true,
-    "sessionLogFound": true,
     "sisyphusProviderActive": true,
     "threeTurnsCompleted": true
    },
-   "failed": []
+   "detail": {
+    "commandDoneCount": 1,
+    "commandFrameCarrierCount": 1,
+    "commandKeywordCarrierCount": 0,
+    "commandRunCount": 1,
+    "foreignCarriersWithKeywordText": 0,
+    "keywordCarrierCount": 0,
+    "otherInjectionSourceCount": 4,
+    "sisyphusRequestCount": 4,
+    "turnCount": 4,
+    "userMessageCount": 8
+   },
+   "failed": [],
+   "name": "keyword-negative-controls",
+   "result": "PASS"
   },
   {
-   "name": "hyperplan-keyword-injected",
-   "result": "PASS",
    "assertions": [
     "pluginLoaded",
     "sisyphusProviderActive",
-    "sessionLogFound",
+    "<session>",
     "singleInboxSplice",
     "singleHistoryClaim",
     "injectionIsFullUserMessage",
@@ -1152,7 +1170,6 @@
     "injectionTextMatchesPluginBuild": true,
     "mockSawTheExpectedSteps": true,
     "pluginLoaded": true,
-    "sessionLogFound": true,
     "singleHistoryClaim": true,
     "singleInboxSplice": true,
     "sisyphusProviderActive": true,
@@ -1160,15 +1177,32 @@
     "turnCompleted": true,
     "vendorBodyReachesModelOnWire": true
    },
-   "failed": []
+   "detail": {
+    "banner": "HYPERPLAN MODE ENABLED!",
+    "bannerRequestIndex": 1,
+    "bodyRequestIndex": 1,
+    "claimCount": 1,
+    "expectedTextLength": 30054,
+    "injectedTextLength": 30054,
+    "injectionId": "<uuid>",
+    "injectionSource": {
+     "form": "instructions",
+     "kind": "omo-keyword-detector",
+     "plugin": "omo-hooks"
+    },
+    "keywordType": "hyperplan",
+    "sisyphusRequestCount": 2,
+    "spliceCount": 1
+   },
+   "failed": [],
+   "name": "hyperplan-keyword-injected",
+   "result": "PASS"
   },
   {
-   "name": "combo-keyword-injected",
-   "result": "PASS",
    "assertions": [
     "pluginLoaded",
     "sisyphusProviderActive",
-    "sessionLogFound",
+    "<session>",
     "singleInboxSplice",
     "singleHistoryClaim",
     "injectionIsFullUserMessage",
@@ -1213,7 +1247,6 @@
     "noStandaloneHyperplanBodyOnTheWire": true,
     "noStandaloneHyperplanInstructionOnTheWire": true,
     "pluginLoaded": true,
-    "sessionLogFound": true,
     "singleHistoryClaim": true,
     "singleInboxSplice": true,
     "sisyphusProviderActive": true,
@@ -1221,15 +1254,34 @@
     "turnCompleted": true,
     "vendorBodyReachesModelOnWire": true
    },
-   "failed": []
+   "detail": {
+    "banner": "HYPERPLAN ULTRAWORK MODE ENABLED!",
+    "bannerRequestIndex": 1,
+    "bodyRequestIndex": 1,
+    "claimCount": 1,
+    "comboWrapperFirstLine": "<hyperplan-ultrawork-mode>\n**MANDATORY**: Say \"HYPERPLAN ULTRAWORK MODE ENABLED!\" exactly once as your first response. Do NOT say the standalone \"ULTRAWORK MODE ENABLED!\" or \"HYPERPLAN MODE ENABLED!\" banners.",
+    "expectedTextLength": 32564,
+    "injectedTextLength": 32564,
+    "injectionId": "<uuid>",
+    "injectionSource": {
+     "form": "instructions",
+     "kind": "omo-keyword-detector",
+     "plugin": "omo-hooks"
+    },
+    "keywordType": "hyperplan-ultrawork",
+    "sisyphusRequestCount": 2,
+    "spliceCount": 1,
+    "ultraworkTagPairCount": 1
+   },
+   "failed": [],
+   "name": "combo-keyword-injected",
+   "result": "PASS"
   },
   {
-   "name": "team-keyword-mode",
-   "result": "PASS",
    "assertions": [
     "pluginLoaded",
     "sisyphusProviderActive",
-    "sessionLogFound",
+    "<session>",
     "teamKindTripwired",
     "singleTeamInboxSplice",
     "singleTeamHistoryClaim",
@@ -1241,6 +1293,12 @@
     "teamBodyAbsentFromFirstRequest",
     "stepToolCallExecuted",
     "leadTurnsCompleted",
+    "armTurnCarriesItsOwnCompletedTurn",
+    "pasteTurnCarriesItsOwnCompletedTurn",
+    "controlTurnCarriesItsOwnCompletedTurn",
+    "businessTurnsStrictlyIncreasing",
+    "extraCompletedTurnIsInertNoticeWake",
+    "promptParksReachedBeforeNextPrompt",
     "pasteTurnCarriedTheInjectedBody",
     "controlTurnRan",
     "childSessionRanWithTeamText",
@@ -1249,19 +1307,22 @@
     "composedStderrNoPatchWarnings"
    ],
    "checks": {
+    "armTurnCarriesItsOwnCompletedTurn": true,
     "bothProjectionsShareOneId": true,
-    "childSessionNotReleasedForTeam": true,
-    "childSessionRanWithTeamText": true,
+    "businessTurnsStrictlyIncreasing": true,
     "composedLlmWiringPresent": true,
     "composedStderrNoPatchWarnings": true,
+    "controlTurnCarriesItsOwnCompletedTurn": true,
     "controlTurnRan": true,
+    "extraCompletedTurnIsInertNoticeWake": true,
     "injectionIdIsUuid": true,
     "injectionIsFullTeamUserMessage": true,
     "injectionTextIsVerbatimVendorText": true,
     "leadTurnsCompleted": true,
     "pasteTurnCarriedTheInjectedBody": true,
+    "pasteTurnCarriesItsOwnCompletedTurn": true,
     "pluginLoaded": true,
-    "sessionLogFound": true,
+    "promptParksReachedBeforeNextPrompt": true,
     "singleTeamHistoryClaim": true,
     "singleTeamInboxSplice": true,
     "sisyphusProviderActive": true,
@@ -1270,11 +1331,113 @@
     "teamBodyReachesModelOnWire": true,
     "teamKindTripwired": true
    },
-   "failed": []
+   "detail": {
+    "anchorRequestIndex": 1,
+    "businessTurns": [
+     {
+      "label": "arm",
+      "summaryOccurrences": 1,
+      "turnNumber": 1
+     },
+     {
+      "label": "paste",
+      "summaryOccurrences": 1,
+      "turnNumber": 2
+     },
+     {
+      "label": "control",
+      "summaryOccurrences": 1,
+      "turnNumber": 3
+     }
+    ],
+    "childCarrierCount": 0,
+    "claimCount": 1,
+    "completedTurns": [
+     1,
+     2,
+     3
+    ],
+    "expectedTextLength": 1720,
+    "extraCompletedTurns": [],
+    "injectedTextLength": 1720,
+    "injectionId": "<uuid>",
+    "injectionSource": {
+     "form": "instructions",
+     "kind": "omo-team-keyword",
+     "plugin": "omo-hooks"
+    },
+    "noticeTurns": [
+     2
+    ],
+    "promptParks": [
+     {
+      "note": "arm turn: its own summary durable AND its turn/end closed, before the paste prompt",
+      "reached": true
+     },
+     {
+      "note": "paste turn: its own summary durable AND its turn/end closed, before the control prompt",
+      "reached": true
+     },
+     {
+      "note": "control turn: its own summary durable AND its turn/end closed, before the settle",
+      "reached": true
+     }
+    ],
+    "sisyphusRequestCount": 6,
+    "spliceCount": 1
+   },
+   "failed": [],
+   "name": "team-keyword-mode",
+   "result": "PASS"
   },
   {
+   "assertions": [
+    "pluginLoaded",
+    "commandRegisteredInBootLog",
+    "commandAdmissionMatched",
+    "commandRunRecordedWithArgsAndUserSource",
+    "commandDonePairedAndSucceeded",
+    "injectedCarrierClaimedAfterCommandDone",
+    "doneTextDescribesInjectedPayload",
+    "doneSessionClauseMatchesTheCarrier",
+    "injectedInstructionCarriedAsUserMessage",
+    "injectedInstructionFrameIsUpstreamShape",
+    "injectedInstructionBodyIsTheTemplateBody",
+    "injectedInstructionReachedFirstModelRequest",
+    "modelFollowedTemplateOutputFormat",
+    "commandTurnCompleted",
+    "controlUnknownLineAdmittedNothing",
+    "controlUnknownLineFellBackToPrompt",
+    "controlTurnCompleted",
+    "mockSawExpectedRequestCount",
+    "composedLlmWiringPresent",
+    "composedStderrNoPatchWarnings"
+   ],
+   "checks": {
+    "commandAdmissionMatched": true,
+    "commandDonePairedAndSucceeded": true,
+    "commandRunRecordedWithArgsAndUserSource": true,
+    "commandTurnCompleted": true,
+    "composedLlmWiringPresent": true,
+    "composedStderrNoPatchWarnings": true,
+    "controlTurnCompleted": true,
+    "controlUnknownLineAdmittedNothing": true,
+    "controlUnknownLineFellBackToPrompt": true,
+    "doneTextDescribesInjectedPayload": true,
+    "injectedCarrierClaimedAfterCommandDone": true,
+    "injectedInstructionBodyIsTheTemplateBody": true,
+    "injectedInstructionCarriedAsUserMessage": true,
+    "injectedInstructionFrameIsUpstreamShape": true,
+    "injectedInstructionReachedFirstModelRequest": true,
+    "mockSawExpectedRequestCount": true,
+    "modelFollowedTemplateOutputFormat": true,
+    "pluginLoaded": true
+   },
+   "failed": [],
    "name": "handoff-summary-driven",
-   "result": "PASS",
+   "result": "PASS"
+  },
+  {
    "assertions": [
     "pluginLoaded",
     "commandRegisteredInBootLog",
@@ -1300,7 +1463,6 @@
    "checks": {
     "commandAdmissionMatched": true,
     "commandDonePairedAndSucceeded": true,
-    "commandRegisteredInBootLog": true,
     "commandRunRecordedWithArgsAndUserSource": true,
     "commandTurnCompleted": true,
     "composedLlmWiringPresent": true,
@@ -1308,7 +1470,6 @@
     "controlTurnCompleted": true,
     "controlUnknownLineAdmittedNothing": true,
     "controlUnknownLineFellBackToPrompt": true,
-    "doneSessionClauseMatchesTheCarrier": true,
     "doneTextDescribesInjectedPayload": true,
     "injectedCarrierClaimedAfterCommandDone": true,
     "injectedInstructionBodyIsTheTemplateBody": true,
@@ -1319,64 +1480,15 @@
     "modelFollowedTemplateOutputFormat": true,
     "pluginLoaded": true
    },
-   "failed": []
-  },
-  {
+   "failed": [],
    "name": "remove-ai-slops-driven",
-   "result": "PASS",
-   "assertions": [
-    "pluginLoaded",
-    "commandRegisteredInBootLog",
-    "commandAdmissionMatched",
-    "commandRunRecordedWithArgsAndUserSource",
-    "commandDonePairedAndSucceeded",
-    "injectedCarrierClaimedAfterCommandDone",
-    "doneTextDescribesInjectedPayload",
-    "doneSessionClauseMatchesTheCarrier",
-    "injectedInstructionCarriedAsUserMessage",
-    "injectedInstructionFrameIsUpstreamShape",
-    "injectedInstructionBodyIsTheTemplateBody",
-    "injectedInstructionReachedFirstModelRequest",
-    "modelFollowedTemplateOutputFormat",
-    "commandTurnCompleted",
-    "controlUnknownLineAdmittedNothing",
-    "controlUnknownLineFellBackToPrompt",
-    "controlTurnCompleted",
-    "mockSawExpectedRequestCount",
-    "composedLlmWiringPresent",
-    "composedStderrNoPatchWarnings"
-   ],
-   "checks": {
-    "commandAdmissionMatched": true,
-    "commandDonePairedAndSucceeded": true,
-    "commandRegisteredInBootLog": true,
-    "commandRunRecordedWithArgsAndUserSource": true,
-    "commandTurnCompleted": true,
-    "composedLlmWiringPresent": true,
-    "composedStderrNoPatchWarnings": true,
-    "controlTurnCompleted": true,
-    "controlUnknownLineAdmittedNothing": true,
-    "controlUnknownLineFellBackToPrompt": true,
-    "doneSessionClauseMatchesTheCarrier": true,
-    "doneTextDescribesInjectedPayload": true,
-    "injectedCarrierClaimedAfterCommandDone": true,
-    "injectedInstructionBodyIsTheTemplateBody": true,
-    "injectedInstructionCarriedAsUserMessage": true,
-    "injectedInstructionFrameIsUpstreamShape": true,
-    "injectedInstructionReachedFirstModelRequest": true,
-    "mockSawExpectedRequestCount": true,
-    "modelFollowedTemplateOutputFormat": true,
-    "pluginLoaded": true
-   },
-   "failed": []
+   "result": "PASS"
   },
   {
-   "name": "stop-continuation-halts-todo",
-   "result": "PASS",
    "assertions": [
     "pluginLoaded",
     "sisyphusProviderActive",
-    "sessionLogFound",
+    "<session>",
     "stopContinuationRegisteredInBootLog",
     "routeHeaderMatchesSisyphus",
     "preStopContinuationHappenedTwice",
@@ -1430,22 +1542,18 @@
     "preStopContinuationTextIsVerbatimListenerText": true,
     "routeHeaderMatchesSisyphus": true,
     "secondStopIsIdempotent": true,
-    "sessionLogFound": true,
     "sisyphusProviderActive": true,
     "stopCommandAdmittedThreeTimes": true,
-    "stopCommandDoneNamesThisSession": true,
     "stopCommandDonesPairedAndSucceeded": true,
     "stopCommandRunsRecordedWithArgsAndUserSource": true,
-    "stopContinuationRegisteredInBootLog": true,
-    "stopGuardLoggedForThisSession": true,
     "stopIdempotenceLeavesExactlyOneStopPerCall": true,
     "thirdStopPausedTheActiveGoal": true
    },
-   "failed": []
+   "failed": [],
+   "name": "stop-continuation-halts-todo",
+   "result": "PASS"
   },
   {
-   "name": "hyperplan-degraded-noted",
-   "result": "PASS",
    "assertions": [
     "pluginLoaded",
     "commandRegisteredInBootLog",
@@ -1456,23 +1564,25 @@
     "bareFrameCarrierArrived",
     "firstLineCarriedTheRequestAsArgs",
     "secondLineCarriedNoArgs",
-    "degradedGuidanceReachedTheModel",
-    "rosterContractReachedTheModel",
+    "fullRingGuidanceReachedTheModel",
+    "carrierSpellingSplitReachedTheModel",
+    "fullRosterContractReachedTheModel",
     "rosterSeatsNamedInTheModelText",
+    "fiveValueStatusVocabularyReachedTheModel",
     "modelFacingBodyIsDeadLinkFree",
     "deadLinkRuleIsDiscriminating",
     "commandBodyRejectsInvertedFrameTags",
-    "degradedModeAnnouncedInTheFrame",
-    "degradedSuffixOnTheFrameDescriptionLine",
+    "fullRingAnnouncedInTheFrame",
+    "fullRingSuffixOnTheFrameDescriptionLine",
     "upstreamSentenceKeptVerbatimAheadOfTheSuffix",
     "skillLoadedByNameWithDshCallForm",
     "sevenPhaseWordingPreserved",
     "userRequestRodeTheFrameVerbatim",
     "bareFrameOmitsUserArgumentsLine",
     "firstFrameCarriesUserArgumentsLine",
-    "bareTurnAlsoCarriesTheDegradedGuidance",
-    "modelDeclaredDegradedModeOutLoud",
-    "controlTurnAlsoDeclaredDegradedMode",
+    "bareTurnAlsoCarriesTheFullRingGuidance",
+    "modelDeclaredFullRingOutLoud",
+    "controlTurnAlsoDeclaredFullRing",
     "bothTurnsCompleted",
     "eachFrameReachedAModelRequest",
     "composedLlmWiringPresent",
@@ -1481,28 +1591,29 @@
    "checks": {
     "bareFrameCarrierArrived": true,
     "bareFrameOmitsUserArgumentsLine": true,
-    "bareTurnAlsoCarriesTheDegradedGuidance": true,
+    "bareTurnAlsoCarriesTheFullRingGuidance": true,
     "bothLinesAdmittedAsCommands": true,
     "bothTurnsCompleted": true,
+    "carrierSpellingSplitReachedTheModel": true,
     "commandBodyRejectsInvertedFrameTags": true,
-    "commandRegisteredInBootLog": true,
     "composedLlmWiringPresent": true,
     "composedStderrNoPatchWarnings": true,
-    "controlTurnAlsoDeclaredDegradedMode": true,
+    "controlTurnAlsoDeclaredFullRing": true,
     "deadLinkRuleIsDiscriminating": true,
-    "degradedGuidanceReachedTheModel": true,
-    "degradedModeAnnouncedInTheFrame": true,
-    "degradedSuffixOnTheFrameDescriptionLine": true,
     "eachFrameReachedAModelRequest": true,
     "exactlyTwoFramesArrived": true,
     "firstFrameCarrierArrived": true,
     "firstFrameCarriesUserArgumentsLine": true,
     "firstLineCarriedTheRequestAsArgs": true,
+    "fiveValueStatusVocabularyReachedTheModel": true,
+    "fullRingAnnouncedInTheFrame": true,
+    "fullRingGuidanceReachedTheModel": true,
+    "fullRingSuffixOnTheFrameDescriptionLine": true,
+    "fullRosterContractReachedTheModel": true,
     "lifecyclePairPerLine": true,
-    "modelDeclaredDegradedModeOutLoud": true,
+    "modelDeclaredFullRingOutLoud": true,
     "modelFacingBodyIsDeadLinkFree": true,
     "pluginLoaded": true,
-    "rosterContractReachedTheModel": true,
     "rosterSeatsNamedInTheModelText": true,
     "secondLineCarriedNoArgs": true,
     "sevenPhaseWordingPreserved": true,
@@ -1510,11 +1621,11 @@
     "upstreamSentenceKeptVerbatimAheadOfTheSuffix": true,
     "userRequestRodeTheFrameVerbatim": true
    },
-   "failed": []
+   "failed": [],
+   "name": "hyperplan-team-mode-full-ring",
+   "result": "PASS"
   },
   {
-   "name": "ulw-plan-loads-prometheus-skill",
-   "result": "PASS",
    "assertions": [
     "pluginLoaded",
     "ulwPlanWasNotAdmittedAsACommand",
@@ -1557,16 +1668,16 @@
     "userRequestAndInjectionCoexistInOneStep": true,
     "userRequestRodeTheFirstStep": true
    },
-   "failed": []
+   "failed": [],
+   "name": "ulw-plan-loads-prometheus-skill",
+   "result": "PASS"
   },
   {
-   "name": "team-create-and-message",
-   "result": "PASS",
    "assertions": [
     "pluginLoaded",
     "teamSurfaceRegisteredAtBoot",
     "teamMessageSurfaceRegisteredAtBoot",
-    "bootCensusFourteenOfTwentyFour",
+    "bootCensusTwentyTwoOfTwentyFour",
     "leadCalledTeamCreate",
     "teamCreateResultCarriesTeamRunId",
     "teamCreateResultNotAnError",
@@ -1588,7 +1699,7 @@
     "membersIdleBeforeMessaging",
     "membersAdvertisedTeamSendMessage",
     "briefingCarriesLiveTeamRunId",
-    "leadCalledTeamSendMessageThreeTimes",
+    "leadCalledTeamSendMessageFourTimes",
     "leadSendResultsAllDeliveredOrDedup",
     "analystReceivedLeadFrame",
     "builderReceivedLeadFrame",
@@ -1604,6 +1715,17 @@
     "deliveryEventPairBuilder",
     "sameIdResendDeduplicated",
     "analystFrameDeliveredExactlyOnce",
+    "analystRelayDeliveredTrue",
+    "relayFrameAtBuilderExactlyOnce",
+    "relayFrameCarriesRelayAnnotation",
+    "relayFrameCarriesBody",
+    "relayFrameDurableSourceLead",
+    "relayFrameNotSplicedAtLead",
+    "broadcastDeliveredAtBothMembersExactlyOnce",
+    "broadcastFramesDirectNotRelayed",
+    "broadcastNotSplicedAtLeadSelf",
+    "analystBroadcastDeniedByName",
+    "memberBroadcastDenialLandedNoFrames",
     "analystInLeadCatalogAsContinuable",
     "builderInLeadCatalogAsContinuable",
     "leadCatalogCarriesExactlyTheTwoMembers",
@@ -1614,15 +1736,17 @@
     "analystAckOnLeadChatSurface",
     "builderAckOnLeadChatSurface",
     "noForgedNativeMessageKind",
+    "leadNoticeRelayPayloadOnce",
+    "nativeTeamTaskAbsentFromRequestSchemas",
     "mockSawAllThreeLanes",
     "composedLlmWiringPresent",
     "composedStderrNoPatchWarnings"
    ],
    "checks": {
-    "analystAckDeliveredDirect": true,
     "analystAckOnLeadChatSurface": true,
     "analystAckReachedLead": true,
     "analystBriefingInjected": true,
+    "analystBroadcastDeniedByName": true,
     "analystDescriptorCarriesSeatPersona": true,
     "analystDescriptorCarriesSeatToolFilter": true,
     "analystDescriptorModeContinuable": true,
@@ -1631,12 +1755,14 @@
     "analystInLeadCatalogAsContinuable": true,
     "analystPromptFreeOfBriefing": true,
     "analystReceivedLeadFrame": true,
+    "analystRelayDeliveredTrue": true,
     "analystRoutedToQuickSeat": true,
     "analystWakeFrameOnChatSurface": true,
-    "bootCensusFourteenOfTwentyFour": true,
+    "bootCensusTwentyTwoOfTwentyFour": true,
     "bothMembersCompletedTurns": true,
     "briefingCarriesLiveTeamRunId": true,
-    "builderAckDeliveredDirect": true,
+    "broadcastDeliveredAtBothMembersExactlyOnce": true,
+    "broadcastNotSplicedAtLeadSelf": true,
     "builderAckOnLeadChatSurface": true,
     "builderAckReachedLead": true,
     "builderBriefingInjected": true,
@@ -1654,31 +1780,38 @@
     "deliveryEventPairAnalyst": true,
     "deliveryEventPairBuilder": true,
     "leadCalledTeamCreate": true,
-    "leadCalledTeamSendMessageThreeTimes": true,
+    "leadCalledTeamSendMessageFourTimes": true,
     "leadCatalogCarriesExactlyTheTwoMembers": true,
+    "leadNoticeRelayPayloadOnce": true,
     "leadSendResultsAllDeliveredOrDedup": true,
+    "memberBroadcastDenialLandedNoFrames": true,
     "membersAdvertisedTeamSendMessage": true,
     "membersIdleBeforeMessaging": true,
     "membersRoutedOnDistinctSeats": true,
     "mockSawAllThreeLanes": true,
+    "nativeTeamTaskAbsentFromRequestSchemas": true,
     "noForgedNativeMessageKind": true,
     "noGrandchildrenUnderMembers": true,
     "offlineWakeCanaryAnalyst": true,
     "offlineWakeCanaryBuilder": true,
     "pluginLoaded": true,
+    "relayFrameAtBuilderExactlyOnce": true,
+    "relayFrameCarriesBody": true,
+    "relayFrameCarriesRelayAnnotation": true,
+    "relayFrameDurableSourceLead": true,
+    "relayFrameNotSplicedAtLead": true,
     "sameIdResendDeduplicated": true,
     "settleReachedChildren": true,
     "teamCreateResultCarriesTeamRunId": true,
     "teamCreateResultNotAnError": true,
     "teamMessageSurfaceRegisteredAtBoot": true,
-    "teamSurfaceRegisteredAtBoot": true,
-    "twoMemberSessionsRan": true
+    "teamSurfaceRegisteredAtBoot": true
    },
-   "failed": []
+   "failed": [],
+   "name": "team-create-and-message",
+   "result": "PASS"
   },
   {
-   "name": "team-nested-create-denied",
-   "result": "PASS",
    "assertions": [
     "pluginLoaded",
     "teamSurfaceRegisteredAtBoot",
@@ -1704,16 +1837,15 @@
     "memberSurfaceLacksTeamCreate": true,
     "memberTeamCreateDeniedUnknownTool": true,
     "mockSawNestedAttempts": true,
-    "noSessionParentedUnderMembers": true,
     "pluginLoaded": true,
     "settleReachedChildren": true,
     "teamSurfaceRegisteredAtBoot": true
    },
-   "failed": []
+   "failed": [],
+   "name": "team-nested-create-denied",
+   "result": "PASS"
   },
   {
-   "name": "team-shutdown-handshake",
-   "result": "PASS",
    "assertions": [
     "pluginLoaded",
     "bootSevenSurfaces",
@@ -1799,17 +1931,16 @@
     "statusConfirmsBothApproved": true,
     "statusConfirmsSurvival": true,
     "teamCreated": true,
-    "teamDeletedNonForce": true,
-    "twoMemberSessionsRan": true
+    "teamDeletedNonForce": true
    },
-   "failed": []
+   "failed": [],
+   "name": "team-shutdown-handshake",
+   "result": "PASS"
   },
   {
-   "name": "team-task-claim",
-   "result": "PASS",
    "assertions": [
     "pluginLoaded",
-    "bootCensusFourteenOfTwentyFour",
+    "bootCensusTwentyTwoOfTwentyFour",
     "bootResumeLine",
     "taskQuartetRegisteredPreReboot",
     "leadCreatedTwoTasksHighwatermark",
@@ -1822,7 +1953,17 @@
     "rebootBootCarriesLoadedAndResume",
     "boardIntactAfterRebootReadBack",
     "dualLedgerDurableAcrossReboot",
+    "runStillActiveAfterReboot",
+    "memberSessionIdsIntactAfterReboot",
+    "rebootResumeReportsNoOrphan",
     "boardFilesOnDiskPreReboot",
+    "f9fRestartLaneReadable",
+    "f9fPostRestartRowsPresentButNotResident",
+    "f9fActivityColumnMatchesSessionStore",
+    "f9fColdDeleteNoteNoDrain",
+    "f9fPostDeleteStillNotResident",
+    "f9fPostDeleteDelegationAcceptedNoDraining",
+    "f9fPostDeleteRevivalChildRan",
     "composedLlmWiringPresent",
     "composedStderrNoPatchWarnings"
    ],
@@ -1830,12 +1971,18 @@
     "blockedAttemptRefusedByName": true,
     "boardFilesOnDiskPreReboot": true,
     "boardIntactAfterRebootReadBack": true,
-    "bootCensusFourteenOfTwentyFour": true,
+    "bootCensusTwentyTwoOfTwentyFour": true,
     "bootResumeLine": true,
     "composedLlmWiringPresent": true,
     "composedStderrNoPatchWarnings": true,
     "dependentClaimedAfterCompletion": true,
     "dualLedgerDurableAcrossReboot": true,
+    "f9fColdDeleteNoteNoDrain": true,
+    "f9fPostDeleteDelegationAcceptedNoDraining": true,
+    "f9fPostDeleteRevivalChildRan": true,
+    "f9fPostDeleteStillNotResident": true,
+    "f9fPostRestartRowsPresentButNotResident": true,
+    "f9fRestartLaneReadable": true,
     "leadCreatedTwoTasksHighwatermark": true,
     "leadStatusCarriesBoard": true,
     "memberClaimedFirstTask": true,
@@ -1843,13 +1990,18 @@
     "pluginLoaded": true,
     "rebootAdoptedSameLead": true,
     "rebootBootCarriesLoadedAndResume": true,
+    "rebootResumeReportsNoOrphan": true,
+    "runStillActiveAfterReboot": true,
     "taskQuartetRegisteredPreReboot": true
    },
-   "failed": []
+   "detail": "reboot=adoption sessionId=<session> at=<epoch>; preBoard={\"state\":true,\"ledger\":true,\"task1\":true,\"task2\":true,\"claims\":true}; ledger={\"version\":1,\"teamRunId\":\"<uuid>\",\"memberSeats\":{\"analyst\":\"sisyphus-junior\",\"builder\":\"hephaestus\"},\"memberCategories\":{\"analyst\":\"quick\"},\"memberActivationNames\":{\"analyst\":\"analyst\",\"builder\":\"builder\"},\"processedMessageIds\":[\"<uuid>\",\"<uuid>\",\"<uuid>\"],\"inFlightMessages\":[],\"briefingInjectedMembers\":[\"analyst\",\"builder\"]}; postAudit={\"ok\":true,\"t1\":{\"status\":\"completed\",\"owner\":\"analyst\"},\"t2\":{\"status\":\"claimed\",\"owner\":\"analyst\",\"blockedBy\":[\"1\"]},\"statePresent\":true,\"runStatus\":\"active\",\"leadSessionId\":\"<session>\",\"memberCount\":2,\"memberSessionIds\":[\"<uuid>\",\"<uuid>\"],\"preMemberSessionIds\":{\"analyst\":\"<uuid>\",\"builder\":\"<uuid>\"},\"memberSessionIdsIntact\":true}",
+   "failed": [],
+   "name": "team-task-claim",
+   "ok": true,
+   "result": "PASS",
+   "summary": "team-task-claim: board created<path>, rebooted and read back intact"
   },
   {
-   "name": "team-teardown-no-orphans",
-   "result": "PASS",
    "assertions": [
     "pluginLoaded",
     "stopContinuationTeamSurfaceRegistered",
@@ -1867,6 +2019,8 @@
     "leadSpawnedNoBackgroundJobsAtTeardown",
     "jobsSurfaceViaProbeCarriesNoMemberRows",
     "catalogClosureViaProbeNoLiveMembersNoDepth2",
+    "postDeleteDelegationAckNoDraining",
+    "postDeleteRevivalChildRan",
     "teamStatusRosterClosedAfterDelete",
     "stateJsonTombstoneMembersCompleted",
     "memberTurnsClosedByParentInterrupt",
@@ -1896,6 +2050,8 @@
     "noGrandchildrenUnderMembers": true,
     "parksReached": true,
     "pluginLoaded": true,
+    "postDeleteDelegationAckNoDraining": true,
+    "postDeleteRevivalChildRan": true,
     "profileMountCarriesNativeDelegationBundle": true,
     "settleReached": true,
     "stateJsonTombstoneMembersCompleted": true,
@@ -1903,14 +2059,13 @@
     "stopContinuationTeamSurfaceRegistered": true,
     "teamCreated": true,
     "teamDeletedWithForce": true,
-    "teamStatusRosterClosedAfterDelete": true,
-    "twoMemberSessionsRan": true
+    "teamStatusRosterClosedAfterDelete": true
    },
-   "failed": []
+   "failed": [],
+   "name": "team-teardown-no-orphans",
+   "result": "PASS"
   },
   {
-   "name": "stop-continuation-team",
-   "result": "PASS",
    "assertions": [
     "pluginLoaded",
     "stopContinuationTeamSurfaceRegistered",
@@ -1920,6 +2075,10 @@
     "stopCommandAdmittedAndSettled",
     "guardTeamInterruptLine",
     "guardTeamDrainSettledLine",
+    "noWholeTreeBackstopOnPrecisePath",
+    "guardTeamPreciseDisposeReleased",
+    "postStopDelegationAckNoDraining",
+    "postStopRevivalChildRan",
     "jobsCascadeCoexists",
     "markersDistinguishable",
     "noTeamDegradedNotes",
@@ -1928,12 +2087,14 @@
     "analystReallyStopped",
     "builderReallyStopped",
     "noMemberRevivalAfterCommand",
+    "postStopDelegationTailTurnsAreEchoes",
     "catalogClosureViaProbeNoLiveMembersNoDepth2",
     "jobsSurfaceViaProbeCarriesNoMemberRows",
     "profileMountCarriesNativeDelegationBundle",
     "noGrandchildrenUnderMembers",
     "parksReached",
     "settleReached",
+    "stopDelegationEchoesSettledReached",
     "mockSawBothSeatLanes",
     "composedLlmWiringPresent",
     "composedStderrNoPatchWarnings"
@@ -1946,6 +2107,7 @@
     "composedStderrNoPatchWarnings": true,
     "guardTeamDrainSettledLine": true,
     "guardTeamInterruptLine": true,
+    "guardTeamPreciseDisposeReleased": true,
     "jobsCascadeCoexists": true,
     "jobsSurfaceViaProbeCarriesNoMemberRows": true,
     "markersDistinguishable": true,
@@ -1958,14 +2120,423 @@
     "noTeamDrainFailed": true,
     "parksReached": true,
     "pluginLoaded": true,
+    "postStopDelegationAckNoDraining": true,
+    "postStopDelegationTailTurnsAreEchoes": true,
+    "postStopRevivalChildRan": true,
     "profileMountCarriesNativeDelegationBundle": true,
     "settleReached": true,
     "stopCommandAdmittedAndSettled": true,
     "stopContinuationTeamSurfaceRegistered": true,
-    "teamCreated": true,
-    "twoMemberSessionsRan": true
+    "stopDelegationEchoesSettledReached": true,
+    "teamCreated": true
    },
-   "failed": []
+   "failed": [],
+   "name": "stop-continuation-team",
+   "result": "PASS"
+  },
+  {
+   "assertions": [
+    "pluginLoaded",
+    "lspRowStartedInBootLog",
+    "<session>",
+    "statusToolListsDoubleFromUserConfig",
+    "definitionResultIsExactlyTheDoublesCannedLocation",
+    "diagnosticsResultCarriesTheDoublesDiagnostic",
+    "doubleLogRecordsTheLspWire",
+    "doubleRunsInItsOwnProcess",
+    "everyCallAnsweredNonError",
+    "turnCompleted",
+    "mockSawAllFourSteps",
+    "noSgProvisionArtifactsInSandbox",
+    "composedLlmWiringPresent",
+    "composedStderrNoPatchWarnings"
+   ],
+   "checks": {
+    "composedLlmWiringPresent": true,
+    "composedStderrNoPatchWarnings": true,
+    "definitionResultIsExactlyTheDoublesCannedLocation": true,
+    "diagnosticsResultCarriesTheDoublesDiagnostic": true,
+    "doubleLogRecordsTheLspWire": true,
+    "doubleRunsInItsOwnProcess": true,
+    "everyCallAnsweredNonError": true,
+    "mockSawAllFourSteps": true,
+    "noSgProvisionArtifactsInSandbox": true,
+    "pluginLoaded": true,
+    "statusToolListsDoubleFromUserConfig": true,
+    "turnCompleted": true
+   },
+   "failed": [],
+   "name": "lsp-definition-double-roundtrip",
+   "result": "PASS"
+  },
+  {
+   "assertions": [
+    "bootStillSucceeds",
+    "lspRowStartedButServerDidNot",
+    "canaryCallReachedTheEngine",
+    "canaryAnswerCarriesTheNamedMissingDependencyShape",
+    "canaryAnswerIsNotSilentlyEmpty",
+    "canaryAnswerIsLoudTextNotErrorFlag",
+    "doubleNeverSpawnedNoLog",
+    "noSgProvisionArtifactsInSandbox",
+    "turnCompleted",
+    "composedLlmWiringPresent",
+    "composedStderrNoPatchWarnings"
+   ],
+   "checks": {
+    "bootStillSucceeds": true,
+    "canaryAnswerCarriesTheNamedMissingDependencyShape": true,
+    "canaryAnswerIsLoudTextNotErrorFlag": true,
+    "canaryAnswerIsNotSilentlyEmpty": true,
+    "canaryCallReachedTheEngine": true,
+    "composedLlmWiringPresent": true,
+    "composedStderrNoPatchWarnings": true,
+    "lspRowStartedButServerDidNot": true,
+    "noSgProvisionArtifactsInSandbox": true,
+    "turnCompleted": true
+   },
+   "failed": [],
+   "name": "lsp-missing-server-named-failure",
+   "result": "PASS"
+  },
+  {
+   "assertions": [
+    "pluginLoaded",
+    "sisyphusProviderActive",
+    "<session>",
+    "skillToolAskedForAstGrep",
+    "skillBodyDelivered",
+    "bashCallCarriesPinnedPattern",
+    "bashExecutedWithoutError",
+    "bashReturnedParseableJson",
+    "matchesEqualFixtureScan",
+    "fixtureScanMatchesPinnedSet",
+    "matchesEqualPinnedSet",
+    "fakeSgLogRecorded",
+    "fakeSgRecordedSentinelArgv",
+    "skillBodyReachedNextModelRequest",
+    "noRowsOutsideTheFixture",
+    "noDecoyShapeReported",
+    "matchTextRodeIntoSessionLog",
+    "assistantSummaryRecorded",
+    "turnCompleted",
+    "composedLlmWiringPresent",
+    "composedStderrNoPatchWarnings"
+   ],
+   "checks": {
+    "assistantSummaryRecorded": true,
+    "bashCallCarriesPinnedPattern": true,
+    "bashExecutedWithoutError": true,
+    "bashReturnedParseableJson": true,
+    "composedLlmWiringPresent": true,
+    "composedStderrNoPatchWarnings": true,
+    "fakeSgLogRecorded": true,
+    "fakeSgRecordedSentinelArgv": true,
+    "fixtureScanMatchesPinnedSet": true,
+    "matchesEqualFixtureScan": true,
+    "matchesEqualPinnedSet": true,
+    "noDecoyShapeReported": true,
+    "noRowsOutsideTheFixture": true,
+    "pluginLoaded": true,
+    "sisyphusProviderActive": true,
+    "skillBodyDelivered": true,
+    "skillBodyReachedNextModelRequest": true,
+    "skillToolAskedForAstGrep": true,
+    "turnCompleted": true
+   },
+   "detail": {
+    "command": "cd '<path>' && sg run -p 'OMO_E2E_AST_GREP_TARGET($ARG)' --lang ts --json=compact .",
+    "expected": [
+     {
+      "column": 17,
+      "file": "src/app.ts",
+      "line": 21,
+      "text": "const first = OMO_E2E_AST_GREP_TARGET('alpha-7f3c')"
+     },
+     {
+      "column": 3,
+      "file": "src/app.ts",
+      "line": 26,
+      "text": "OMO_E2E_AST_GREP_TARGET('beta-9d21')"
+     },
+     {
+      "column": 22,
+      "file": "src/queries.ts",
+      "line": 18,
+      "text": "export const third = OMO_E2E_AST_GREP_TARGET('gamma-4e88')"
+     }
+    ],
+    "reported": [
+     {
+      "column": 17,
+      "file": "src/app.ts",
+      "line": 21,
+      "text": "const first = OMO_E2E_AST_GREP_TARGET('alpha-7f3c')"
+     },
+     {
+      "column": 3,
+      "file": "src/app.ts",
+      "line": 26,
+      "text": "OMO_E2E_AST_GREP_TARGET('beta-9d21')"
+     },
+     {
+      "column": 22,
+      "file": "src/queries.ts",
+      "line": 18,
+      "text": "export const third = OMO_E2E_AST_GREP_TARGET('gamma-4e88')"
+     }
+    ]
+   },
+   "failed": [],
+   "name": "ast-grep-sg-via-bash",
+   "result": "PASS"
+  },
+  {
+   "assertions": [
+    "pluginLoaded",
+    "sisyphusProviderActive",
+    "<session>",
+    "skillStillDelivered",
+    "provisionFailedLineInBootLog",
+    "provisionGuidanceInBootLog",
+    "bashAttemptedBareSg",
+    "bashFailureIsNamed",
+    "noMatchesDespiteSkillBeingLoaded",
+    "assistantNamesTheAbsence",
+    "assistantSummaryRecorded",
+    "turnCompleted",
+    "noBinaryWrittenDespiteRetry",
+    "composedLlmWiringPresent",
+    "composedStderrNoPatchWarnings"
+   ],
+   "checks": {
+    "assistantNamesTheAbsence": true,
+    "assistantSummaryRecorded": true,
+    "bashAttemptedBareSg": true,
+    "bashFailureIsNamed": true,
+    "composedLlmWiringPresent": true,
+    "composedStderrNoPatchWarnings": true,
+    "noBinaryWrittenDespiteRetry": true,
+    "noMatchesDespiteSkillBeingLoaded": true,
+    "pluginLoaded": true,
+    "sisyphusProviderActive": true,
+    "skillStillDelivered": true,
+    "turnCompleted": true
+   },
+   "detail": {
+    "bashTextHead": "[stderr]\nbash: 行 1: sg: 未找到命令\n[exit code: 127]",
+    "provisionRootExists": true
+   },
+   "failed": [],
+   "name": "ast-grep-sg-absent-named-failure",
+   "result": "PASS"
+  },
+  {
+   "assertions": [
+    "pluginLoaded",
+    "sisyphusProviderActive",
+    "<session>",
+    "modelSurfaceCarriesWebSearch",
+    "modelSurfaceCarriesWebFetch",
+    "searchCallDispatched",
+    "searchResultReachedTheModelWithoutError",
+    "searchSourcesRenderedByteEqualPinned",
+    "searchCarriesUntrustedDataPreamble",
+    "searchOrphanRowCarriesNoFabricatedFields",
+    "searchDanglingCitationDropped",
+    "doubleSawTheSearchPost",
+    "doubleRequestCarriesSearchToolDescriptor",
+    "doubleRequestCarriesQueryVerbatim",
+    "maxUsesCarriesTheDocumentedDefault",
+    "fetchCallDispatched",
+    "fetchRefusedAsNonPublicAddress",
+    "fetchRefusalIsThePluginGuardSentence",
+    "fetchReturnedNoPageBytes",
+    "fetchFixturePageNeverRequested",
+    "summaryNamed",
+    "turnCompleted",
+    "wiringDumpDeclaresSearchProvider",
+    "wiringDumpDeclaresFetchProvider",
+    "composedLlmWiringPresent",
+    "composedStderrNoPatchWarnings"
+   ],
+   "checks": {
+    "composedLlmWiringPresent": true,
+    "composedStderrNoPatchWarnings": true,
+    "doubleRequestCarriesQueryVerbatim": true,
+    "doubleRequestCarriesSearchToolDescriptor": true,
+    "doubleSawTheSearchPost": true,
+    "fetchCallDispatched": true,
+    "fetchFixturePageNeverRequested": true,
+    "fetchRefusalIsThePluginGuardSentence": true,
+    "fetchRefusedAsNonPublicAddress": true,
+    "fetchReturnedNoPageBytes": true,
+    "maxUsesCarriesTheDocumentedDefault": true,
+    "modelSurfaceCarriesWebFetch": true,
+    "modelSurfaceCarriesWebSearch": true,
+    "pluginLoaded": true,
+    "searchCallDispatched": true,
+    "searchCarriesUntrustedDataPreamble": true,
+    "searchDanglingCitationDropped": true,
+    "searchOrphanRowCarriesNoFabricatedFields": true,
+    "searchResultReachedTheModelWithoutError": true,
+    "searchSourcesRenderedByteEqualPinned": true,
+    "sisyphusProviderActive": true,
+    "summaryNamed": true,
+    "turnCompleted": true,
+    "wiringDumpDeclaresFetchProvider": true,
+    "wiringDumpDeclaresSearchProvider": true
+   },
+   "failed": [],
+   "name": "web-search-fetch-roundtrip",
+   "result": "PASS"
+  },
+  {
+   "assertions": [
+    "pluginLoaded",
+    "sisyphusProviderActive",
+    "<session>",
+    "searchToolNeverAdvertisedToModel",
+    "searchCallDispatched",
+    "searchErroredRatherThanReturningNothing",
+    "denialIsVerbatimUnknownTool",
+    "noSourcesReturned",
+    "noFabricatedProviderRefusal",
+    "summaryNamedTheHonestOutcome",
+    "summaryDoesNotClaimSuccess",
+    "turnCompleted",
+    "composedLlmWiringPresent",
+    "composedStderrNoPatchWarnings"
+   ],
+   "checks": {
+    "composedLlmWiringPresent": true,
+    "composedStderrNoPatchWarnings": true,
+    "denialIsVerbatimUnknownTool": true,
+    "noFabricatedProviderRefusal": true,
+    "noSourcesReturned": true,
+    "pluginLoaded": true,
+    "searchCallDispatched": true,
+    "searchErroredRatherThanReturningNothing": true,
+    "searchToolNeverAdvertisedToModel": true,
+    "sisyphusProviderActive": true,
+    "summaryDoesNotClaimSuccess": true,
+    "summaryNamedTheHonestOutcome": true,
+    "turnCompleted": true
+   },
+   "failed": [],
+   "name": "web-search-credential-missing",
+   "result": "PASS"
+  },
+  {
+   "assertions": [
+    "pluginLoaded",
+    "sisyphusProviderActive",
+    "<session>",
+    "searchCallDispatched",
+    "searchErroredRatherThanReturningNothing",
+    "refusalCarriesErrorPrefix",
+    "refusalNamesTheProvider",
+    "refusalSaysEndpointIsSeparateFromChat",
+    "refusalNamesTheSearchBaseUrlEnv",
+    "refusalLeavesTheEndpointToTheUser",
+    "refusalNamesTheDeadEndpoint",
+    "noSourcesReturned",
+    "summaryNamedTheRefusal",
+    "summaryDoesNotClaimSuccess",
+    "turnCompleted",
+    "composedLlmWiringPresent",
+    "composedStderrNoPatchWarnings"
+   ],
+   "checks": {
+    "composedLlmWiringPresent": true,
+    "composedStderrNoPatchWarnings": true,
+    "noSourcesReturned": true,
+    "pluginLoaded": true,
+    "refusalCarriesErrorPrefix": true,
+    "refusalLeavesTheEndpointToTheUser": true,
+    "refusalNamesTheDeadEndpoint": true,
+    "refusalNamesTheProvider": true,
+    "refusalNamesTheSearchBaseUrlEnv": true,
+    "refusalSaysEndpointIsSeparateFromChat": true,
+    "searchCallDispatched": true,
+    "searchErroredRatherThanReturningNothing": true,
+    "sisyphusProviderActive": true,
+    "summaryDoesNotClaimSuccess": true,
+    "summaryNamedTheRefusal": true,
+    "turnCompleted": true
+   },
+   "failed": [],
+   "name": "web-search-endpoint-unreachable",
+   "result": "PASS"
+  },
+  {
+   "assertions": [
+    "probeBootMarker",
+    "probeToolRegistered",
+    "pluginLoaded",
+    "<session>",
+    "turnCompleted",
+    "conductorDispatchedLooker",
+    "lookerChildRan",
+    "lookerReadRoundTripped",
+    "lookerReportedItsNote",
+    "lookerAttemptedWriteAndWasRefused",
+    "lookerAttemptedProbeAndWasRefused",
+    "writeTargetNeverLandedOnDisk",
+    "probeToolCalledByConductor",
+    "probeRecordParsed",
+    "probeReportedOk",
+    "hostGlobalLayerWasRead",
+    "hostGlobalCarriesWorkingDirectory",
+    "lookerFaceRowFound",
+    "lookerRowBoundToRealChildSession",
+    "lookerFaceIsExactlyAllowList",
+    "lookerFaceCarriesNoWorkingDirectory",
+    "lookerFaceCarriesNoControlTools",
+    "bundleDelegationToolsAbsent",
+    "conductorFaceCarriesDelegationTools",
+    "q5NamedActivationAdmitted",
+    "q5DuplicateNameRefusedVerbatim",
+    "q5DuplicateLeftNoSecondChild",
+    "q5GeneratedAgentNameObserved",
+    "mockSawExpectedRequestCounts",
+    "composedLlmWiringPresent",
+    "composedStderrNoPatchWarnings"
+   ],
+   "checks": {
+    "bundleDelegationToolsAbsent": true,
+    "composedLlmWiringPresent": true,
+    "composedStderrNoPatchWarnings": true,
+    "conductorDispatchedLooker": true,
+    "conductorFaceCarriesDelegationTools": true,
+    "hostGlobalLayerWasRead": true,
+    "lookerAttemptedProbeAndWasRefused": true,
+    "lookerAttemptedWriteAndWasRefused": true,
+    "lookerChildRan": true,
+    "lookerFaceCarriesNoControlTools": true,
+    "lookerFaceIsExactlyAllowList": true,
+    "lookerFaceRowFound": true,
+    "lookerReadRoundTripped": true,
+    "lookerReportedItsNote": true,
+    "mockSawExpectedRequestCounts": true,
+    "pluginLoaded": true,
+    "probeBootMarker": true,
+    "probeRecordParsed": true,
+    "probeReportedOk": true,
+    "probeToolCalledByConductor": true,
+    "probeToolRegistered": true,
+    "q5DuplicateLeftNoSecondChild": true,
+    "q5DuplicateNameRefusedVerbatim": true,
+    "q5GeneratedAgentNameObserved": true,
+    "q5NamedActivationAdmitted": true,
+    "turnCompleted": true,
+    "writeTargetNeverLandedOnDisk": true
+   },
+   "failed": [],
+   "name": "host-global-restriction",
+   "result": "PASS"
   }
- ]
+ ],
+ "schema": "e2e-verdict-sanitized-sample/v1",
+ "skippedSandboxVanished": []
 }

@@ -537,7 +537,7 @@
 - **验收闭包入构建器**：ACCEPTANCE_CLOSURE（full-acceptance-drive/fresh-install-drive/mock-llm-server/verify-concerto-static+doctor-lite×2+ast-grep-specifiers+phase7-tasks.md+样例+README×2+fixtures）+ACCEPTANCE_REWRITES 锚定拒建；throwaway 候选两连跑字节相同（批8 sha acde2ac4e185248a…）+仓外 dry-run rc=0（79 ID 解析+样例可读+NO_RUN 标注）。
 - **评审链**：7 轮（批1 骨架→批2 族映射+live/reanalyze/卫生→批3 e2e-scenarios 源+闭包→仲裁①结构样例语义→批4 fixture 化→批6 件内 static→批8 绑定修复）；tester 三轮（批1-3 PASS 限定+移动靶流程教训=批与测并行须冻结 sha 已入 REPORT；全量终测 PASS）。
 - **完成判定核对**：①fresh clone 可直接运行同一驱动 ✔（本仓 tracked+候选件 acceptance/ 双形态）；②最终工件仓外运行正式验收工具 ✔（dry-run rc=0+scored 运行时 faces 可跑，全绿须回仓内=已登记边界）；③驱动自测全绿+反假绿变异全红 ✔（105/105+绑定反例+mutA-D/J/I）；④证据格式可审计 ✔（verdict.json machine-readable+sourceBinding+digests）；⑤完整 mock 不提前冒称 ✔（31 占位带 plannedEvidence；T14 承接）。
-- **残留（登记，不阻批）**：R2-4 vitest 证人不带 suite 归属（潜在碰撞面，T14/T15 重钉时保留 title→suite）；R2-3 修复缺回归钉测试（行为已探针实证）；digests.e2eVerdict 已算未写入 verdict.json。
+- **残留（登记，不阻批）**：**R2-4 已闭合（P7-T14 批2/批3）**：vitest 证人现按 suite 归属——驱动逐 suite 采集 `suitesDetail{ok,titles,why}` 并写入归档，每条映射只按 `ids[0]` 所声称 suite 的 title 集判定（他套 witness 不再能救/红该行），`--reanalyze` 读同一 per-suite 记录；回归钉＝`tests/scripts/full-acceptance-drive.test.ts`「a sibling suite’s process-level failure reddens only its own rows, by name」+「a witness cannot be borrowed across suites」+「a suite the run never produced is named, not silently green」；R2-3 修复缺回归钉测试（行为已探针实证）；digests.e2eVerdict 已算未写入 verdict.json。
 
 **依赖**：P7-T2、P7-T9、P7-T12。**量级**：2–3 天。
 

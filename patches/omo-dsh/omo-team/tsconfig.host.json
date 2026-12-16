@@ -17,7 +17,8 @@
   // Phase 5 (P5-T2): omo-team is host-only for the same reason as omo-agents,
   // omo-hooks and omo-commands — team formation and coordination semantics all
   // run in the Node process the agent lives in: members are created through
-  // `ctx.subagents.startContinuable` (fork = (B), .omo/evidence/p5t1/FORK.md),
+  // `ctx.subagents.startActivation` (fork = (B), .omo/evidence/p5t1/FORK.md;
+  // the 0.2.0 startContinuable arm was deleted by T12b-B1a),
   // the vendored team-core state machine (types / member-parser / team-registry
   // / team-tasklist / team-state-store + closure) executes host-side, and the
   // tool layer's role gating / handshake state transitions are in-process

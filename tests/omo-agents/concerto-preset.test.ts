@@ -1140,7 +1140,7 @@ describe('T4-B1a — F1 static guard: child-preset rows MUST carry agentPreset',
     expect(problems.some((p: string) => p.includes('backgroundMode'))).toBe(true)
   })
 
-  it('legacy-shaped input does NOT trigger the guard (0.2.0 status quo, no regression)', () => {
+  it('legacy-shaped input does NOT trigger the guard under the explicit legacy label (historical negative, CL-06)', () => {
     const legacyRow = rowsWith()
     legacyRow[0].config[0].config = {
       provider: 'spawn', toolName: 'explore', backgroundMode: 'continuable',

@@ -481,7 +481,13 @@
 - **新增登记/收口**：① **MU-1 留账重试真机不可自愈**=宿主 memoize dispose 在首次失败后复用同一已拒 promise，留账具名重试语义保留，宿主层处置随下一 Team/dispose 触及批；② F4 登记的 `decisions_zh-CN.md` **D22–D25 镜像债已补**（D26 亦已随 F6 登记），中英决策面一致；③ **rollout/rollback marker 措辞的 F5b 臂失真已登记**，F7 已改态相关措辞并补 D1 中英修复记录，不再留作假句。
 - **其余业主裁定**：bundle-ON 真机正式豁免；F-8 v0.2 别名冻结，均不得冒称已真测或擅自移动。
 - **设计保留**：评审 F-2 的安装器源文件旧形字节是 `render_patch_block_child` 的渲染输入，不是挂载面/残留死分支；保留设计，完成门按“零旧形接受臂”而非“全仓零旧形字节”解释。
-- **其余 INFO（逐条归属）**：① `TeamContinuableChannel` 接口残名改名建议，随下一 team 接口触及批；② `prove-route-logging.mjs` 过期注释，随下一 proof 脚本触及批；③ N-1 read-face 双形词汇、N-2 静态门 `shape='legacy'` 标签默认参，归 scripts 单形化专批；④ manual-testing 的 `ci-local.sh` 行号锚改符号/内容锚，随下一文档触及批；⑤ c24-F1 settle 接线取舍沿 ACT-D7 零行为变更结论（当前未接线，若改须重跑门 3）；⑥ `docs/plans/phase1-dev/phase1-tasks.md:290` 为历史台账残留，保留原文，若触及仅加历史限定语、不倒写历史。
+- **其余 INFO（逐条归属；状态由 P7-T12 批3 核对，证据 `.omo/evidence/p7t12/b3/REPORT.md`）**：
+  ① **已闭合（P7-T4 第 8 条）**：`TeamContinuableChannel` 残名已改为 activation 语义（`team-create.ts` 现名 `TeamActivationChannel`，引用面已迁；全仓 grep 仅剩历史叙述注释与本计划文本，无代码引用）——T12 批3 核对后可关闭本条，防回归即可（= CL-15）。
+  ② **已闭合（T12 批3 / CL-02）**：`scripts/prove-route-logging.mjs:71` 的「explore 行 = backgroundMode: continuable（concerto/agent.cordis.yml）」已改为「child-preset 委派行不带 `backgroundMode`（§4.3），continuable 语义由子 preset + activation 面承载」，并登记该文件已不存在；同文件 `:105,556` 的正确「旧臂已删」注记未动。
+  ③ **已闭合（T12 批3 / CL-03·04·05·06）**：read-face 双形词汇（`assert-concerto-read-face.mjs`、`concerto-mode-probe.sh`）已按「默认 child-preset、legacy 只有显式命名的历史腿」单形化，过期行号锚（`:2754`、`child-presets.ts:252-260`、`:1195-1201`）改符号/内容锚；静态门 `newShapeAgentPresetProblems(rows, shape='legacy')` 的隐式默认已删除（参数必填，缺省即 unknown label ⇒ throw），历史 legacy 负例保留为**显式标签 fixture**并重跑变异有牙证明（A：删标签臂 ⇒ c30 红 + 门 43/44；B：删 fail-loud ⇒ 套件红）。
+  ④ **未闭合，归 T16（= CL-09）**：manual-testing 两页对 `scripts/ci-local.sh:191` 的行号锚改 `ci-local: DONE — all 8 gates green` 内容锚（当前 `:191` 仍正确，属脆弱性清理）。
+  ⑤ **仍未接线，结论不变（沿 ACT-D7 零行为变更；= CL-12/CL-13）**：c24-F1 的 settle ceiling 与 `probeEvidence` 的 `rowsFloor` 两调用点都走缺省；T12 批3 只把注释改成真实（机制已实现、调用点未接线），接线须 owner 授权 + 变异有牙 + 重跑门 3。
+  ⑥ **保留原文，本批未触及（= CL-14）**：`docs/plans/phase1-dev/phase1-tasks.md:290` 的历史 PASS 台账不动；若将来触及只加「Phase 1 时点」限定，不倒写历史。
 
 ---
 

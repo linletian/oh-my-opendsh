@@ -278,12 +278,13 @@ describe('T5-B2-O02 — shape dispatch is fail-loud (three states, no silent gua
     }
   })
 
-  it('omitted (undefined) shape keeps the 0.2.0 default: the LEGACY face, green by shape', () => {
-    // Undefined dispatches to 'legacy' — no throw, no guard, the 0.2.0 status
-    // quo until T12b; the SAME rows under 'child-preset' below bite, so the
-    // green here is shape-sanctioned, not vacuous.
-    expect(gate.newShapeAgentPresetProblems(f1BadRows())).toEqual([])
-    expect(gate.newShapeAgentPresetProblems(f1BadRows(), undefined as any)).toEqual([])
+  it('no default any more: an omitted shape THROWS; only an explicit legacy label is shape-sanctioned', () => {
+    // CL-05 (T12b-B1d single form): the implicit 0.2.0 default was removed, so an
+    // omitted argument is an unknown label and must throw — never a silent [].
+    expect(() => gate.newShapeAgentPresetProblems(f1BadRows(), undefined as any),
+      'omitted shape must throw, not inherit a default').toThrow(/unknown shape label/)
+    // CL-06: the SAME rows stay green ONLY under the explicit historical label,
+    // and go RED under the live label — the negative is a fixture, not a runtime arm.
     expect(gate.newShapeAgentPresetProblems(f1BadRows(), 'legacy')).toEqual([])
   })
 

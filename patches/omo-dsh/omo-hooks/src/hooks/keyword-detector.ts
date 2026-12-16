@@ -1008,9 +1008,9 @@ function runKeywordDetectorStep(
  * 走 `agent.inject()` 的结构化载荷，不经字符串拼接。
  *
  * ⚠️ **相邻的另一处未转义插值，如实登记而不是一并声称清白**（复审 n-8）：
- * `formatKeywordDetectorFailureLine`（:416-419）把 `err.message`（非 Error 时是
+ * `formatKeywordDetectorFailureLine`（按函数符号引，不钉行号）把 `err.message`（非 Error 时是
  * `String(err)`）原样拼进行内。它**不是 label**，控制面低得多——唯一调用点是
- * listener 的 catch（:689-690），err 由本 listener 自己抛出、不是调用方散文；但它
+ * 本 listener 的 catch 分支（同样按符号引），err 由本 listener 自己抛出、不是调用方散文；但它
  * 仍可能经宿主实现（`agent.inject()` 之类抛出的 message）间接带上载荷文本。故本
  * 注释只声称「label 的日志面唯一」，**不**声称「诊断流全干净」；要收口的话下一处
  * 就是那一行（清洗可复用本函数的同一套正则），不是本处。

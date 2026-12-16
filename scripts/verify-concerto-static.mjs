@@ -153,11 +153,11 @@ import { REPO_ROOT, loadYamlDialect, resolveDshNodeModules } from './doctor-lite
 import { EXPECTED_INSERT_ROW_IDS, DSH_BUNDLED_INSERT_ROW_NAMES, EXPECTED_NATIVE_TEAM_DISABLE_ROWS, collectInsertRowIds, analyzePatchEntries, analyzeWebOverride, analyzeNativeTeamDisableRows } from './doctor-lite-core.ts'
 import { collectModuleSpecifiers } from './ast-grep-module-specifiers.mjs'
 
-/** T4-B1b: EXPLICIT runtime shape for the static gates — default 'legacy'
- * (the 0.2.0 behaviour, zero change). OMO_RUNTIME_SHAPE=child-preset makes
- * the NEW-shape census the live one; until T12b both forms are accepted
- * shape. T12b-B1c: single form — child-preset is the only shape; legacy is
- * deleted, so RUNTIME_SHAPE is a constant, never probed from the environment. */
+/** Runtime shape of the static census. T12b-B1c/B1d: SINGLE FORM — 'child-preset'
+ * is the only mountable shape and RUNTIME_SHAPE is a constant, never probed from
+ * the environment (the old 'legacy' default and the OMO_RUNTIME_SHAPE env read are
+ * both gone). 'legacy' survives ONLY as an explicit label argument, used by the
+ * historical negative fixtures (CL-05/CL-06) so the old shape stays recognized. */
 const RUNTIME_SHAPE = 'child-preset'
 
 const PATCH_DIR = join(REPO_ROOT, 'patches', 'omo-dsh', 'omo-agents-current')
@@ -383,16 +383,17 @@ function hasAll(haystack, needles) {
 
 /**
  * T5B2-O02 (假绿面 closed): the shape argument is a FAIL-LOUD dispatch, not a
- * silent filter. The known labels are exactly {'legacy','child-preset'}; an
- * OMITTED argument keeps the 0.2.0 default 'legacy' (RUNTIME_SHAPE's default
- * too — T4-B1b: legacy is the untouched status quo, the guard is opt-in by
- * explicit label). Any OTHER label — 'CHILD-PRESET', 'auto', a typo, '' , a
- * number — used to fall through `shape !== 'child-preset' → []` and switch the
- * F1 new-shape guard silently OFF (tester T5B2-O02: unknown shape → guard OFF,
- * no tooth); it now THROWS, the same fail-loud style as this gate's other
- * dispatches (unrecognised platform gate, ledger miss, unimported manifest).
+ * silent filter. The known labels are exactly {'legacy','child-preset'} and the
+ * argument is REQUIRED (CL-05, T12b-B1d single form): there is no default any
+ * more, so an OMITTED argument is itself an unknown label and THROWS. Any other
+ * label — 'CHILD-PRESET', 'auto', a typo, '', a number — used to fall through
+ * `shape !== 'child-preset' → []` and switch the F1 new-shape guard silently OFF
+ * (tester T5B2-O02: unknown shape → guard OFF, no tooth); it now THROWS, the same
+ * fail-loud style as this gate's other dispatches (unrecognised platform gate,
+ * ledger miss, unimported manifest). Every live call site names 'child-preset';
+ * 'legacy' is passed only by the historical-negative fixtures.
  */
-export function newShapeAgentPresetProblems(rows, shape = 'legacy') {
+export function newShapeAgentPresetProblems(rows, shape) {
   if (shape !== 'legacy' && shape !== 'child-preset') {
     throw new Error(`newShapeAgentPresetProblems: unknown shape label ${JSON.stringify(shape)} — the known labels are 'legacy' and 'child-preset'; a mislabelled shape must not silently switch the new-shape F1 guard off`)
   }
@@ -4556,14 +4557,16 @@ async function run() {
         c30Problems.push(`rendered row ${entry.id}: agentPreset=${JSON.stringify(row.config.agentPreset)} (want roster presetId ${entry.presetId})`)
       }
     }
-    // ③ legacy-shaped input (the shipped archive, trio-bearing, no agentPreset)
-    // must NOT trigger the guard — and the same rows under 'child-preset' MUST
-    // (anti-vacuous shape gate). T12b-B1c: the shipped archive is the legacy-
-    // bytes carrier now that the legacy template file is deleted.
+    // ③ EXPLICIT LEGACY NEGATIVE (CL-06): legacy-shaped input (the shipped archive,
+    // trio-bearing, no agentPreset) must NOT trigger the guard when the label says
+    // 'legacy' — and the same rows under 'child-preset' MUST (anti-vacuous shape
+    // gate). The label is what is being tested, so it is never left to a default.
+    // T12b-B1c: the shipped archive is the legacy-bytes carrier now that the legacy
+    // template file is deleted.
     const legacyPath2 = AGENT_YML
     const legacyRowsForGuard = await loadYamlDialect(legacyPath2)
     if (newShapeAgentPresetProblems(legacyRowsForGuard, 'legacy').length !== 0) {
-      c30Problems.push('the guard fired on LEGACY-shaped input — 0.2.0 status quo must stay untouched until T12b')
+      c30Problems.push('the guard fired under the explicit LEGACY label — the historical-negative fixture must stay shape-sanctioned (the live shape is child-preset)')
     }
     const legacyRedUnderNewShape = newShapeAgentPresetProblems(legacyRowsForGuard, 'child-preset').length
     if (legacyRedUnderNewShape === 0) {

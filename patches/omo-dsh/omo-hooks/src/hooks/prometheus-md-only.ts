@@ -67,6 +67,9 @@
 // anchor (drift-guarded by the unit suite against the real persona file set).
 // The event is read from the IN-MEMORY session log (`session.ownEvents()`),
 // never from disk, and it is appended inside the child's creation window —
+// The identity read below is the shared `readChildIdentity` data layer
+// (ulw-execute/identity.ts); this listener never spells its own descriptor path.
+//
 // before its first request (descriptor.d.ts: "appended once by the establishing
 // provider inside the child's initial turn, before its first request") — so the
 // very first `write`/`edit` call already sees it. The read is cached per live
@@ -77,7 +80,9 @@
 // ⚠️ MEASURED BOUNDARY — THE SURFACE EXISTS ONLY FOR `continuable` CHILDREN
 // (P3-T16 e2e, both shapes read back out of real session logs):
 //   * a BACKGROUND delegation (`run_in_background: true`, the shipped rows'
-//     `backgroundMode: continuable`) goes through `startContinuable` and its
+//     `backgroundMode: continuable`) goes through the activation arm — measured
+//     on the 0.2.0 `startContinuable` arm, named `startActivation` since
+//     T12b-B1a, descriptor face unchanged — and its
 //     descriptor IS
 //     `{version, mode:'continuable', provider, label, agentProvider,
 //       agentModel, agentReasoningEffort, persona, toolFilter?}`

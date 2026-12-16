@@ -688,6 +688,17 @@ describe('P7-T8 批1: absence is named, and the doctor separates three layers', 
         expect(text, `${hit} is the CI seal that PRE-SEEDS the fixture; the seal itself must stay`).toContain(sgKey)
         continue
       }
+      // P7-T14 批2 (D1-D3 wiring): the TRACKED acceptance driver mentions the fixture inside
+      // COVERAGE_MAP notes — prose that says which cov row a witness certifies (SG-2's row says
+      // its positive chain is a fake-sg leg). It joins the same dev-harness footing as
+      // scripts/smoke-real.mjs, registered here rather than dodged with a spelling trick:
+      // an acceptance HARNESS is not a production resolver / PATH / provision / config surface,
+      // and the negative that actually matters for it is asserted below — it must never ARM the
+      // override, only name the fixture in prose.
+      if (hit === 'scripts/full-acceptance-drive.mjs') {
+        expect(text, `${hit} is a scorer: it may name the fixture in prose but must never arm ${sgKey}`).not.toContain(sgKey)
+        continue
+      }
       expect(text, `${hit}: fake-sg must never appear in production CODE`).not.toContain('fake-sg')
     }
     // and THIS suite never exports the override nor seeds a fake onto PATH: the sg leg

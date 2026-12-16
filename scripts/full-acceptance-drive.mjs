@@ -19,8 +19,10 @@
  *    LEG_REQUIRED_CHECK_IDS are imported from the T9 driver; copying its 2 300 lines would
  *    fork the install face into two disagreeing truths.
  *  - SOURCES are explicit: 't9' (spawn the frozen install driver, mock channel), 'static'
- *    (spawn the census gate), 'vitest' (spawn a targeted suite and require NAMED test titles to
- *    pass), 'log' (read a FROZEN evidence log and require named witnesses). A mapped witness
+ *    (spawn the census gate; its binding sidecar is produced by --write-static-binding), 'vitest'
+ *    (spawn a targeted suite and require NAMED test titles to pass INSIDE THE SUITE THE ROW CLAIMS
+ *    — per-suite attribution since P7-T14 批2, so a sibling suite cannot rescue or redden it),
+ *    'log' (read a FROZEN evidence log and require named witnesses). A mapped witness
  *    that cannot be found is a FAIL naming it — never a pass-by-silence.
  *  - the acceptance ID authority is BOTH parsed from the plan table and pinned as LOCKED_*
  *    here; a plan edit that adds/renames an ID without registering it goes RED.
@@ -115,14 +117,14 @@ export const COVERAGE_MAP = {
   'TEAM-1': { source: 'static', ids: ['c26', 'c27'], note: 'team manifest <-> src/vendor file set and vendor self-consistency; live 3-member collaboration is a T15 leg' },
   'TEAM-2': { source: 't9', ids: ['f11-probe-face-captured-no-team-task@*', 'ac6b-child-no-delegation-face@*'], note: 'nesting/delegation refusal faces; the stop/delete/cold-recovery chain is a T15 leg' },
   'LSP-1': { source: 't9', ids: ['patch-absent:{{cwd}}', 'artifact-release-root-exists'], note: 'the installed patch carries no repo-cwd dependence; the live definition query from an outside cwd is a T14 leg' },
-  'LSP-2': { source: 'vitest', ids: ['tests/omo-lsp', 'textDocument/definition answers the canned LocationLink'], note: 'canned fixture server, not a real language server — the real-server face is a T15 leg' },
+  'LSP-2': { source: 'e2e', ids: [E2E_SAMPLE_REL, 'lsp-definition-double-roundtrip'], note: 'P7-T14 批3 (R1-04) narrowed: carried by the scenario checks of the double round-trip (the installed MCP server answers a definition query twice against the hermetic double, and the scenario reads the request/response faces). NOT covered: a REAL language-server binary (LSP-4/T15); the install-root path layering of a missing entry/server (LSP-3); UI/log readability (LSP-5/T15)' },
+  'LSP-4': { source: 'vitest', ids: ['tests/omo-lsp', 'initialize advertises the three load-bearing capabilities'], note: 'PARTIAL by mapping (P7-T14 批2 honesty fix): the row demands a REAL language server finishing definition + diagnostic queries; the canned server proves only the initialize handshake, so this row is claimed at the handshake layer and its binary face stays a T15 L2 leg (.omo/evidence/p7-l2/)' },
   'LSP-3': { source: 'vitest', ids: ['tests/omo-lsp', 'textDocument/didOpen PUSHES the canned diagnostic'], note: 'same canned-server caveat' },
-  'LSP-4': { source: 'vitest', ids: ['tests/omo-lsp', 'initialize advertises the three load-bearing capabilities'] },
   'SG-1': { source: 'static', ids: ['c29'], note: 'ast-grep provisioning layer <-> seam wiring <-> NOTICES; the pinned real sg hash is a T14 leg' },
   'SEC-1': { source: 'log', ids: ['.omo/evidence/p7t11/b4/budget/drive.log', 'PASS looker-image-budget-named-or-absent', 'budgetError=true offloadImages=1'], note: 'named structured route-budget failure on the request face; SSRF/rebinding is a T15 leg' },
   'EDIT-1': { source: 't9', ids: ['wire-f10-explore-no-apply_patch', 'f10-child-no-apply_patch@*'], note: 'native-edit tool-face restriction on the wire; the edit-then-read-back chain is a T15 leg' },
   'EDIT-2': { source: 'e2e', ids: [E2E_SAMPLE_REL, 'edit-error-recovery-reminder'], note: 'a failing edit produces the recovery reminder on the real profile; the read-back/undo chain is a T15 leg' },
-  'TEAM-3': { source: 'e2e', ids: [E2E_SAMPLE_REL, 'team-create-and-message'], note: 'frozen L2 scenario verdict (P5 era); T14 re-runs the scenario set on the final artifact - neither the archive nor the sanitized sample may fill this mapping' },
+  'TEAM-3': { source: 'e2e', ids: [E2E_SAMPLE_REL, 'team-create-and-message'], note: 'scored from the FRESH bound verdict of the run being certified (since P7-T14 批2 the e2e driver publishes boundGitHead/boundArtifactSha/boundDshVersion/boundGeneratedAt); the sanitized sample only proves the name is real, and an archived verdict whose binding does not match this candidate is refused by name' },
   'TEAM-4': { source: 'e2e', ids: [E2E_SAMPLE_REL, 'team-nested-create-denied'] },
   'TEAM-5': { source: 'e2e', ids: [E2E_SAMPLE_REL, 'team-shutdown-handshake'], note: 'stop path witnessed; cold-restart-after-stop is a T15 leg' },
   'TEAM-6': { source: 'e2e', ids: [E2E_SAMPLE_REL, 'team-teardown-no-orphans'] },
@@ -133,10 +135,31 @@ export const COVERAGE_MAP = {
   'SEC-3': { source: 'e2e', ids: [E2E_SAMPLE_REL, 'explore-write-denied', 'plan-reviewer-write-denied'], note: 'per-seat write refusal on the real profile' },
   'SKILL-3': { source: 'e2e', ids: [E2E_SAMPLE_REL, 'skills-catalog-visible'] },
   'SKILL-4': { source: 'e2e', ids: [E2E_SAMPLE_REL, 'ulw-plan-loads-prometheus-skill'] },
-  'UI-1': { source: 'e2e', ids: [E2E_SAMPLE_REL, 'empty-task-response-corrected'], note: 'error/actionability face on the real profile; preset presentation is adjudicated separately' },
-  'UI-2': { source: 'e2e', ids: [E2E_SAMPLE_REL, 'tool-output-truncated'] },
-  'UI-3': { source: 'e2e', ids: [E2E_SAMPLE_REL, 'hyperplan-degraded-noted'] },
-  'WEB-1': { source: 'e2e', ids: [E2E_SAMPLE_REL, 'webfetch-private-target-unprobed'], note: 'the no-key/no-endpoint refusal half only; the mandatory real search/public fetch is a T15 live leg' },
+  // P7-T14 批2 (D3, honesty): UI-1 and UI-3 are L2/T15 rows whose witness names came from the
+  // P5-era archive sample and do NOT exist in the live mock-LLM scenario set (the regenerated
+  // sample names all 47 live scenarios, and the drive's fabrication check named them). The rows
+  // ask for the BROWSER face, which no mock-lane scenario can certify, so they are back to being
+  // placeholders (owner T15, evidence .omo/evidence/p7-l2/) instead of carrying invented names.
+  'UI-2': { source: 'e2e', ids: [E2E_SAMPLE_REL, 'tool-output-truncated'], note: 'PARTIAL by mapping (R1-04 narrowed): carried only by the tool-output-truncated scenario checks — the truncation is observable in the session/read face of the installed profile. NOT covered: the browser-visible Team two-way message and member-session face the row actually asks for, which stays T15 with .omo/evidence/p7-l2/' },
+  'WEB-1': { source: 'e2e', ids: [E2E_SAMPLE_REL, 'web-search-fetch-roundtrip'], note: 'P7-T14 批2 (D3): re-pointed to the scenario the row actually names — the search fixture round-trip (params, results, error mapping) on the installed profile. NOT covered: real credentials/endpoints (WEB-6, T15 live) and the SSRF refusal face, which is SEC-2/WEB-4' },
+  // ── P7-T14 批1/批2/批3 wiring: rows whose witnesses ALREADY EXIST on a scoreable face.
+  // Every note states what the mapping does NOT cover, so a green row never over-claims; 批3
+  // (R1-04) rewrote the four notes that had drifted past what their scenario names prove.
+  'WEB-2': { source: 'vitest', ids: ['tests/omo-hooks', 'declares the upstream hop cap and redirect-status set verbatim', 'the timeout budget is a named timeout, not transport noise', 'a DNS failure and an empty answer set stay named refusals (fail-closed)', 'resolves a relative Location against the CURRENT hop'], note: 'the fetch-fixture error matrix (redirect / timeout / DNS / empty-answer) on the pinned provider; the public-content positive is the classifier mirror rows, and the real public fetch is T15' },
+  'WEB-4': { source: 'vitest', ids: ['tests/omo-hooks', 'a non-public LITERAL destination costs ZERO fetch calls and ZERO DNS lookups, and DENIES by name (F2)', 'a hostname that RESOLVES to a private address costs ZERO fetch calls and DENIES (F2)', 'the adjudicated-private refusals are kept, named, and zero-request', 'a private LITERAL through the provider keeps the adjudicated named refusal, zero request'], note: 'pre-execute named refusal + measured zero private requests on the fetch face; the live probe face is T15' },
+  'WEB-5': { source: 'vitest', ids: ['tests/omo-hooks', 'a public→private rebinding still yields ZERO private hits', 'the pinned lookup serves ONLY the validated set', 'real undici Agent + real fetch dial ONLY the pinned set (loopback, no DNS)', 'resolvePublicAddresses rejects an empty answer set and returns the validated one'], note: 'rebinding is closed by pinning validation and dialing to the SAME validated address set; the public control positive is the loopback dial row' },
+  'SG-3': { source: 'vitest', ids: ['tests/omo-hooks', 'returns null without throwing when nothing resolves', 'rejects a bad sha256 and leaves no binary behind', 'the failure is returned without throwing', 'the failure guidance names the skill, the pin, and the env override', 'uses the harness runtime directory before PATH'], note: 'named-failure faces for absent sg / bad hash / provision failure, PLUS only the priority half of the lookup order — the harness runtime directory is used before PATH (the `uses the harness runtime directory before PATH` title). NOT covered (R1-04 a): the ordering face against an unmanaged PATH entry — sg-resolver.ts:11-12,176-188 makes PATH the ③rd lookup source, so these witnesses never show an unmanaged PATH entry being ignored. The fake-sg positive chain is the separate SG-2 row (scored on the e2e lane since 批2)' },
+  'SG-2': { source: 'e2e', ids: [E2E_SAMPLE_REL, 'ast-grep-sg-via-bash'], note: 'P7-T14 批3 (R1-04) narrowed: this row is carried ONLY by the scenario checks of ast-grep-sg-via-bash — a shell invocation of `sg` reaches the harness-confined fixture binary and the scenario reads back the named result face. NOT covered: the REAL pinned binary (SG-4/T15); the absent-sg named-failure face (the ast-grep-sg-absent-named-failure scenario is NOT scored by this row — SG-3 is scored on vitest titles); cross-cwd/restart equality (SG-5)' },
+  'WEB-3': { source: 'e2e', ids: [E2E_SAMPLE_REL, 'web-search-credential-missing', 'web-search-endpoint-unreachable'], note: 'P7-T14 批3 (R1-04) narrowed: the two scenarios end in a refusal that the scenario checks read back by name (missing credential, unreachable endpoint). NOT covered: whether the refusal text is actionable beyond the named string; any real credential/endpoint (WEB-6/T15); the private-target SSRF face (SEC-2/WEB-4)' },
+  'SG-5': { source: 't9', ids: ['patch-absent:{{cwd}}', 'reinstall-nested-cwd-rc0', 'restart-boot-ready', 'restart-plugin-load-replayed'], note: 'PARTIAL: the installed patch carries no checkout-relative path, a nested-cwd reinstall is clean and restart replays the load; the two-outside-cwd structural-search comparison on the frozen candidate is a later T14 leg' },
+  'SEC-4': { source: 't9', ids: ['bundle-on-refuses-before-write', 'bundle-on-named-refusal', 'bundle-on-wrote-nothing', 'bundle-off@*'], note: 'the refuse-before-write + proven-zero-change half on the installed face; the precondition that bundle ON is only offered when the full restriction/delegation matrix is green is certified by the wire-face rows (ROSTER-5 / SEC-3)' },
+  'ROSTER-5': { source: 't9', ids: ['wire-read-only-face@*', 'wire-worker-face@*', 'wire-f10-explore-no-apply_patch', 'ac6b-child-no-delegation-face@*'], note: 'request-face tool schemas for the read-only and worker classes under the composed preset PLUS the overreach negatives (no apply_patch, no delegation face); remaining classes are witnessed on the e2e lane (ROSTER-4) with per-seat live in T15' },
+  'ROSTER-6': { source: 't9', ids: ['looker-tool-face-exactly-read-read-image', 'wire-orchestrator-face@*'], note: 'the looker tool face is EXACTLY read/read_image and the orchestrator face keeps its delegation capability on the mock request face; the real image read (L2 half) is T15' },
+  'ROSTER-7': { source: 't9', ids: ['dump-composition-health', 'resolve-concerto-present', 'resolve-omo-atlas-present', 'leg-required-checks-complete', 'leg-check-count-floor'], note: 'PARTIAL (R1-04 b): roster health + route resolution for the TWO named seats only (resolve-concerto-present, resolve-omo-atlas-present) + the leg-level all-or-nothing gate (a missing route/tool check reddens the whole leg, it cannot part-green). NOT covered: the other 8 roster seats have no per-seat resolve-* check here, and the deliberately-broken-seat negatives on the frozen candidate are a later T14 leg' },
+  'BOOT-4': { source: 't9', ids: ['probe-face-assertions-sensitive-to-probe-absence', 'dump-no-unmatched-patch', 'dump-composition-health'], note: 'PARTIAL (R1-04 c): what these witnesses actually measure is that the boot face is sensitive to an absent PROBE (probe-face-assertions-sensitive-to-probe-absence: deleting the probe reddens the face instead of staying silently healthy) plus a no-unmatched-patch / composition-health read. NOT covered: reaction to an absent REQUIRED PROJECT PLUGIN or the MCP entry — no witness here removes one; that deletion leg on the frozen candidate is still a later T14 item' },
+  'EDIT-3': { source: 'vitest', ids: ['tests/omo-hooks', 'a non-text block anywhere makes the rewrite refuse (no block can be dropped)', 'the append preserves the original text', 'a JSON parse error on a non-excluded tool gets the reminder'], note: 'refusal-without-mutation and original-text preservation on the recovery path (no silent wrong write, no false success claim); the edit-then-read-back / undo chain is a T15 leg' },
+  'REL-2': { source: 'vitest', ids: ['tests/scripts', 'a real artifact digest is measured, and the honest claim binds', 'dry-run certifies only the plan/registry contract, and never claims coverage', 'reanalyze re-scores only from archived logs, and a missing archive is named', 'every mapped witness exists in the source it claims (fabrication is named)', 'a stripped copy of the sample used as a fresh verdict is red on binding, not green on names', 'an invalid --sources list is refused by name'], note: 'the driver-face contract (dry-run/mock/live/reanalyze/evidence-root + anti-fake-green mutations red + bidirectional witness checks); the eight-gate exit-0 set on the frozen candidate is REL-3, owned jointly with T17' },
+
 }
 
 /** The driver's own mechanical + hygiene rows. */
@@ -220,7 +243,7 @@ export function validateTable(rows) {
 
 /** Argument parsing. Unknown flags and bad values are NAMED, never ignored. */
 export function parseArgs(argv) {
-  const opts = { mode: null, dryRun: false, reanalyze: false, evidenceRoot: null, only: null, skipSubRun: false, reanalyzeFrom: null, candidateArtifact: null, expectArtifactSha: null, dshHome: null, e2eVerdict: null, sources: null, staticArchive: null, e2eSample: null }
+  const opts = { mode: null, dryRun: false, reanalyze: false, evidenceRoot: null, only: null, skipSubRun: false, reanalyzeFrom: null, candidateArtifact: null, expectArtifactSha: null, dshHome: null, e2eVerdict: null, sources: null, staticArchive: null, e2eSample: null, writeStaticBinding: null }
   const unknown = []
   const val = (i) => (argv[i].includes('=') ? { v: argv[i].slice(argv[i].indexOf('=') + 1), used: 0 } : { v: argv[i + 1], used: 1 })
   for (let i = 0; i < argv.length; i++) {
@@ -251,6 +274,10 @@ export function parseArgs(argv) {
       const { v, used } = val(i); i += used
       if (!v || v.startsWith('--')) unknown.push('--static-archive requires the fresh static census log of this candidate (injected by T14 ci-local)')
       else opts.staticArchive = resolve(v)
+    } else if (bare === '--write-static-binding') {
+      const { v, used } = val(i); i += used
+      if (!v || v.startsWith('--')) unknown.push('--write-static-binding requires the static census log whose binding sidecar (<log>.binding.json) must be written')
+      else opts.writeStaticBinding = resolve(v)
     } else if (bare === '--sources') {
       const { v, used } = val(i); i += used
       const list = (v ?? '').split(',').map((x) => x.trim()).filter(Boolean)
@@ -355,11 +382,49 @@ export function sampleIntegrity(sample) {
   const notPass = sc.filter((x) => x?.result !== 'PASS').length
   if (sample.result === 'PASS' && notPass > 0) return { ok: false, why: `tampered: top-level result=PASS while ${notPass} scenario(s) are ${notPass ? 'not PASS' : ''}` }
   const dropped = sample?.sanitizer?.droppedPerScenario ?? []
-  for (const key of ['sessionId', 'logPath', 'timeline']) if (!dropped.includes(key)) return { ok: false, why: `sanitizer.droppedPerScenario no longer declares ${key}: the fixture must state which run-specific fields it stripped` }
-  const leaked = sc.flatMap((x) => Object.keys(x ?? {}).filter((k) => ['sessionId', 'logPath', 'timeline', 'composedLlmWiring'].includes(k)))
+  for (const key of ['sessionId', 'logPath', 'childLogPath', 'timeline']) if (!dropped.includes(key)) return { ok: false, why: `sanitizer.droppedPerScenario no longer declares ${key}: the fixture must state which run-specific fields it stripped` }
+  const leaked = sc.flatMap((x) => Object.keys(x ?? {}).filter((k) => ['sessionId', 'logPath', 'childLogPath', 'timeline', 'composedLlmWiring'].includes(k)))
   if (leaked.length) return { ok: false, why: `run-specific field(s) reappeared in the sample (${[...new Set(leaked)].join(', ')}): the sanitized fixture was replaced by a raw verdict` }
+  // R1-01/R2-F-02 (P7-T14 批3): naming the dropped KEYS is not enough — run identity also rides
+  // inside free text (a scenario `detail`, an assertion message, a child dump path kept under
+  // another key). The guard reads what the fixture actually contains: an absolute path, a session
+  // dump name, or a UUID anywhere under scenarios[] is red, so a sanitizer regression cannot make
+  // this guardrail blind again.
+  const RESIDUE = [
+    [/\/tmp\/[A-Za-z0-9._-]*/, '/tmp/… path'],
+    [/\/home\/[A-Za-z0-9._/-]*/, '/home/… path'],
+    [/[A-Za-z0-9._/-]*\.jsonl\b/, 'a *.jsonl dump name'],
+    [/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/, 'a UUID'],
+  ]
+  const residueHits = []
+  const proseKeys = new Set(['sanitizer', 'fixtureContract'])
+  const walk = (v, where) => {
+    if (residueHits.length >= 6) return
+    if (Array.isArray(v)) { for (const x of v) walk(x, where); return }
+    if (v && typeof v === 'object') { for (const [k, x] of Object.entries(v)) walk(x, `${where}.${k}`); return }
+    if (typeof v !== 'string') return
+    for (const [re, label] of RESIDUE) if (re.test(v)) residueHits.push(`${where}: ${label}`)
+  }
+  for (const x of sc) walk(x, `scenario ${x?.name ?? '(unnamed)'}`)
+  // the envelope too: an absolute provenance path inside a TRACKED fixture is machine-specific
+  // residue exactly like a dump path inside a scenario (R2-F-02)
+  for (const [k, v] of Object.entries(sample)) if (!proseKeys.has(k) && k !== 'scenarioCounts') walk(v, `top-level ${k}`)
+  if (residueHits.length) return { ok: false, why: `run-identity residue in the sample (${residueHits.slice(0, 6).join('; ')}): the fixture must carry no absolute path, dump name or UUID — regenerate it with scripts/sanitize-e2e-verdict.mjs` }
+  if (Array.isArray(sample?.sanitizer?.droppedPerScenario) && new Set(sample.sanitizer.droppedPerScenario).size !== sample.sanitizer.droppedPerScenario.length) return { ok: false, why: 'sanitizer.droppedPerScenario repeats entries: the declared drop list must be a set' }
   return { ok: true, why: `sample integrity ok: ${sc.length} scenarios, scenarioCounts total=${counts.total} (pass=${counts.pass} skipped=${counts.skipped} red=${counts.red}), every status recognised, no run-specific field present, top-level result agrees with the scenario statuses` }
 }
+/**
+ * R1-03 (P7-T14 批3): the per-suite verdict, as a pure function so a REAL failing assertion is
+ * testable without spending a suite run. `v` is readVitestTitles(); note it returns ARRAYS —
+ * `.size` on them read `undefined` and the reason line used to say so.
+ */
+export function perSuiteRecord(rc, v) {
+  if (!v.ok) return { ok: false, titles: [], why: `archive unreadable: ${v.why}` }
+  if (v.failed.length > 0) return { ok: false, titles: [...v.passed], why: `${v.failed.length} failed assertion(s)` }
+  if (rc !== 0) return { ok: false, titles: [...v.passed], why: `process rc=${rc} with ${v.failed.length} failed assertion(s) and ${v.passed.length} green title(s) — a process-level exit, not a test failure (judged per suite; the archive carries the evidence)` }
+  return { ok: true, titles: [...v.passed], why: `rc=0, ${v.passed.length} green title(s)` }
+}
+
 /** vitest --reporter=json gives titles + results; a named title must exist AND pass. */
 export function readVitestTitles(jsonText) {
   let parsed
@@ -458,6 +523,23 @@ export function run({ argv, log = console.log }) {
   const sourceText = []
 
   for (const u of unknown) emit('mode-is-known', false, u)
+  // R1-06 (P7-T14 批3): the static sidecar used to be written by hand in an evidence directory,
+  // which is exactly the kind of step that drifts (a stale boundGeneratedAt or a sha that does not
+  // match the candidate turns a real census log into a refused witness). The generator measures the
+  // same four fields the scored run will demand, from the same code paths, and writes the sidecar.
+  if (opts.writeStaticBinding) {
+    if (!existsSync(opts.writeStaticBinding)) { emit('static-binding-written', false, `REFUSED: the census log ${opts.writeStaticBinding} does not exist`); return 1 }
+    if (!opts.candidateArtifact || !existsSync(opts.candidateArtifact)) { emit('static-binding-written', false, 'REFUSED: --write-static-binding requires --candidate-artifact <file>, otherwise the sidecar would bind nothing'); return 1 }
+    const sha = sha256File(opts.candidateArtifact)
+    const head = (spawnSync('git', ['rev-parse', 'HEAD'], { cwd: REPO_ROOT, encoding: 'utf8' }).stdout ?? '').trim()
+    const ver = installedDshVersion()
+    if (!head || !ver?.version) { emit('static-binding-written', false, `REFUSED: cannot measure the binding (gitHead=${head || 'none'} dsh=${ver?.version ?? 'none'})`); return 1 }
+    const sidecar = `${opts.writeStaticBinding}.binding.json`
+    writeFileSync(sidecar, JSON.stringify({ boundGitHead: head, boundArtifactSha: sha, boundDshVersion: ver.version, boundGeneratedAt: new Date().toISOString() }, null, 1))
+    emit('static-binding-written', true, `${sidecar.replace(REPO_ROOT + '/', '')} bound gitHead=${head.slice(0, 12)} artifactSha=${sha.slice(0, 16)}… dsh=${ver.version} @${new Date().toISOString()} (source: ${ver.path ?? 'installed dsh package.json'})`)
+    emit('mode-is-known', true, `write-static-binding mode: the census log was NOT re-executed; run the census gate first, then this flag, then the scored run`)
+    return 0
+  }
   if (!opts.mode && !opts.dryRun && !opts.reanalyze) {
     emit('mode-is-known', false, 'no --mode given (mock|live) and no --reanalyze; refusing to guess')
   }
@@ -570,7 +652,38 @@ export function run({ argv, log = console.log }) {
     if (need.vitest) {
       const t = readFileSync(join(from, 'vitest.json'), 'utf8')
       const v = readVitestTitles(t)
-      sources.vitest = { titles: v.passed, failedTitles: v.failed, ran: v.ok, why: `${v.why} from archive` }
+      // D1: the archive carries suitesDetail, so a reanalyze judges each row against the SAME
+      // per-suite record the live run wrote (no global exit-code re-judgement after the fact).
+      let detail = null
+      try { detail = JSON.parse(t).suitesDetail ?? null } catch { detail = null }
+      let suitesMap = detail && Object.fromEntries(Object.entries(detail).map(([d, r]) => [d, { ok: !!r.ok, titles: r.titles ?? [], why: r.why ?? '' }]))
+      // An archive written before per-suite scoring has no suitesDetail: rebuild the per-suite
+      // view from the file paths the json reporter recorded (testResults[].name), so a reanalyze
+      // of an OLD archive judges each row by its own suite too. When a suite cannot be identified
+      // at all (a hand-made archive with no file names), the titles fall back to the archive-wide
+      // set — a witness still has to exist, it just cannot be attributed to a sibling suite.
+      if (!suitesMap) {
+        let parsed = null
+        try { parsed = JSON.parse(t) } catch { parsed = null }
+        // the suite dirs the registry claims — computed here (the mock branch’s own list is a
+        // different scope), so a reanalyze needs no live run at all
+        const vitestDirs = [...new Set(Object.values(COVERAGE_MAP).filter((sp) => sp.source === 'vitest').map((sp) => sp.ids[0]))]
+        suitesMap = {}
+        for (const dir of vitestDirs) {
+          const own = (parsed?.testResults ?? []).filter((tr) => String(tr.name ?? '').includes(`/${dir}/`))
+          if (own.length === 0) continue
+          suitesMap[dir] = { ok: true, titles: own.flatMap((tr) => (tr.assertionResults ?? []).filter((a) => a.status === 'passed').map((a) => a.title ?? '')), why: `re-derived from ${own.length} archived file(s)` }
+        }
+      }
+      // The archive-wide fallback applies ONLY to a legacy archive that has no per-suite record
+      // at all. When suitesDetail IS present but omits a suite, that suite really was not run, and
+      // naming it is the point — the titles of a sibling suite must not rescue the row.
+      if (!detail) {
+        for (const d of [...new Set(Object.values(COVERAGE_MAP).filter((sp) => sp.source === 'vitest').map((sp) => sp.ids[0]))]) {
+          if (!suitesMap[d]) suitesMap[d] = { ok: v.ok, titles: v.passed, why: v.ok ? 'archive-wide titles (this archive carries no per-suite record)' : 'archive did not parse' }
+        }
+      }
+      sources.vitest = { titles: v.passed, failedTitles: v.failed, suites: suitesMap, ran: v.ok, why: `${v.why} from archive; per-suite: ${Object.entries(suitesMap).map(([d, r]) => `${d} ${r.ok ? 'OK' : 'NOT-SUCCESS'}`).join('; ')}` }
       sourceText.push(t)
     } else sources.vitest.why = `REANALYZE_ARCHIVE_MISSING: ${join(from, 'vitest.json')}`
     sources.log.ran = true
@@ -627,19 +740,34 @@ export function run({ argv, log = console.log }) {
     // the archive MUST be re-readable by --reanalyze, so it is written in the SAME shape the
     // vitest json reporter produced (testResults[].assertionResults[]), not a summary.
     const rawResults = []
-    let vitestRc = 0
+    // D1 (P7-T14 批2): scoring is PER SUITE, never one global exit code. A suite whose JSON
+    // reports every file passed and zero failed assertions but whose PROCESS exited non-zero
+    // (an unhandled worker/child exit) used to redden EVERY vitest-mapped row at once — 19 rows
+    // on one unrelated process-level quirk. Each row is now judged by the suite IT CLAIMS, and
+    // the reason is named per suite in the source row.
+    const perSuite = {}
     for (const dir of (want('vitest') ? suites : [])) {
-      const res = spawnSync('npx', ['vitest', 'run', dir, '--reporter=json', '--silent'], { cwd: REPO_ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: 900_000 })
+      // D1 residual (P7-T14 批2, root cause found): a suite that lets a CHILD process write to the
+      // shared stdout (tests/scripts spawns the release builder, whose usage/help text leaks out)
+      // corrupts the reporter's stdout JSON — which is exactly the historical "suite rc=1 with zero
+      // failed assertions" and the unreadable archive. The report is therefore asked for as a FILE
+      // (--outputFile.json), and stdout becomes noise instead of evidence.
+      const reportFile = join(evidenceRoot, `vitest-${dir.replace(/[^a-z0-9]+/gi, '-')}.json`)
+      const res = spawnSync('npx', ['vitest', 'run', dir, '--reporter=json', `--outputFile.json=${reportFile}`, '--silent'], { cwd: REPO_ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: 900_000 })
       notePid(res)
-      if (res.status !== 0) vitestRc = res.status ?? -1
-      const v = readVitestTitles(res.stdout ?? '')
-      if (!v.ok) { vitestRc = vitestRc || 1; failedTitles.add(`${dir}: ${v.why}`) }
-      else { try { rawResults.push(...(JSON.parse(res.stdout).testResults ?? [])) } catch { /* already counted */ } }
+      let reportText = ''
+      try { reportText = readFileSync(reportFile, 'utf8') } catch { reportText = res.stdout ?? '' }
+      const v = readVitestTitles(reportText)
       for (const t of v.passed) titles.add(t)
       for (const t of v.failed) failedTitles.add(t)
+      perSuite[dir] = perSuiteRecord(res.status, v)
+      if (v.ok) { try { rawResults.push(...(JSON.parse(reportText).testResults ?? [])) } catch { /* counted via v.ok */ } }
     }
-    writeFileSync(join(evidenceRoot, 'vitest.json'), JSON.stringify({ suites, numTotalTestSuites: rawResults.length, testResults: rawResults }, null, 1))
-    if (want('vitest')) sources.vitest = { titles: [...titles], failedTitles: [...failedTitles], ran: vitestRc === 0, why: `${suites.length} suite(s) rc=${vitestRc}, ${titles.size} green title(s)` }
+    writeFileSync(join(evidenceRoot, 'vitest.json'), JSON.stringify({ suites, suitesDetail: perSuite, numTotalTestSuites: rawResults.length, testResults: rawResults }, null, 1))
+    if (want('vitest')) {
+      const detail = suites.map((d) => `${d} ${perSuite[d]?.ok ? 'OK' : `NOT-SUCCESS(${perSuite[d]?.why ?? 'not run'})`}`).join('; ')
+      sources.vitest = { titles: [...titles], failedTitles: [...failedTitles], suites: perSuite, ran: suites.some((d) => perSuite[d]?.ok), why: `${suites.length} suite(s): ${detail}; ${titles.size} green title(s), ${failedTitles.size} failed` }
+    }
     if (want('log')) { sources.log.ran = true; sources.log.why = 'frozen evidence logs are read per mapping' }
     else sources.log.why = `NOT_SELECTED: --sources=${opts.sources.join(',')} excluded the frozen evidence logs`
   } else {
@@ -702,10 +830,20 @@ export function run({ argv, log = console.log }) {
           if (!(src.passed.has(id) || [...src.passed].some((p) => matchesRule(p, id)))) miss.push(id)
         }
       } else if (spec.source === 'vitest') {
+        // D1: the row is scored against THE SUITE IT CLAIMS (ids[0]), not against a global
+        // process exit code. Titles are matched inside that suite only, so a witness cannot be
+        // borrowed from a different suite, and a sibling suite's process quirk cannot redden it.
         const src = sources.vitest
-        if (!src.ran) miss.push('vitest source did not run clean')
+        const dir = spec.ids[0]
+        const suite = src.suites ? src.suites[dir] : null
+        if (!src.ran) miss.push('vitest source did not run')
+        else if (!suite) miss.push(`suite ${dir} was not run in this mode (--sources / archive)`)
+        else if (!suite.ok) miss.push(`suite ${dir} did not report success: ${suite.why}`)
+        // the miss message keeps the T13 shape (`title "…"`), because the suite is already fixed
+        // by ids[0]: a reader learns WHICH suite from the row, and a borrowed witness simply is
+        // not present in the claimed suite’s title set.
         else for (const needle of spec.ids.slice(1)) {
-          if (!src.titles.some((t) => t.includes(needle))) miss.push(`title "${needle}"`)
+          if (!(suite.titles ?? []).some((t) => t.includes(needle))) miss.push(`title "${needle}"`)
         }
       } else if (spec.source === 'e2e') {
         // arbitration (RULING.md): a sanitized sample or an archived verdict never certifies an
