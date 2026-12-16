@@ -133,6 +133,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { E2E_SHAPE_ACTIVATION, E2E_SHAPE_ENV, startMockLlmServer } from '../tests/e2e/mock-llm-server.mjs' // T12b-B1e monomorph: the stale note is corrected — the mock's legacy dialect is PHYSICALLY DELETED from mock-llm-server.mjs; activation is the only token the module accepts.
+import { crc32, deflateSync } from 'node:zlib'
 
 const SELF_PATH = fileURLToPath(import.meta.url)
 const REPO_ROOT = resolve(dirname(SELF_PATH), '..')
@@ -250,6 +251,181 @@ const SEAT_EXPECTED_ORDER = [SEAT_TOOL_NAME, ...SEAT_FAN_OUT_TAIL]
 // conductor context must contain is this per-seat marker. One source for both the mock's
 // ALL-OF anchor and the driver's live-settlement wait — they can never drift apart.
 const SEAT_RETURN_MARKERS = Object.fromEntries(SEAT_TOOL_NAMES.map((seat) => [seat, `${seat.toUpperCase()}-FINDINGS`]))
+// P7-T11 批2: the multimodal-looker seat must really CALL read_image on a controlled fixture,
+// so the visual chain is witnessed (not just the tool face). The fixture is generated here — a
+// valid 4x4 magenta PNG for the normal arm, and an incompressible noise PNG above the native
+// per-image ceiling for the oversized arm (FRESH_OVERSIZED_IMAGE=1), which is how the S-30
+// criteria (b)/(c) get real evidence on the route we actually use.
+const VISION_IMAGE_NAME = 'p7t11-looker-fixture.png'
+const VISION_ANSWER_TOKEN = 'LOOKER-IMAGE-SEEN-4x4-MAGENTA'
+// the native per-image byte ceiling of the route our seats really use:
+// @deepseek-ai/dsh-llm-deepseek/src/request-pricing.ts:26 DEFAULT_REQUEST_IMAGE_MAX_BYTES = 2 MiB
+const NATIVE_MAX_REQUEST_IMAGE_BYTES = 2 * 1024 * 1024
+const OVERSIZED_IMAGE = process.env.FRESH_OVERSIZED_IMAGE === '1'
+// RULING: 单张 ~3 MiB 源图的原生正例 = 降采样/重编码后成功（不是 IMAGE_OFFLOAD_REQUIRED）。
+// 累积/数量边界（128 MiB raw / 20 MiB inline / 600 张）是另一层，用可控小阈值触发：
+// FRESH_IMAGE_BUDGET=N 把该路由的 maxImagesPerRequest 压到 N，让 looker 读第二张图越界。
+const IMAGE_BUDGET = Number(process.env.FRESH_IMAGE_BUDGET ?? 0)
+const VISION_IMAGE_NAME_2 = 'p7t11-looker-fixture-b.png'
+// A PNG written by hand (zlib + crc32), so the fixture is reproducible with no image library:
+// noise=true produces incompressible scanlines, i.e. a file above the ceiling that is still a
+// structurally valid PNG — the ceiling counts BYTES, and that is exactly what S-30 would resize.
+function writeFixturePng(path, { sizePx, noise = false }) {
+  const chunk = (type, data) => {
+    const len = Buffer.alloc(4); len.writeUInt32BE(data.length)
+    const crc = Buffer.alloc(4); crc.writeUInt32BE((crc32(Buffer.concat([type, data])) & 0xffffffff) >>> 0)
+    return Buffer.concat([len, type, data, crc])
+  }
+  const ihdr = Buffer.alloc(13)
+  ihdr.writeUInt32BE(sizePx, 0); ihdr.writeUInt32BE(sizePx, 4)
+  ihdr[8] = 8; ihdr[9] = 2 // 8-bit truecolour
+  let seed = 0x2f6e2b1
+  const rows = []
+  for (let y = 0; y < sizePx; y++) {
+    const row = Buffer.alloc(1 + sizePx * 3)
+    if (noise) {
+      for (let i = 1; i < row.length; i++) { seed = (seed * 1103515245 + 12345) & 0x7fffffff; row[i] = (seed >> 7) & 0xff }
+    } else {
+      for (let x = 0; x < sizePx; x++) { row[1 + x * 3] = 255; row[1 + x * 3 + 1] = 0; row[1 + x * 3 + 2] = 255 }
+    }
+    rows.push(row)
+  }
+  const png = Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk(Buffer.from('IHDR'), ihdr),
+    chunk(Buffer.from('IDAT'), deflateSync(Buffer.concat(rows), { level: noise ? 0 : 9 })),
+    chunk(Buffer.from('IEND'), Buffer.alloc(0)),
+  ])
+  writeFileSync(path, png)
+  return png.length
+}
+/** read the looker child's own session and report what the image chain really did */
+function readLookerImageEvidence(dshHome, token = VISION_ANSWER_TOKEN) {
+  const files = listLiveSessionFiles(dshHome)
+  const file = files.find((f) => readFileSync(f, 'utf8').includes('MOCKROLE=lane-multimodal-looker'))
+  if (!file) return { found: false, file: null, toolCalled: false, toolCallCount: 0, imageOccurrences: 0, imageBytes: 0, images: [], toolErrors: [], answerAfterTool: false, budgetError: false, offloadCount: -1, toolFace: [] }
+  const lines = readFileSync(file, 'utf8').split('\n')
+  let toolAt = -1, answerAt = -1, occurrences = 0, bytes = 0, named = false, toolCallCount = 0, offloadCount = -1
+  const images = []
+  const toolErrors = []
+  lines.forEach((line, i) => {
+    if (!line.trim()) return
+    let row
+    try { row = JSON.parse(line) } catch { return }
+    const s = JSON.stringify(row)
+    if (/"type":\s*"tool\/call"/.test(s) && /"name":\s*"read_image"/.test(s)) { toolCallCount++; if (toolAt < 0) toolAt = i }
+    if (answerAt < 0 && s.includes(token) && /"type":\s*"(assistant\/message|text)"/.test(s)) answerAt = i
+    // walk the parsed row for any image content object and sum its base64 payload bytes
+    const walk = (v) => {
+      if (Array.isArray(v)) return v.forEach(walk)
+      if (v && typeof v === 'object') {
+        if (v.type === 'image') {
+          occurrences++
+          // Structured, not textual: the harness stores an image as a content-addressed
+          // attachment reference, and the fields below are the ones the route's budgets are
+          // computed against. No inline base64 ever reaches the transcript.
+          const a = v.attachment ?? {}
+          if (typeof a.bytes === 'number') bytes += a.bytes
+          images.push({
+            attachmentId: typeof a.attachmentId === 'string' ? a.attachmentId : null,
+            mediaType: typeof a.mediaType === 'string' ? a.mediaType : null,
+            bytes: typeof a.bytes === 'number' ? a.bytes : null,
+            width: typeof a.width === 'number' ? a.width : null,
+            height: typeof a.height === 'number' ? a.height : null,
+          })
+        }
+        // a tool result that failed is read as a STRUCTURED field, never by grepping prose
+        if (v.isError === true) {
+          const txt = Array.isArray(v.content) ? v.content.map((c) => (typeof c?.text === 'string' ? c.text : '')).join(' ') : ''
+          toolErrors.push(txt.slice(0, 400))
+        }
+        Object.values(v).forEach(walk)
+      }
+    }
+    walk(row)
+    // NARROW by ruling: only the host's own machine-readable budget failure counts.
+    // Grepping persona rows or prose for offload|too large produced false greens.
+    if (/IMAGE_OFFLOAD_REQUIRED/.test(s) || /exceed the route budget/.test(s)) named = true
+    if (/"offloadImages":\s*\d+/.test(s)) offloadCount = Number((s.match(/"offloadImages":\s*(\d+)/) ?? [, -1])[1])
+  })
+  const face = new Set()
+  for (const line of lines) {
+    if (line.includes('"request/header"')) for (const m of line.matchAll(/"name":\s*"([a-z_0-9]+)"/g)) face.add(m[1])
+  }
+  return {
+    found: true, file, toolCalled: toolAt >= 0, toolCallLine: toolAt, answerLine: answerAt,
+    toolCallCount, imageOccurrences: occurrences, imageBytes: bytes, images, toolErrors,
+    answerAfterTool: toolAt >= 0 && answerAt > toolAt,
+    budgetError: named, offloadCount, toolFace: [...face].sort(),
+  }
+}
+/** the byte ceiling check, split out so the oversized arm is an explicit expectation, not an accident */
+/**
+ * RULING (c) reversed: a ~3 MiB source image is a POSITIVE case — the host downsamples /
+ * re-encodes and the seat answers. So the predicate is about the projection: every image the
+ * seat used must stay inside the route's encoded-byte target and must never be enlarged
+ * relative to the source fixture we wrote. A budget failure is NOT expected here.
+ */
+/**
+ * The transcript keeps the NORMALIZED SOURCE attachment (mediaType/bytes/width/height of
+ * what read_image produced). The ENCODED projection the route actually sent is a different
+ * face, and it is observable: the mock records every lane request body. Walk those bodies
+ * for inline data URLs — that is the projection, measured in decoded bytes.
+ */
+function readLookerRequestProjection(requests, laneName) {
+  const parts = []
+  let requestsSeen = 0
+  const walk = (node, at) => {
+    if (typeof node === 'string') {
+      const m = /^data:([\w/+.-]+);base64,([A-Za-z0-9+/=]+)$/.exec(node)
+      if (m) parts.push({ mediaType: m[1], bytes: Math.floor((m[2].length * 3) / 4), via: 'data-url', at })
+      return
+    }
+    if (node && typeof node === 'object' && !Array.isArray(node) && node.type === 'image' && node.source) {
+      // serialize.ts:76-77 — the route emits {type:'image',source:{type:'base64',media_type,data}}
+      // inline, or {type:'image',source:{type:'file',file_id}} once the inline budget is spent.
+      const src = node.source
+      if (src.type === 'base64' && typeof src.data === 'string') {
+        parts.push({ mediaType: src.media_type ?? null, bytes: Math.floor((src.data.length * 3) / 4), via: 'inline-base64', at })
+      } else if (src.type === 'file') {
+        parts.push({ mediaType: src.media_type ?? null, bytes: null, via: 'file-id', at })
+      }
+    }
+    if (Array.isArray(node)) return node.forEach((v, i) => walk(v, `${at}[${i}]`))
+    if (node && typeof node === 'object') return Object.entries(node).forEach(([k, v]) => walk(v, `${at}.${k}`))
+  }
+  for (const r of requests) {
+    if (r.role !== laneName) continue
+    requestsSeen++
+    walk(r.body, `req${requestsSeen}`)
+  }
+  return { requestsSeen, parts }
+}
+
+/** The wire projection has to satisfy the route's encoded-byte target; an empty image face
+ * is NOT a pass — that is the false-green the sourceBytes reading used to allow. */
+function wireProjectionWithinTarget(parts) {
+  const max = Math.max(0, ...parts.map((x) => x.bytes))
+  if (parts.length === 0) return { ok: false, max, why: 'no image part reached the recorded request body' }
+  if (parts.some((x) => x.via === 'file-id' && x.bytes === null)) return { ok: false, max, why: 'the route handed the image to the Files API (file_id); the encoded bytes are not on the request face' }
+  if (max > NATIVE_MAX_REQUEST_IMAGE_BYTES) return { ok: false, max, why: `projected ${max} B exceeds the ${NATIVE_MAX_REQUEST_IMAGE_BYTES} B encoded target` }
+  return { ok: true, max, why: 'inside the encoded target' }
+}
+
+function lookerProjectionWithinTargets(evidence, { sourceBytes, sourceMaxEdge, budgetArmed }) {
+  if (budgetArmed && !evidence.budgetError) return { ok: false, why: 'the armed budget threshold produced no named failure' }
+  if (!budgetArmed && evidence.budgetError) return { ok: false, why: 'a budget failure appeared where a resized success is expected' }
+  if (evidence.images.length === 0) return { ok: false, why: 'no structured image attachment was recorded' }
+  for (const img of evidence.images) {
+    if (typeof img.bytes !== 'number' || img.bytes <= 0) return { ok: false, why: 'attachment bytes missing' }
+    if (img.bytes > sourceBytes) return { ok: false, why: `attachment ${img.bytes} B is larger than the ${sourceBytes} B source (enlargement)` }
+    const edge = Math.max(img.width ?? 0, img.height ?? 0)
+    if (edge > sourceMaxEdge) return { ok: false, why: `projection edge ${edge} exceeds the source edge ${sourceMaxEdge}` }
+    if (edge > REQUEST_IMAGE_MAX_DIMENSION) return { ok: false, why: `projection edge ${edge} exceeds the provider per-side limit` }
+  }
+  return { ok: true, why: 'inside the route target, never enlarged' }
+}
+const REQUEST_IMAGE_MAX_DIMENSION = 4096
 const DELEGATION_TOOL_ALIASES = ['explore', 'call_omo_explore']
 const carriesDelegationTool = (names) => DELEGATION_TOOL_ALIASES.some((n) => names.includes(n))
 
@@ -441,7 +617,9 @@ const LEG_REQUIRED_CHECK_IDS = {
     'reinstall-runtime-write-is-measured-or-absent',
     // 批8 — RULING-T9-D1: no teardown before the LIVE transcripts settle; the archive must
     // mirror the live tree; the fan-out arm is proven out of the transcript itself.
-    'live-settlement-before-teardown', 'ev-archive-mirrors-live-sessions', 'seat-fan-out-order-matches',
+    'live-settlement-before-teardown', 'ev-archive-mirrors-live-sessions', 'seat-fan-out-order-matches', 'looker-read-image-tool-called', 'looker-image-occurrence-in-child-session',
+    'looker-image-projection-no-upscale-in-child-session',
+    'looker-image-request-projection-encoded-under-target', 'looker-answer-follows-image-tool', 'looker-tool-face-exactly-read-read-image', 'looker-image-budget-named-or-absent',
     ...FOOT_CHECK_IDS,
   ],
 }
@@ -813,6 +991,10 @@ async function runLeg(leg) {
   const probeDir = join(root, 'probe', 'fresh-probe-plugin')
   for (const d of [home, dshHome, project, probeDir]) mkdirSync(d, { recursive: true })
   const readmePath = join(project, 'README.md')
+  // P7-T11 批2: the controlled image fixture, in the SAME project tree the seats read from.
+  const visionImagePath = join(project, VISION_IMAGE_NAME)
+  const visionFixtureBytes = writeFixturePng(visionImagePath, { sizePx: OVERSIZED_IMAGE ? 1000 : 4, noise: OVERSIZED_IMAGE })
+  const visionFixture2Bytes = IMAGE_BUDGET > 0 ? writeFixturePng(join(project, VISION_IMAGE_NAME_2), { sizePx: 4 }) : 0
   const marker = randomUUID()
   writeFileSync(readmePath, `# fresh-install fixture ${leg.name}\nmarker=${marker}\n`)
   const sentinel = join(root, 'probe-scan.touch')
@@ -1149,7 +1331,22 @@ async function runLeg(leg) {
       // answers in text (the schema assertions read the tools[] of that same request).
       ...Object.fromEntries(SEAT_TOOL_NAMES.filter((seat) => seat !== 'explore').map((seat) => [
         leg.mockLaneMap[seat],
-        [{ type: 'text', text: `${seat.toUpperCase()}-FINDINGS ${marker}` }],
+        seat === 'multimodal-looker'
+          // 批2: the vision seat's first step is a REAL tool call — the harness executes
+          // read_image, its result (the image occurrence) re-enters the next request, and
+          // only then may the seat answer. The answer keeps the settlement-notice needle
+          // so the all-of anchor and the attribution rows keep working.
+          ? [
+              { type: 'tool_call', name: 'read_image', arguments: { file_path: visionImagePath } },
+              // the budget layer is triggered with a CONTROLLABLE threshold, not by shipping
+              // 600 images: with maxImagesPerRequest pinned to FRESH_IMAGE_BUDGET, the second
+              // occurrence crosses it and the host must answer with the named budget failure.
+              ...(IMAGE_BUDGET > 0
+                ? [{ type: 'tool_call', name: 'read_image', arguments: { file_path: join(project, VISION_IMAGE_NAME_2) } }]
+                : []),
+              { type: 'text', text: `${seat.toUpperCase()}-FINDINGS ${marker} ${VISION_ANSWER_TOKEN}` },
+            ]
+          : [{ type: 'text', text: `${seat.toUpperCase()}-FINDINGS ${marker}` }],
       ])),
     },
   })
@@ -1164,6 +1361,7 @@ async function runLeg(leg) {
     'llm-deepseek:',
     '  apiKeyEnv: DEEPSEEK_API_KEY',
     `  baseURL: ${server.baseUrl}/v1`,
+    ...(IMAGE_BUDGET > 0 ? [`  maxImagesPerRequest: ${IMAGE_BUDGET}`, `  imageOffloadCountQuantum: ${IMAGE_BUDGET}`] : []),
     'llm-pi-ai:',
     '  providers:',
     '    deepseek:',
@@ -1188,6 +1386,7 @@ async function runLeg(leg) {
     '  config:',
     '    apiKeyEnv: DEEPSEEK_API_KEY',
     `    baseURL: ${server.baseUrl}/v1`,
+    ...(IMAGE_BUDGET > 0 ? [`    maxImagesPerRequest: ${IMAGE_BUDGET}`, `    imageOffloadCountQuantum: ${IMAGE_BUDGET}`] : []),
     '- id: llm-pi-ai',
     "  name: '@deepseek-ai/dsh-llm-pi-ai'",
     '  config:',
@@ -1496,6 +1695,37 @@ async function runLeg(leg) {
           `seat=${seatOfLane} class=${SEAT_CLASS[seatOfLane]} edit=${names.includes('edit')} write=${names.includes('write')} read_image=${names.includes('read_image')} seatTools=[${SEAT_TOOL_NAMES.filter((n) => names.includes(n)).join(',')}] face=${names.join(',').slice(0, 200)}`)
       }
     }
+    const vision = readLookerImageEvidence(dshHome)
+    // the source we WROTE, measured here — the projection is judged against it, never against
+    // a guess: no enlargement, and inside the route's encoded-byte target.
+    const visionSourceBytes = readFileSync(visionImagePath).length
+    const visionSourceEdge = OVERSIZED_IMAGE ? 1000 : 4
+    const projection = lookerProjectionWithinTargets(vision, { sourceBytes: visionSourceBytes, sourceMaxEdge: visionSourceEdge, budgetArmed: IMAGE_BUDGET > 0 })
+    A.check('looker-read-image-tool-called', vision.found && vision.toolCalled && vision.toolCallCount >= 1,
+      `arm=${OVERSIZED_IMAGE ? 'oversized-source-resize-success' : IMAGE_BUDGET > 0 ? 'budget-threshold' : 'normal'} fixture=${visionImagePath} sourceBytes=${visionSourceBytes} readImageToolCalls=${vision.toolCallCount} toolCallRow=${vision.toolCallLine} file=${vision.file ?? '(none)'}`)
+    // named after the layer the evidence really lives in (the child's OWN session, not a request body)
+    A.check('looker-image-occurrence-in-child-session', vision.imageOccurrences >= 1,
+      `evidenceLayer=child-session attachment ${vision.imageOccurrences} imageBytes=${vision.imageBytes} attachments=${vision.images.map((i) => `${i.mediaType}:${i.bytes}B:${i.width}x${i.height}`).join(' ')} (the transcript records content-addressed attachments; the ENCODED request projection is the host readImageRequest target — see REPORT §2 for the source anchor)`)
+    A.check('looker-image-projection-no-upscale-in-child-session', projection.ok,
+      `arm=${OVERSIZED_IMAGE ? 'oversized-source-resize-success' : 'normal'} evidenceLayer=child-session why=${projection.why} sourceBytes=${visionSourceBytes} sourceEdge=${visionSourceEdge} maxEdge=${REQUEST_IMAGE_MAX_DIMENSION} images=${JSON.stringify(vision.images)} failedToolResults=${vision.toolErrors.length} (the ~3 MiB arm is a POSITIVE case: read_image must succeed, nothing may be enlarged, and no budget failure may appear)`)
+    // the wire face: the encoded projection, measured from the lane request body the mock recorded
+    const projectionWire = readLookerRequestProjection(server.requests, leg.mockLaneMap['multimodal-looker'])
+    const wire = wireProjectionWithinTarget(projectionWire.parts)
+    const wireTypes = [...new Set(projectionWire.parts.map((x) => x.mediaType))].sort()
+    A.check('looker-image-request-projection-encoded-under-target', wire.ok,
+      `arm=${OVERSIZED_IMAGE ? 'oversized-source-resize-success' : 'normal'} evidenceLayer=mock-recorded-request-body why=${wire.why} laneRequests=${projectionWire.requestsSeen} imageParts=${projectionWire.parts.length} maxProjectedBytes=${wire.max} target=${NATIVE_MAX_REQUEST_IMAGE_BYTES} mediaTypes=${wireTypes.join(',')} sourceBytes=${visionSourceBytes} (anchors: dsh-llm-deepseek/src/request-pricing.ts:26/31/53-64 + dsh-attachment-local/src/encoding.ts quality ladder; a source-size projection is RED here, never excused by the transcript's source attachment)`
+    )
+    A.check('looker-answer-follows-image-tool', vision.answerAfterTool && vision.toolErrors.length === 0,
+      `toolCallRow=${vision.toolCallLine} answerRow=${vision.answerLine} token=${VISION_ANSWER_TOKEN} failedToolResults=${vision.toolErrors.length} errors=${vision.toolErrors.join(' | ').slice(0, 200)}`)
+    // the budget layer: normal arms assert NO budget failure; the armed arm asserts the host's
+    // machine-readable failure with its offloadImages field — the prose/regex form is gone.
+    A.check('looker-image-budget-named-or-absent', IMAGE_BUDGET > 0
+      ? (vision.budgetError && vision.offloadCount >= 1)
+      : (!vision.budgetError && vision.offloadCount === -1),
+      `imageBudget=${IMAGE_BUDGET} budgetError=${vision.budgetError} offloadImages=${vision.offloadCount} (the negative case is armed by maxImagesPerRequest=${IMAGE_BUDGET}; elsewhere no budget failure may appear)`)
+    A.check('looker-tool-face-exactly-read-read-image', vision.toolFace.length === 2 && vision.toolFace.includes('read') && vision.toolFace.includes('read_image'),
+      `S-30 criteria (a): looker wire face = [${vision.toolFace.join(',')}] (exactly read + read_image)`)
+
     // the 10-seat matrix: every seat lane was ROUTED (a mock request reached that lane) and
     // every seat lane's tools[] face was CAPTURED — the two halves of "各席至少一次委派".
     A.check('mock-lane-covers-all-seat-lanes',
@@ -1721,7 +1951,7 @@ async function main() {
 
 // Testable seams (the vitest smoke imports these; the run only fires when the
 // file is the entrypoint, never on import from the test).
-export { LEGS, PROBE_JS, PROBE_PKG, stampLanes, OWNED_MOCK_ROLES, buildLaneMap, SEAT_TOOL_NAMES, RESOLVE_TARGET_IDS, SEAT_CLASS, conductorFaceSatisfied, nonMemberFaceSatisfied, seatFaceSatisfied, carriesAnySeatTool, readAttribution, waitForAttribution, listLiveSessionFiles, readSettlement, waitForLiveSettlement, SEAT_FAN_OUT_TAIL, SEAT_EXPECTED_ORDER, SEAT_RETURN_MARKERS, validateLaneMap, selectArtifact, exitCodeFor, wireToolName, requiredCheckIdsFor, missingRequiredIds, unregisteredIds, matchesRule, FOOT_CHECK_IDS, LEG_REQUIRED_CHECK_IDS, LEG_CHECK_COUNT_FLOOR, childSessionLogFiles, childReadExecutions }
+export { LEGS, PROBE_JS, PROBE_PKG, stampLanes, OWNED_MOCK_ROLES, buildLaneMap, SEAT_TOOL_NAMES, RESOLVE_TARGET_IDS, SEAT_CLASS, conductorFaceSatisfied, nonMemberFaceSatisfied, seatFaceSatisfied, carriesAnySeatTool, readAttribution, waitForAttribution, listLiveSessionFiles, readSettlement, readLookerImageEvidence, writeFixturePng, lookerProjectionWithinTargets, readLookerRequestProjection, wireProjectionWithinTarget, waitForLiveSettlement, SEAT_FAN_OUT_TAIL, SEAT_EXPECTED_ORDER, SEAT_RETURN_MARKERS, validateLaneMap, selectArtifact, exitCodeFor, wireToolName, requiredCheckIdsFor, missingRequiredIds, unregisteredIds, matchesRule, FOOT_CHECK_IDS, LEG_REQUIRED_CHECK_IDS, LEG_CHECK_COUNT_FLOOR, childSessionLogFiles, childReadExecutions }
 // 批7 (D-1): the per-seat attribution rows used to read the session transcripts at one
 // instant, so on a slower machine a seat whose findings line had not been flushed yet read
 // as a missing holder — a timing artifact, not a fact. The two functions below are pure and

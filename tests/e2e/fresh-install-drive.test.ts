@@ -49,7 +49,7 @@
 //   R2-05 PROBE_JS byte-hash + protocol marker counts.
 //   R2-06 probe-service-face-legacy-registered is a NOTE, out of the ledger/floor.
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -1161,5 +1161,111 @@ describe('P7-T9 批8: live-tree settlement vs the archived copy', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
+  }, 60_000)
+})
+
+describe('P7-T11 批2: the looker really calls read_image; the byte ceiling is an expectation, not an accident', () => {
+  it('pins the vision leg end to end in the driver source', () => {
+    const text = readFileSync(DRIVER, 'utf8')
+    // the tool call itself, and the fixture that feeds it
+    expect(text).toContain("{ type: 'tool_call', name: 'read_image', arguments: { file_path: visionImagePath } }")
+    expect(text).toContain("writeFixturePng(visionImagePath, { sizePx: OVERSIZED_IMAGE ? 1000 : 4, noise: OVERSIZED_IMAGE })")
+    expect(text).toContain("seat === 'multimodal-looker'")
+    // every row is BOTH emitted and registered (the ledger is bidirectional, a one-sided edit goes red)
+    for (const id of [
+      'looker-read-image-tool-called', 'looker-image-occurrence-in-child-session',
+      'looker-image-projection-no-upscale-in-child-session', 'looker-image-request-projection-encoded-under-target',
+      'looker-answer-follows-image-tool',
+      'looker-tool-face-exactly-read-read-image', 'looker-image-budget-named-or-absent',
+    ]) {
+      expect(text.includes(`A.check('${id}'`), `the row ${id} must be emitted`).toBe(true)
+      expect(text.includes(`'${id}',`), `the row ${id} must be registered`).toBe(true)
+    }
+    // the native ceiling is cited where it is used, not invented here
+    expect(text).toContain('NATIVE_MAX_REQUEST_IMAGE_BYTES = 2 * 1024 * 1024')
+    expect(text).toContain('REQUEST_IMAGE_MAX_DIMENSION = 4096')
+    expect(text).toContain('request-pricing.ts:26/31/53-64')
+    expect(text).toContain('dsh-attachment-local/src/encoding.ts')
+    // RULING: the budget failure is read structurally; prose greps are banned
+    expect(text).toContain("vision.budgetError && vision.offloadCount >= 1")
+    expect(text).not.toContain("if (/offload/i.test(s))")
+    expect(text).not.toContain("lookerImageWithinNativeCeiling")
+  })
+
+  it('S-30 reversed (c): a ~3 MiB source is a RESIZE-SUCCESS case, enlargement and edge-cap breach are red, and only the machine-readable budget failure counts', async () => {
+    const D: any = await import(`file://${DRIVER}`)
+    const dir = mkdtempSync(join(tmpdir(), 'p7t11-vision-'))
+    const sess = join(dir, 'dsh', 'sessions', 'p')
+    mkdirSync(sess, { recursive: true })
+    const lines = [
+      JSON.stringify({ type: 'session', data: { env: 'MOCKROLE=lane-multimodal-looker' } }),
+      // the persona row deliberately CONTAINS the word offload — a prose grep would false-green here
+      JSON.stringify({ type: 'system/message', data: { message: { role: 'system', content: [{ type: 'text', text: 'the host may offload old images; too large images are a concern' }] } } }),
+      JSON.stringify({ type: 'request/header', data: { header: { config: { provider: 'deepseek-official', model: 'deepseek-flash' } }, tools: [{ name: 'read' }, { name: 'read_image' }] } }),
+      JSON.stringify({ type: 'tool/call', seq: 3, data: { name: 'read_image', arguments: { file_path: '/x/p7t11-looker-fixture.png' } } }),
+      JSON.stringify({ type: 'tool/result', data: { message: { role: 'tool', content: [
+        { type: 'text', text: '<path>/x/p7t11-looker-fixture.png</path>\n<type>image</type>' },
+        { type: 'image', attachment: { attachmentId: 'sha256:297b4536060c8f6d', mediaType: 'image/jpeg', bytes: 74, width: 4, height: 4, name: 'p7t11-looker-fixture.png' } },
+      ], isError: false } } }),
+      JSON.stringify({ type: 'assistant/message', content: [{ type: 'text', text: 'MULTIMODAL-LOOKER-FINDINGS m LOOKER-IMAGE-SEEN-4x4-MAGENTA' }] }),
+    ]
+    writeFileSync(join(sess, 'a.jsonl'), lines.join('\n'))
+    const ev = D.readLookerImageEvidence(join(dir, 'dsh'))
+    expect(ev.found, 'the looker session must be found in the live tree').toBe(true)
+    expect(ev.toolCallCount, 'the read_image call count is read structurally').toBe(1)
+    expect(ev.imageOccurrences).toBe(1)
+    expect(ev.images[0]).toMatchObject({ mediaType: 'image/jpeg', bytes: 74, width: 4, height: 4 })
+    expect(ev.toolErrors, 'a successful tool result is not an error').toEqual([])
+    expect(ev.budgetError, 'the persona prose about offload must NOT register as a budget failure').toBe(false)
+    expect(ev.offloadCount).toBe(-1)
+    expect(ev.answerAfterTool).toBe(true)
+    expect(ev.toolFace).toEqual(['read', 'read_image'])
+    // (c) reversed: inside the target and not enlarged = the positive case
+    expect(D.lookerProjectionWithinTargets(ev, { sourceBytes: 74, sourceMaxEdge: 4 }).ok).toBe(true)
+    // the transcript face keeps the SOURCE attachment — it may not be enlarged, and that face
+    // is NOT where the 2 MiB encoded target is judged
+    const src = { ...ev, images: [{ mediaType: 'image/png', bytes: 3_001_518, width: 1000, height: 1000 }] }
+    expect(D.lookerProjectionWithinTargets(src, { sourceBytes: 3_001_518, sourceMaxEdge: 1000 }).ok).toBe(true)
+    // the wire face is: a source-size projection is RED, an inside-target projection is green,
+    // and an empty image face never passes
+    const wireBad = D.wireProjectionWithinTarget([{ mediaType: 'image/png', bytes: 3_001_518 }])
+    expect(wireBad.ok).toBe(false)
+    expect(wireBad.why).toContain('2097152')
+    expect(D.wireProjectionWithinTarget([{ mediaType: 'image/jpeg', bytes: 900_000 }]).ok).toBe(true)
+    expect(D.wireProjectionWithinTarget([]).ok, 'an unseen image face is never a pass').toBe(false)
+    // and the walker really reads data URLs out of a recorded lane body, ignoring other lanes
+    const bodies = [
+      { role: 'lane-multimodal-looker', body: { messages: [{ role: 'tool', content: [{ type: 'image_url', image_url: { url: `data:image/jpeg;base64,${'A'.repeat(1200)}` } }] }] } },
+      { role: 'lane-atlas', body: { messages: [{ role: 'user', content: 'no images here' }] } },
+    ]
+    // the route's ACTUAL wire shape (serialize.ts:76-77): Anthropic-style image parts, and a
+    // Files-API hand-off is a named non-pass rather than a silent zero
+    const anth = [{ role: 'lane-multimodal-looker', body: { messages: [{ role: 'tool', content: [
+      { type: 'text', text: 'image handle' },
+      { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: 'A'.repeat(1_200_000) } },
+    ] }] } }]
+    const anthParts = D.readLookerRequestProjection(anth, 'lane-multimodal-looker').parts
+    expect(anthParts).toHaveLength(1)
+    expect(anthParts[0]).toMatchObject({ mediaType: 'image/jpeg', bytes: 900_000, via: 'inline-base64' })
+    const fileBody = { messages: [{ content: [{ type: 'image', source: { type: 'file', file_id: 'f1' } }] }] }
+    const fileParts = D.readLookerRequestProjection([{ role: 'lane-multimodal-looker', body: fileBody }], 'lane-multimodal-looker').parts
+    expect(D.wireProjectionWithinTarget(fileParts).why).toContain('Files API')
+    const wire2 = D.readLookerRequestProjection(bodies, 'lane-multimodal-looker')
+    expect(wire2.requestsSeen).toBe(1)
+    expect(wire2.parts).toHaveLength(1)
+    expect(wire2.parts[0].mediaType).toBe('image/jpeg')
+    expect(wire2.parts[0].bytes).toBe(900)
+    // enlargement and the provider per-side limit each get their own named reason
+    expect(D.lookerProjectionWithinTargets({ ...ev, images: [{ mediaType: 'image/jpeg', bytes: 500, width: 900, height: 900 }] }, { sourceBytes: 74, sourceMaxEdge: 4 }).why).toContain('enlargement')
+    expect(D.lookerProjectionWithinTargets({ ...ev, images: [{ mediaType: 'image/jpeg', bytes: 500, width: 9000, height: 9000 }] }, { sourceBytes: 3_001_518, sourceMaxEdge: 5000 }).why).toContain('source edge')
+    // a budget failure where a resized success is expected is its own red reason
+    expect(D.lookerProjectionWithinTargets({ ...ev, budgetError: true }, { sourceBytes: 74, sourceMaxEdge: 4 }).why).toContain('budget')
+    // the machine-readable budget failure really is detected, with offloadImages
+    writeFileSync(join(sess, 'a.jsonl'), [...lines.slice(0, 5), JSON.stringify({ type: 'turn/error', data: { error: 'DeepSeek Messages raw request images exceed the route budget; 1 more oldest occurrence(s) must be offloaded.', code: 'IMAGE_OFFLOAD_REQUIRED', details: { offloadImages: 1 } } })].join('\n'))
+    const ev2 = D.readLookerImageEvidence(join(dir, 'dsh'))
+    expect(ev2.budgetError, 'only the host budget wording counts').toBe(true)
+    expect(ev2.offloadCount).toBe(1)
+    expect(ev2.answerAfterTool, 'a refused chain leaves no answer behind').toBe(false)
+    rmSync(dir, { recursive: true, force: true })
   }, 60_000)
 })

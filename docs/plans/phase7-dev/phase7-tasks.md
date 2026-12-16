@@ -4,7 +4,7 @@
 >
 > **用法**：这是**唯一**记录 Phase 7 进度的地方。每完成一项，勾选并填入真实证据（命令、退出码、关键输出和产物路径）。计划书定义最终交付范围，本清单定义执行顺序和完成判定。
 >
-> **状态**：✅ **已评审修订，6/17 完成（P7-T1/T2/T3/T5/T6/T7）+T4/T8 主体收口进行中**。评审报告 8 项发现均已确认并回填本清单。`[ ]` = 未开始 · `[~]` = 进行中 · `[x]` = 完成（证据已填）· ~~删除线~~ = 经决策取消并记录理由。
+> **状态**：✅ **已评审修订，10/17 完成（P7-T1/T2/T3/T5/T6/T7/T8/T9/T10/T11）+T4 主体收口进行中**。评审报告 8 项发现均已确认并回填本清单。`[ ]` = 未开始 · `[~]` = 进行中 · `[x]` = 完成（证据已填）· ~~删除线~~ = 经决策取消并记录理由。
 >
 > **编号**：`P7-T<n>`。工作包归属见计划书 §6；证据默认归档到 `.omo/evidence/p7t<n>/`，真实模型总证据归档到 `.omo/evidence/p7-l2/`。
 >
@@ -40,7 +40,7 @@
 | P7-T8 | 安装根独立化及 LSP/ast-grep 可运行性 | [~] | 批1+批2–5 双 APPROVE（14 腿四态+真 provision 下载+L2 链接 fail-closed）；删 sg 同形腿/双 cwd 请求矩阵归 T9（§6 LSP-4/5）；repo 语境 issues=44（42 L3+1 L2+1 links warn）；见 T8 证据栏 |
 | P7-T9 | 工件隔离的完整 fresh-install 驱动与 bundle/升级负例 | [x] | 227 checks 全绿+20/20 矩阵（标准/倒序）+bundle ON 拒绝臂+D-1 时序闭环；双 APPROVE；见 T9 证据栏 |
 | P7-T10 | fallback/retry 裁定与必要实现 | [x] | 原生接缝有且默认有界同路由（探针 11 例）；我方零改动+recorded-difference 材料（拟议 D28）+6 钉测试；见 T10 证据栏 |
-| P7-T11 | 视觉/S-30/图片预算与 prompt 成本 | [ ] | 待填 |
+| P7-T11 | 视觉/S-30/图片预算与 prompt 成本 | [x] | 真读图链路（内容寻址附件+原生降采样 715,686B≤2MiB）+S-30 recorded-difference（仲裁终裁）+prompt 基线 v2；双 APPROVE；见 T11 证据栏 |
 | P7-T12 | 历史 deferred 总对账、vendor/监控接线与维护面清理 | [ ] | 待填 |
 | P7-T13 | tracked 全能力验收驱动与正式验收工件 | [ ] | 待填 |
 | P7-T14 | L0/L1 与完整真实安装矩阵 | [ ] | 待填 |
@@ -428,7 +428,7 @@
 
 ---
 
-### [ ] P7-T11 — 视觉/S-30/图片预算与 prompt 成本
+### [x] P7-T11 — 视觉/S-30/图片预算与 prompt 成本
 
 **产出**
 
@@ -448,7 +448,14 @@
 - S-30 有实现或有证据的关闭结论；
 - prompt 成本有前后数据，优化未造成语义回归。
 
-**证据栏**：待填（图片证据、请求预算、S-30 决策、prompt 字节对照）。
+**证据栏**（2026-12-16 批1–批3 完成 `[x]`；正式决策登记归 T16，拟议=D29）：
+- **视觉链路证据（mock 通道真链路）**：looker 首步真 `tool_call read_image`（4×4 合法 PNG fixture）→ 请求体图片 occurrence=**内容寻址附件形态**（`sha256:…`+mediaType+bytes+dimensions，转写不内联 base64）→ 回答含 `LOOKER-IMAGE-SEEN-4x4-MAGENTA`；wire 面恰 `[read,read_image]`（machine-read 非声明）。
+- **原生对照（安装件源码锚点，R1 决定性更正）**：原生**有 resize**——request-pricing.ts:25-26/53-64（2MiB=编码目标、质量梯、最长边 4096、small images never enlarged）+images.ts:52-59 readImageRequest(ref,target)+dsh-attachment-local/request-image.ts:90 resize(withoutEnlargement)+encoding.ts:27-34/54/62-67 质量梯；pi-ai（含 Anthropic 路线）同走 readImageRequest（context.ts:122,305-307）；IMAGE_OFFLOAD_REQUIRED 真实预算=128MiB raw/20MiB inline 累积/600 张（**非单图 2MiB**），机读 offloadImages。批1"原生只有 offload 没有 resize"前提经 R1 决定性更正（S-30 唯一增量不成立）。
+- **三臂真跑 237/237 rc=0**（required 153 missing 0）：normal（png 75B 投影）/oversized（**3,001,518B PNG 源→jpeg 715,686B ≤2MiB 未放大、读图成功**——FRESH_OVERSIZED_IMAGE 臂按裁定改"大图缩放成功"义）/budget（可控小阈值层 ⇒ 结构化 IMAGE_OFFLOAD_REQUIRED+offloadImages=1 机读；600 张层不可造以 hermetic 三态替代并注明）；假绿形态删除（sourceBytes 冒充投影/宽正则/3MiB 旧预期）+两变异红（mutC 编码目标判定/mutD 放大接受）。
+- **S-30 终裁（仲裁 RULING，.omo/evidence/p7t11/arbiter/RULING.md）**：**recorded-difference 不移植第二套 resizer**（原生降采样/质量梯/2MiB 编码目标已覆盖，pi-ai 同路径；reopening=原生无法覆盖的质量/路由缺口时重议）；正式登记 D29 归 T16（材料已备）。
+- **prompt 成本基线 v2**（measure v2 结构化 walk+--compare 退出码门）：十一角色 persona 合计 **141,916B**（指挥 18,732/looker 9,312/explore 7,484…）+toolDescriptionBytes 77,492+toolSchemaBytes 147,188+turnsBytes 标 run-specific；阈值统一 **0.95–1.05×baseline**（无需优化故无语义回归风险）；imageRows 结构化后 looker=1（旧脚本盲区 0 已勘误）。
+- **门**：drive 套件 35/35、static 44/44、typecheck=0、face 抽查 47/47+16/16、三臂 237/237；tester PASS+R1（3 MAJOR 决定性更正）+R2（4 MINOR+2 INFO）→批3 修复→双 APPROVE。
+- **未决（T15 承接）**：真实模型 read_image 端到端（真图/真模态）；缩放后可读性/信息保留；图片 blob 落盘位置与保留策略；`deepseek-flash` 视觉模态能力证明；source.type='file' 路径投影字节。
 
 **依赖**：P7-T1；真实图片最终证据并入 P7-T15。**量级**：1.5–2 天。
 
