@@ -37,8 +37,8 @@
 | P7-T5 | SSRF DNS rebinding 终态 | [x] | 同址核心+provider+统一默认（仲裁 B′）；私网零到达；7 项评审发现闭环；47/47 e2e 三次独立全绿；见 T5 证据栏 |
 | P7-T6 | 生产 release artifact、构建器与候选准备基础 | [x] | 构建器+候选验证+prepare/publish 双 APPROVE；干净环境 boot 健康；zod/dsh.bundle 取舍裁定保留现状；见 T6 证据栏 |
 | P7-T7 | 完整插件安装器与迁移/回滚 | [x] | 批1–批7+结构收尾双 APPROVE（47 例三态，工件 d9455d71…）；见 T7 证据栏 |
-| P7-T8 | 安装根独立化及 LSP/ast-grep 可运行性 | [~] | 批1+批2–5 双 APPROVE（14 腿四态+真 provision 下载+L2 链接 fail-closed）；删 sg 同形腿/双 cwd 请求矩阵归 T9；见 T8 证据栏 |
-| P7-T9 | 工件隔离的完整 fresh-install 驱动与 bundle/升级负例 | [ ] | 待填 |
+| P7-T8 | 安装根独立化及 LSP/ast-grep 可运行性 | [~] | 批1+批2–5 双 APPROVE（14 腿四态+真 provision 下载+L2 链接 fail-closed）；删 sg 同形腿/双 cwd 请求矩阵归 T9（§6 LSP-4/5）；repo 语境 issues=44（42 L3+1 L2+1 links warn）；见 T8 证据栏 |
+| P7-T9 | 工件隔离的完整 fresh-install 驱动与 bundle/升级负例 | [x] | 227 checks 全绿+20/20 矩阵（标准/倒序）+bundle ON 拒绝臂+D-1 时序闭环；双 APPROVE；见 T9 证据栏 |
 | P7-T10 | fallback/retry 裁定与必要实现 | [ ] | 待填 |
 | P7-T11 | 视觉/S-30/图片预算与 prompt 成本 | [ ] | 待填 |
 | P7-T12 | 历史 deferred 总对账、vendor/监控接线与维护面清理 | [ ] | 待填 |
@@ -343,7 +343,7 @@
 **证据栏**（2026-12-16 批1 进行中 `[~]`；双 APPROVE 于批4 收口后）：
 - **路径机制结论**：T7-2 cwd 钉定已足够——安装根语境 compose 行=相对 args+`cwd: !!js '"<产品根>"'` 绝对字面量 ⇒ 相对 args 由子进程 cwd 解析、锚在安装根；零安装器/工件改动（工件 sha d9455d71… 不变）。两 cwd×重启矩阵（raw：cwdA/cwdB 各 2 启=ready+四插件 loaded+[lsp-mcp]+零 MODULE_NOT_FOUND）+负对照去钉⇒rc=1+ERR_MODULE_NOT_FOUND（承重证明）。
 - **缺席三腿具名**：入口缺席⇒L2 fail+点名路径+"re-run the installer"+failOnStartupError:false 警示；cwd 退化 process.cwd()⇒L2 warn（repo cordis 实落此支）；语言服务器缺席⇒L3 逐 id 具名（安装根语境 issues=42 条全 L3；引擎 LSP_INSTALL_HINTS 原文在册，兜底句禁现）；sg 缺席留 omo-hooks 供给层（P6-T9 语义）。
-- **doctor 三层**：lsp-runtime 新 check+core 纯函数（readLspRowFacts/expandPatchRows/unwrapJsScalar/analyzeLspRuntimeLayers+身份守卫防重复下钻）；L3=warn 不 fail 裁定依据（fail 会让 shape-gate 两条腿把健康安装判红）；--help 6-check 单清单；双通道=人类 message 有界摘要（前 8 id+计数+指向 --json）+--json 全清单（安装根 42/repo 43 读数分语境钉在腿内）。
+- **doctor 三层**：lsp-runtime 新 check+core 纯函数（readLspRowFacts/expandPatchRows/unwrapJsScalar/analyzeLspRuntimeLayers+身份守卫防重复下钻）；L3=warn 不 fail 裁定依据（fail 会让 shape-gate 两条腿把健康安装判红）；--help 6-check 单清单；双通道=人类 message 有界摘要（前 8 id+计数+指向 --json）+--json 全清单（**repo 语境 issues=44**=42 L3+1 L2+1 links n/a warn，批5 勘误；安装根语境 42=全 L3+L2 绿）。
 - **评审链**（4 轮）：tester PASS（1 潜在 MINOR：leg7 降级宿主假红）→R1 3 MAJOR（L3 枚举漏 11 引号键+0 解析静默 pass；hint 正则 \s 折叠 31/31 落空=假绿；issues 仅 --json 可见与报告矛盾）/R2 3 项（hint 实锤+leg7 时序+--help）→批2 修复→R1 1 MAJOR（宿主硬假设：装 TS LS 的开发机假红）+R2 3 MINOR→批3（onPath/notOnPath 条件化+parsed==keys 宿主无关脊骨+假 TS/deno server 在 PATH 仍 7 passed）→终确认 R1 APPROVE（1 非阻塞 M1：filtered+no-sg 组合）+R2 1 行勘误→批4（语境分列+M1 complete 门控）→双 APPROVE。评审2号链 minimax-cn 节点0 一次乱码输出失败（如实登记）。
 - **如实登记**：builder 批1 自伤事故（doctor-lite.mjs 被自身 python 切片写坏）经 tester+双评审独立核验无损还原（+3,985B、函数各 1、node --check）；矩阵脚本 & 后台化致 12 个进程残留已改 exec timeout 并清零；批4 清理误删一个非本批 /tmp 目录（p7t8-r2-emptyhome，如实登记）。
 - **批2–批5（双 APPROVE，face 7→14 腿）**：请求级端到端腿（真 MCP 客户端帧协议 byte-length 切帧+latin1；missing_dependency 响应=T2 形态原文+机读六字段逐钉+decisions 沙箱 env 钉定防真实 ~/.codex 泄入（前后 sha 9d5bc7dd… 双列）+decline 后切 "user previously declined"）；真 provision 下载实跑（pinned 0.43.0+归档 sha 校验+坏 sha 对照 bad_checksum+无 .partial）；L2 四链接三判据（MISSING/DANGLING/OUTSIDE）+**布局判定改 patch 事实**（lspProfileLayoutExpected：行名 4/4+profile 形制——修复整目录删除⇒"非 profile 布局"warn 全绿的 fail-open 洞，变异红）+plain-dir 分流具名（修复两处 builder 自身同源缺陷如实登记）；boot-marker 套件腿（close 挣得+SIGKILL 兜底+孤儿 ps 断言）；44 条勘误三处（repo 语境=42 L3+1 L2+1 links warn）；~/.codex 前后 sha 双列+provision 分支标注（downloaded/not-run/blocked-network）。
@@ -355,7 +355,7 @@
 
 ---
 
-### [ ] P7-T9 — 工件隔离的完整 fresh-install 驱动与 bundle/升级负例
+### [x] P7-T9 — 工件隔离的完整 fresh-install 驱动与 bundle/升级负例
 
 **产出**
 
@@ -380,7 +380,14 @@
 - bundle 每个状态都有实测或写盘前拒绝证据；
 - 每项新增检查都有至少一个变异或删除敏感性证明，特别包括“去掉安装器注册、由驱动补装也不能通过”。
 
-**证据栏**：待填（完整 verdict、工件/commit 读回、注册表求差、仓库隔离负例、bundle 两臂、升级/回滚矩阵）。
+**证据栏**（2026-12-16 批1–批8 完成 `[x]`；工件 fefd8014（2a477b9）+评审链全记录）：
+- **批1 驱动改造**：resolveArtifact（默认 .omo/dist 解析+无工件不回落具名红+多 tarball AMBIGUOUS+mtime 只描述不选择+第 0 段 artifact-entry 短路——安装器进程从不产生）；删除 checkout 四 plugin add/生产文件复制/开发期 tests 依赖/FROM_LOCAL；探针通道结构半边（tar 清单不带/无 config 行/无 surfaces 声明）；registry 同步双向求差。
+- **批2–批3 MOCKROLE 缝（仲裁选项 a，D27）**：omo-agents mock-lane-marker.ts 双 opt-in（总闸恰 '1'+role→lane JSON；缺闸映射零读取 Proxy 证明+OFF 逐字节不变+快照外部复证）；接线 persona 三处；五类非法映射/重复 lane/未全覆盖/双标具名失败；mock server ROLE_MARKER 行首锚统一（26/26）。
+- **批4–批8 断言闭环**：227 checks/143 required **GREEN 227/227 rc=0**（missing=0）；F11 裁定①=team_task_present@conductor+非成员缺席+三反例；四类 schema 真实请求面（worker edit/write/atlas 委派/looker read+read_image/read-only 五席）；10 席矩阵+11 preset 运行时枚举（resolve 11 目标）+逐席返回归属（父转发显式排除）；原子回滚；**reinstall 幂等=安装器对自身 pass1==pass2 字节一致**（464B 漂移=运行时第二写者，runtime-write-is-measured-or-absent 条件化）；bundle ON=SEC-4 写盘前具名拒绝（越界 bundle rc=1+点名+零改动见证；模板对对照 rc=0；web profile 范围注明）+OFF 臂 11 lane 实测；损坏工件/corrupt 具名收紧。
+- **D-1 时序缺陷闭环（评审揭穿+仲裁归因 (c)+批8 修复）**：attribution 曾读一次性快照副本+mock SUMMARY 缺十席 settlement 锚 ⇒ 末席返回看似被丢；修复=SUMMARY 挂全-有锚+驱动实时 settle 等待（marker+assistant+turn/end 三件齐，240s 上界）置于整个 T7 矩阵之前+归档镜像逐字节对账+两反例+**验收矩阵 20/20 全绿（标准 10+倒序 10，230/230 rc=0，waitedMs 8-14ms，FINAL-SUMMARY 在末 notice 后 20/20 机械判据）**+永不到达对照 rc=3 逐级具名。
+- **门**：drive 套件 33/33；face47 47/47（counts 基名派生修复 46/47→47/47）；install-root 14/14；declaration 75/75；scripts64 64/64；static 44/44；typecheck=0。
+- **评审链**：tester PASS→R1/R2 各 2 MAJOR→批3→双 APPROVE（3 LOW）→批3b→批4（99/100，f11 判据题→仲裁①）→批5（165/169 四红）→批6（226/226 首全绿）→tester FAIL（D-1 时序 3/3 红）→批7（修复被 R1 揭穿=副本轮询+R2 归因=丢弃形态）→仲裁 (c)+mock 缺锚→批8（20/20 矩阵）→双 APPROVE。builder 三起自伤事故（测试文件截断/驱动头 148 行误删/TDZ 秒退）均当场恢复+归档登记（discarded-*/incident/）。
+- **残余（T9 做什么 7 尾项，T13/T14 承接）**：完整→新版本升级臂（需第二版本=候选发布后）、卸载演练实测、_meta.cwd 形态、provision blocked-network 与 SKIP_TABLE 110/100 未见证；per-lane 账本逐行敏感（前缀计数下界脚建议）。T9 完成判定四条全过，标 [x]。
 
 **依赖**：P7-T8。**量级**：2.5–3.5 天。
 

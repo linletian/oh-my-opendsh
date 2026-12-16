@@ -366,10 +366,24 @@ describe('artifact face: manifest tamper arms (container untouched)', { timeout:
     expect(run.out).toContain('the unpacked tree carries 1 entry the manifest never listed')
   })
   t7('a bumped counts.files is named against both audit bases', ['tarball', 'manifest'], async (ctx: any) => {
-    const run = armed((m) => { m.counts = { ...(m.counts as Record<string, number>), files: (m.counts as Record<string, number>).files + 1 } })
+    // P7-T9 批7: both audit bases are DERIVED from the manifest under test. The literals
+    // 1600/1599 were one older artifact generation's counts, so the row went red on a
+    // rebuilt artifact even though the refusal itself (rc=1, both audits named) still worked.
+    // Basis = verify.py's own: counts.files is compared against the file-TYPED listing (dirs
+    // and symlinks are counted separately), which is why files[].length (1796 for this
+    // artifact) ≠ counts.files (1600 files; 191 dirs + 5 symlinks make the listing 1796).
+    let bumped = 0
+    let listedFiles = 0
+    const run = armed((m) => {
+      const counts = m.counts as Record<string, number>
+      bumped = counts.files + 1
+      listedFiles = (m.files as { type?: string }[]).filter((f) => String(f.type) === 'file').length
+      m.counts = { ...counts, files: bumped }
+    })
     expect(run.rc).toBe(1)
-    expect(run.out).toContain('counts.files says 1600 but the manifest itself lists 1599')
-    expect(run.out).toContain('counts.files says 1600 but the unpacked tree holds 1599')
+    expect(listedFiles, 'the manifest must carry the file-typed rows the audit compares against').toBeGreaterThan(0)
+    expect(run.out).toContain(`counts.files says ${bumped} but the manifest itself lists ${listedFiles}`)
+    expect(run.out).toContain(`counts.files says ${bumped} but the unpacked tree holds ${listedFiles}`)
   })
 })
 

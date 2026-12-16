@@ -49,7 +49,7 @@
 //   R2-05 PROBE_JS byte-hash + protocol marker counts.
 //   R2-06 probe-service-face-legacy-registered is a NOTE, out of the ledger/floor.
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -324,12 +324,14 @@ describe('fresh-install-drive (T11-B2) smoke', { timeout: 20_000 }, () => {
       import { requiredCheckIdsFor, missingRequiredIds, exitCodeFor, LEG_CHECK_COUNT_FLOOR } from ${JSON.stringify(DRIVER)}
       const req = requiredCheckIdsFor('fresh-rc2')
       const presentAll = req.map((r) => (r.endsWith('*') ? r.slice(0, -1) + 'uuid-tag' : r))
-      const withoutChild = presentAll.filter((id) => id !== 'explore-child-ran-first-turn')
+      const victims = ['explore-child-ran-first-turn', 'wire-explore-carries-read', 'probe-face-assertions-sensitive-to-probe-absence']
+      const deleted = Object.fromEntries(victims.map((v) => [v, missingRequiredIds(req, presentAll.filter((id) => id !== v))]))
       console.log(JSON.stringify({
         reqLen: req.length,
         legacyRegistryLen: requiredCheckIdsFor('fresh-legacy').length,
         intactMissing: missingRequiredIds(req, presentAll),
-        deletedMissing: missingRequiredIds(req, withoutChild),
+        deleted,
+        deletedMissing: missingRequiredIds(req, presentAll.filter((id) => id !== 'explore-child-ran-first-turn')),
         floors: LEG_CHECK_COUNT_FLOOR,
         rc2DeletedExit: exitCodeFor([{ leg: 'fresh-rc2', pass: false }]),
       }))
@@ -341,6 +343,13 @@ describe('fresh-install-drive (T11-B2) smoke', { timeout: 20_000 }, () => {
     expect(doc.intactMissing).toEqual([])
     // the deletion the tester proved silent is now a named, leg-local RED:
     expect(doc.deletedMissing).toEqual(['explore-child-ran-first-turn'])
+    // 批4: the same guarantee for three different families (child turn, wire face, and the
+    // negative-proof row itself) — every registered assertion is load-bearing alone.
+    expect(doc.deleted).toEqual({
+      'explore-child-ran-first-turn': ['explore-child-ran-first-turn'],
+      'wire-explore-carries-read': ['wire-explore-carries-read'],
+      'probe-face-assertions-sensitive-to-probe-absence': ['probe-face-assertions-sensitive-to-probe-absence'],
+    })
     expect(doc.rc2DeletedExit).toBe(3)
     // the retired legacy registry is pinned EMPTY — the leg is gone, a re-added
     // entry must reopen this smoke (T12b flip retirement):
@@ -765,4 +774,392 @@ describe('P7-T9 批3b: artifact selection and the pre-spawn entry guard', () => 
     expect(existsSync(join(evRoot, 'fresh-rc2', 'raw-install.log'))).toBe(false)
     rmSync(evRoot, { recursive: true, force: true })
   })
+})
+
+// ── P7-T9 批4: the seat tool name and the probe's negative proofs ─────────────
+describe('P7-T9 批4: delegation by seat tool name and probe negative proofs', () => {
+  it('the mock conductor delegates by the roster seat toolName, and the matchers keep the legacy alias', () => {
+    const driverSrc = readFileSync(DRIVER, 'utf8')
+    // roster.ts:10 — `id (== toolName == persona basename)`, so the artifact/activation face
+    // exposes the seats as tools named by ROLE ID; the old call_omo_* spelling is only an alias.
+    expect(driverSrc).toContain("const SEAT_TOOL_NAME = 'explore'")
+    expect(driverSrc).toContain("name: SEAT_TOOL_NAME,")
+    const aliasLine = driverSrc.slice(driverSrc.indexOf('DELEGATION_TOOL_ALIASES'), driverSrc.indexOf('DELEGATION_TOOL_ALIASES') + 120)
+    expect(aliasLine).toContain("'explore'")
+    expect(aliasLine).toContain(['call_omo_', 'explore'].join(''))
+    // the two ledger ids that asserted the legacy spelling are RETIRED by name — a run that
+    // re-introduced them (or silently kept asserting a name the face never carries) is a diff.
+    expect(driverSrc).not.toContain(['f11-selfbuilt-face-carries', 'call_omo_explore'].join(''))
+    expect(driverSrc).not.toContain(['wire-conductor-carries-', 'call_omo_explore'].join(''))
+    expect(driverSrc).toContain('f11-selfbuilt-seat-face-carries-explore')
+    expect(driverSrc).toContain('wire-conductor-carries-seat-tool-explore')
+  })
+
+  it('the probe is proven absence-sensitive and capability-free (registered ids)', () => {
+    const driverSrc = readFileSync(DRIVER, 'utf8')
+    for (const id of [
+      'probe-face-assertions-sensitive-to-probe-absence',
+      'probe-installed-payload-registers-zero-surfaces',
+      'probe-absent-from-artifact-manifest',
+    ]) {
+      expect(driverSrc.split(id).length - 1).toBeGreaterThanOrEqual(2) // rule + registry entry
+    }
+    // the absence axis must be evaluated three ways, never assumed
+    expect(driverSrc).toContain('probeFaceCount(null) === 0')
+    expect(driverSrc).toContain('facesZeroed === 0')
+    // the zero-surface row is a payload scan, not a word scan, and is pinned to the sandbox
+    expect(driverSrc).toContain("f === 'package.json' || f === 'index.js'")
+    expect(driverSrc).toContain('scannedRoot.startsWith(root)')
+    expect(driverSrc).toContain("SURFACE_KINDS = ['hooks', 'commands', 'presets', 'teams', 'mcp', 'lsp', 'skills', 'agents']")
+    // the manifest level is a real file read, and the probe must be absent from it
+    expect(driverSrc).toContain('manifestPath = `${ARTIFACT_PATH}.manifest.json`')
+    expect(driverSrc).toContain('!manifestText.includes(PROBE_PKG)')
+  })
+})
+
+// ── P7-T9 批5: F11 re-scope, the four-class schema table, the seat matrix ═════
+describe('P7-T9 批5: F11 adjudication, class schema and the 10-seat matrix', () => {
+  it('the three F11 counter-examples all turn red, and every class predicate bites', () => {
+    const probe = `
+      import { conductorFaceSatisfied, nonMemberFaceSatisfied, seatFaceSatisfied, SEAT_TOOL_NAMES, SEAT_CLASS } from ${JSON.stringify(DRIVER)}
+      const conductor = ['team_task_create', 'team_task_get', 'team_task_list', 'team_task_update',
+        'explore', 'atlas', 'hephaestus', 'multimodal-looker', 'bash', 'read']
+      console.log(JSON.stringify({
+        intact: conductorFaceSatisfied(conductor),
+        // 反例 1: strip the conductor's task tools ⇒ the Team-member contract is broken
+        dropTaskTools: conductorFaceSatisfied(conductor.filter((n) => !n.startsWith('team_task_'))),
+        // 反例 2: strip the seat/delegation face ⇒ the Team tools now DO shadow the seats
+        dropSeatFace: conductorFaceSatisfied(conductor.filter((n) => !SEAT_TOOL_NAMES.includes(n))),
+        // 反例 3: inject a task tool into a non-member child face ⇒ Team leak into a seat
+        childClean: nonMemberFaceSatisfied(['read', 'bash', 'glob']),
+        childInjected: nonMemberFaceSatisfied(['read', 'bash', 'team_task_create']),
+        workerGood: seatFaceSatisfied('hephaestus', ['edit', 'write', 'read', 'bash']),
+        workerNoEdit: seatFaceSatisfied('hephaestus', ['write', 'read', 'bash']),
+        workerWithDelegation: seatFaceSatisfied('hephaestus', ['edit', 'write', 'explore', 'atlas']),
+        orchestratorGood: seatFaceSatisfied('atlas', ['explore', 'hephaestus', 'oracle', 'bash']),
+        orchestratorThin: seatFaceSatisfied('atlas', ['explore', 'bash']),
+        lookerGood: seatFaceSatisfied('multimodal-looker', ['read', 'read_image', 'glob']),
+        lookerWithEdit: seatFaceSatisfied('multimodal-looker', ['read', 'read_image', 'edit']),
+        lookerNoImage: seatFaceSatisfied('multimodal-looker', ['read', 'glob']),
+        readonlyGood: seatFaceSatisfied('oracle', ['read', 'glob', 'grep']),
+        readonlyWithWrite: seatFaceSatisfied('oracle', ['read', 'write']),
+        readonlyWithSeat: seatFaceSatisfied('oracle', ['read', 'explore']),
+        seatCount: SEAT_TOOL_NAMES.length,
+        classes: SEAT_CLASS,
+      }))
+    `
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e', probe], { encoding: 'utf8', timeout: 30_000 })
+    expect(r.status, r.stderr).toBe(0)
+    const doc = JSON.parse(r.stdout.trim().split('\n').at(-1)!)
+    expect(doc.intact).toBe(true)
+    expect(doc.dropTaskTools).toBe(false)
+    expect(doc.dropSeatFace).toBe(false)
+    expect(doc.childClean).toBe(true)
+    expect(doc.childInjected).toBe(false)
+    expect([doc.workerGood, doc.orchestratorGood, doc.lookerGood, doc.readonlyGood]).toEqual([true, true, true, true])
+    expect([doc.workerNoEdit, doc.workerWithDelegation, doc.orchestratorThin, doc.lookerWithEdit, doc.lookerNoImage, doc.readonlyWithWrite, doc.readonlyWithSeat])
+      .toEqual([false, false, false, false, false, false, false])
+    // the class table is the roster's, not the driver's invention
+    expect(doc.seatCount).toBe(10)
+    expect(Object.values(doc.classes).filter((c) => c === 'read-only').length).toBe(6)
+    expect(Object.values(doc.classes).filter((c) => c === 'worker').length).toBe(2)
+    expect(doc.classes['atlas']).toBe('orchestrator')
+    expect(doc.classes['multimodal-looker']).toBe('allowlist')
+  })
+
+  it('the ledger carries the re-scoped F11 and the matrix ids (and retired the old absence rule)', () => {
+    const driverSrc = readFileSync(DRIVER, 'utf8')
+    expect(driverSrc).toContain("'wire-f11-team_task_present@conductor'")
+    expect(driverSrc).toContain("'wire-team_task_absent@*'")
+    for (const cls of ['read-only', 'worker', 'orchestrator', 'allowlist']) {
+      expect(driverSrc).toContain(`'wire-${cls}-face@*'`)
+      expect(driverSrc).toContain(`case '${cls}'`.replace("'read-only'", "'read-only'"))
+    }
+    expect(driverSrc).not.toContain(['wire-f11-team_task_absent', '@*'].join(''))
+    for (const id of ['mock-lane-covers-all-seat-lanes', 'wire-faces-cover-all-seat-lanes', 'delegation-invokes-cover-all-seats',
+      'reinstall-idempotent-rc0', 'reinstall-zero-drift', 'reinstall-nested-cwd-rc0', 'restart-boot-ready', 'restart-plugin-load-replayed',
+      'corrupt-artifact-rc-nonzero', 'corrupt-artifact-named-failure', 'corrupt-artifact-wrote-nothing']) {
+      expect(driverSrc.split(id).length - 1).toBeGreaterThanOrEqual(2) // rule + emission
+    }
+    // the 10 seats are delegated in ONE parallel batch, keyed by the lane map's lane names
+    expect(driverSrc).toContain('...SEAT_FAN_OUT_TAIL.map((seat) => ({')
+    expect(driverSrc).toContain('leg.mockLaneMap[seat]')
+  })
+})
+
+// ── P7-T9 批6: the 11-seat fan-out, the drift decomposition and the bundle arms ═
+describe('P7-T9 批6: 11-preset enumeration, drift decomposition, SEC-4 bundle arms', () => {
+  it('the fan-out is sequential (the parallel batch hit the host\'s concurrent-session cap)', () => {
+    const driverSrc = readFileSync(DRIVER, 'utf8')
+    expect(driverSrc).not.toContain(["{ type: 'tool_calls', calls:", ' SEAT_TOOL_NAMES'].join(''))
+    expect(driverSrc.split("type: 'tool_call', name: seat,").length - 1).toBe(1)
+    expect(driverSrc).toContain('const RESOLVE_TARGET_IDS')
+    expect(driverSrc).toContain("RESOLVE_TARGET_IDS = ['concerto', ...SEAT_TOOL_NAMES.map((seat) => `omo-${seat}`)]")
+    expect(driverSrc).toContain("OMO_FRESH_PROBE_TARGETS: leg.shape === E2E_SHAPE_ACTIVATION ? RESOLVE_TARGET_IDS.join(',')")
+    expect(driverSrc).toContain('...RESOLVE_TARGET_IDS.flatMap((t) => [`resolve-${t}-not-threw`')
+    for (const retired of ['resolve-omo-explore-not-threw', 'resolve-concerto-not-threw']) {
+      expect(driverSrc).not.toContain(retired) // the hand-written pairs were replaced by the generated rows
+    }
+  })
+  it('the 11 targets really are concerto + omo-<seat> for every seat', () => {
+    const probe = `
+      import { RESOLVE_TARGET_IDS, SEAT_TOOL_NAMES } from ${JSON.stringify(DRIVER)}
+      console.log(JSON.stringify({ n: RESOLVE_TARGET_IDS.length, ids: RESOLVE_TARGET_IDS, seats: SEAT_TOOL_NAMES }))
+    `
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e', probe], { encoding: 'utf8', timeout: 30_000 })
+    expect(r.status, r.stderr).toBe(0)
+    const doc = JSON.parse(r.stdout.trim().split('\n').at(-1)!)
+    expect(doc.n).toBe(11)
+    expect(doc.seats.length).toBe(10)
+    expect(doc.ids[0]).toBe('concerto')
+    expect(doc.ids.slice(1).sort()).toEqual(doc.seats.map((x: string) => `omo-${x}`).sort())
+    // the two seats that never started in 批5 are enumerated here, so a registration gap
+    // would show up as a NAMED red instead of a silently unasserted target
+    for (const t of ['omo-sisyphus-junior', 'omo-prometheus']) expect(doc.ids).toContain(t)
+  })
+  it('zero-drift compares the installer with ITSELF, and the runtime is named as a second writer', () => {
+    const driverSrc = readFileSync(DRIVER, 'utf8')
+    expect(driverSrc).toContain("A.check('reinstall-zero-drift', patchAfter === patchText &&")
+    expect(driverSrc).not.toContain("A.check('reinstall-zero-drift', patchAfter === patchBefore &&")
+    // 批8 (R2-R3-B4-04): the second writer is MEASURED, not assumed — the row is green when
+    // the runtime writes AND when it does not, and only a shrink between passes is red.
+    expect(driverSrc).toContain("A.check('reinstall-runtime-write-is-measured-or-absent', patchBefore.length >= patchText.length,")
+    expect(driverSrc).toContain('second writer OBSERVED=none')
+    expect(driverSrc).toContain("installed-cordis.patch.yml.post-reinstall")
+    expect(driverSrc).toContain("installed-cordis.patch.yml.pre-reinstall")
+  })
+  it('the bundle arms are measured with per-arm isolation, and the corrupt row needs an error: pair', () => {
+    const driverSrc = readFileSync(DRIVER, 'utf8')
+    for (const id of ['bundle-on-refuses-before-write', 'bundle-on-named-refusal', 'bundle-on-wrote-nothing', 'bundle-template-pair-arm-installs']) {
+      expect(driverSrc.split(id).length - 1).toBeGreaterThanOrEqual(2)
+    }
+    expect(driverSrc).not.toContain(['bundle-open-arm-measured-or-refused', '-on-artifact-face'].join(''))
+    expect(driverSrc).toContain("HOME: home2, DSH_HOME: dsh2")           // the ON arm cannot lean on the main run's writes
+    expect(driverSrc).toContain("'@deepseek-ai/dsh-codex'")
+    expect(driverSrc).toContain("filter((l) => l.startsWith('error:'))")  // tightened corrupt witness
+    expect(driverSrc).toContain('/nothing has been written/i.test(l)')
+    expect(driverSrc).toContain("corruptNamed.some((l) => l.includes(corruptTarName))")
+  })
+  it('per-seat attribution is unique to the seat\'s own child session, parent quotes excluded', () => {
+    const driverSrc = readFileSync(DRIVER, 'utf8')
+    expect(driverSrc).toContain('child-session-attribution@')
+    expect(driverSrc).toContain("const conductorSession = laneOwner.get('conductor')")
+    expect(driverSrc).toContain('const childHolders = holders.filter((f) => f !== conductorSession)')
+    expect(driverSrc).toContain('childHolders.length === 1 && childHolders[0] === own')
+    expect(driverSrc).toContain('`${seat.toUpperCase()}-FINDINGS`')
+  })
+})
+
+// ── P7-T9 批7 (D-1): the attribution settle wait, proven hermetically ══════════
+describe('P7-T9 批7: the per-seat settle wait is deterministic, not machine-speed dependent', () => {
+  it('an un-landed return reads red immediately, settles when it lands, and names the straggler on timeout', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'omo-attr-'))
+    try {
+      const probe = join(dir, 'probe.mjs')
+      writeFileSync(probe, `
+        import { pathToFileURL } from 'node:url'
+        import { writeFileSync, appendFileSync } from 'node:fs'
+        import { join } from 'node:path'
+        const { readAttribution, waitForAttribution } = await import(pathToFileURL(${JSON.stringify(DRIVER)}).href)
+        const dir = ${JSON.stringify(dir)}
+        const NL = String.fromCharCode(10)
+        const laneMap = { concerto: 'conductor', explore: 'explore', hephaestus: 'lane-hephaestus', oracle: 'lane-oracle' }
+        const seatReturns = { explore: 'EXPLORE-FINDINGS', hephaestus: 'HEPHAESTUS-FINDINGS', oracle: 'ORACLE-FINDINGS' }
+        // conductor transcript QUOTES every relayed finding (must never count as a holder)
+        writeFileSync(join(dir, 'session-parent.jsonl.jsonl'), '{"system":"MOCKROLE=conductor","text":"EXPLORE-FINDINGS HEPHAESTUS-FINDINGS"}' + NL)
+        // explore: its own session exists and its return marker has already landed
+        writeFileSync(join(dir, 'session-explore.jsonl.jsonl'), '{"system":"MOCKROLE=explore","text":"EXPLORE-FINDINGS m1"}' + NL)
+        // hephaestus: session exists, return lands only 1.2s later — the slow-machine case
+        writeFileSync(join(dir, 'session-hep.jsonl.jsonl'), '{"system":"MOCKROLE=lane-hephaestus","text":"working"}' + NL)
+        setTimeout(() => appendFileSync(join(dir, 'session-hep.jsonl.jsonl'), '{"text":"HEPHAESTUS-FINDINGS m2"}' + NL), 1200)
+        // oracle: session never returns — must be a NAMED timeout red
+        const immediate = readAttribution(dir, laneMap, seatReturns)
+        const noWait = await waitForAttribution(dir, laneMap, seatReturns, 0, 100)
+        const settled = await waitForAttribution(dir, laneMap, seatReturns, 2500, 200)
+        console.log(JSON.stringify({
+          immediate: immediate.rows.map((r) => ({ lane: r.lane, landed: r.landed, ok: r.ok, holders: r.holders.length })),
+          noWait: { settled: noWait.settled, missing: noWait.missing, waitedMs: noWait.waitedMs },
+          settled: { settled: settled.settled, missing: settled.missing, waitedMs: settled.waitedMs,
+            rows: settled.rows.map((r) => ({ lane: r.lane, landed: r.landed, ok: r.ok, childHolders: r.childHolders.length })) },
+        }))
+      `)
+      const r = spawnSync(process.execPath, [probe], { encoding: 'utf8', timeout: 30_000 })
+      expect(r.status, r.stderr).toBe(0)
+      const doc = JSON.parse(r.stdout.trim().split('\n').at(-1)!)
+      const byLane = Object.fromEntries(doc.immediate.map((x: any) => [x.lane, x]))
+      // (1) the D-1 failure form, reproduced on demand: with no settle, a session whose
+      //     return has not landed yet reads as NOT landed and NOT ok — the 批6 red shape.
+      expect(byLane['lane-hephaestus'].landed).toBe(false)
+      expect(byLane['lane-hephaestus'].ok).toBe(false)
+      // (2) the quoted parent copy never makes a seat look ok: explore holds its own marker
+      //     in exactly one CHILD session even though the parent transcript also carries it.
+      expect(byLane.explore.landed).toBe(true)
+      expect(byLane.explore.ok).toBe(true)
+      expect(byLane.explore.holders).toBe(2)
+      // (3) removing the wait = the named-straggler form (this is the mutant shape)
+      expect(doc.noWait.settled).toBe(false)
+      expect(doc.noWait.missing.sort()).toEqual(['hephaestus@lane-hephaestus', 'oracle@lane-oracle'])
+      // (4) the bounded wait turns the slow flush green and still names the true straggler
+      expect(doc.settled.settled).toBe(false)
+      expect(doc.settled.missing).toEqual(['oracle@lane-oracle'])
+      expect(doc.settled.waitedMs).toBeGreaterThanOrEqual(1000)
+      const s = Object.fromEntries(doc.settled.rows.map((x: any) => [x.lane, x]))
+      expect(s['lane-hephaestus'].landed).toBe(true)
+      expect(s['lane-hephaestus'].ok).toBe(true)
+      expect(s['lane-hephaestus'].childHolders).toBe(1)
+      expect(s['lane-oracle'].ok).toBe(false)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }, 30_000)
+  it('批8: the mock summary is anchored to all ten notices and the teardown waits on the live tree', () => {
+    const driverSrc = readFileSync(DRIVER, 'utf8')
+    // (1) the mock contract: SUMMARY carries the ALL-OF anchor over every seat's settlement
+    //     needle plus a holdText, so the conductor cannot summarise with a child running.
+    expect(driverSrc).toContain('anchorTexts: SEAT_TOOL_NAMES.map((seat) => SEAT_RETURN_MARKERS[seat])')
+    expect(driverSrc).toContain('holdText: `HOLD-WAITING-SEAT-NOTICES')
+    // one needle source for the mock anchor and the driver wait — they cannot drift apart
+    expect(driverSrc).toContain('const SEAT_RETURN_MARKERS = Object.fromEntries(SEAT_TOOL_NAMES.map((seat) => [seat, `${seat.toUpperCase()}-FINDINGS`]))')
+    expect(driverSrc).toContain('waitForLiveSettlement(dshHome, leg.mockLaneMap, SEAT_RETURN_MARKERS, liveTimeoutMs)')
+    // (2) the wait precedes the whole teardown matrix (stop / restart / re-install / corrupt /
+    //     bundle arms) — the anchor below is the matrix header, and the wait is emitted above it
+    const waitAt = driverSrc.indexOf("A.check('live-settlement-before-teardown'")
+    const matrixAt = driverSrc.indexOf('the T7 capability matrix, driven here and asserted per row')
+    const stopAt = driverSrc.indexOf('await stopDsh(boot.child)')
+    expect(waitAt, 'the live-settlement row must exist').toBeGreaterThan(0)
+    expect(waitAt).toBeLessThan(matrixAt)
+    expect(waitAt).toBeLessThan(stopAt)
+    // (3) the archive is refreshed with STABLE names into a wiped directory, and proven equal
+    expect(driverSrc).toContain("const archDir = join(ev, 'sessions-live')")
+    expect(driverSrc).toContain("A.check('ev-archive-mirrors-live-sessions'")
+    // (4) the three new rows are ledger-required
+    for (const id of ['live-settlement-before-teardown', 'ev-archive-mirrors-live-sessions', 'seat-fan-out-order-matches']) {
+      expect(driverSrc.split(id).length - 1, id).toBeGreaterThanOrEqual(2)
+    }
+    // (5) the seat-order arm comes from one env switch over the same seat list
+    expect(driverSrc).toContain("process.env.FRESH_SEAT_ORDER === 'reverse'")
+    expect(driverSrc).toContain('SEAT_TOOL_NAMES.filter((seat) => seat !== SEAT_TOOL_NAME).reverse()')
+    expect(driverSrc).toContain('const SEAT_EXPECTED_ORDER = [SEAT_TOOL_NAME, ...SEAT_FAN_OUT_TAIL]')
+    // the seat-order claim is exact-order equality against the transcript, not "some order"
+    expect(driverSrc).toContain('seen.length === SEAT_EXPECTED_ORDER.length && seen.every((n, i) => n === SEAT_EXPECTED_ORDER[i])')
+    // and the stale local needle variable must never come back (it caused a ReferenceError run)
+    expect(driverSrc).not.toContain('returnMarker=${seatReturns[row.seat]}')
+    // (6) R2-R3-B4-04: the second-writer row is conditional, not an assumption
+    expect(driverSrc).toContain("A.check('reinstall-runtime-write-is-measured-or-absent', patchBefore.length >= patchText.length,")
+    expect(driverSrc).not.toContain("A.check('reinstall-runtime-writes-to-patch', patchBefore !== patchText,")
+    // (7) R2-R3-B4-02: one counting caliber — the floor compares against DISTINCT ids and the
+    //     SUMMARY reports the same number it floors on
+    expect(driverSrc).toContain("const distinct = new Set(present).size")
+    expect(driverSrc).toContain("A.check('leg-check-count-floor', distinct >= floor,")
+    expect(driverSrc).toContain('SUMMARY checks=${distinct} distinct=${distinct} rows=${A.rows.length} floor=${floor}')
+    // (8) R1-R3-03: the probe-face row is renamed to what it measures, wire face keeps F11
+    expect(driverSrc).toContain("A.check(`f11-probe-face-captured-no-team-task@${tag}`, names.length > 0,")
+    expect(driverSrc).not.toContain("A.check(`f11-team_task_absent@${tag}`")
+    expect(driverSrc).toContain("'wire-f11-team_task_present@conductor'")
+    // (9) R1-R3-02: each bundle arm gets its own install root and the witness reads it
+    expect(driverSrc).toContain("const root2 = join(root, `${name}-install-root`)")
+    expect(driverSrc).toContain("OMO_INSTALL_ROOT: root2")
+    expect(driverSrc).toContain('existsSync(root2)')
+    // (10) R2-R3-B4-05: the SEC-4 scope is stated where the claim is made
+    expect(driverSrc).toContain('the SEC-4 pre-check reads the WEB profile')
+  })
+  it('the driver asserts the settle outcome as its own named row', () => {
+    const driverSrc = readFileSync(DRIVER, 'utf8')
+    expect(driverSrc).toContain("A.check('seat-returns-landed-before-attribution', attr.settled,")
+    expect(driverSrc).toContain("stragglers=[${attr.missing.join(',')}]")
+    expect(driverSrc).toContain('await waitForAttribution(dshHome, leg.mockLaneMap, SEAT_RETURN_MARKERS, attrTimeoutMs, 1000, liveListFn)')
+    // 批8 (RULING-T9-D1): the verdict must never be decided on the archived copy again.
+    expect(driverSrc).not.toContain('waitForAttribution(ev, leg.mockLaneMap, seatReturns, attrTimeoutMs)')
+    expect(driverSrc).toContain('Number(process.env.FRESH_ATTR_SETTLE_MS ?? 180_000)')
+    expect(driverSrc).not.toContain("const sessionTexts = new Map(sessionFiles.map((f) => [f, readFileSync(join(ev, f), 'utf8')]))")
+  })
+})
+
+
+// ── P7-T9 批8 (RULING-T9-D1 (c)): the driver-vs-archive counter-examples, hermetic ──
+// The ruling requires two shapes: an archived copy frozen at the title page while the LIVE
+// transcript keeps appending must turn GREEN, and a seat whose response never arrives must go
+// red by NAMED timeout. A third shape (a marker present but the turn never closed) must also
+// stay red: the settlement wait is marker AND assistant/message AND turn/end, never the marker
+// alone, so archiving a transcript that only reached its title page can never pass.
+describe('P7-T9 批8: live-tree settlement vs the archived copy', () => {
+  it('the copy reads red where the live tree reads green, and an unclosed turn never settles', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'omo-live-'))
+    try {
+      const probe = join(dir, 'probe.mjs')
+      writeFileSync(probe, `
+        import { pathToFileURL } from 'node:url'
+        import { mkdirSync, writeFileSync, appendFileSync, readFileSync } from 'node:fs'
+        import { join } from 'node:path'
+        const D = await import(pathToFileURL(${JSON.stringify(DRIVER)}).href)
+        const NL = String.fromCharCode(10)
+        const dir = ${JSON.stringify(dir)}
+        const live = join(dir, 'live')
+        const sessions = join(live, 'sessions')
+        mkdirSync(sessions, { recursive: true })
+        const laneMap = { concerto: 'conductor', explore: 'explore', hephaestus: 'lane-hephaestus', oracle: 'lane-oracle' }
+        const markers = { explore: 'EXPLORE-FINDINGS', hephaestus: 'HEPHAESTUS-FINDINGS', oracle: 'ORACLE-FINDINGS' }
+        // conductor transcript, deliberately in REVERSE delegation order
+        writeFileSync(join(sessions, 'cond.jsonl'), [
+          '{"type":"system/message","data":{"content":"MOCKROLE=conductor"}}',
+          '{"type":"tool/call","seq":3,"data":{"name":"oracle","arguments":"{}"}}',
+          '{"type":"tool/call","seq":4,"data":{"name":"hephaestus","arguments":"{}"}}',
+          '{"type":"tool/call","seq":2,"data":{"name":"explore","arguments":"{}"}}',
+        ].join(NL) + NL)
+        // explore: fully settled
+        writeFileSync(join(sessions, 'exp.jsonl'), [
+          '{"type":"system/message","data":{"content":"MOCKROLE=explore"}}',
+          '{"type":"assistant/message","data":{"content":"EXPLORE-FINDINGS m1"}}',
+          '{"type":"turn/end","data":{"turn":1}}',
+        ].join(NL) + NL)
+        // hephaestus: only the title page right now; the live file appends 1.2s later
+        writeFileSync(join(sessions, 'hep.jsonl'), '{"type":"system/message","data":{"content":"MOCKROLE=lane-hephaestus"}}' + NL)
+        // oracle: the marker landed but the turn NEVER closes — must not count as settled
+        writeFileSync(join(sessions, 'ora.jsonl'), [
+          '{"type":"system/message","data":{"content":"MOCKROLE=lane-oracle"}}',
+          '{"type":"assistant/message","data":{"content":"ORACLE-FINDINGS m3"}}',
+        ].join(NL) + NL)
+        setTimeout(() => appendFileSync(join(sessions, 'hep.jsonl'),
+          '{"type":"assistant/message","data":{"content":"HEPHAESTUS-FINDINGS m2"}}' + NL + '{"type":"turn/end","data":{"turn":1}}' + NL), 1200)
+        // the ARCHIVE, frozen at the title page: this is what the 批7 driver read
+        const ev = join(dir, 'ev')
+        mkdirSync(ev, { recursive: true })
+        for (const f of ['cond', 'exp', 'hep', 'ora']) {
+          writeFileSync(join(ev, 'session-' + f + '.jsonl.jsonl'), readFileSync(join(sessions, f + '.jsonl'), 'utf8'))
+        }
+        const liveListFn = (d) => D.listLiveSessionFiles(d).map((f) => [f, f])
+        const copySnap = D.readAttribution(ev, laneMap, markers)
+        const liveNoWait = D.readAttribution(live, laneMap, markers, liveListFn)
+        const liveWait = await D.waitForLiveSettlement(live, laneMap, markers, 5000, 200)
+        const liveAttr = await D.waitForAttribution(live, laneMap, markers, 5000, 200, liveListFn)
+        const byLane = (rows) => Object.fromEntries(rows.map((r) => [r.lane, r]))
+        console.log(JSON.stringify({
+          copyHep: byLane(copySnap.rows)['lane-hephaestus'],
+          liveHepBefore: byLane(liveNoWait.rows)['lane-hephaestus'],
+          liveWait: { settled: liveWait.settled, waitedMs: liveWait.waitedMs, missing: liveWait.missing, order: liveWait.toolCallOrder },
+          liveAttr: { settled: liveAttr.settled, hep: byLane(liveAttr.rows)['lane-hephaestus'] },
+          fileCount: liveWait.fileCount,
+        }))
+      `)
+      const r = spawnSync(process.execPath, [probe], { encoding: 'utf8', timeout: 40_000 })
+      expect(r.status, r.stderr).toBe(0)
+      const doc = JSON.parse(r.stdout.trim().split('\n').at(-1)!)
+      // (1) the copy shape: hephaestus has no marker in the frozen copy ⇒ the false red
+      expect(doc.copyHep.landed).toBe(false)
+      expect(doc.copyHep.ok).toBe(false)
+      // (2) the live shape before the append: also un-settled (truth, not a stale lie)
+      expect(doc.liveHepBefore.landed, 'the LIVE tree has no marker yet — the wait reports the truth, not a stale lie').toBe(false)
+      // (3) the live wait turns it green and reads the REVERSE order out of the transcript
+      expect(doc.liveWait.settled).toBe(false) // oracle never closes its turn
+      expect(doc.liveWait.missing).toEqual(['oracle@lane-oracle(marker=true assistant=true turnEnd=false)'])
+      expect(doc.liveWait.waitedMs).toBeGreaterThanOrEqual(1200)
+      expect(doc.liveWait.order).toEqual(['oracle', 'hephaestus', 'explore'])
+      expect(doc.fileCount).toBe(4)
+      // (4) the attribution read from the live tree settles hephaestus
+      expect(doc.liveAttr.hep.landed).toBe(true)
+      expect(doc.liveAttr.hep.ok).toBe(true)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }, 60_000)
 })

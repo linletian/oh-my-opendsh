@@ -352,7 +352,20 @@ if [ -n "${OMO_INSTALL_ARTIFACT:-}" ]; then
   # died on "OMO_ROOT: unbound variable" under set -u, so the honest message
   # vanished and the status came from the shell, not from the installer.
   OMO_ROOT_RAW="${OMO_INSTALL_ROOT:-${HOME}/.omo/opendsh}"
-  _t7_fail() { echo "error: $*" >&2; echo "error: nothing has been written — the install root ${OMO_ROOT_RAW} does not even exist yet at this stage." >&2; exit 1; }
+  _t7_fail() {
+    echo "error: $*" >&2
+    # 批8 (R1-R3-02): the zero-change sentence must match the OBSERVED state of the root. The
+    # old text asserted the root "does not even exist", which was only true for a caller that
+    # never created one — an arm that pre-creates OMO_INSTALL_ROOT (or a re-run over an existing
+    # root) was told something the bytes on disk contradicted. Both branches keep the
+    # "nothing has been written" needle the T7 face asserts; the no-root wording is unchanged.
+    if [ -e "$OMO_ROOT_RAW" ]; then
+      echo "error: nothing has been written by this run — the install root ${OMO_ROOT_RAW} already existed when this run started and this run left it untouched (no release tree, no staging directory created by this run)." >&2
+    else
+      echo "error: nothing has been written — the install root ${OMO_ROOT_RAW} does not even exist yet at this stage." >&2
+    fi
+    exit 1
+  }
   if [ -d "$ARTIFACT_PATH" ]; then
     _t7_fail "OMO_INSTALL_ARTIFACT is a DIRECTORY (${ARTIFACT_PATH}) — pointing the installer at a checkout / source tree is the RETIRED OMO_INSTALL_FROM_LOCAL semantics: it copied preset sources out of a working copy. The complete-product face takes ONE built artifact (.tar.gz + .manifest.json) built by scripts/build-release-artifact.mjs (locally: .omo/dist/…)"
   fi
@@ -449,6 +462,48 @@ if [ -n "${OMO_INSTALL_ARTIFACT:-}" ]; then
     "$D_REAL/"*) _t7_fail "the install root '${OMO_ROOT}' (canonical) sits inside \$DSH_HOME ($D_REAL) — dsh owns that tree (profiles/, settings.yaml, .credentials.yaml); product files must stay outside it so uninstall/rollback can revoke the whole tree (reason 1 above)" ;;
   esac
   [ "$OMO_ROOT" = "$PWD_REAL" ] && _t7_fail "the install root equals the current directory (${PWD_REAL}) — a checkout (or any directory you are standing in) must not receive production files (plan §5.2 item 2)"
+  # ── P7-T9 批6 (SEC-4 形态): bundle 预检，先于任何写盘 ──────────────────────
+  # 声明路径早就对 bundle 表态：profiles/web/package.json 不在册 web-app 时具名拒绝
+  # (本文件 2833+)，并写明 "bundle OPEN = NOT SUPPORTED on this line" (2897)。
+  # 工件路径此前完全不评估 bundle：一个声明了模板对之外 bundle（即带来
+  # subagent_codex/subagent_claude_code 委派工具的那类）的 profile，能一路走到解包写盘。
+  # 这里补上写盘前具名拒绝：只放行内置模板对 @deepseek-ai/dsh-base + @deepseek-ai/dsh-web-app，
+  # 其余一律 _t7_fail（它自己追加 "nothing has been written" 的零改动证明行）。
+  if ! T7_BUNDLE_REFUSE="$(PROF_PKG="$D/profiles/web/package.json" python3 - <<'PYBUNDLE'
+import json
+import os
+import sys
+
+path = os.environ['PROF_PKG']
+TEMPLATE = {'@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app'}
+try:
+    with open(path, encoding='utf-8') as f:
+        doc = json.load(f)
+except FileNotFoundError:
+    # No profile package yet: the first boot writes the built-in template pair,
+    # which is exactly the supported (bundle-CLOSED-for-delegation) face.
+    sys.exit(0)
+except (OSError, ValueError):
+    # An unreadable profile package is the DECLARATION path's refusal to make;
+    # this pre-check must not invent a second, different verdict for it.
+    sys.exit(0)
+bundles = ((doc.get('dsh') or {}).get('profile') or {}).get('bundles') if isinstance(doc, dict) else None
+if isinstance(bundles, list):
+    extra = [b for b in bundles if not isinstance(b, str) or b not in TEMPLATE]
+    if extra:
+        print(
+            'the web profile %s declares bundle(s) outside the built-in template pair %s: %s '
+            '— bundle OPEN is NOT SUPPORTED on the artifact line: this line ships no restriction '
+            'owner for bundle-global delegation tools (subagent_codex/subagent_claude_code). '
+            'Remove those entries (keep only the template pair) or install through the plugin '
+            'line instead.' % (path, sorted(TEMPLATE), json.dumps(extra, ensure_ascii=False)))
+        sys.exit(1)
+sys.exit(0)
+PYBUNDLE
+)" ; then
+    _t7_fail "${T7_BUNDLE_REFUSE:-the bundle pre-check could not be evaluated}"
+  fi
+
   # ── 解包 + 闭包校验（失败 ⇒ 只删自己的 staging，安装根不留半套）──────────
   T7_ROOT_PRE=absent
   if [ -e "$OMO_ROOT" ]; then T7_ROOT_PRE=present; fi

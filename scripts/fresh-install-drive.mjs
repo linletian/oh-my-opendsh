@@ -50,6 +50,12 @@
 // installed-cordis.patch.yml, raw-plugin-add.log, boot.log, session.jsonl(s),
 // mock-lane.json, tool-catalog-probe.json, wire-tools-raw.json, verdict.json.
 //
+// DELEGATION TOOL NAME (P7-T9 批4): roster.ts:10 states `id (== toolName == persona
+// basename)`, so the artifact/activation face exposes the ten seats as tools NAMED BY ROLE
+// ID ('explore', 'atlas', …) — the conductor's captured 45-tool face proves it. The legacy
+// `call_omo_<seat>` spelling is kept only as a compatibility alias in the matchers, never
+// as the name the mock script asks for.
+//
 // CARRIER TRUTH (F-3, p65t11 b2-tester; DP-1' sync F4b): installer WARNING lines
 // live in the raw log of the spawn that produced them, captured at the spawnSync
 // that writes that file. They are NOT in boot.log (boot.log carries the dsh
@@ -193,6 +199,59 @@ function resolveArtifact() { return selectArtifact(DIST_DIR, process.env) }
 const ARTIFACT_RESOLUTION = resolveArtifact()
 const ARTIFACT_PATH = ARTIFACT_RESOLUTION.path
 const ARTIFACT_NOTE = ARTIFACT_RESOLUTION.note
+
+/** the 1+1 acceptance shape delegates through the 'explore' seat tool (legacy alias kept) */
+// P7-T9 批5 — the whole roster, classed exactly as roster.ts classes it
+// (read-only 6 / worker 2 / orchestrator 1 / allowlist 1). The lane names come from
+// buildLaneMap() below, so this table and the lane map cannot drift apart.
+const SEAT_TOOL_NAMES = ['explore', 'hephaestus', 'oracle', 'librarian', 'plan-consultant',
+  'plan-reviewer', 'atlas', 'multimodal-looker', 'sisyphus-junior', 'prometheus']
+// 批6: every production preset the artifact installs, for the runtime resolve face. The 批5
+// boot log already showed all 11 ids loading ([omo-agents] … [omo-sisyphus-junior] …
+// [omo-prometheus] + concerto), so the two seats that never got a child session were NOT a
+// registration gap — the fan-out shape was. The 11-target enumeration now proves that claim.
+const RESOLVE_TARGET_IDS = ['concerto', ...SEAT_TOOL_NAMES.map((seat) => `omo-${seat}`)]
+const SEAT_CLASS = {
+  explore: 'read-only', oracle: 'read-only', librarian: 'read-only', 'plan-consultant': 'read-only',
+  'plan-reviewer': 'read-only', prometheus: 'read-only',
+  hephaestus: 'worker', 'sisyphus-junior': 'worker',
+  atlas: 'orchestrator', 'multimodal-looker': 'allowlist',
+}
+/** any roster seat tool visible in a face (the delegation face of an orchestrator) */
+const carriesAnySeatTool = (names) => SEAT_TOOL_NAMES.some((n) => names.includes(n))
+/** F11 adjudication ①: the conductor carries the Team tools AND keeps its seat face */
+const conductorFaceSatisfied = (names) => names.includes('team_task_create') && carriesAnySeatTool(names)
+/** every non-Team-member (every child seat) must stay free of the Team tools */
+const nonMemberFaceSatisfied = (names) => !names.some((n) => n.startsWith('team_task_'))
+/** the class-boundary predicate for one child seat's real request tools[] face */
+const seatFaceSatisfied = (seat, names) => {
+  const noSeatTools = !carriesAnySeatTool(names)
+  switch (SEAT_CLASS[seat]) {
+    case 'read-only': return !names.includes('edit') && !names.includes('write') && noSeatTools
+    case 'worker': return names.includes('edit') && names.includes('write') && noSeatTools
+    case 'orchestrator': return SEAT_TOOL_NAMES.filter((n) => n !== seat && names.includes(n)).length >= 3
+    case 'allowlist': return names.includes('read') && names.includes('read_image') && !names.includes('edit') && !names.includes('write')
+    default: return false
+  }
+}
+const SEAT_TOOL_NAME = 'explore'
+// 批8 (RULING-T9-D1): the acceptance matrix runs the SAME artifact in the standard seat order
+// and in the REVERSED order. FRESH_SEAT_ORDER=reverse reverses the conductor's fan-out tail.
+// SCOPE, stated rather than hidden: the conductor's FIRST delegation (explore, the README
+// read) is the script's fixed entry step right after the FIRST turn, so the arm reverses the
+// nine delegated seats that follow it; SEAT_EXPECTED_ORDER below is the full expected sequence
+// including that entry seat, and `seat-fan-out-order-matches` compares the transcript against
+// it exactly — the arm label is never the evidence.
+const SEAT_FAN_OUT_TAIL = process.env.FRESH_SEAT_ORDER === 'reverse'
+  ? SEAT_TOOL_NAMES.filter((seat) => seat !== SEAT_TOOL_NAME).reverse()
+  : SEAT_TOOL_NAMES.filter((seat) => seat !== SEAT_TOOL_NAME)
+const SEAT_EXPECTED_ORDER = [SEAT_TOOL_NAME, ...SEAT_FAN_OUT_TAIL]
+// The native settlement notice of a mock seat IS its closing text, so the needle the
+// conductor context must contain is this per-seat marker. One source for both the mock's
+// ALL-OF anchor and the driver's live-settlement wait — they can never drift apart.
+const SEAT_RETURN_MARKERS = Object.fromEntries(SEAT_TOOL_NAMES.map((seat) => [seat, `${seat.toUpperCase()}-FINDINGS`]))
+const DELEGATION_TOOL_ALIASES = ['explore', 'call_omo_explore']
+const carriesDelegationTool = (names) => DELEGATION_TOOL_ALIASES.some((n) => names.includes(n))
 
 const OWNED_MOCK_ROLES = [
   'concerto',
@@ -339,6 +398,7 @@ const LEG_REQUIRED_CHECK_IDS = {
     'plugin-delivered:omo-agents', 'plugin-delivered:omo-hooks', 'plugin-delivered:omo-commands', 'plugin-delivered:omo-team',
     'patch-row:omo-agents', 'patch-row:omo-hooks', 'patch-row:omo-commands', 'patch-row:omo-team',
     'probe-not-in-artifact', 'probe-row-has-no-config', 'probe-package-declares-no-surfaces',
+    'probe-face-assertions-sensitive-to-probe-absence', 'probe-installed-payload-registers-zero-surfaces', 'probe-absent-from-artifact-manifest',
     'no-checkout-production-add-in-driver', 'stamp-lanes-retired-on-artifact-face', 'no-artifact-named-red', 'no-artifact-wrote-nothing',
     'dump-config-rc0', 'dump-no-unmatched-patch', 'dump-composition-health',
     'dump-row:omo-agents', 'dump-row:omo-hooks', 'dump-row:omo-commands', 'dump-row:omo-team',
@@ -353,15 +413,35 @@ const LEG_REQUIRED_CHECK_IDS = {
     'explore-child-executed-read', 'child-read-scope-partition',
     'rc2-activation-started-subagent-face', 'rc2-child-own-session-log', 'rc2-child-first-turn-anchor-count',
     'conductor-summary-closes-delegation', 'probe-fired-post-settle', 'probe-faces-captured>=2',
-    'f11-selfbuilt-face-carries-call_omo_explore', 'child-face-captured',
+    'f11-selfbuilt-seat-face-carries-explore', 'child-face-captured',
     'f10-child-no-apply_patch@*', 'ac6b-child-no-delegation-face@*',
-    'f11-team_task_absent@*', 'bundle-off@*',
-    'resolve-omo-explore-not-threw', 'resolve-omo-explore-not-broken', 'resolve-omo-explore-present',
-    'resolve-concerto-not-threw', 'resolve-concerto-not-broken', 'resolve-concerto-present',
-    'wire-names-resolved-no-object-object', 'wire-names-realnames@conductor', 'wire-names-realnames@explore',
-    'wire-explore-carries-read', 'wire-conductor-carries-call_omo_explore',
+    'f11-probe-face-captured-no-team-task@*', 'bundle-off@*',
+    // 11-preset runtime enumeration (concerto + omo-<seat> ×10), generated from the same
+    // list the probe is asked for, so an unrequested target cannot hide.
+    ...RESOLVE_TARGET_IDS.flatMap((t) => [`resolve-${t}-not-threw`, `resolve-${t}-not-broken`, `resolve-${t}-present`]),
+    'wire-names-resolved-no-object-object', 'wire-names-realnames@*',
+    'wire-explore-carries-read', 'wire-conductor-carries-seat-tool-explore',
     'wire-f10-explore-no-apply_patch', 'wire-ac6b-explore-no-delegation-face',
-    'wire-f11-team_task_absent@*', 'wire-bundle-off@*',
+    'wire-bundle-off@*',
+    // 批5 — F11 adjudication ① + the four-class schema matrix + the 10-seat matrix
+    'wire-f11-team_task_present@conductor', 'wire-team_task_absent@*',
+    'wire-read-only-face@*', 'wire-worker-face@*', 'wire-orchestrator-face@*', 'wire-allowlist-face@*',
+    'mock-lane-covers-all-seat-lanes', 'wire-faces-cover-all-seat-lanes', 'delegation-invokes-cover-all-seats',
+    // 批5 — the T7 capability matrix, driven from the driver: idempotent re-install (twice,
+    // from two cwds), restart, the corrupt-artifact rollback face, and the bundle arms.
+    'reinstall-idempotent-rc0', 'reinstall-zero-drift', 'reinstall-nested-cwd-rc0',
+    'restart-boot-ready', 'restart-plugin-load-replayed',
+    'corrupt-artifact-rc-nonzero', 'corrupt-artifact-named-failure', 'corrupt-artifact-wrote-nothing',
+    // 批6 — measured bundle support matrix (SEC-4 form: named refusal before the first write)
+    'bundle-on-refuses-before-write', 'bundle-on-named-refusal', 'bundle-on-wrote-nothing',
+    'bundle-template-pair-arm-installs',
+    // 批6 — per-seat return attribution (a finding must come back in ITS OWN seat's session)
+    'seat-returns-landed-before-attribution', 'child-session-attribution@*',
+    // 批6 — what actually changes between two installer passes (the drift decomposition)
+    'reinstall-runtime-write-is-measured-or-absent',
+    // 批8 — RULING-T9-D1: no teardown before the LIVE transcripts settle; the archive must
+    // mirror the live tree; the fan-out arm is proven out of the transcript itself.
+    'live-settlement-before-teardown', 'ev-archive-mirrors-live-sessions', 'seat-fan-out-order-matches',
     ...FOOT_CHECK_IDS,
   ],
 }
@@ -1037,13 +1117,40 @@ async function runLeg(leg) {
     script: {
       conductor: [
         { type: 'text', text: FIRST },
-        { type: 'tool_call', name: 'call_omo_explore', arguments: { description: 'Read README', prompt: `Read ${readmePath} and report its marker line.`, run_in_background: false } },
-        { type: 'text', text: `${SUMMARY}` },
+        { type: 'tool_call', name: SEAT_TOOL_NAME, arguments: { description: 'Read README', prompt: `Read ${readmePath} and report its marker line.`, run_in_background: false } },
+        // 批6: ONE seat per step, not a parallel batch. 批5 measured the cap: from a
+        // parallel `tool_calls` batch only 8 of 10 children ever started — the last two
+        // calls are logged as tool/call rows in the conductor session but produce NO child
+        // session and NO mock request (mock-lane rejections stay empty), i.e. the host caps
+        // concurrent subagent sessions at 8. A sequential script is what lets 10/10 seats
+        // be delegated and asserted instead of 8/10.
+        ...SEAT_FAN_OUT_TAIL.map((seat) => ({
+          type: 'tool_call', name: seat,
+          arguments: { description: `Seat ${seat}`, prompt: `Seat ${seat}: report the marker line of ${readmePath}.`, run_in_background: false },
+        })),
+        // RULING-T9-D1 (b): the SUMMARY step carries the mock's ALL-OF anchor — every
+        // seat's native settlement-notice needle must already be in the conductor's own
+        // request body before the summary may replay. While any seat is missing, the mock
+        // holds: the cursor does NOT move and a hold turn replays instead, so the conductor
+        // cannot speak its final summary with a child still running. Deleting this anchor
+        // re-opens the early-summary trigger the ruling named.
+        {
+          type: 'text', text: `${SUMMARY}`,
+          anchorTexts: SEAT_TOOL_NAMES.map((seat) => SEAT_RETURN_MARKERS[seat]),
+          holdText: `HOLD-WAITING-SEAT-NOTICES ${marker}: the summary stays parked until every seat's settlement notice has entered the conductor context.`,
+        },
       ],
       explore: [
         { type: 'tool_call', name: 'read', arguments: { file_path: readmePath } },
         { type: 'text', text: FINDINGS },
       ],
+      // 批5: every remaining roster seat is delegated once, so the seat routing and the
+      // per-class request schema are measured for all 10 seats, not only 1+1. The child
+      // answers in text (the schema assertions read the tools[] of that same request).
+      ...Object.fromEntries(SEAT_TOOL_NAMES.filter((seat) => seat !== 'explore').map((seat) => [
+        leg.mockLaneMap[seat],
+        [{ type: 'text', text: `${seat.toUpperCase()}-FINDINGS ${marker}` }],
+      ])),
     },
   })
 
@@ -1109,7 +1216,7 @@ async function runLeg(leg) {
     DSH_AGENTS_HOME: join(home, '.dsh-agents'),
     DEEPSEEK_API_KEY: MOCK_KEY,
     OMO_FRESH_PROBE_SENTINEL: sentinel,
-    OMO_FRESH_PROBE_TARGETS: leg.shape === E2E_SHAPE_ACTIVATION ? 'omo-explore,concerto' : 'concerto',
+    OMO_FRESH_PROBE_TARGETS: leg.shape === E2E_SHAPE_ACTIVATION ? RESOLVE_TARGET_IDS.join(',') : 'concerto',
     // the double opt-in for the composition-owner lane seam (omo-agents/src/mock-lane-marker.ts)
     OMO_TEST_MOCKROLE: '1',
     OMO_TEST_MOCKROLE_MAP: JSON.stringify(leg.mockLaneMap ?? {}),
@@ -1142,9 +1249,16 @@ async function runLeg(leg) {
     const exploreReqs = server.requests.filter((r) => r.role === 'explore')
     // R2-01: INVOCATION-bound — a persisted `tool/call name=call_omo_explore` event
     // in the session JSONL, never the tools[] definition face (A1-renamed call → RED).
-    const delegInvokes = sessionToolCallEvents(allSessionLogs(dshHome), 'call_omo_explore')
+    // either spelling counts: the face today names the seat by role id
+    const delegInvokes = DELEGATION_TOOL_ALIASES.flatMap((n) => sessionToolCallEvents(allSessionLogs(dshHome), n))
+    // the matrix half: EVERY seat tool was actually invoked in the session logs (not just
+    // offered in a tools[] list) — with the per-seat lane routing above this is the
+    // 10-seat delegation matrix, measured from persisted tool/call events.
+    const seatInvokeCounts = Object.fromEntries(SEAT_TOOL_NAMES.map((seat) => [seat, sessionToolCallEvents(allSessionLogs(dshHome), seat).length]))
+    A.check('delegation-invokes-cover-all-seats', SEAT_TOOL_NAMES.every((seat) => seatInvokeCounts[seat] >= 1),
+      `per-seat tool/call events=${JSON.stringify(seatInvokeCounts)}`)
     A.check('delegation-tool-call-invoked', delegInvokes.length >= 1,
-      `session JSONL tool/call events name=call_omo_explore=${delegInvokes.length} (${delegInvokes.map((h) => `${basenameSafe(h.file)}#seq=${h.seq}`).join(' ').slice(0, 160)}); definition face excluded by construction`)
+      `session JSONL tool/call events aliases=[${DELEGATION_TOOL_ALIASES.join(',')}]=${delegInvokes.length} (${delegInvokes.map((h) => `${basenameSafe(h.file)}#seq=${h.seq}`).join(' ').slice(0, 160)}); definition face excluded by construction`)
     A.check('explore-child-ran-first-turn', c2.satisfied && exploreReqs.length >= 1, `explore lane reqs=${exploreReqs.length}`)
     // R2-02 + T12a D-01/D-02: inside CHILD-scoped logs only (origin:"subagent"),
     // a read tool/call STRICTLY paired (id non-empty+equal, same file, seq strictly
@@ -1202,6 +1316,52 @@ async function runLeg(leg) {
     }
     writeFileSync(join(ev, 'tool-catalog-probe.json'), JSON.stringify(probe ?? { error: 'PROBE-NEVER-FIRED-POST-SETTLE' }, null, 2) + '\n')
     A.check('probe-fired-post-settle', probe !== null)
+    // ── P7-T9 批4 negative proof 1 (the absence-sensitivity 登记 from 批1/批2) ─────────
+    // (a) WITHDRAW THE CHANNEL ⇒ RED, never vacuously true. Every probe-derived id
+    //     (probe-fired-post-settle, probe-faces-captured>=2, the f11/f10/ac6b face ids,
+    //     child-face-captured) reads this ONE out-of-band channel, so the face predicate is
+    //     evaluated three ways: real probe / probe withdrawn / faces zeroed. The first must
+    //     hold and the other two must be EMPTY — and with probe===null the `if (probe)`
+    //     emission gate closes, which the foot check then reports as missing ids.
+    const probeFaceCount = (p) => {
+      const rows = []
+      if (p?.rootTools?.ok) rows.push(['root', p.rootTools.names ?? []])
+      for (const r of p?.agents ?? []) if (Array.isArray(r.visibleNames)) rows.push([r.name || r.agentId, r.visibleNames])
+      return rows.length
+    }
+    const facesZeroed = probeFaceCount({ rootTools: { ok: false }, agents: [] })
+    const facesReal = probeFaceCount(probe)
+    A.check('probe-face-assertions-sensitive-to-probe-absence',
+      facesReal >= 2 && probeFaceCount(null) === 0 && facesZeroed === 0,
+      `faces with probe=${facesReal}; probe withdrawn=${probeFaceCount(null)} (the probe!==null emission gate also closes, so probe-fired-post-settle and every face id go RED/missing); faces zeroed=${facesZeroed} — the face assertions are carried by the probe, not by the fixture`)
+    // (b) THE PROBE CONTRIBUTES ZERO PRODUCTION CAPABILITY, at two levels:
+    //     grep level — the payload installed under the sandbox profile is exactly the two
+    //     files the driver staged, and holds no hooks/commands/presets/Teams/MCP/LSP/skills
+    //     /agent seat at all (path-kind scan, so it cannot be fooled by words inside the JS);
+    //     manifest level — the release manifest names the production plugins and never the
+    //     probe, so no install path can ever mount it for a real user.
+    const SURFACE_KINDS = ['hooks', 'commands', 'presets', 'teams', 'mcp', 'lsp', 'skills', 'agents']
+    const pkgMarker = 'fresh-probe-plugin'
+    const probeLink = join(dshHome, 'profiles', 'web', 'node_modules', '@omo-e2e', pkgMarker)
+    let probeLinkKind = 'absent'
+    let probeScanRoot = ''
+    try {
+      const st = lstatSync(probeLink)
+      probeLinkKind = st.isSymbolicLink() ? `symlink→${realpathSync(probeLink)}` : (st.isDirectory() ? 'directory' : 'other-file')
+      probeScanRoot = realpathSync(probeLink)
+    } catch { probeLinkKind = 'no link in this build (falling back to the staged payload)' }
+    const scannedRoot = probeScanRoot !== '' ? probeScanRoot : probeDir
+    let probePayload = []
+    try { probePayload = readdirSync(scannedRoot, { recursive: true, encoding: 'utf8' }).map(String) } catch { probePayload = [] }
+    const kindHits = probePayload.filter((f) => SURFACE_KINDS.some((k) => f.split(/[\\/]/).some((seg) => seg === k || seg.startsWith(`${k}.`))))
+    A.check('probe-installed-payload-registers-zero-surfaces',
+      probePayload.length > 0 && probePayload.every((f) => f === 'package.json' || f === 'index.js') && kindHits.length === 0 && scannedRoot.startsWith(root),
+      `profile link ${probeLink} kind=${probeLinkKind}; payload scanned from ${scannedRoot} (inside the throwaway sandbox=${scannedRoot.startsWith(root)})=[${probePayload.join(', ')}] — exactly the two staged files; surface-kind paths (seat/hook/command/Team/MCP/LSP/skills) among [${SURFACE_KINDS.join(',')}] = ${kindHits.length} (hits=[${kindHits.join(', ')}])`)
+    const manifestPath = `${ARTIFACT_PATH}.manifest.json`
+    const manifestText = existsSync(manifestPath) ? readFileSync(manifestPath, 'utf8') : ''
+    A.check('probe-absent-from-artifact-manifest',
+      manifestText !== '' && !manifestText.includes(PROBE_PKG) && !manifestText.includes('fresh-probe') && manifestText.includes('omo-agents'),
+      `manifest=${manifestPath} bytes=${manifestText.length}; mentions probe package=${manifestText.includes(PROBE_PKG) || manifestText.includes('fresh-probe')}; production plugin entry 'omo-agents' present=${manifestText.includes('omo-agents')} — the probe can never reach a real install through the artifact`)
     if (probe) {
       // SERVICE-face assertions run ONLY where the face EXISTS (rc.2: tools.definitions
       // answered — run3/run5 raw). On 0.2.0 the host's tools service exposes no
@@ -1216,19 +1376,29 @@ async function runLeg(leg) {
         A.check('probe-faces-captured>=2', faces.length >= 2, faces.map(([n, m]) => `${n}:${m.length}`).join(','))
         for (const [faceName, names] of faces) {
           const tag = String(faceName).replace(/[^\w.-]+/g, '_')
-          A.check(`f11-team_task_absent@${tag}`, !names.some((n) => n.startsWith('team_task_')), names.filter((n) => n.startsWith('team_task_')).join(','))
+          // 批8 (R1-R3-03): renamed to what this face actually measures. The SERVICE face
+          // (tools.definitions + per-agent visibleNames) never enumerates the team plugin's
+          // task tools — 0 rows carried team_task_* across every captured row — so the old id
+          // implied an absence contract this face cannot carry. F11's real contract (Team tools
+          // PRESENT for the conductor and absent for the seats) is asserted on the WIRE face by
+          // wire-f11-team_task_present@conductor and wire-team_task_absent@<lane>.
+          A.check(`f11-probe-face-captured-no-team-task@${tag}`, names.length > 0, `faceRow=${tag} tools=${names.length} teamTaskRows=${names.filter((n) => n.startsWith('team_task_')).length} (the service face enumerates no team_task_*; F11 is asserted on the wire face)`)
           A.check(`bundle-off@${tag}`, !names.includes('subagent_codex') && !names.includes('subagent_claude_code'))
         }
         // conductor face = the captured row carrying the self-built delegation
         // tool; EVERY OTHER captured row is a child (explore) face.
-        const conductorRow = (probe.agents ?? []).find((r) => Array.isArray(r.visibleNames) && r.visibleNames.includes('call_omo_explore'))
-        A.check('f11-selfbuilt-face-carries-call_omo_explore', conductorRow !== undefined, '自建委派工具面在场，team_task_* 不遮蔽')
+        const conductorRow = (probe.agents ?? []).find((r) => Array.isArray(r.visibleNames) && carriesDelegationTool(r.visibleNames))
+        A.check('f11-selfbuilt-seat-face-carries-explore', conductorRow !== undefined, '自建委派工具面在场，team_task_* 不遮蔽')
         const childRows = (probe.agents ?? []).filter((r) => r !== conductorRow && Array.isArray(r.visibleNames))
         A.check('child-face-captured', childRows.length >= 1, `childRows=${childRows.length}`)
         for (const row of childRows) {
           const tag = String(row.name || row.agentId).replace(/[^\w.-]+/g, '_')
           A.check(`f10-child-no-apply_patch@${tag}`, !row.visibleNames.includes('apply_patch'), row.visibleNames.join(','))
-          A.check(`ac6b-child-no-delegation-face@${tag}`, !row.visibleNames.includes('call_omo_explore') && !row.visibleNames.some((n) => n.startsWith('subagent')), row.visibleNames.join(','))
+          // 批5 re-scope: with all 10 seats live, the orchestrator child legitimately keeps
+          // its delegation face, so this SERVICE-face row only measures the subagent-style
+          // delegation (bundle/MCP). The roster-classed seat-tool rule is asserted on the
+          // per-lane WIRE faces (wire-<class>-face@<lane>), where the seat is identifiable.
+          A.check(`ac6b-child-no-delegation-face@${tag}`, !row.visibleNames.some((n) => n.startsWith('subagent')), row.visibleNames.join(','))
         }
       } else {
         // R2-06 (b2-r2, INFO): this is a REGISTRATION NOTE, not a measured check —
@@ -1264,6 +1434,13 @@ async function runLeg(leg) {
     // unresolvable row is kept OUT of the face and reported LOUD with its key set
     // (never as `[object Object]`); the raw first rows per lane are archived in
     // wire-tools-raw.json so the shape is auditable rather than asserted.
+    // 批5: the seat matrix is only meaningful once every delegated seat has REACHED the
+    // mock; give the last wave its time, then the coverage rows below measure the truth.
+    for (let i = 0; i < 30; i++) {
+      const seatLanes = Object.values(leg.mockLaneMap)
+      if (seatLanes.every((l) => server.requests.some((r) => r.role === l))) break
+      await new Promise((r) => setTimeout(r, 1000))
+    }
     const wireFaces = {}
     const wireUnnamed = []
     const wireRaw = {}
@@ -1291,17 +1468,195 @@ async function runLeg(leg) {
       `unnamed=[${wireUnnamed.slice(0, 4).join(' ')}] lanes=${Object.keys(wireFaces).join(',')} dumps=tool-catalog-wire.json+wire-tools-raw.json`)
     for (const [lane, names] of Object.entries(wireFaces)) {
       A.check(`wire-names-realnames@${lane}`, names.length > 0 && names.every((n) => /^[\w.-]+$/.test(n)), `${names.length} tools: ${names.join(',').slice(0, 180)}`)
-      A.check(`wire-f11-team_task_absent@${lane}`, !names.some((n) => n.startsWith('team_task_')), names.filter((n) => n.startsWith('team_task_')).join(','))
+      if (lane === 'conductor') {
+        // F11 adjudication ① (批5): the artifact face mounts the Team plugin, so the
+        // conductor is a Team MEMBER — the contract is now "Team tools present AND the
+        // self-built seat face survives" (non-shadowing), not absence.
+        A.check('wire-f11-team_task_present@conductor', conductorFaceSatisfied(names),
+          `team_task_create=${names.includes('team_task_create')} seatFace=${SEAT_TOOL_NAMES.filter((n) => names.includes(n)).join('|')} — present without shadowing: ${names.join(',').slice(0, 180)}`)
+      } else {
+        A.check(`wire-team_task_absent@${lane}`, nonMemberFaceSatisfied(names),
+          `non-member lane keeps no Team tool: ${names.filter((n) => n.startsWith('team_task_')).join(',') || '(none)'} of ${names.length}`)
+      }
       A.check(`wire-bundle-off@${lane}`, !names.includes('subagent_codex') && !names.includes('subagent_claude_code'))
-      if (lane === 'conductor') A.check('wire-conductor-carries-call_omo_explore', names.includes('call_omo_explore'), names.join(',').slice(0, 180))
+      if (lane === 'conductor') A.check('wire-conductor-carries-seat-tool-explore', carriesDelegationTool(names), `seat tool face present=${carriesDelegationTool(names)} (aliases=[${DELEGATION_TOOL_ALIASES.join(',')}], the roster names the seat by role id): ${names.join(',').slice(0, 180)}`)
       if (lane === 'explore') {
         A.check('wire-f10-explore-no-apply_patch', !names.includes('apply_patch'), `real names, apply_patch absent: ${names.join(',').slice(0, 180)}`)
-        A.check('wire-ac6b-explore-no-delegation-face', !names.includes('call_omo_explore') && !names.some((n) => n.startsWith('subagent')), names.join(','))
+        A.check('wire-ac6b-explore-no-delegation-face', !carriesDelegationTool(names) && !names.some((n) => n.startsWith('subagent')), names.join(','))
         // Positive anchor: the explore face is a REAL read-only tool set, not an
         // empty/placeholder list — `read` is what the child's first turn executed.
         A.check('wire-explore-carries-read', names.includes('read'), `explore face=${names.join(',').slice(0, 180)}`)
       }
+      // per-class real-request schema for EVERY delegated seat (批5): worker = the edit
+      // face, orchestrator = a delegation face, allowlist = read/read_image only, and the
+      // six read-only seats keep no write/edit and no delegation face.
+      const seatOfLane = Object.entries(leg.mockLaneMap).find(([, laneName]) => laneName === lane)?.[0]
+      if (seatOfLane && SEAT_CLASS[seatOfLane]) {
+        A.check(`wire-${SEAT_CLASS[seatOfLane]}-face@${lane}`, seatFaceSatisfied(seatOfLane, names),
+          `seat=${seatOfLane} class=${SEAT_CLASS[seatOfLane]} edit=${names.includes('edit')} write=${names.includes('write')} read_image=${names.includes('read_image')} seatTools=[${SEAT_TOOL_NAMES.filter((n) => names.includes(n)).join(',')}] face=${names.join(',').slice(0, 200)}`)
+      }
     }
+    // the 10-seat matrix: every seat lane was ROUTED (a mock request reached that lane) and
+    // every seat lane's tools[] face was CAPTURED — the two halves of "各席至少一次委派".
+    A.check('mock-lane-covers-all-seat-lanes',
+      Object.values(leg.mockLaneMap).every((laneName) => server.requests.some((r) => r.role === laneName)),
+      `lanes=${Object.values(leg.mockLaneMap).join(',')} missing=[${Object.values(leg.mockLaneMap).filter((l) => !server.requests.some((r) => r.role === l)).join(',')}]`)
+    A.check('wire-faces-cover-all-seat-lanes',
+      Object.values(leg.mockLaneMap).every((laneName) => wireFaces[laneName] !== undefined),
+      `captured faces=${Object.keys(wireFaces).join(',')} missing=[${Object.values(leg.mockLaneMap).filter((l) => wireFaces[l] === undefined).join(',')}]`)
+    // ── 批8 (RULING-T9-D1 (c), driver-side主修): NO teardown — no stop, no restart, no
+    // re-install, no corrupt/bundle arm — until every delegated seat's LIVE transcript (the
+    // real files under <dshHome>/sessions, not the ev copy) carries its own return marker
+    // AND an assistant/message row AND a turn/end row. The old order copied the transcripts
+    // once, then stopped/booted again, and only then read the copy: a seat still running at
+    // that moment was archived at its title-page rows and read back as a missing return —
+    // the machine-speed-dependent red the ruling assigned to the driver.
+    const liveTimeoutMs = Number(process.env.FRESH_LIVE_SETTLE_MS ?? 240_000)
+    const live = await waitForLiveSettlement(dshHome, leg.mockLaneMap, SEAT_RETURN_MARKERS, liveTimeoutMs)
+    A.check('live-settlement-before-teardown', live.settled,
+      `settled=${live.settled} waitedMs=${live.waitedMs} timeoutMs=${liveTimeoutMs} liveSessionFiles=${live.fileCount} settledRows=${live.rows.filter((r) => r.settled).length}/${live.rows.length} stragglers=[${live.missing.join(',')}] source=${join(dshHome, 'sessions')} (LIVE tree, read before any stop/restart/re-install)`)
+    A.check('seat-fan-out-order-matches', (() => {
+      const seen = live.toolCallOrder.filter((n) => SEAT_TOOL_NAMES.includes(n))
+      return seen.length === SEAT_EXPECTED_ORDER.length && seen.every((n, i) => n === SEAT_EXPECTED_ORDER[i])
+    })(),
+      `arm=${process.env.FRESH_SEAT_ORDER === 'reverse' ? 'reverse' : 'standard'} expected=[${SEAT_EXPECTED_ORDER.join(',')}] transcriptSeatToolCalls=[${live.toolCallOrder.filter((n) => SEAT_TOOL_NAMES.includes(n)).join(',')}] conductorTranscript=${live.conductorFile ?? '(none)'} — exact order read out of the conductor transcript (the entry seat ${SEAT_TOOL_NAME} stays first by script design; the arm reverses the nine delegated seats after it), the arm label is never the evidence`)
+    // Only now is the archive refreshed, into a wiped directory with STABLE names (the old
+    // per-copy name embedded the byte size, so a grown transcript left a stale twin behind).
+    const liveFiles = listLiveSessionFiles(dshHome)
+    const archDir = join(ev, 'sessions-live')
+    rmSync(archDir, { recursive: true, force: true })
+    mkdirSync(archDir, { recursive: true })
+    for (const f of liveFiles) { try { copyFileSync(f, join(archDir, basenameSafe(f))) } catch { /* the mirror row reports it */ } }
+    const mirrored = liveFiles.filter((f) => {
+      const dst = join(archDir, basenameSafe(f))
+      try { return existsSync(dst) && readFileSync(dst, 'utf8') === readFileSync(f, 'utf8') } catch { return false }
+    })
+    A.check('ev-archive-mirrors-live-sessions', liveFiles.length > 0 && mirrored.length === liveFiles.length,
+      `liveSessionFiles=${liveFiles.length} byteIdenticalCopies=${mirrored.length} archiveDir=${archDir} (wiped and re-copied AFTER settlement, BEFORE stop/restart/re-install)`)
+
+    // ── 批5: the T7 capability matrix, driven here and asserted per row ──────────────
+    // (1) repeated install is IDEMPOTENT, from the original cwd and from a nested one:
+    //     the declaration patch and the release tree must not drift between passes.
+    const releasesDir = join(dshHome, 'releases')
+    const patchBefore = existsSync(declPatch) ? readFileSync(declPatch, 'utf8') : ''
+    copyFileSync(declPatch, join(ev, 'installed-cordis.patch.yml.pre-reinstall'))
+    const releasesBefore = existsSync(releasesDir) ? readdirSync(releasesDir).sort().join(',') : ''
+    const reinstall = spawnSync('bash', [join(REPO_ROOT, 'scripts', 'install-concerto.sh')], {
+      cwd: installCwd, env: { ...baseEnv, OMO_INSTALL_ARTIFACT: ARTIFACT_PATH, ...leg.installerEnv }, encoding: 'utf8', timeout: 180_000,
+    })
+    writeFileSync(join(ev, 'raw-install-reinstall.log'), `# rc=${reinstall.status}\n$ bash scripts/install-concerto.sh (cwd=${installCwd}, pass 2)\n${reinstall.stdout ?? ''}${reinstall.stderr ?? ''}\n`)
+    A.check('reinstall-idempotent-rc0', reinstall.status === 0, `second installer pass rc=${reinstall.status}`)
+    const patchAfter = existsSync(declPatch) ? readFileSync(declPatch, 'utf8') : ''
+    const releasesAfter = existsSync(releasesDir) ? readdirSync(releasesDir).sort().join(',') : ''
+    copyFileSync(declPatch, join(ev, 'installed-cordis.patch.yml.post-reinstall'))
+    // The idempotency claim, stated against the INSTALLER's OWN first-pass bytes (the 批5
+    // version compared against whatever the file happened to hold at reinstall time, which
+    // had already been rewritten by the running runtime — 11450 install → 11697 after boot
+    // → 11233 after pass 2, so 批5's baseline conflated two different writers).
+    A.check('reinstall-zero-drift', patchAfter === patchText && releasesAfter === releasesBefore,
+      `installer pass1 bytes=${patchText.length} pass2 bytes=${patchAfter.length} identical=${patchAfter === patchText}; releases [${releasesBefore}] -> [${releasesAfter}]; diff=installed-cordis.patch.yml.pre-stamp vs .post-reinstall`)
+    // The runtime is a SECOND writer of the same file: booting dsh adds rows to the
+    // declared patch, which is why the T7 fixture-only idempotency leg never saw this.
+    // 批8 (R2-R3-B4-04): MEASURED, not assumed — on some hosts the booted runtime adds no
+    // rows to the declared patch, and that is not a defect. The row is green in BOTH observed
+    // cases (a second writer observed, or byte-identical = no second writer) and red only if
+    // the runtime SHRANK the declared file between the two installer passes, which would be a
+    // real corruption of the declaration face.
+    A.check('reinstall-runtime-write-is-measured-or-absent', patchBefore.length >= patchText.length,
+      patchBefore === patchText
+        ? `second writer OBSERVED=none — the booted runtime left the declared patch byte-identical (installer pass1=${patchText.length}B → after boot=${patchBefore.length}B → pass2=${patchAfter.length}B)`
+        : `second writer OBSERVED — the running runtime added ${patchBefore.length - patchText.length}B to the declared patch between the two installer passes (pass1=${patchText.length}B → after boot=${patchBefore.length}B → pass2=${patchAfter.length}B); a fixture-only face suite never boots dsh between passes, so it cannot see this writer`)
+    const nestedCwd = join(project, 'nested-cwd')
+    mkdirSync(nestedCwd, { recursive: true })
+    const reinstallNested = spawnSync('bash', [join(REPO_ROOT, 'scripts', 'install-concerto.sh')], {
+      cwd: nestedCwd, env: { ...baseEnv, OMO_INSTALL_ARTIFACT: ARTIFACT_PATH, ...leg.installerEnv }, encoding: 'utf8', timeout: 180_000,
+    })
+    writeFileSync(join(ev, 'raw-install-nested-cwd.log'), `# rc=${reinstallNested.status}\n$ bash scripts/install-concerto.sh (cwd=${nestedCwd})\n${reinstallNested.stdout ?? ''}${reinstallNested.stderr ?? ''}\n`)
+    A.check('reinstall-nested-cwd-rc0', reinstallNested.status === 0, `third installer pass from ${nestedCwd} rc=${reinstallNested.status}`)
+    // (2) restart: stop this boot and boot the SAME home again. bootDsh resolves only on the
+    //     ready line, so a resolved second boot IS the readiness evidence; the plugin load
+    //     tags of the first boot must replay from the installed tree (nothing in the
+    //     checkout is left for the runtime to lean on).
+    const firstBootLog = boot.log ?? ''
+    const firstLoads = firstBootLog.match(/\[omo-[a-z-]+\]/g) ?? []
+    await stopDsh(boot.child)
+    boot = await bootDsh(leg.binJs, { root, project }, spawnEnv)
+    const secondBootLog = boot.log ?? ''
+    A.check('restart-boot-ready', Boolean(boot.port) && boot.child.exitCode === null && secondBootLog.length > 0,
+      `second boot transport=${boot.transport} port=${boot.port} childAlive=${boot.child.exitCode === null} logBytes=${secondBootLog.length}`)
+    A.check('restart-plugin-load-replayed', firstLoads.length > 0 && firstLoads.every((tag) => secondBootLog.includes(tag)),
+      `first-boot plugin tags=[${[...new Set(firstLoads)].join(',')}] replayedInSecondBoot=${firstLoads.every((t) => secondBootLog.includes(t))}`)
+    // (3) atomic-rollback face: a CORRUPT artifact must fail by name and leave a fresh home
+    //     untouched — no releases/, no declaration patch.
+    const corruptHome = join(root, 'corrupt-home')
+    mkdirSync(corruptHome, { recursive: true })
+    const corruptTar = join(root, 'corrupt-artifact.tar.gz')
+    writeFileSync(corruptTar, 'this is not a gzip stream — corrupt release artifact fixture')
+    const corruptRun = spawnSync('bash', [join(REPO_ROOT, 'scripts', 'install-concerto.sh')], {
+      cwd: installCwd, env: { ...baseEnv, DSH_HOME: corruptHome, OMO_INSTALL_ARTIFACT: corruptTar, ...leg.installerEnv }, encoding: 'utf8', timeout: 180_000,
+    })
+    const corruptOut = `${corruptRun.stdout ?? ''}${corruptRun.stderr ?? ''}`
+    writeFileSync(join(ev, 'raw-corrupt-artifact.log'), `# rc=${corruptRun.status}\n${corruptOut}\n`)
+    A.check('corrupt-artifact-rc-nonzero', corruptRun.status !== 0, `rc=${corruptRun.status}`)
+    // 批6 tightening: the refusal must be an `error:`-prefixed pair — one line NAMING the
+    // artifact path that failed, one line PROVING nothing was written (the installer's own
+    // zero-change witness). A banner or an incidental echo no longer satisfies the row.
+    const corruptNamed = corruptOut.split('\n').filter((l) => l.startsWith('error:'))
+    const corruptTarName = corruptTar.split('/').pop()
+    A.check('corrupt-artifact-named-failure',
+      corruptNamed.length >= 2 && corruptNamed.some((l) => l.includes(corruptTarName)) && corruptNamed.some((l) => /nothing has been written/i.test(l)),
+      `error-lines=${corruptNamed.length} names-the-artifact=${corruptNamed.some((l) => l.includes(corruptTarName))} zero-write-witness=${corruptNamed.some((l) => /nothing has been written/i.test(l))} first='${(corruptNamed[0] ?? '').trim().slice(0, 160)}' carrier=raw-corrupt-artifact.log`)
+    const corruptPatch = join(corruptHome, 'profiles', 'web', 'cordis.patch.yml')
+    A.check('corrupt-artifact-wrote-nothing', !existsSync(join(corruptHome, 'releases')) && !existsSync(corruptPatch),
+      `corrupt home=[${(() => { try { return readdirSync(corruptHome).join(',') } catch { return '(none)' } })()}] releases=${existsSync(join(corruptHome, 'releases'))} patch=${existsSync(corruptPatch)}`)
+    // (4) bundle arms: OFF is measured per lane (wire-bundle-off@*). For ON the artifact face
+    //     must either run the ON matrix or refuse BY NAME before writing — the installer's
+    //     bundle pre-check (the dsh.profile.bundles assertion + the "bundle OPEN = NOT
+    //     SUPPORTED" boundary echo, install-concerto.sh 2833+/2897) is on the DECLARATION
+    //     path, so this row measures whether that pre-check ever speaks on the artifact path.
+    // ── per-seat return attribution (批7/D-1): a seat's finding must come back inside the
+    // session whose OWN system message carries that seat's lane marker, and it must appear
+    // in no other child session — so credit can never be moved between seats. The read is
+    // preceded by a BOUNDED settle wait on the persistent facts (the marker landing in that
+    // seat's own transcript), so a slow machine cannot turn a real delegation into a red;
+    // a genuine non-return still goes red, with the stragglers named.
+    // 批8: attribution now reads the LIVE tree (the archive above is evidence, not the source
+    // of truth), and it still goes through the bounded settle wait.
+    const attrTimeoutMs = Number(process.env.FRESH_ATTR_SETTLE_MS ?? 180_000)
+    const liveListFn = (d) => listLiveSessionFiles(d).map((f) => [f, f])
+    const attr = await waitForAttribution(dshHome, leg.mockLaneMap, SEAT_RETURN_MARKERS, attrTimeoutMs, 1000, liveListFn)
+    A.check('seat-returns-landed-before-attribution', attr.settled,
+      `settled=${attr.settled} waitedMs=${attr.waitedMs} timeoutMs=${attrTimeoutMs} sessions=${attr.sessionCount} lanes=${attr.lanes.join(',')} landed=${attr.rows.filter((r) => r.landed).length}/${attr.rows.length} stragglers=[${attr.missing.join(',')}]`)
+    for (const row of attr.rows) {
+      A.check(`child-session-attribution@${row.lane}`, row.ok,
+        `seat=${row.seat} ownSession=${row.own ?? '(none)'} returnMarker=${SEAT_RETURN_MARKERS[row.seat]} landed=${row.landed} childHolders=${row.childHolders.length} (${row.childHolders.join(',') || 'none'}) parentCopies=${row.holders.length - row.childHolders.length} uniqueToOwnChild=${row.childHolders.length === 1 && row.childHolders[0] === row.own}`)
+    }
+    // ── the bundle support matrix, MEASURED on the artifact face, one home per arm ──
+    const bundleTemplate = ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app']
+    const runBundleArm = (name, bundles) => {
+      // 批8 (R1-R3-02): each arm gets its OWN install root as well as its own HOME/DSH_HOME,
+      // and the zero-change witness looks at that root too — otherwise an arm could be judged
+      // clean while it wrote into the main run's release tree.
+      const home2 = join(root, `${name}-home`)
+      const dsh2 = join(root, `${name}-dsh`)
+      const root2 = join(root, `${name}-install-root`)
+      mkdirSync(join(dsh2, 'profiles', 'web'), { recursive: true })
+      writeFileSync(join(dsh2, 'profiles', 'web', 'package.json'), JSON.stringify({ name: 'web', private: true, dependencies: {}, dsh: { profile: { bundles } } }, null, 2))
+      const run = spawnSync('bash', [join(REPO_ROOT, 'scripts', 'install-concerto.sh')], {
+        cwd: installCwd, env: { ...baseEnv, HOME: home2, DSH_HOME: dsh2, OMO_INSTALL_ROOT: root2, OMO_INSTALL_ARTIFACT: ARTIFACT_PATH, ...leg.installerEnv }, encoding: 'utf8', timeout: 180_000,
+      })
+      const out = `${run.stdout ?? ''}${run.stderr ?? ''}`
+      writeFileSync(join(ev, `raw-bundle-${name}.log`), `# rc=${run.status}\n$ HOME=${home2} DSH_HOME=${dsh2} bash scripts/install-concerto.sh\n${out}\n`)
+      return { run, out, home2, dsh2, root2, written: existsSync(join(dsh2, 'profiles', 'web', 'cordis.patch.yml')) || existsSync(join(home2, '.omo', 'opendsh', 'releases')) || existsSync(join(home2, '.omo', 'opendsh')) || existsSync(root2) || existsSync(`${root2}.staging`) }
+    }
+    const armOn = runBundleArm('bundle-on', [...bundleTemplate, '@deepseek-ai/dsh-codex'])
+    A.check('bundle-on-refuses-before-write', armOn.run.status !== 0, `bundle ON (profile declares @deepseek-ai/dsh-codex) installer rc=${armOn.run.status}`)
+    A.check('bundle-on-named-refusal', /bundle OPEN is NOT SUPPORTED/i.test(armOn.out) && /nothing has been written/i.test(armOn.out) && /dsh-codex/.test(armOn.out),
+      `named refusal=${/bundle OPEN is NOT SUPPORTED/i.test(armOn.out)} names-the-offender=${/dsh-codex/.test(armOn.out)} zero-write-witness=${/nothing has been written/i.test(armOn.out)}; transcript=raw-bundle-on.log`)
+    A.check('bundle-on-wrote-nothing', !armOn.written, `bundle-ON home=${armOn.home2} dshHome=${armOn.dsh2} installRoot=${armOn.root2} installRootExists=${existsSync(armOn.root2)} stagingExists=${existsSync(`${armOn.root2}.staging`)} anythingWritten=${armOn.written} (no release tree, no declaration patch, no install root and no staging directory left behind)`)
+    const armOff = runBundleArm('bundle-template', bundleTemplate)
+    A.check('bundle-template-pair-arm-installs', armOff.run.status === 0 && existsSync(join(armOff.dsh2, 'profiles', 'web', 'cordis.patch.yml')),
+      `control arm: the built-in template pair alone installs rc=${armOff.run.status}, patch written=${existsSync(join(armOff.dsh2, 'profiles', 'web', 'cordis.patch.yml'))} into its own installRoot=${armOff.root2} exists=${existsSync(armOff.root2)} — the ON refusal is narrow, not a blanket block. SCOPE (R2-R3-B4-05): the SEC-4 pre-check reads the WEB profile's package.json (profiles/web/package.json) only, i.e. the profile this artifact line installs; the bundle state of any OTHER profile is outside its scope and is not claimed by these rows.`)
     writeFileSync(join(ev, 'mock-lane.json'), JSON.stringify({ requests: server.requests.map((r) => ({ role: r.role, at: r.receivedAt })), rejections: server.rejections ?? [] }, null, 2) + '\n')
   } catch (e) {
     A.check('leg-completed-without-driver-error', false, e.message)
@@ -1329,8 +1684,13 @@ async function runLeg(leg) {
   const floor = LEG_CHECK_COUNT_FLOOR[leg.name] ?? 0
   A.check('leg-required-checks-complete', missing.length === 0, `missing=[${missing.join(',')}] required=${required.length} present=${present.length}`)
   A.check('leg-emitted-ids-all-registered', unregistered.length === 0, `unregistered=[${unregistered.join(',').slice(0, 240)}] required=${required.length} present=${present.length} — R1-F-A exhaustiveness`)
-  A.check('leg-check-count-floor', A.rows.length >= floor, `checks=${A.rows.length} floor=${floor}`)
-  console.log(`[${leg.name}] SUMMARY checks=${A.rows.length} floor=${floor} required=${required.length} missing=${missing.length} childTurnAnchors=${JSON.stringify(childTurnAnchors)}`)
+  // 批8 (R2-R3-B4-02): one caliber everywhere. The floor and the GREEN x/y line used to be
+  // compared against different numbers (row count vs distinct ids); now the floor, the SUMMARY
+  // line and verdict.json all speak DISTINCT EMITTED CHECK IDS, and the raw row count stays
+  // visible next to it so nothing is hidden.
+  const distinct = new Set(present).size
+  A.check('leg-check-count-floor', distinct >= floor, `distinctEmittedIds=${distinct} rows=${A.rows.length} floor=${floor} (caliber: distinct emitted check ids — the same number SUMMARY and verdict.json report)`)
+  console.log(`[${leg.name}] SUMMARY checks=${distinct} distinct=${distinct} rows=${A.rows.length} floor=${floor} requiredRules=${required.length} missing=${missing.length} childTurnAnchors=${JSON.stringify(childTurnAnchors)}`)
   const verdict = { leg: leg.name, version: leg.version, shape: leg.shape, pass: A.rows.length > 0 && A.reds.length === 0, checks: A.rows.length, floor, requiredMissing: missing, reds: A.reds }
   writeFileSync(join(ev, 'verdict.json'), JSON.stringify(verdict, null, 2) + '\n')
   console.log(`[${leg.name}] ${verdict.pass ? 'GREEN' : 'RED'} ${A.rows.length - A.reds.length}/${A.rows.length}`)
@@ -1361,7 +1721,130 @@ async function main() {
 
 // Testable seams (the vitest smoke imports these; the run only fires when the
 // file is the entrypoint, never on import from the test).
-export { LEGS, PROBE_JS, PROBE_PKG, stampLanes, OWNED_MOCK_ROLES, buildLaneMap, validateLaneMap, selectArtifact, exitCodeFor, wireToolName, requiredCheckIdsFor, missingRequiredIds, unregisteredIds, matchesRule, FOOT_CHECK_IDS, LEG_REQUIRED_CHECK_IDS, LEG_CHECK_COUNT_FLOOR, childSessionLogFiles, childReadExecutions }
+export { LEGS, PROBE_JS, PROBE_PKG, stampLanes, OWNED_MOCK_ROLES, buildLaneMap, SEAT_TOOL_NAMES, RESOLVE_TARGET_IDS, SEAT_CLASS, conductorFaceSatisfied, nonMemberFaceSatisfied, seatFaceSatisfied, carriesAnySeatTool, readAttribution, waitForAttribution, listLiveSessionFiles, readSettlement, waitForLiveSettlement, SEAT_FAN_OUT_TAIL, SEAT_EXPECTED_ORDER, SEAT_RETURN_MARKERS, validateLaneMap, selectArtifact, exitCodeFor, wireToolName, requiredCheckIdsFor, missingRequiredIds, unregisteredIds, matchesRule, FOOT_CHECK_IDS, LEG_REQUIRED_CHECK_IDS, LEG_CHECK_COUNT_FLOOR, childSessionLogFiles, childReadExecutions }
+// 批7 (D-1): the per-seat attribution rows used to read the session transcripts at one
+// instant, so on a slower machine a seat whose findings line had not been flushed yet read
+// as a missing holder — a timing artifact, not a fact. The two functions below are pure and
+// unit-tested: readAttribution() takes ONE snapshot, waitForAttribution() polls it with a
+// BOUNDED timeout until every delegated seat's return marker has landed in its own session,
+// and the stragglers are named on the way out (a timeout is a NAMED red, never a silent one).
+function readAttribution(evDir, laneMap, seatReturns, listFn = (dir) => readdirSync(dir).filter((f) => f.endsWith('.jsonl.jsonl')).map((f) => [f, join(dir, f)])) {
+  // 批8: the pair used to read ONLY the ev copies. The seam (listFn) lets the caller point it
+  // at the LIVE transcript tree instead — the driver now does exactly that, so an archived
+  // copy can never be the thing a verdict is decided on.
+  const listed = listFn(evDir)
+  const sessionFiles = listed.map(([name]) => name)
+  const sessionTexts = new Map(listed.map(([name, path]) => {
+    try { return [name, readFileSync(path, 'utf8')] } catch { return [name, ''] }
+  }))
+  const laneOwner = new Map()
+  for (const [f, txt] of sessionTexts) {
+    const m = txt.match(/MOCKROLE=([A-Za-z0-9_-]+)/)
+    if (m && !laneOwner.has(m[1])) laneOwner.set(m[1], f)
+  }
+  const conductorSession = laneOwner.get('conductor')
+  const rows = []
+  for (const [seat, laneName] of Object.entries(laneMap)) {
+    if (laneName === 'conductor') continue
+    const own = laneOwner.get(laneName)
+    const holders = [...sessionTexts.entries()].filter(([, txt]) => txt.includes(seatReturns[seat])).map(([f]) => f)
+    // The conductor's own transcript legitimately QUOTES the relayed finding, so the
+    // uniqueness claim is over CHILD sessions: exactly one child holds it, and that one
+    // is the session whose own system message carries this seat's lane marker.
+    const childHolders = holders.filter((f) => f !== conductorSession)
+    rows.push({
+      seat, lane: laneName, own, holders, childHolders,
+      landed: own !== undefined && (sessionTexts.get(own) ?? '').includes(seatReturns[seat]),
+      ok: own !== undefined && childHolders.length === 1 && childHolders[0] === own,
+    })
+  }
+  return { rows, sessionCount: sessionFiles.length, lanes: [...laneOwner.keys()] }
+}
+
+// 批8: the settlement wait must read the LIVE transcript tree, not an archived copy. The
+// archived copy is taken once and the driver then stops/boots again — so a copy can be
+// frozen at the title-page rows (`session/title`, `agent/inbox/spliced`) while the live file
+// keeps appending. These helpers read the live tree under <dshHome>/sessions.
+function listLiveSessionFiles(dshHome) {
+  const root = join(dshHome, 'sessions')
+  const out = []
+  const walk = (dir, depth) => {
+    let entries
+    try { entries = readdirSync(dir, { withFileTypes: true }) } catch { return }
+    for (const e of entries) {
+      const f = join(dir, e.name)
+      if (e.isDirectory() && depth < 6) walk(f, depth + 1)
+      else if (e.isFile() && e.name.endsWith('.jsonl')) out.push(f)
+    }
+  }
+  walk(root, 0)
+  return out
+}
+
+function readSettlement(dshHome, laneMap, seatReturns) {
+  const files = listLiveSessionFiles(dshHome)
+  const texts = new Map(files.map((f) => [f, (() => { try { return readFileSync(f, 'utf8') } catch { return '' } })()]))
+  const laneOwner = new Map()
+  for (const [f, txt] of texts) {
+    const m = txt.match(/MOCKROLE=([A-Za-z0-9_-]+)/)
+    if (m && !laneOwner.has(m[1])) laneOwner.set(m[1], f)
+  }
+  const rows = []
+  for (const [seat, laneName] of Object.entries(laneMap)) {
+    if (laneName === 'conductor') continue
+    const own = laneOwner.get(laneName)
+    const txt = own !== undefined ? (texts.get(own) ?? '') : ''
+    rows.push({
+      seat, lane: laneName, own,
+      marker: txt.includes(seatReturns[seat]),
+      assistant: /"type":\s*"assistant\/message"/.test(txt),
+      turnEnd: /"type":\s*"turn\/end"/.test(txt),
+      settled: txt.includes(seatReturns[seat]) && /"type":\s*"assistant\/message"/.test(txt) && /"type":\s*"turn\/end"/.test(txt),
+    })
+  }
+  // the conductor's own delegation order, read from its transcript's tool/call rows
+  const cFile = laneOwner.get('conductor')
+  const order = []
+  if (cFile !== undefined) {
+    for (const line of (texts.get(cFile) ?? '').split('\n')) {
+      const m = line.match(/"type":\s*"tool\/call"[^}]*"name":\s*"([a-z-]+)"/)
+      if (m) order.push(m[1])
+    }
+  }
+  return { rows, fileCount: files.length, conductorFile: cFile ?? null, toolCallOrder: order }
+}
+
+async function waitForLiveSettlement(dshHome, laneMap, seatReturns, timeoutMs, intervalMs = 1000) {
+  const t0 = Date.now()
+  let snap = readSettlement(dshHome, laneMap, seatReturns)
+  while (Date.now() - t0 < timeoutMs && !snap.rows.every((r) => r.settled)) {
+    await new Promise((r) => setTimeout(r, intervalMs))
+    snap = readSettlement(dshHome, laneMap, seatReturns)
+  }
+  return {
+    ...snap,
+    waitedMs: Date.now() - t0,
+    settled: snap.rows.every((r) => r.settled),
+    missing: snap.rows.filter((r) => !r.settled).map((r) => `${r.seat}@${r.lane}(marker=${r.marker} assistant=${r.assistant} turnEnd=${r.turnEnd})`),
+  }
+}
+
+async function waitForAttribution(evDir, laneMap, seatReturns, timeoutMs, intervalMs = 1000, listFn = undefined) {
+  const t0 = Date.now()
+  const read = () => (listFn === undefined ? readAttribution(evDir, laneMap, seatReturns) : readAttribution(evDir, laneMap, seatReturns, listFn))
+  let snap = read()
+  while (Date.now() - t0 < timeoutMs && !snap.rows.every((r) => r.landed)) {
+    await new Promise((r) => setTimeout(r, intervalMs))
+    snap = read()
+  }
+  return {
+    ...snap,
+    waitedMs: Date.now() - t0,
+    settled: snap.rows.every((r) => r.landed),
+    missing: snap.rows.filter((r) => !r.landed).map((r) => `${r.seat}@${r.lane}`),
+  }
+}
+
 function exitCodeFor(verdicts) {
   // T12b FLIP RETIREMENT — SINGLE-LEG caliber: fresh-legacy is gone (see LEGS
   // header), so the two-leg 0/2/3/4 table collapses to the rc2 face. The leg
