@@ -217,3 +217,28 @@
   config:
     searchProvider: deepseek-search-api
     fetchProvider: pinned-http
+
+# ── THIRD RECOGNIZED FORM: TWO NATIVE-TEAM DISABLE ROWS (P7-T7 T7-6) ──────────
+# The complete-product install must declare the native-Team boundary ITSELF, not
+# inherit it from whatever some installer once wrote into a profile: the product
+# overlay carries the two disable rows as the EXACT text the 1+1 face has always
+# written (same `OMO-INSTALLER:MANAGED native-team-disable` marker comment, same
+# id / name / `disabled: true`), so profile cleanup and product declaration see
+# one byte-shape. D18/F-11 T11-B1 ruling 3: native Team is NOT adopted; omo-team
+# owns the team surface (fork B).
+# SHAPE LAW: id-targeted override rows, NOT `insert:` — on rc.2 the insert form
+# coexists with the base row (P7-T5 probes §2). Their targets exist in a bundle
+# layer, so the override applies. c11 recognizes exactly this third form through
+# doctor-lite-core.EXPECTED_NATIVE_TEAM_DISABLE_ROWS (one source of truth, never
+# restated here): a missing / duplicated / drifted / renamed disable row goes RED
+# by name, and a fourth unrecognized top-level form still goes RED.
+# POST-BOOT tool-catalog verification (team_task_* vs the omo-team surface) stays
+# the boot driver's leg, not a static claim.
+# OMO-INSTALLER:MANAGED native-team-disable id=agent-team name=@deepseek-ai/dsh-agent-team (D18/F-11 T11-B1 ruling 3 — 不采用原生 Team；boot 后工具目录验证归 B2 驱动)
+- id: agent-team
+  name: '@deepseek-ai/dsh-agent-team'
+  disabled: true
+# OMO-INSTALLER:MANAGED native-team-disable id=tool-agent-team name=@deepseek-ai/dsh-tool-agent-team (D18/F-11 T11-B1 ruling 3 — 不采用原生 Team；boot 后工具目录验证归 B2 驱动)
+- id: tool-agent-team
+  name: '@deepseek-ai/dsh-tool-agent-team'
+  disabled: true

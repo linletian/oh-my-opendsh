@@ -159,6 +159,76 @@ export function analyzeWebOverride(rows: unknown[]): { readonly found: number; r
 }
 
 /**
+ * P7-T7 (T7-6) — THE THIRD RECOGNIZED NON-INSERT FORM OF THE ROOT OVERLAY: THE
+ * TWO NATIVE-TEAM DISABLE ROWS (D18/F-11 T11-B1 ruling 3: native Team is NOT
+ * adopted; omo-team owns the team surface, fork B).
+ *
+ * WHY THEY LIVE IN THE PRODUCT OVERLAY AND NOT ONLY IN WHAT AN INSTALLER WRITES:
+ * a complete-product install must declare its own native-Team boundary, otherwise
+ * the guarantee depends on a profile that some installer happened to patch. The
+ * byte-text below is copied EXACTLY from what the 1+1 face has always written
+ * (same `OMO-INSTALLER:MANAGED native-team-disable` marker comment, same id /
+ * name / `disabled: true`), so one shape is recognized by the product gate, by the
+ * profile overlay face, and by the installer's byte-level cleanup rule.
+ *
+ * SHAPE: id-targeted override rows, never `insert:` — measured on rc.2 (P7-T5
+ * probes §2) an inserted row COEXISTS with the base row. Their targets exist in a
+ * bundle layer, so an override applies (P-8's skip only happens when the target is
+ * absent). `disabled` must be the literal boolean `true`: `disabled: !!js ...`
+ * parses to a string/object under the js tag and would not be recognized here.
+ */
+export const EXPECTED_NATIVE_TEAM_DISABLE_ROWS = [
+  {
+    id: 'agent-team',
+    name: '@deepseek-ai/dsh-agent-team',
+    marker: "# OMO-INSTALLER:MANAGED native-team-disable id=agent-team name=@deepseek-ai/dsh-agent-team (D18/F-11 T11-B1 ruling 3 — 不采用原生 Team；boot 后工具目录验证归 B2 驱动)",
+  },
+  {
+    id: 'tool-agent-team',
+    name: '@deepseek-ai/dsh-tool-agent-team',
+    marker: "# OMO-INSTALLER:MANAGED native-team-disable id=tool-agent-team name=@deepseek-ai/dsh-tool-agent-team (D18/F-11 T11-B1 ruling 3 — 不采用原生 Team；boot 后工具目录验证归 B2 驱动)",
+  },
+] as const
+
+/** Strict on id + name + `disabled: true` (a renamed or loosened row is drift). */
+export function isRecognizedNativeTeamDisableRow(row: unknown): boolean {
+  if (!isMappingRow(row)) return false
+  return EXPECTED_NATIVE_TEAM_DISABLE_ROWS.some(
+    (want) => row.id === want.id && row.name === want.name && row.disabled === true,
+  )
+}
+
+/**
+ * The native-team-disable face of a patch file. Red by name on: a missing expected
+ * row (the product would silently keep native Team mounted next to omo-team), a
+ * duplicate (patch layers are last-write-wins per row), and an id from this
+ * namespace that does not match the pinned shape exactly (drift or a name swap).
+ */
+export function analyzeNativeTeamDisableRows(rows: unknown[]): { readonly found: number; readonly problems: string[] } {
+  const problems: string[] = []
+  let found = 0
+  for (const want of EXPECTED_NATIVE_TEAM_DISABLE_ROWS) {
+    let matches = 0
+    let nearMiss = 0
+    for (const [index, row] of rows.entries()) {
+      if (!isMappingRow(row) || row.id !== want.id) continue
+      if (isRecognizedNativeTeamDisableRow(row)) { matches += 1; continue }
+      if (Array.isArray(row.insert)) continue // the web-row rule covers insert-form ids
+      if (row.name === want.name || row.disabled !== undefined) {
+        nearMiss += 1
+        problems.push(`entry ${index + 1} is \`- id: ${want.id}\` but NOT ${want.name} + \`disabled: true\` exactly (name=${JSON.stringify(row.name)} disabled=${JSON.stringify(row.disabled)}) — the native-Team disable contract drifts silently (P7-T7 T7-6)`)
+      }
+    }
+    if (matches === 0) problems.push(`no \`- id: ${want.id}\` native-team disable row — the complete product would mount native Team beside the omo-team surface (D18/F-11 ruling 3; the marker comment is ${want.marker})`)
+    if (matches > 1) problems.push(`${matches} native-team disable rows for \`${want.id}\` — last-write-wins per row makes the extra one an unowned policy copy`)
+    found += matches > 1 ? 1 : matches
+    void nearMiss
+  }
+  return { found, problems }
+}
+
+
+/**
  * WHY `omo-lsp` HAS AN ARM HERE AND `ast-grep` DELIBERATELY DOES NOT
  * (P6-T9 adjudication, task book 门 4 「`sg`/LSP 检查」 — resolved as (b)
  * cover-by-record rather than (a) add-an-arm, and the reason is scope, not
@@ -310,6 +380,14 @@ export function analyzePatchEntries(rows: unknown[]): PatchEntryAnalysis {
     // reporting as a silent skip, and the exemption itself is policed by
     // {@link analyzeWebOverride} (missing / drifted / duplicated rows go red).
     if (isRecognizedWebOverrideRow(row)) {
+      recognizedOverrides.push(row.id as string)
+      continue
+    }
+    // P7-T7 (T7-6) — the third recognized form: a native-team disable override row.
+    // Same reasoning as the web exemption above: the target row exists in a bundle
+    // layer, so this is a real applied override, not a P-8 silent skip. The
+    // exemption itself is policed by {@link analyzeNativeTeamDisableRows}.
+    if (isRecognizedNativeTeamDisableRow(row)) {
       recognizedOverrides.push(row.id as string)
       continue
     }

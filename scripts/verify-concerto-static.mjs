@@ -150,7 +150,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { REPO_ROOT, loadYamlDialect, resolveDshNodeModules } from './doctor-lite.mjs'
 // c11 复用 doctor-lite-core 自己的挂载序期望，而不是在本文件重抄插件清单
 // （理由见 c11 块：引用同一事实源，另加 doctor-lite 2b 未覆盖的顶层 insert 行数断言）。
-import { EXPECTED_INSERT_ROW_IDS, DSH_BUNDLED_INSERT_ROW_NAMES, collectInsertRowIds, analyzePatchEntries, analyzeWebOverride } from './doctor-lite-core.ts'
+import { EXPECTED_INSERT_ROW_IDS, DSH_BUNDLED_INSERT_ROW_NAMES, EXPECTED_NATIVE_TEAM_DISABLE_ROWS, collectInsertRowIds, analyzePatchEntries, analyzeWebOverride, analyzeNativeTeamDisableRows } from './doctor-lite-core.ts'
 import { collectModuleSpecifiers } from './ast-grep-module-specifiers.mjs'
 
 /** T4-B1b: EXPLICIT runtime shape for the static gates — default 'legacy'
@@ -1746,13 +1746,19 @@ async function run() {
       // gate red. Nothing here loosens the P-8 rule for every other plain row.
       const shape = analyzePatchEntries(cordisRows)
       const override = analyzeWebOverride(cordisRows)
+      // P7-T7 (T7-6) — the third recognized non-insert form: the native-team disable
+      // rows the complete product must declare itself (expectation imported from
+      // doctor-lite-core, never restated here). Missing / duplicated / drifted rows
+      // go red by name; any FOURTH top-level form still falls into `unexpected`.
+      const disable = analyzeNativeTeamDisableRows(cordisRows)
       problems.push(...override.problems)
+      problems.push(...disable.problems)
       if (insertEntries.length !== expectedIds.length) {
         problems.push(`${insertEntries.length} top-level insert entr${insertEntries.length === 1 ? 'y' : 'ies'} (want exactly ${expectedIds.length})`)
       }
       const unexpected = cordisRows.length - insertEntries.length - shape.recognizedOverrides.length
       if (unexpected !== 0) {
-        problems.push(`${unexpected} top-level entr${unexpected === 1 ? 'y is' : 'ies are'} neither insert-form nor the recognized web fetch-provider override (a plain row only overrides an existing row by id, and dsh skips it when that target is absent — P-8, scope corrected in P7-T5)`)
+        problems.push(`${unexpected} top-level entr${unexpected === 1 ? 'y is' : 'ies are'} neither insert-form, nor the recognized web fetch-provider override, nor a recognized native-team disable row (a plain row only overrides an existing row by id, and dsh skips it when that target is absent — P-8, scope corrected in P7-T5; third form added in P7-T7 T7-6)`)
       }
       if (JSON.stringify(observedIds) !== JSON.stringify(expectedIds)) {
         problems.push(`inserted ids [${observedIds.join(', ')}] (want [${expectedIds.join(', ')}] — mount order)`)
@@ -1778,13 +1784,13 @@ async function run() {
         }
       }
       if (nameProblems.length > 0) problems.push(`insert row id/name mismatch: ${nameProblems.join('; ')}`)
-      passDetail = `${insertEntries.length} insert rows [${observedIds.join(', ')}], mount order, each id ↔ @oh-my-opendsh/<id> (declared dsh-bundled exceptions honoured), plus exactly ${shape.recognizedOverrides.length} recognized web fetch-provider override row — `
+      passDetail = `${insertEntries.length} insert rows [${observedIds.join(', ')}], mount order, each id ↔ @oh-my-opendsh/<id> (declared dsh-bundled exceptions honoured), plus exactly ${override.found} recognized web fetch-provider override row and ${disable.found}/${EXPECTED_NATIVE_TEAM_DISABLE_ROWS.length} recognized native-team disable rows — `
         + 'expectation from doctor-lite-core.EXPECTED_INSERT_ROW_IDS and EXPECTED_WEB_OVERRIDE_ROW (not restated), plus the top-level entry count and the two-form shape (P7-T5 RULING=B′)'
     }
     // The NAME is count-derived too: restating "2" here would be a fourth copy
     // of the row count to forget (it went stale the moment P4-T3 added the
     // omo-commands row, while the assertion itself stayed green).
-    results.push(check('c11', `root cordis.yml mounts exactly the ${expectedIds.length} insert rows in EXPECTED_INSERT_ROW_IDS + exactly one web fetch-provider override row`, problems.length === 0, problems.join('; ') || passDetail))
+    results.push(check('c11', `root cordis.yml mounts exactly the ${expectedIds.length} insert rows in EXPECTED_INSERT_ROW_IDS + exactly one web fetch-provider override row + the ${EXPECTED_NATIVE_TEAM_DISABLE_ROWS.length} native-team disable rows of EXPECTED_NATIVE_TEAM_DISABLE_ROWS`, problems.length === 0, problems.join('; ') || passDetail))
   } catch (e) {
     results.push(check('c11', 'root cordis.yml mounts exactly the insert rows in EXPECTED_INSERT_ROW_IDS', false,
       `cordis.yml could not be read/parsed: ${String(e.message ?? e)}`))

@@ -24,7 +24,17 @@
 #                            capped at TESTED_MAX below — even with it set, a
 #                            version ABOVE TESTED_MAX is refused by name. Never
 #                            set this for a real install.
-#   OMO_INSTALL_FROM_LOCAL=1 dev-only (T11-B1 ruling 6): stage_sources copies
+#   OMO_INSTALL_FROM_LOCAL=1  (T7 batch 2, semantics CHANGED): together with
+#     OMO_INSTALL_ARTIFACT it means "install THIS locally built artifact" — it no
+#     longer stages preset sources out of the checkout on that face, and a
+#     checkout/source path passed as the artifact is refused BY NAME. On the
+#     legacy 1+1 declaration face (the historical upgrade input) it keeps its old
+#     dev-only meaning below.
+#   OMO_T7_FAIL_AT=pointer|pkg|links|patch  dev-only: inject a failure right after that
+#     profile step so each reverse-order rollback point is testable.
+#   OMO_T7_FAIL_ROLLBACK=<pointer|pkg|links|patch>  dev-only: make the ROLLBACK of that
+#     step itself fail — the EACCES-on-restore shape — so the incomplete-rollback path
+#     (status 2, scene preserved) is testable without root privileges.
 #                            the preset sources from THIS checkout instead of
 #                            fetching them from GitHub — lets the T11 fresh-
 #                            install driver (B2) verify untagged changes end to
@@ -312,6 +322,1201 @@ else
 fi
 echo "==> detected dsh ${DSH_VER} — install face: ${DSH_FACE}"
 echo "==> install shape: ${OMO_INSTALL_SHAPE} (supported pin: ${NEW_SHAPE_PIN_EXACT}, override ceiling TESTED_MAX=${TESTED_MAX})"
+
+# ---- P7-T7 批1: the COMPLETE-PRODUCT artifact path (OMO_INSTALL_ARTIFACT) ----
+# 默认交付形态 = 完整产品（P7-T7 产出 1 / 计划 §5.2）：生产文件只有经校验的发布工件
+# 一个来源，解包到用户级安装根。下面的 1+1 声明式安装保留不动，但它的角色已经变成
+# **历史升级输入**（T7 批2/批3 的迁移、去重与清理对象），不再是默认交付面。
+# 批1 = 来源与闭包校验面：写盘前预检 → 解包 → 逐文件 sha256 → 冻结依赖核对 →
+# vendor 链接解析 → 四插件 exports["."] 解析；通过后打印「校验通过 + 安装根就绪」
+# 即止。**不写 profile、不注册插件、不清理 1+1、不做备份/回滚**（= 批2），
+# 所以这一段可独立测试、独立回滚（失败只删自己的 staging 目录）。
+# 安装根决策（登记理由）：OMO_INSTALL_ROOT 覆盖，默认 $HOME/.omo/opendsh
+#   1) 必须在 $DSH_HOME 之外：profiles/、settings.yaml、.credentials.yaml 归 dsh 所有，
+#      产品树混进去 ⇒ 卸载边界不可分离，批2 的逆序回滚也无法整树撤销；
+#   2) 必须在 checkout / 验收驱动之外：计划 §5.2 第 2 条禁止从 checkout 补装生产文件；
+#   3) 用户级、跨 dsh 版本稳定；其下 releases/<version>-<candidate short sha> 一个候选
+#      一个不可变目录，为 T8（安装根独立化、LSP/ast-grep 可运行性）与 T9（工件隔离
+#      fresh-install 驱动）提供唯一挂载点。
+if [ -n "${OMO_INSTALL_ARTIFACT:-}" ]; then
+  ARTIFACT_PATH="${OMO_INSTALL_ARTIFACT}"
+  ARTIFACT_MANIFEST="${OMO_INSTALL_MANIFEST:-${ARTIFACT_PATH}.manifest.json}"
+  # ── OMO_INSTALL_FROM_LOCAL 语义改造（T7 批2 第 5 条）───────────────────────
+  # 旧语义 = 「从当前 checkout 复制 preset 源码到 profile」；那正是被裁定淘汰的
+  # 「从 checkout 补装产品文件」（计划 §5.2 第 2 条）。工件面下它只保留一个含义：
+  # **安装这个工件**（本地构建的 .omo/dist 工件即合法输入）。任何旧语义输入——
+  # 工件位置其实是 checkout 里的目录 / patches 下的源码——一律具名拒绝。
+  # 1+1 声明面（下方历史升级输入）的 FROM_LOCAL 行为不变，仍归历史升级路径使用。
+  # T7-9 (R2-F1): OMO_ROOT is assigned BEFORE _t7_fail is ever callable. The
+  # refusal line names the install root; a refusal raised before the assignment
+  # died on "OMO_ROOT: unbound variable" under set -u, so the honest message
+  # vanished and the status came from the shell, not from the installer.
+  OMO_ROOT_RAW="${OMO_INSTALL_ROOT:-${HOME}/.omo/opendsh}"
+  _t7_fail() { echo "error: $*" >&2; echo "error: nothing has been written — the install root ${OMO_ROOT_RAW} does not even exist yet at this stage." >&2; exit 1; }
+  if [ -d "$ARTIFACT_PATH" ]; then
+    _t7_fail "OMO_INSTALL_ARTIFACT is a DIRECTORY (${ARTIFACT_PATH}) — pointing the installer at a checkout / source tree is the RETIRED OMO_INSTALL_FROM_LOCAL semantics: it copied preset sources out of a working copy. The complete-product face takes ONE built artifact (.tar.gz + .manifest.json) built by scripts/build-release-artifact.mjs (locally: .omo/dist/…)"
+  fi
+  if [ "${OMO_INSTALL_FROM_LOCAL:-0}" = "1" ]; then
+    case "$ARTIFACT_PATH" in
+      */patches/*|*/plugins/*)
+        _t7_fail "OMO_INSTALL_FROM_LOCAL=1 with OMO_INSTALL_ARTIFACT=${ARTIFACT_PATH} looks like old-semantics input (a path inside patches/ or plugins/): the flag no longer stages files out of a checkout. Pass the built artifact itself, e.g. .omo/dist/oh-my-opendsh-<version>-<candidate>.tar.gz"
+        ;;
+    esac
+    echo "==> OMO_INSTALL_FROM_LOCAL=1 in the artifact face means: install THIS artifact — no checkout copy, no source staging (the retired semantics is refused by name above)"
+  fi
+  _t7_real() { # canonical absolute path; the target may not exist yet
+    realpath -m -- "$1" 2>/dev/null || readlink -f -- "$1" 2>/dev/null \
+      || python3 -c 'import os,sys; print(os.path.abspath(os.path.normpath(sys.argv[1])))' "$1" 2>/dev/null
+  }
+  # T2 裁定（DECISIONS-DRAFT ⑤，PRE-2 实测清单）：curl/python3/PyYAML 保留为显式辅助
+  # 依赖并统一版本预检；Node/pnpm 是运行前置，本安装器只做**存在性预检**，
+  # 永不代跑 install（B2-11 裁定②：工件自带具体化 node_modules 即终态）。
+  T7_FLOOR_NODE=24.0.0
+  T7_FLOOR_PNPM=9.0.0
+  T7_FLOOR_PY=3.9.0
+  T7_FLOOR_PYYAML=6.0.0
+  T7_FLOOR_CURL=7.66.0
+  T7_TESTED_DEPS='curl 8.18.0 / python3 3.14.4 / PyYAML 6.0.3 / Node 24.19.0 / pnpm 11.9.0 (PRE-2 measured)'
+  # T7-8: the install-root boundary is decided on the CANONICAL absolute path,
+  # before any write. A relative root makes the boundary depend on the caller's
+  # cwd, and a ".." component could hop out of $DSH_HOME after the check passed.
+  case "$OMO_ROOT_RAW" in
+    /*) ;;
+    *) _t7_fail "OMO_INSTALL_ROOT='${OMO_ROOT_RAW}' is not an absolute path — refusing: the boundary (outside DSH_HOME, outside the checkout, outside the caller's cwd) is only decidable on a canonical absolute path" ;;
+  esac
+  case "/${OMO_ROOT_RAW}/" in
+    */../*) _t7_fail "OMO_INSTALL_ROOT='${OMO_ROOT_RAW}' carries a '..' component — refusing for the same reason (the boundary must be decidable before anything is written)" ;;
+  esac
+  OMO_ROOT="$(_t7_real "$OMO_ROOT_RAW")"
+  [ -n "$OMO_ROOT" ] || _t7_fail "OMO_INSTALL_ROOT='${OMO_ROOT_RAW}' cannot be normalized to an absolute path — refusing to decide the boundary on an unresolvable path"
+  if [ "$OMO_ROOT" != "$OMO_ROOT_RAW" ]; then
+    echo "==> install root normalized (T7-8): ${OMO_ROOT_RAW} -> ${OMO_ROOT}"
+  fi
+  D_REAL="$(_t7_real "$D")"; PWD_REAL="$(_t7_real "$PWD")"; HOME_REAL="$(_t7_real "$HOME")"
+  echo "==> install mode: COMPLETE PRODUCT from a release artifact (OMO_INSTALL_ARTIFACT=${ARTIFACT_PATH})"
+  echo "    the 1+1 declaration path below is the LEGACY upgrade input (migration + cleanup = batch 2/3), not the default delivery face"
+  _t7_ver_ge() { # <detected> <floor> — dotted numeric compare of the first three fields
+    _i=1
+    while [ "$_i" -le 3 ]; do
+      _x="$(printf '%s\n' "$1" | cut -s -d. -f"$_i")"; _y="$(printf '%s\n' "$2" | cut -s -d. -f"$_i")"
+      case "$_x" in ''|*[!0-9]*) _x=0 ;; esac
+      case "$_y" in ''|*[!0-9]*) _y=0 ;; esac
+      if [ "$_x" -gt "$_y" ]; then return 0; fi
+      if [ "$_x" -lt "$_y" ]; then return 1; fi
+      _i=$((_i + 1))
+    done
+    return 0
+  }
+  # ── 写盘前预检（全部在 mkdir 之前完成，计划 §5.2 第 1 条）────────────────
+  need mktemp
+  need sed
+  need cut
+  need python3
+  PYV="$(python3 -c 'import sys; print("%d.%d.%d" % sys.version_info[:3])' 2>/dev/null || true)"
+  [ -n "$PYV" ] && _t7_ver_ge "$PYV" "$T7_FLOOR_PY" \
+    || _t7_fail "python3 >= ${T7_FLOOR_PY} required for the artifact verification core (found '${PYV:-none}'; floor ${T7_FLOOR_PY}, tested 3.14.4 — T2 ruling keeps python3 a declared auxiliary dependency)"
+  PYY="$(python3 -c 'import yaml; print(getattr(yaml,"__version__",""))' 2>/dev/null || true)"
+  [ -n "$PYY" ] && _t7_ver_ge "$PYY" "$T7_FLOOR_PYYAML" \
+    || _t7_fail "PyYAML >= ${T7_FLOOR_PYYAML} required (pip install pyyaml; found '${PYY:-none}', tested 6.0.3) — T2 ruling keeps PyYAML a declared auxiliary dependency of this installer"
+  CURLV="$(curl --version 2>/dev/null | head -n 1 | sed -n 's/[^0-9]*\([0-9][0-9.]*\).*/\1/p')"
+  [ -n "$CURLV" ] && _t7_ver_ge "$CURLV" "$T7_FLOOR_CURL" \
+    || _t7_fail "curl >= ${T7_FLOOR_CURL} required (found '${CURLV:-unreadable}', tested 8.18.0) — the引导 path and the release-notes fetch both ride curl (T2 ruling: declared auxiliary dependency)"
+  NODEV=""
+  if command -v node >/dev/null 2>&1; then NODEV="$(node --version 2>/dev/null | head -n 1)"; fi
+  NODEV_NUM="$(printf '%s' "${NODEV:-}" | sed -n 's/^v*\([0-9][0-9.]*\).*/\1/p')"
+  [ -n "$NODEV_NUM" ] || _t7_fail "node is missing from PATH — the product runs on Node (floor ${T7_FLOOR_NODE}, tested 24.19.0). This installer never installs Node for you; the artifact also ships its dependency closure, so there is nothing to 'npm install'."
+  _t7_ver_ge "$NODEV_NUM" "$T7_FLOOR_NODE" || _t7_fail "node ${NODEV} is below the supported floor ${T7_FLOOR_NODE} (tested 24.19.0) — upgrade Node before installing the complete product"
+  PNPMV=""
+  if command -v pnpm >/dev/null 2>&1; then PNPMV="$(pnpm --version 2>/dev/null | head -n 1)"; fi
+  PNPMV_NUM="$(printf '%s' "${PNPMV:-}" | sed -n 's/^\([0-9][0-9.]*\).*/\1/p')"
+  [ -n "$PNPMV_NUM" ] || _t7_fail "pnpm is missing from PATH — declared prerequisite of the supported environment (floor ${T7_FLOOR_PNPM}, tested 11.9.0). The only package-manager invocation anywhere in this installer is the version probe pnpm --version; there is NO install/update call of any kind (no pnpm install, no npm install, no yarn add) — the artifact ships its dependency closure (B2-11 ruling)."
+  _t7_ver_ge "$PNPMV_NUM" "$T7_FLOOR_PNPM" || _t7_fail "pnpm ${PNPMV} is below the declared floor ${T7_FLOOR_PNPM} (tested 11.9.0) — presence-checked here, never invoked"
+  echo "==> preflight (T2 ruling declared auxiliary set; ${T7_TESTED_DEPS}):"
+  echo "    dsh     ${DSH_VER}  exact pin ${NEW_SHAPE_PIN_EXACT} (already enforced by DP-1' above) OK"
+  echo "    node    ${NODEV}  floor ${T7_FLOOR_NODE} · tested 24.19.0 — runtime prerequisite, never installed by this installer  OK"
+  echo "    pnpm    ${PNPMV}  floor ${T7_FLOOR_PNPM} · tested 11.9.0 — probed by 'pnpm --version' only; that probe is the ONLY package-manager call this installer makes, and there is no install/update call (B2-11: the artifact ships its closure)  OK"
+  echo "    curl    ${CURLV}  floor ${T7_FLOOR_CURL} · tested 8.18.0  OK"
+  echo "    python3 ${PYV}  floor ${T7_FLOOR_PY} · tested 3.14.4  OK"
+  echo "    PyYAML  ${PYY}  floor ${T7_FLOOR_PYYAML} · tested 6.0.3  OK"
+  # ── 工件来源预检：存在性 + manifest 同名在册 ─────────────────────────────
+  [ -f "$ARTIFACT_PATH" ] || _t7_fail "OMO_INSTALL_ARTIFACT points at '${ARTIFACT_PATH}' which is not a readable regular file — pass the path of a release artifact (.tar.gz) from a GitHub Release / .omo/dist build; the installer never builds or fetches product files itself"
+  [ -f "$ARTIFACT_MANIFEST" ] || _t7_fail "no manifest next to the artifact: expected '${ARTIFACT_MANIFEST}' (or set OMO_INSTALL_MANIFEST) — an artifact without its manifest has no verifiable closure and is not installable"
+  # ── 安装根预检：位置边界先于任何写盘 ─────────────────────────────────────
+  case "$OMO_ROOT" in
+    ''|'/'|"$HOME"|"$HOME_REAL"|'.') _t7_fail "OMO_INSTALL_ROOT is '${OMO_ROOT_RAW}' (canonical ${OMO_ROOT}) — refusing: the install root must be a dedicated directory below the user's home (default \$HOME/.omo/opendsh)" ;;
+  esac
+  case "$OMO_ROOT/" in
+    "$D_REAL/"*) _t7_fail "the install root '${OMO_ROOT}' (canonical) sits inside \$DSH_HOME ($D_REAL) — dsh owns that tree (profiles/, settings.yaml, .credentials.yaml); product files must stay outside it so uninstall/rollback can revoke the whole tree (reason 1 above)" ;;
+  esac
+  [ "$OMO_ROOT" = "$PWD_REAL" ] && _t7_fail "the install root equals the current directory (${PWD_REAL}) — a checkout (or any directory you are standing in) must not receive production files (plan §5.2 item 2)"
+  # ── 解包 + 闭包校验（失败 ⇒ 只删自己的 staging，安装根不留半套）──────────
+  T7_ROOT_PRE=absent
+  if [ -e "$OMO_ROOT" ]; then T7_ROOT_PRE=present; fi
+  mkdir -p "${OMO_ROOT}/.staging"
+  T7_STAGE="$(mktemp -d "${OMO_ROOT}/.staging/art-XXXXXX")"
+  trap 'rm -rf "${T7_STAGE:-}" 2>/dev/null || true' EXIT
+  # Sweep = remove our staging dir, then the (now empty) scaffolding, then an
+  # install root THIS run created — a failed verification never leaves litter.
+  _t7_sweep() { rm -rf "$T7_STAGE"; rmdir "${OMO_ROOT}/.staging" 2>/dev/null || true; if [ "$T7_ROOT_PRE" = absent ]; then rmdir "$OMO_ROOT" 2>/dev/null || true; fi; }
+  T7_SCRIPTS="$(mktemp -d)"
+  cat > "${T7_SCRIPTS}/verify.py" <<'PYVERIFY'
+"""P7-T7 batch 1 — artifact source + closure verification (B2-11 behaviour)."""
+import gzip
+import hashlib
+import io
+import json
+import os
+import sys
+import tarfile
+
+mode, artifact, manifest_path, root, tree = sys.argv[1:6]
+CHECK_ONLY = (mode == 'check-only')
+stage = tree  # verify: the staging dir to unpack into; check-only: the installed tree
+PROBLEMS = []
+
+
+def fail(msg):
+    PROBLEMS.append(msg)
+
+
+def die(msg):
+    print("error: %s" % msg, file=sys.stderr)
+    print("error: nothing has been written to the install root (%s): the staging dir is removed, releases/ is untouched." % root, file=sys.stderr)
+    sys.exit(1)
+
+
+def read_bytes(path):
+    with open(path, 'rb') as f:
+        return f.read()
+
+
+def sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for chunk in iter(lambda: f.read(1 << 20), b''):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def rel_digest_tree(base):
+    """Byte-for-byte the builder's own digest over a materialized store entry:
+    sorted relative paths, each fed as name + NUL + bytes."""
+    names = []
+    for dirpath, dirnames, filenames in os.walk(base):
+        dirnames.sort()
+        for fn in filenames:
+            names.append(os.path.relpath(os.path.join(dirpath, fn), base))
+    names.sort()
+    h = hashlib.sha256()
+    for n in names:
+        h.update(n.encode('utf-8'))
+        h.update(b'\0')
+        h.update(read_bytes(os.path.join(base, n)))
+    return h.hexdigest(), len(names)
+
+
+try:
+    with open(manifest_path, encoding='utf-8') as f:
+        man = json.load(f)
+except (OSError, ValueError) as e:
+    die("manifest: cannot read/parse %s: %s: %s — an artifact without a readable manifest has no verifiable closure and is not installable" % (manifest_path, e.__class__.__name__, e))
+if not isinstance(man, dict):
+    die("manifest: %s is not a JSON object — refusing" % manifest_path)
+for key in ('schema', 'product', 'source', 'counts', 'artifact', 'artifactSha256', 'tarSha256', 'files', 'closure'):
+    if key not in man:
+        die('manifest: required key "%s" is absent — this is not a release manifest this installer can verify' % key)
+
+rec_artifact = str(man['artifact'])
+if not CHECK_ONLY and os.path.basename(artifact) != rec_artifact:
+    fail("artifact identity: the file on disk is %s but the manifest describes %s — these bytes and this manifest do not belong together" % (os.path.basename(artifact), rec_artifact))
+src = man['source'] if isinstance(man['source'], dict) else {}
+commit = str(src.get('commit') or '')
+short = str(src.get('shortCommit') or '')
+if len(commit) != 40 or any(c not in '0123456789abcdef' for c in commit):
+    fail("manifest.source.commit: %r is not a 40-hex commit id — the artifact is not bound to a candidate commit, so nothing about its closure can be certified" % (src.get('commit'),))
+elif short not in rec_artifact:
+    fail("artifact identity: %s does not carry the candidate short sha %s the manifest records" % (rec_artifact, short))
+hook = man.get('vendorHook') if isinstance(man.get('vendorHook'), dict) else {}
+hsha = str(hook.get('scriptSha256') or '')
+if len(hsha) != 64 or any(c not in '0123456789abcdef' for c in hsha):
+    fail("gate pin: the manifest records no vendorHook.scriptSha256 (got %r) — an artifact whose certifying gate bytes are not pinned is not installable (same fail-closed rule the release verifier applies)" % (hook.get('scriptSha256'),))
+
+if CHECK_ONLY:
+    # Re-deriving an ALREADY INSTALLED release against the same manifest: the
+    # container checks were proved once, the tree on disk is what must still match.
+    if not os.path.isdir(tree):
+        die('re-verification: %s is not a directory — it cannot be re-derived against this manifest' % tree)
+    product_root = tree
+    tops = [os.path.basename(product_root.rstrip('/'))]
+    print("==> re-verifying the existing release tree against the manifest (no unpacking, no writes)")
+else:
+    disk_art = sha256_file(artifact)
+    if disk_art != man['artifactSha256']:
+        die("artifact sha256 mismatch: the manifest records %s…, the file on disk is %s… — refusing before anything is written (a tampered or truncated download never reaches the install root)" % (str(man['artifactSha256'])[:16], disk_art[:16]))
+    print("==> artifact sha256 verified: %s… %s (%d bytes)" % (disk_art[:16], rec_artifact, os.path.getsize(artifact)))
+
+    raw = read_bytes(artifact)
+    inner = b''
+    if raw[:2] != b'\x1f\x8b':
+        fail("artifact format: %s is not gzip — the release artifact must be the builder's normalized gzip stream" % os.path.basename(artifact))
+    else:
+        try:
+            inner = gzip.decompress(raw)
+        except OSError as e:
+            fail("artifact format: the gzip stream cannot be decompressed (%s)" % e)
+        if inner and hashlib.sha256(inner).hexdigest() != str(man['tarSha256']):
+            fail("inner tar sha256 mismatch: the manifest recorded %s…, the artifact decompresses to %s… — the container was rewritten" % (str(man['tarSha256'])[:16], hashlib.sha256(inner).hexdigest()[:16]))
+    if PROBLEMS:
+        for e in PROBLEMS:
+            print("error: %s" % e, file=sys.stderr)
+        die('the artifact failed its source-side checks; nothing was unpacked and nothing was written to %s' % root)
+
+    try:
+        tf = tarfile.open(fileobj=io.BytesIO(inner))
+    except (OSError, tarfile.TarError) as e:
+        die("artifact format: the tar stream cannot be read: %s" % e)
+    members = tf.getmembers()
+    root_dir = str((man.get('root') or {}).get('path') or (man.get('product') or {}).get('artifactDir') or '')
+    unsafe = []
+    tops = set()
+    for m in members:
+        name = m.name
+        if name.startswith('/') or '..' in name.split('/'):
+            unsafe.append(name)
+            continue
+        if m.issym() and (m.linkname.startswith('/') or '..' in os.path.normpath(os.path.join(os.path.dirname(name), m.linkname)).split('/')):
+            unsafe.append('%s -> %s (escapes the artifact root)' % (name, m.linkname))
+            continue
+        if not (m.isdir() or m.isfile() or m.issym()):
+            unsafe.append('%s (special member type)' % name)
+            continue
+        tops.add(name.split('/')[0])
+    if unsafe:
+        die('unsafe tar member(s): %s — members must be plain files/dirs/relative links inside the artifact root' % ', '.join(unsafe[:3]))
+    if len(tops) != 1:
+        die('artifact layout: expected exactly one top-level directory, found %d (%s)' % (len(tops), ', '.join(sorted(tops))[:80]))
+    if root_dir and tops != {root_dir}:
+        die('artifact layout: the tarball top-level directory is %s but the manifest root says %s' % (sorted(tops)[0], root_dir))
+
+    try:
+        tf.extractall(path=stage, members=members, filter=None)
+    except TypeError:
+        tf.extractall(path=stage, members=members)
+    tf.close()
+    product_root = os.path.join(stage, sorted(tops)[0])
+    print("==> unpacked %d member(s) into the staging dir; promoted into releases/ only after every check passes" % len(members))
+
+
+
+def at(*parts):
+    return os.path.join(product_root, *parts)
+
+
+if not os.path.isdir(at('node_modules')):
+    die("dependency closure incomplete: node_modules/ is absent from the artifact — the artifact ships its dependency closure; installing is not supported. there is no install/update call and the only package-manager call is the 'pnpm --version' probe: re-build the artifact (build-release-artifact.mjs materializes the pinned closure) or re-download it. The install root keeps NO half-set.")
+
+entries = man['files']
+listed = {}
+dupes = []
+for e in entries:
+    p = str(e.get('path'))
+    if p in listed:
+        dupes.append(p)
+    listed[p] = e
+if dupes:
+    fail('manifest: duplicate path(s) in files[]: %s' % ', '.join(sorted(set(dupes))[:3]))
+
+on_disk = {}
+for dirpath, dirnames, filenames in os.walk(product_root):
+    dirnames.sort()
+    for d in dirnames:
+        p = os.path.join(dirpath, d)
+        # A symlink that points at a directory lands in dirnames, NOT filenames:
+        # classify by islink first, or the five vendor links would be scored as dirs.
+        kind = 'symlink' if os.path.islink(p) else 'dir'
+        on_disk[os.path.relpath(p, product_root)] = (kind, p)
+    for fn in filenames:
+        p = os.path.join(dirpath, fn)
+        kind = 'symlink' if os.path.islink(p) else 'file'
+        on_disk[os.path.relpath(p, product_root)] = (kind, p)
+missing = sorted(p for p in listed if p not in on_disk)
+extra = sorted(p for p in on_disk if p not in listed)
+if missing:
+    fail("closure drift: %d entr%s listed in the manifest but absent from the unpacked tree, first: %s" % (len(missing), ('y' if len(missing) == 1 else 'ies'), ', '.join(missing[:3])))
+if extra:
+    fail("closure drift: the unpacked tree carries %d entr%s the manifest never listed, first: %s" % (len(extra), ('y' if len(extra) == 1 else 'ies'), ', '.join(extra[:3])))
+
+bad_sha = bad_type = bad_mode = bad_link = 0
+first_bad = ''
+counts = {'file': 0, 'dir': 0, 'symlink': 0}
+for p, e in sorted(listed.items()):
+    if p not in on_disk:
+        continue
+    kind, path = on_disk[p]
+    counts[kind] = counts.get(kind, 0) + 1
+    want_type = str(e.get('type'))
+    if kind != want_type:
+        bad_type += 1
+        first_bad = first_bad or ('type drift: %s is a %s on disk, the manifest says %s' % (p, kind, want_type))
+        continue
+    if want_type == 'symlink':
+        got = os.readlink(path)
+        if got != str(e.get('link')):
+            bad_link += 1
+            first_bad = first_bad or ('link drift: %s -> %s on disk, the manifest recorded -> %s' % (p, got, e.get('link')))
+        continue
+    if want_type == 'dir':
+        continue
+    want_sha = str(e.get('sha256') or '')
+    got_sha = sha256_file(path)
+    if got_sha != want_sha:
+        bad_sha += 1
+        first_bad = first_bad or ('file sha256 mismatch: %s — manifest %s…, on disk %s…' % (p, want_sha[:16], got_sha[:16]))
+        continue
+    want_mode = e.get('mode')
+    if isinstance(want_mode, int):
+        got_mode = os.stat(path).st_mode & 0o7777
+        if got_mode != want_mode:
+            bad_mode += 1
+            first_bad = first_bad or ('mode drift: %s is %04o on disk, the manifest recorded %04o' % (p, got_mode, want_mode))
+if bad_sha or bad_type or bad_mode or bad_link:
+    fail("per-file verification failed: %d sha mismatch(es), %d type, %d mode, %d link. First: %s" % (bad_sha, bad_type, bad_mode, bad_link, first_bad))
+
+cn = man['counts'] if isinstance(man['counts'], dict) else {}
+listed_counts = {'file': 0, 'dir': 0, 'symlink': 0}
+for e in entries:
+    t = str(e.get('type'))
+    listed_counts[t] = listed_counts.get(t, 0) + 1
+for k, key in (('files', 'file'), ('dirs', 'dir'), ('symlinks', 'symlink')):
+    if k in cn and cn[k] != listed_counts.get(key, 0):
+        fail('counts.%s says %s but the manifest itself lists %d — the manifest disagrees with itself' % (k, cn[k], listed_counts.get(key, 0)))
+    if k in cn and cn[k] != counts.get(key, 0):
+        fail('counts.%s says %s but the unpacked tree holds %d — the bytes on disk are not the certified set' % (k, cn[k], counts.get(key, 0)))
+print("==> per-file verification: %d files / %d dirs / %d symlinks — every sha256, type and mode matched the manifest" % (counts.get('file', 0), counts.get('dir', 0), counts.get('symlink', 0)))
+
+deps = (man.get('closure') or {}).get('thirdParty') or []
+if not deps:
+    fail('manifest.closure.thirdParty is empty — a complete-product artifact must carry its materialized dependencies')
+for d in deps:
+    name = str(d.get('name') or '')
+    version = str(d.get('version') or '')
+    label = '%s@%s' % (name, version)
+    nm = at('node_modules', name)
+    if not name or not os.path.isdir(nm) or os.path.islink(nm):
+        fail('frozen dependency %s: node_modules/%s is missing (or is a link) — the artifact ships its dependency closure; installing is not supported' % (label, name))
+        continue
+    try:
+        with open(os.path.join(nm, 'package.json'), encoding='utf-8') as f:
+            pkg = json.load(f)
+    except (OSError, ValueError) as e:
+        fail("frozen dependency %s: node_modules/%s/package.json cannot be read/parsed (%s) — an unverifiable dependency is a broken chain" % (label, name, e))
+        continue
+    if str(pkg.get('name')) != name or str(pkg.get('version')) != version:
+        fail("frozen dependency %s: node_modules/%s/package.json declares name=%r version=%r — the shipped closure does not match the version the candidate froze (contaminated or hand-edited dependency)" % (label, name, pkg.get('name'), pkg.get('version')))
+        continue
+    want_content = str(d.get('contentSha256') or '')
+    if len(want_content) != 64:
+        fail('frozen dependency %s: the manifest records no contentSha256 — nothing certifies these bytes' % label)
+        continue
+    got_content, got_files = rel_digest_tree(nm)
+    if got_content != want_content:
+        fail('frozen dependency %s: content sha256 is %s… in the unpacked tree, the candidate recorded %s… — dependency bytes drifted after certification' % (label, got_content[:16], want_content[:16]))
+        continue
+    if isinstance(d.get('fileCount'), int) and d['fileCount'] != got_files:
+        fail('frozen dependency %s: the manifest counts %d file(s), the unpacked tree holds %d' % (label, d['fileCount'], got_files))
+        continue
+    print("==> frozen dependency %s: %d files, content %s… matches the candidate (its own package.json vouches for the pin)" % (label, got_files, got_content[:16]))
+
+links = [e for e in entries if str(e.get('type')) == 'symlink']
+bad_links = []
+validated_links = 0
+for e in links:
+    p = str(e['path'])
+    path = at(p)
+    if not os.path.islink(path):
+        continue
+    validated_links += 1
+    target = os.path.normpath(os.path.join(os.path.dirname(path), os.readlink(path)))
+    if os.path.commonpath([product_root, target]) != product_root:
+        bad_links.append('%s -> %s resolves OUTSIDE the product root' % (p, os.readlink(path)))
+    elif not os.path.exists(target):
+        bad_links.append('%s -> %s is a broken link (target %s absent)' % (p, os.readlink(path), os.path.relpath(target, product_root)))
+if bad_links:
+    fail('vendor link resolution failed: %s' % '; '.join(bad_links[:4]))
+if validated_links != len(links):
+    fail('vendor links: %d of the %d manifest link entries are not links on disk — something replaced them'
+         % (validated_links, len(links)))
+else:
+    print('==> vendor links: %d/%d resolve inside the product root and their targets exist' % (len(links), len(links)))
+
+PLUGINS = ('omo-agents', 'omo-hooks', 'omo-commands', 'omo-team')
+bad_exports = []
+for pl in PLUGINS:
+    pj = at('plugins', pl, 'package.json')
+    if not os.path.isfile(pj):
+        fail('plugin %s: plugins/%s/package.json is absent from the artifact — a plugin face the runtime cannot load' % (pl, pl))
+        continue
+    try:
+        with open(pj, encoding='utf-8') as f:
+            doc = json.load(f)
+    except (OSError, ValueError) as e:
+        fail('plugin %s: package.json cannot be read/parsed (%s)' % (pl, e))
+        continue
+    exp = doc.get('exports')
+    sub = exp.get('.') if isinstance(exp, dict) else exp
+    if not isinstance(sub, str) or not sub.startswith('./'):
+        bad_exports.append('%s: exports["."] is %r — not a relative path the loader can resolve' % (pl, sub))
+        continue
+    target = os.path.normpath(os.path.join(at('plugins', pl), sub))
+    if not os.path.isfile(target):
+        bad_exports.append('plugin %s: exports["."] -> %s does not resolve to a file inside the artifact (broken chain, not something to install around)' % (pl, sub))
+    elif os.path.commonpath([product_root, target]) != product_root:
+        bad_exports.append('plugin %s: exports["."] -> %s points outside the product root' % (pl, sub))
+if bad_exports:
+    fail('plugin face resolution failed: %s' % '; '.join(bad_exports[:4]))
+print("==> plugin faces: exports[\".\"] resolves inside the closure for %s" % ', '.join(PLUGINS))
+
+if PROBLEMS:
+    for e in PROBLEMS:
+        print("error: %s" % e, file=sys.stderr)
+    print("error: the install root keeps NO half-set: the staging dir is removed, nothing was promoted into %s/releases." % root, file=sys.stderr)
+    sys.exit(1)
+
+version = str((man.get('product') or {}).get('version') or 'unversioned')
+rel_name = '%s-%s' % (version, short or 'unknown')
+print('VERIFY_OK %s %s' % (rel_name, sorted(tops)[0]))
+PYVERIFY
+  cat > "${T7_SCRIPTS}/apply.py" <<'PYAPPLY'
+"""P7-T7 batch 2 — current pointer, managed profile rows, legacy 1+1 cleanup.
+
+Forward order: pointer -> profile package.json -> profile cordis.patch.yml.
+Any step that fails (including an OMO_T7_FAIL_AT injection) restores the
+earlier steps in REVERSE order from the bytes read before the first write, so a
+failed run leaves no half profile and no half install root.
+"""
+import json
+import os
+import re
+import sys
+import time
+
+root, release, rel, artifact_path, profile_dir, fail_at = sys.argv[1:7]
+# dev-only: force the ROLLBACK of one step to fail (OMO_T7_FAIL_ROLLBACK=<step>),
+# which is the EACCES-on-restore shape; it must produce status 2, not a clean claim.
+fail_rb = os.environ.get('OMO_T7_FAIL_ROLLBACK', '')
+patch_path = os.path.join(profile_dir, 'cordis.patch.yml')
+pkg_path = os.path.join(profile_dir, 'package.json')
+pointer_path = os.path.join(root, 'releases', 'current')
+PLUGIN_ROWS = [
+    ('@oh-my-opendsh/omo-agents', 'plugins/omo-agents'),
+    ('@oh-my-opendsh/omo-hooks', 'plugins/omo-hooks'),
+    ('@oh-my-opendsh/omo-commands', 'plugins/omo-commands'),
+    ('@oh-my-opendsh/omo-team', 'plugins/omo-team'),
+]
+BEGIN = '# ── BEGIN oh-my-opendsh MANAGED SECTION'
+END = '# ── END oh-my-opendsh MANAGED SECTION ──'
+# Rows the LEGACY 1+1 face of this installer wrote. Only byte-shapes this
+# installer can have produced are cut; anything else carrying one of these ids
+# is user content and is reported, never deleted.
+LEGACY_IDS = {'preset-concerto', 'preset-omo-explore'}
+LEGACY_OVERLAY_IDS = {'agent-team', 'tool-agent-team'}
+PRESET_ROW_SHAPE = re.compile(
+    r"- id: (?:preset-concerto|preset-omo-explore)[ \t]*\r?\n[ \t]*name: '@deepseek-ai/dsh-agent-preset'")
+
+
+def out(msg):
+    print(msg)
+
+
+def die(msg):
+    print('error: %s' % msg, file=sys.stderr)
+    sys.exit(1)
+
+
+def read_text(path):
+    if not os.path.isfile(path):
+        return None
+    with open(path, encoding='utf-8') as f:
+        return f.read()
+
+
+def write_text(path, text):
+    tmp = '%s.tmp.%d' % (path, os.getpid())
+    try:
+        with open(tmp, 'w', encoding='utf-8') as f:
+            f.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        # T7-5: a failed atomic write leaves NO .tmp beside a profile file.
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def backup(path):
+    """Same name shape the 1+1 face uses, so retention and the '.bak.first'
+    original stay decidable by NAME: <path>.bak.<14 ASCII digits>[.N]."""
+    if not os.path.isfile(path):
+        return None
+    stamp = time.strftime('%Y%m%d%H%M%S')
+    target = '%s.bak.%s' % (path, stamp)
+    n = 1
+    while os.path.exists(target):
+        target = '%s.bak.%s.%d' % (path, stamp, n)
+        n += 1
+    with open(path, 'rb') as src, open(target, 'wb') as dst:
+        dst.write(src.read())
+    first = path + '.bak.first'
+    if not os.path.exists(first):
+        with open(path, 'rb') as src, open(first, 'wb') as dst:
+            dst.write(src.read())
+    # newest 3 timestamped backups kept; .bak.first is never pruned; the user's
+    # own .bak.mine and friends are never matched by this shape.
+    same = sorted([e for e in os.listdir(os.path.dirname(path))
+                   if re.fullmatch(re.escape(os.path.basename(path)) + r'\.bak\.[0-9]{14}(\.[0-9]+)?', e)])
+    for stale in same[:-3]:
+        os.remove(os.path.join(os.path.dirname(path), stale))
+    return target
+
+
+# ── originals, read BEFORE any write: the whole rollback surface ─────────────
+orig_pkg = read_text(pkg_path)
+orig_patch = read_text(patch_path)
+ptr_existed = os.path.isfile(pointer_path)
+orig_ptr = read_text(pointer_path) if ptr_existed else None
+release_created = False
+done = []
+problems = []
+# (link path, previous target or None) for every symlink this run touched (T7-1),
+# plus the rollback steps that themselves failed (T7-5).
+links_done = []
+rollback_failures = []
+# the node_modules dirs THIS run created (rmdir-ed on rollback, and only while empty)
+nm_created = []
+
+
+def rollback():
+    # Reverse order over everything this run wrote (T7-5). Returns what was
+    # ACTUALLY undone and appends to `rollback_failures` anything it could not
+    # undo: the caller must not claim a clean restore that did not happen.
+    order = [x for x in ('patch', 'pkg', 'links', 'pointer', 'release') if x in done][::-1]
+    acted = []
+
+    def rb_blocked(what):
+        return what == fail_rb  # dev-only injection: the restore itself raises
+    if 'links' in done:
+        for link, prev in reversed(links_done):
+            try:
+                if rb_blocked('links'):
+                    raise OSError('injected OMO_T7_FAIL_ROLLBACK=links')
+                if os.path.islink(link):
+                    os.remove(link)
+                if prev is not None:
+                    os.symlink(prev, link)
+                    acted.append('symlink %s restored to its previous target %s' % (link, prev))
+                else:
+                    acted.append('symlink %s removed (it did not exist before this run)' % link)
+            except OSError as e:
+                rollback_failures.append('symlink %s: %s' % (link, e))
+        if nm_created:
+            # X4: the node_modules scaffolding THIS run created goes only AFTER its
+            # links are un-linked — and rmdir only, so a directory that already holds
+            # the user's own packages (non-empty) is left exactly as it was.
+            for _d in reversed(nm_created):
+                try:
+                    os.rmdir(_d)
+                    acted.append('directory %s removed (empty, created by this run)' % _d)
+                except OSError:
+                    pass
+    if 'patch' in done:
+        try:
+            if rb_blocked('patch'):
+                raise OSError('injected OMO_T7_FAIL_ROLLBACK=patch')
+            if orig_patch is None:
+                os.remove(patch_path)
+                acted.append('%s deleted (it did not exist before this run)' % patch_path)
+            else:
+                write_text(patch_path, orig_patch)
+                acted.append('%s restored from the bytes read before the first write' % patch_path)
+        except OSError as e:
+            rollback_failures.append('%s: %s' % (patch_path, e))
+    if 'pkg' in done:
+        try:
+            if rb_blocked('pkg'):
+                raise OSError('injected OMO_T7_FAIL_ROLLBACK=pkg')
+            if orig_pkg is None:
+                os.remove(pkg_path)
+                acted.append('%s deleted (it did not exist before this run)' % pkg_path)
+            else:
+                write_text(pkg_path, orig_pkg)
+                acted.append('%s restored from the bytes read before the first write' % pkg_path)
+        except OSError as e:
+            rollback_failures.append('%s: %s' % (pkg_path, e))
+    if 'pointer' in done:
+        try:
+            if rb_blocked('pointer'):
+                raise OSError('injected OMO_T7_FAIL_ROLLBACK=pointer')
+            if orig_ptr is None:
+                os.remove(pointer_path)
+                acted.append('%s deleted (it did not exist before this run)' % pointer_path)
+            else:
+                write_text(pointer_path, orig_ptr)
+                acted.append('%s restored to %r' % (pointer_path, orig_ptr.strip()))
+        except OSError as e:
+            rollback_failures.append('%s: %s' % (pointer_path, e))
+    if 'release' in done and release_created:
+        import shutil
+        shutil.rmtree(release, ignore_errors=True)
+        if not os.path.exists(release):
+            acted.append('%s removed (this run promoted it)' % release)
+        else:
+            rollback_failures.append('%s could not be removed' % release)
+    return acted
+
+
+def abort(where, msg):
+    for m in problems:
+        print('error: %s' % m, file=sys.stderr)
+    acted = rollback()
+    for a in acted:
+        print('    rolled back: %s' % a, file=sys.stderr)
+    if rollback_failures:
+        # T7-5: never claim a restore that did not happen. Status 2 tells the
+        # shell NOT to revoke the release directory — a profile we could not put
+        # back may still be pointing at it.
+        for f in rollback_failures:
+            print('error: rollback FAILED for %s — finish this by hand from the .bak paths above' % f, file=sys.stderr)
+        print('error: %s — reverse-order rollback was ATTEMPTED but is INCOMPLETE (see above); no claim is made that the profile is byte-for-byte restored' % msg, file=sys.stderr)
+        sys.exit(2)
+    die('%s — reverse-order rollback completed: %s. The profile files are byte-for-byte what they were before this run and no half-set is left.'
+        % (msg, '; '.join(acted) if acted else 'nothing had been written yet, so there was nothing to restore'))
+
+
+# T7-5: the ENTIRE forward sequence (pointer / package.json / node_modules faces /
+# patch+cleanup) runs under ONE guard, so an unexpected error — not only a checked
+# refusal — goes through the same reverse-order rollback instead of dying mid-file
+# with a half-set behind it.
+try:
+    # ── step 1: releases/current pointer (atomic: tmp file + rename) ─────────────
+    os.makedirs(os.path.dirname(pointer_path), exist_ok=True)
+    write_text(pointer_path, rel + '\n')
+    done.append('pointer')
+    out('==> install-root pointer %s -> %s (written atomically: tmp file + rename)' % (pointer_path, rel))
+    if fail_at == 'pointer':
+        abort('pointer', 'injected failure right after the current pointer (OMO_T7_FAIL_AT=pointer)')
+
+    def insert_dependency(text, key, value):
+        # A managed key the user's file does not have yet: insert it as the last
+        # entry of the "dependencies" object, imitating that object's indentation.
+        # Brace scanning skips quoted strings so a `}` inside a version string
+        # cannot close the object early. Returns None if the face cannot be found.
+        k = text.find('"dependencies"')
+        if k < 0:
+            return None
+        i = text.find('{', k)
+        if i < 0:
+            return None
+        depth, j, in_str, esc = 0, i, False, False
+        while j < len(text):
+            c = text[j]
+            if in_str:
+                if esc:
+                    esc = False
+                elif c == '\\':
+                    esc = True
+                elif c == '"':
+                    in_str = False
+            elif c == '"':
+                in_str = True
+            elif c == '{':
+                depth += 1
+            elif c == '}':
+                depth -= 1
+                if depth == 0:
+                    break
+            j += 1
+        if j >= len(text):
+            return None
+        inner = text[i + 1:j]
+        # X7: the inserted line rides the object's OWN shape — its line ending
+        # (\r\n stays \r\n), the indentation of its LAST entry line, and the
+        # closing brace's own line. The earlier version re-emitted the closing
+        # indentation a second time, which left a whitespace-only line behind and
+        # switched a CRLF file's inserted line to LF.
+        eol = '\r\n' if '\r\n' in text else '\n'
+        lines = inner.split('\n')
+        indent = None
+        for line in reversed(lines):
+            m = re.match(r'^([ \t]+)\S', line)
+            if m:
+                indent = m.group(1)
+                break
+        if indent is None:
+            m = re.search(r'\n([ \t]+)', inner)
+            indent = m.group(1) if m else '  '
+        entry = indent + json.dumps(key) + ': ' + json.dumps(value)
+        # The whitespace that followed the object's last real character (its own
+        # line ending(s), a blank line, the closing brace's indentation) is kept
+        # byte-for-byte and the entry is inserted BEFORE it — nothing is added and
+        # nothing the user wrote is swallowed.
+        gap = inner[len(inner.rstrip(' \t\r\n')):]
+        if inner.strip():
+            body = inner[:len(inner.rstrip(' \t\r\n'))]
+            if not body.endswith(','):
+                body += ','
+            new_inner = body + eol + entry + gap
+        else:
+            new_inner = eol + entry + (gap if gap else '')
+        return text[:i + 1] + new_inner + text[j:]
+
+
+    def insert_after_line(text, key, value, after_key):
+        # X7: a missing managed key is inserted right AFTER the last managed entry
+        # that IS present, using that line's own indentation. Inserting at the end of
+        # the object instead forces a comma onto whatever line happens to be last —
+        # when a user dependency sits after ours, that is a user line, and the
+        # byte-minimal claim would then be false.
+        # group 3 is EVERYTHING between the value and end-of-line (the comma plus any
+        # whitespace around it, or just the whitespace). Reading `m.group(0).endswith
+        # (',')` instead — as the first cut did — is False for a line ending in spaces
+        # or a tab, and then the comma lands at the end of the line, behind the user's
+        # trailing whitespace. Here the comma is placed right after the value and the
+        # whitespace stays byte-verbatim where it was.
+        pat = re.compile(r'(?m)^([ \t]*)' + re.escape('"%s"' % after_key)
+                         + r'[ \t]*:[ \t]*("(?:[^"\\]|\\.)*")([ \t]*,[ \t]*|[ \t]*)$')
+        m = pat.search(text)
+        if not m:
+            return None
+        head = text[:m.end(2)]          # through the closing quote of the value
+        tail = m.group(3)
+        rest = text[m.end():]
+        if ',' not in tail:
+            tail = ',' + tail
+        # Is the after-line the object's LAST entry? then the new entry must NOT carry
+        # a trailing comma — a dangling comma before `}` is invalid JSON, and a profile
+        # whose package.json does not parse takes dsh down with it (measured: the
+        # composer died on the very next boot).
+        last_entry = rest.lstrip(' \t\r\n').startswith('}')
+        line = m.group(1) + json.dumps(key) + ': ' + json.dumps(value) + ('' if last_entry else ',')
+        return head + tail + '\n' + line + rest
+
+
+    def patch_pkg_text(text, updates):
+        # T7-7: byte-minimal edit. ONLY the value of each managed dependency key
+        # moves; the user's indentation, key order, quoting, non-ASCII strings and
+        # trailing newline stay byte-verbatim (a json round-trip would silently
+        # reformat all of it). None => the face is not text-addressable: refuse
+        # rather than rewrite the file in our own style.
+        out_text = text
+        last_present = None  # the last managed key the file already had, in order
+        for key, value in updates.items():
+            pat = re.compile(r'(?m)^([ \t]*)' + re.escape('"%s"' % key) + r'[ \t]*:[ \t]*("(?:[^"\\]|\\.)*")[ \t]*(,?)[ \t]*$')
+            m = pat.search(out_text)
+            if m:
+                out_text = out_text[:m.start(2)] + json.dumps(value) + out_text[m.end(2):]
+                last_present = key
+                continue
+            grown = insert_after_line(out_text, key, value, last_present) if last_present else None
+            if grown is None:
+                grown = insert_dependency(out_text, key, value)
+            if grown is None:
+                return None
+            out_text = grown
+        return out_text
+
+
+    # ── step 2: profile package.json — the four plugin faces as link: rows ───────
+    # `link:<path>` is how a dsh profile records a locally installed plugin (measured:
+    # the real ~/.dsh/profiles/web/package.json), so the four faces point INSIDE the
+    # install root; no checkout path ever reaches the profile.
+    if orig_pkg is None:
+        # T7-3: a profile this installer creates is still a REAL dsh web profile, so
+        # it carries the same managed `dsh.profile.bundles` face the 1+1 face writes
+        # (measured against a real profile package.json: base + web-app). Creating a
+        # package.json with only `dependencies` would leave a profile that boots with
+        # no bundles at all.
+        doc = {'name': 'dsh-profile-web', 'private': True,
+               'dsh': {'profile': {'bundles': ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app']}},
+               'dependencies': {}}
+    else:
+        try:
+            doc = json.loads(orig_pkg)
+        except ValueError as e:
+            abort('pkg', 'profile %s cannot be parsed (%s) — refusing to touch a profile we cannot read back' % (pkg_path, e))
+        if not isinstance(doc, dict):
+            abort('pkg', 'profile %s is not a JSON object — refusing' % pkg_path)
+    deps = doc.get('dependencies')
+    if deps is None:
+        deps = {}
+        doc['dependencies'] = deps
+    if not isinstance(deps, dict):
+        abort('pkg', 'profile %s has a non-object "dependencies" — refusing' % pkg_path)
+    migrated = []
+    for name, sub in PLUGIN_ROWS:
+        target = os.path.join(release, sub)
+        prev = deps.get(name)
+        if prev is None or prev == 'link:' + target:
+            pass
+        elif str(prev).startswith('link:' + os.path.join(root, 'releases') + '/'):
+            pass  # an earlier complete-product install of this same install root
+        elif str(prev).startswith('link:') and str(prev).rstrip('/').endswith('/patches/omo-dsh/' + sub.split('/')[-1]):
+            # The 1+1 face's own byte-shape: a link: into a CHECKOUT's patches/omo-dsh
+            # tree. Retiring it IS the migration this batch owns (plan 5.2 item 2).
+            migrated.append('%s: %s -> link:%s' % (name.split('/')[-1], prev, target))
+        else:
+            problems.append('profile dependency %s is already %r — a dependency this installer does not own (it is neither a release of this install root nor a 1+1 checkout face); refusing to overwrite it (remove it by hand or use a different profile)' % (name, prev))
+    if problems:
+        abort('pkg', 'profile dependency face conflict')
+    for name, sub in PLUGIN_ROWS:
+        deps[name] = 'link:' + os.path.join(release, sub)
+    for m in migrated:
+        out('==> migrated a legacy 1+1 face out of the checkout: %s' % m)
+    os.makedirs(profile_dir, exist_ok=True)
+    new_pkg_text = json.dumps(doc, indent=2) + '\n'
+    if orig_pkg is not None:
+        new_pkg_text = patch_pkg_text(orig_pkg, dict((name, 'link:' + os.path.join(release, sub)) for name, sub in PLUGIN_ROWS))
+        if new_pkg_text is None:
+            abort('pkg', 'the managed dependency face of %s is not text-addressable (no "dependencies" object this edit can reach) — refusing to rewrite a user profile in this installer\'s own formatting' % pkg_path)
+    # R3-2: never hand dsh a package.json we cannot parse. The whole point of the
+    # text-addressable edit is byte-minimality; a syntactically broken result (a
+    # dangling comma, a bracket off by one) would pass the write and take the composer
+    # down on the next boot. Re-parse BEFORE writing and abort by name, with rollback.
+    try:
+        json.loads(new_pkg_text)
+    except ValueError as exc:
+        problems.append('the managed edit to %s produced text that does not parse (%s) — refusing to write a package.json this profile could not load' % (pkg_path, exc))
+        abort('pkg', 'the patched profile package.json would not parse')
+    bak_pkg = backup(pkg_path)
+    write_text(pkg_path, new_pkg_text)
+    done.append('pkg')
+    out('==> profile %s: four link: faces now point inside the install root (%s)' % (pkg_path, ', '.join(n.split('/')[-1] for n, _ in PLUGIN_ROWS)))
+    if bak_pkg:
+        out('    backup: %s (the untouched original stays at %s.bak.first)' % (bak_pkg, pkg_path))
+    if fail_at == 'pkg':
+        abort('pkg', 'injected failure right after the profile package.json (OMO_T7_FAIL_AT=pkg)')
+
+    # ── step 2b: the four plugin faces in <profile>/node_modules (T7-1) ──────────
+    # A `link:` row in package.json is only HALF a dsh plugin face: dsh resolves the
+    # dependency by name under <profile>/node_modules/. With no package-manager run
+    # allowed (B2-11 ruling: the artifact's materialized closure IS the installed
+    # state), the installer materializes those four entries itself, each a symlink
+    # into the release inside the install root. They ride the same backup /
+    # idempotency / reverse-order-rollback surface as the two profile files.
+    nm_root = os.path.join(profile_dir, 'node_modules')
+    for _d in (nm_root, os.path.join(nm_root, '@oh-my-opendsh')):
+        if not os.path.isdir(_d):
+            nm_created.append(_d)
+        os.makedirs(_d, exist_ok=True)
+    link_states = []
+    for name, sub in PLUGIN_ROWS:
+        link = os.path.join(nm_root, name)
+        target = os.path.join(release, sub)
+        prev = None
+        if os.path.islink(link):
+            prev = os.readlink(link)
+            if os.path.realpath(link) == os.path.realpath(target):
+                link_states.append('%s: already a face of this release (kept)' % name.split('/')[-1])
+                continue
+            if prev.startswith(os.path.join(root, 'releases') + os.sep) or '/patches/omo-dsh/' in prev:
+                link_states.append('%s: %s -> %s' % (name.split('/')[-1], prev, target))
+            else:
+                problems.append('profile node_modules entry %s is a symlink to %r — a plugin face this installer does not own (not a release of this install root, not a 1+1 checkout face); refusing to repoint it' % (link, prev))
+                continue
+        elif os.path.exists(link):
+            problems.append('profile node_modules entry %s is a real %s, not a symlink — a face someone else installed; refusing to delete it (no package-manager run is allowed to reconcile it, B2-11)' % (link, 'directory' if os.path.isdir(link) else 'file'))
+            continue
+        if os.path.islink(link):
+            os.remove(link)
+        try:
+            os.symlink(target, link)
+        except OSError as e:
+            abort('links', 'could not create the plugin face symlink %s -> %s (%s)' % (link, target, e))
+        links_done.append((link, prev))
+        if 'links' not in done:
+            done.append('links')
+    for m in link_states:
+        out('==> profile node_modules face: %s' % m)
+    if problems:
+        abort('links', 'profile node_modules face conflict')
+    out('==> profile node_modules: four @oh-my-opendsh faces now resolve inside %s (created by this installer, never by a package manager)' % release)
+    if fail_at == 'links':
+        abort('links', 'injected failure right after the node_modules faces (OMO_T7_FAIL_AT=links)')
+
+    # ── step 3: profile cordis.patch.yml — one anchored MANAGED SECTION ──────────
+    # The rows are copied VERBATIM out of the artifact's own cordis.yml (zero
+    # restatement in this installer), with exactly one substitution: the omo-lsp row's
+    # `cwd: !!js process.cwd()` is pinned to the product root, because an installed
+    # product boots from the install root, not from a checkout working directory.
+    cordis_path = os.path.join(release, 'cordis.yml')
+    try:
+        with open(cordis_path, encoding='utf-8') as f:
+            product_cordis = f.read()
+    except OSError as e:
+        abort('patch', 'the artifact cordis.yml (%s) cannot be read (%s) — the managed rows come from it' % (cordis_path, e))
+    first_row = product_cordis.find('\n- ')
+    if first_row < 0:
+        abort('patch', 'the artifact cordis.yml carries no patch rows — nothing to declare')
+    rows = product_cordis[first_row + 1:].rstrip('\n')
+    CWD_ANCHOR = 'cwd: !!js process.cwd()'
+    # T7-11: exactly ONE anchor. Zero means the artifact changed shape (the pin would
+    # silently ship a process.cwd() LSP row); two or more means this installer cannot
+    # tell which row to pin, and silently pinning both is a policy it never stated.
+    anchor_count = rows.count(CWD_ANCHOR)
+    if anchor_count != 1:
+        problems.append('the artifact cordis.yml carries %d `cwd: !!js process.cwd()` anchors (want exactly 1) — the install-root pin cannot be applied unambiguously, and an unpinned LSP row would boot the stdio server in whoever happened to run the installer' % anchor_count)
+    else:
+        # T7-2: the replacement must be an EVALUABLE JS expression, not YAML text that
+        # happens to look like a path. Under the cordis `!!js` tag YAML hands the
+        # constructor the scalar CONTENT, which dsh then evaluates: a bare path would
+        # evaluate as an identifier and throw. So the scalar content is a JS string
+        # literal — written as a YAML single-quoted scalar whose content is
+        # "\"<path>\"" (a path containing a single quote is doubled per YAML rules).
+        js_literal = '"' + release.replace(chr(92), chr(92) * 2).replace('"', chr(92) + '"') + '"'
+        rows = rows.replace(CWD_ANCHOR, 'cwd: !!js ' + "'" + js_literal.replace("'", "''") + "'")
+    if problems:
+        abort('patch', 'managed row rendering refused')
+    header = '%s (complete-product install · artifact %s · release %s) ──\n' % (BEGIN, os.path.basename(artifact_path), rel)
+    block = header + rows + '\n' + END + '\n'
+
+    # T7-15: the backup path is printed BEFORE the managed block is cut or replaced,
+    # so an interrupted operator already knows where the untouched original lives.
+    bak_patch = backup(patch_path)
+    if bak_patch:
+        out('==> backing up %s at %s before any managed row is replaced or cut (the untouched original stays at %s.bak.first)' % (patch_path, bak_patch, patch_path))
+
+    old_text = orig_patch if orig_patch is not None else ''
+    new_text = old_text
+    # ── step 4: retire the LEGACY 1+1 rows this installer wrote (and only those) ─
+    def top_chunks(text):
+        idx = [m.start() for m in re.finditer(r'(?m)^- ', text)]
+        if not idx:
+            return [text]
+        parts = [text[:idx[0]]]
+        for k, a in enumerate(idx):
+            b = idx[k + 1] if k + 1 < len(idx) else len(text)
+            parts.append(text[a:b])
+        return parts
+
+
+    notice = []
+    # MANAGED native-team overlay rows: the 1+1 face writes each row behind its own
+    # `# OMO-INSTALLER:MANAGED native-team-disable id=<id> …` comment, so the pair
+    # (marker line + `\n- id: <same id>` + its indented continuation) is byte-decidable.
+    # Only that pair is cut: a user row with the same id has no marker line, and a
+    # user comment sitting after the block is not part of the pair.
+    # X6: the retirement pass is scoped to the text OUTSIDE an existing MANAGED
+    # SECTION. The complete product declares the same two native-team disable rows
+    # as part of its own overlay (T7-6), so on a re-entry an unscoped pass mistook
+    # the product's own rows for the legacy 1+1 face's output: it reported
+    # `retired … 2 MANAGED native-team overlay row(s)` about rows it had never
+    # written and cut them out of the section it was about to rewrite. The section
+    # is lifted out untouched (the in-place replace below rewrites it from the
+    # artifact anyway) and only the surrounding text is examined.
+    sec_b = new_text.find(BEGIN)
+    sec_e = new_text.find(END)
+    if sec_b >= 0 and sec_e >= 0 and sec_e >= sec_b:
+        sec_end = sec_e + len(END)
+        head_txt, section_txt, tail_txt = new_text[:sec_b], new_text[sec_b:sec_end], new_text[sec_end:]
+    else:
+        head_txt, section_txt, tail_txt = new_text, '', ''
+
+    def retire_outside(text):
+        # the notice list is per region: sharing the outer name made both regions
+        # append to one list AND return it, so `notice + n2` duplicated every warning.
+        notice = []
+        OV_ROW = re.compile(
+            r'(?m)^# OMO-INSTALLER:MANAGED native-team-disable id=([A-Za-z0-9_-]+) name=\S+.*\n'
+            r'- id: \1\n(?:[ \t].*\n|\n)*')
+        text, cut_overlay = OV_ROW.subn('', text)
+        cut_preset = 0
+        keep = []
+        def direct_child_ids(chunk):
+            # Only the DIRECT children of a `- insert:` list decide ownership. The real
+            # 1+1 block nests a whole preset composition inside each row (`- id:
+            # tool-fs-search`, `- id: tool-bash`, … several levels deeper), so taking
+            # every `- id:` in the chunk made the ownership subset test see 20+ foreign
+            # ids and the 1+1 block was KEPT + warned about instead of retired.
+            # Indentation is the decidable signal: direct children share one indent.
+            found = set()
+            child_indent = None
+            for line in chunk.split('\n'):
+                m = re.match(r'^( *)- id:\s*([A-Za-z0-9_.-]+)', line)
+                if not m:
+                    continue
+                ind = len(m.group(1))
+                if child_indent is None:
+                    child_indent = ind
+                if ind == child_indent:
+                    found.add(m.group(2))
+            return found
+
+        for chunk in top_chunks(text):
+            ids = direct_child_ids(chunk)
+            if (chunk.startswith('- insert:') and ids and ids <= (LEGACY_IDS | LEGACY_OVERLAY_IDS)
+                    and (ids & LEGACY_IDS) and PRESET_ROW_SHAPE.search(chunk)):
+                # The 1+1 face's preset block, recognised BYTE-FORM and not merely by id:
+                # `- id: preset-*` immediately followed by the loader row name this
+                # installer writes. A user-owned row carrying the same id does not match
+                # and is kept verbatim (see the notice below).
+                cut_preset += 1
+                continue
+            owned = ids & (LEGACY_IDS | LEGACY_OVERLAY_IDS)
+            if owned:
+                notice.append('row(s) %s in %s carry an id from the legacy 1+1 namespace but NOT this installer\'s byte-shape (no preset block, no `OMO-INSTALLER:MANAGED` marker) — kept verbatim. A static preset alongside the dynamic omo-agents composition means TWO owners: remove the static row by hand if that is not what you want'
+                              % (', '.join(sorted(owned)), patch_path))
+            keep.append(chunk)
+        text = ''.join(keep)
+        return text, cut_preset, cut_overlay, notice
+
+    head_txt, cut_preset, cut_overlay, notice = retire_outside(head_txt)
+    tail_txt, cp2, co2, n2 = retire_outside(tail_txt)
+    cut_preset += cp2
+    cut_overlay += co2
+    notice += n2
+    new_text = head_txt + section_txt + tail_txt
+    if cut_preset or cut_overlay:
+        out('==> retired %d legacy 1+1 preset block(s) + %d MANAGED native-team overlay row(s) this installer had written (its own byte-shape only, and only OUTSIDE the MANAGED SECTION; every other byte kept)'
+            % (cut_preset, cut_overlay))
+    else:
+        out('==> no legacy 1+1 declaration of this installer to retire — nothing removed')
+    for n in notice:
+        out('==> WARNING: %s' % n)
+    # The block is placed AFTER the legacy rows are retired: placing it first let
+    # the retirement cut swallow the section's own BEGIN header — the cut removes a
+    # marker-prefixed overlay PAIR, and the header comment sitting between that pair and
+    # the block then fell inside the legacy `- insert:` chunk that was being cut (measured
+    # on a real 1+1 profile: the rows survived, the BEGIN anchor did not, so the next run
+    # appended a second section). Anchors must never depend on cut boundaries.
+    begin_at = new_text.find(BEGIN)
+    end_at = new_text.find(END)
+    if begin_at >= 0 and end_at >= 0 and end_at >= begin_at:
+        end_abs = end_at + len(END)
+        while end_abs < len(new_text) and new_text[end_abs] == '\n':
+            end_abs += 1
+        new_text = new_text[:begin_at] + block + new_text[end_abs:]
+        patch_mode = 'replaced the existing MANAGED SECTION in place (idempotent upgrade)'
+    elif new_text.strip():
+        # The append rides the CLEANED text (`new_text`), never the raw original:
+        # appending `old_text` here silently threw the retirement work away and
+        # re-declared the profile on top of the legacy 1+1 rows (measured: the
+        # preset rows survived their own retirement, and a run that reports
+        # `retired 1 legacy 1+1 preset block(s)` must not leave them behind).
+        sep = '' if new_text.endswith('\n') else '\n'
+        new_text = new_text + sep + '\n' + block
+        patch_mode = 'appended a new MANAGED SECTION (every other byte kept)'
+    else:
+        new_text = block
+        patch_mode = 'created the patch file with the MANAGED SECTION'
+
+    write_text(patch_path, new_text)
+    done.append('patch')
+    out('==> profile %s: %s' % (patch_path, patch_mode))
+    if fail_at == 'patch':
+        abort('patch', 'injected failure right after the profile patch file (OMO_T7_FAIL_AT=patch)')
+
+    out('==> MANAGED SECTION anchors: %s … %s' % (BEGIN, END))
+except SystemExit:
+    raise
+except BaseException as exc:
+    import traceback
+    traceback.print_exc()
+    abort('unexpected', 'unexpected %s: %s' % (type(exc).__name__, exc))
+out('APPLY_OK %s' % rel)
+PYAPPLY
+  T7_RC=0
+  T7_OUT="$(python3 "${T7_SCRIPTS}/verify.py" verify "$ARTIFACT_PATH" "$ARTIFACT_MANIFEST" "$OMO_ROOT" "$T7_STAGE" 2>&1)" || T7_RC=$?
+  printf '%s\n' "$T7_OUT"
+  if [ "$T7_RC" -ne 0 ]; then
+    _t7_sweep
+    rm -rf "$T7_SCRIPTS"
+    trap - EXIT
+    echo "error: artifact closure verification FAILED (rc=${T7_RC}) — NO half-set is left in ${OMO_ROOT}: the staging dir (and an install root this run created) was removed, nothing was promoted into releases/." >&2
+    exit 1
+  fi
+  T7_REL="$(printf '%s\n' "$T7_OUT" | sed -n 's/^VERIFY_OK \([^ ]*\) .*/\1/p')"
+  T7_TOP="$(printf '%s\n' "$T7_OUT" | sed -n 's/^VERIFY_OK [^ ]* \([^ ]*\).*/\1/p')"
+  [ -n "$T7_REL" ] || { _t7_sweep; rm -rf "$T7_SCRIPTS"; trap - EXIT; echo "error: verification reported no candidate name (internal) — staging removed, nothing promoted." >&2; exit 1; }
+  T7_DEST="${OMO_ROOT}/releases/${T7_REL}"
+  mkdir -p "${OMO_ROOT}/releases"
+  if [ -e "$T7_DEST" ]; then
+    # Idempotent re-entry: the release already exists, so RE-DERIVE its bytes
+    # against the same manifest instead of trusting them. Green ⇒ keep it and
+    # discard our staging copy; red ⇒ refuse and change nothing anywhere.
+    T7_RC=0
+    # The status of a pipeline is sed's, never python's — capture first, print second.
+    T7_OUT="$(python3 "${T7_SCRIPTS}/verify.py" check-only "" "$ARTIFACT_MANIFEST" "$OMO_ROOT" "$T7_DEST" 2>&1)" || T7_RC=$?
+    printf '%s\n' "$T7_OUT" | sed 's/^/    /'
+    if [ "$T7_RC" -ne 0 ]; then
+      _t7_sweep
+      rm -rf "$T7_SCRIPTS"
+      trap - EXIT
+      echo "error: ${T7_DEST} already exists but does NOT re-verify against this manifest (rc=${T7_RC}) — refusing to reuse or overwrite it. Remove it by hand (or point OMO_INSTALL_ROOT elsewhere); nothing else was changed." >&2
+      exit 1
+    fi
+    echo "==> release ${T7_REL} was already installed and re-verified against the manifest — the fresh staging copy is discarded (idempotent re-entry)"
+    T7_PROMOTED=0
+    rm -rf "$T7_STAGE"
+    rmdir "${OMO_ROOT}/.staging" 2>/dev/null || true
+  else
+    # The release directory IS the product root: the tarball's single top-level
+    # directory is unwrapped, not copied in as a second nesting level.
+    T7_PROMOTED=1
+    mv "${T7_STAGE}/${T7_TOP}" "$T7_DEST"
+    rm -rf "$T7_STAGE"
+    rmdir "${OMO_ROOT}/.staging" 2>/dev/null || true
+  fi
+  trap - EXIT
+  echo "==> 校验通过 (artifact verified): ${T7_DEST}"
+  echo "    source: commit $(printf '%s' "$T7_REL" | sed 's/.*-//') · product version ${T7_REL%%-*} · closure verified file-by-file"
+  echo "    the only package-manager call anywhere in this installer is the 'pnpm --version' probe; there is no install/update call (B2-11 ruling: the artifact's materialized closure IS the installed state)"
+  # ── 批2：current 指针 + profile 受管行 + 旧 1+1 清理（备份/幂等/逆序回滚）──
+  PROFILE_DIR="${D}/profiles/web"
+  mkdir -p "${PROFILE_DIR}"
+  T7_RC=0
+  python3 "${T7_SCRIPTS}/apply.py" "$OMO_ROOT" "$T7_DEST" "$T7_REL" "$ARTIFACT_PATH" "$PROFILE_DIR" "${OMO_T7_FAIL_AT:-}" || T7_RC=$?
+  if [ "$T7_RC" -ne 0 ]; then
+    # Reverse order, part 2: apply.py already restored the profile files and the
+    # current pointer; a release directory THIS run promoted is revoked here.
+    if [ "${T7_RC:-1}" = 2 ]; then
+      # X5: an INCOMPLETE rollback gets its OWN wording. The clean-rollback sentence
+      # ("restored byte-for-byte … removed") must never appear next to status 2: it
+      # would assert a restore that did not happen, in the same breath as the scene
+      # the operator needs in order to finish that restore by hand.
+      echo "error: the profile step FAILED (rc=2) with an INCOMPLETE reverse-order rollback — the release directory is LEFT IN PLACE ON PURPOSE (${T7_DEST}), together with everything the rollback named above as NOT restored (the current pointer among them, when its own restore failed): a profile this run could not restore may still reference them." >&2
+      echo "error: NO claim is made that the profile files are byte-for-byte restored. Work from the .bak paths printed above (the untouched original is at <file>.bak.first); only once the profile has been checked by hand should ${T7_DEST} and ${OMO_ROOT}/releases/current be removed." >&2
+      rm -rf "$T7_SCRIPTS"
+      # X5: the incomplete rollback has its OWN exit status, distinct from the 1 of a
+      # clean reverse-order undo, so a caller never has to parse prose to learn that a
+      # restore is still outstanding.
+      exit 2
+    fi
+    if [ "${T7_PROMOTED:-0}" = 1 ]; then rm -rf "$T7_DEST"; echo "==> revoked the release directory this run promoted: ${T7_DEST}" >&2
+    fi
+    # X4: the empty scaffolding this run created goes with it — rmdir ONLY, so a root
+    # that already existed, or a releases/ dir still holding a previous release, keeps
+    # every byte of the user's content. apply.py has already un-linked the
+    # node_modules faces it created and rmdir-ed those two empty dirs.
+    rmdir "${OMO_ROOT}/releases" 2>/dev/null || true
+    if [ "${T7_ROOT_PRE:-absent}" = absent ]; then rmdir "$OMO_ROOT" 2>/dev/null || true; fi
+    echo "error: the profile step FAILED (rc=${T7_RC}) — the install was rolled back in reverse order: profile files restored byte-for-byte from the bytes read before the first write, the current pointer put back as it was, a release this run promoted was removed, and an install root this run created is removed too once it is empty. Re-run after fixing the reported cause." >&2
+    rm -rf "$T7_SCRIPTS"
+    exit 1
+  fi
+  rm -rf "$T7_SCRIPTS"
+  echo
+  echo "==> 安装根就绪 + profile 受管行已写入 (install root ready, profile rows declared)"
+  echo "    product root      : ${T7_DEST}"
+  echo "    current pointer   : ${OMO_ROOT}/releases/current -> ${T7_REL}"
+  echo "    profile rows      : ${PROFILE_DIR}/cordis.patch.yml (MANAGED SECTION) + ${PROFILE_DIR}/package.json (four link: faces)"
+  echo "    启动 (start)      : dsh --profile web   (重启 harness 后开新会话即得完整产品；无需再选协奏模式)"
+  echo "    路由 env (routes) : DEEPSEEK_API_KEY 等模型凭据仍在 ${D}/.credentials.yaml；第二路由走 settings.yaml 的 llm-pi-ai（批3 前不变）"
+  echo "    健康检查 (health) : scripts/doctor-lite.mjs --profile web ；boot 日志应见 [omo-agents]/[omo-hooks]/[omo-commands]/[omo-team] loaded 行与 [lsp-mcp] stdio server starting"
+  echo "    验收 (acceptance) : 完整产品 = 四插件挂载 + 动态 omo-agents preset 组成；1+1 不再是上限（旧静态 preset 行已按受管字节清理）"
+  echo "    卸载/回滚 (undo)  : profile 文件恢复各自的 .bak.<14位时间戳>（或从未被剪的 .bak.first），删除 ${T7_DEST} 与 ${OMO_ROOT}/releases/current 即回到安装前"
+  exit 0
+fi
 
 # T12b-B1a: render_patch_block (the LEGACY renderer: persona/toolFilter/
 # {{cwd}}/8-space re-indent) is DELETED — render_patch_block_child below is

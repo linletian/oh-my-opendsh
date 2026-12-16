@@ -296,6 +296,15 @@ async function checkCordis(cordisPath) {
     ])
   }
   const analysis = analyzePatchEntries(rows)
+  // P7-T7 (T7-6): `recognizedOverrides` is the count of ALL recognized non-insert
+  // override rows (the web fetch-provider row AND the two native-team disable
+  // rows). The duplicate-policy rule below is about the FETCH policy specifically,
+  // so it counts through analyzeWebOverride — reusing the combined count would
+  // state "3 web override rows" on a file that carries one web row and two disable
+  // rows, which is exactly the kind of wrong-but-green number this gate exists to
+  // prevent.
+  const webOverride = analyzeWebOverride(rows)
+  const disableRows = analysis.recognizedOverrides.length - webOverride.found
   if (analysis.nonMapping > 0) {
     return check(
       'cordis',
@@ -307,11 +316,11 @@ async function checkCordis(cordisPath) {
   // P7-T5 (RULING=B′): more than one recognized web override would be resolved by
   // dsh's last-write-wins per row, i.e. the fetch policy decided by patch order —
   // a silent policy fork, so it fails rather than warns.
-  if (analysis.recognizedOverrides.length > 1) {
+  if (webOverride.found > 1) {
     return check(
       'cordis',
       'fail',
-      `cordis.yml carries ${analysis.recognizedOverrides.length} recognized web fetch-provider override rows — the composition states ONE fetch policy; with two, patch order decides it silently`,
+      `cordis.yml carries ${webOverride.found} recognized web fetch-provider override rows — the composition states ONE fetch policy; with two, patch order decides it silently`,
       ['keep exactly one `- id: web` override row (P7-T5 RULING=B′); analyzeWebOverride in scripts/doctor-lite-core.ts names the expectation'],
     )
   }
@@ -319,14 +328,14 @@ async function checkCordis(cordisPath) {
     return check(
       'cordis',
       'warn',
-      `cordis.yml parses (${rows.length} top-level entr${rows.length === 1 ? 'y' : 'ies'}, ${analysis.insertForm} insert-form, ${analysis.recognizedOverrides.length} recognized web override) — ${analysis.issues.length} row${analysis.issues.length === 1 ? '' : 's'} would be silently skipped (P-8: no matching target row by id)`,
+      `cordis.yml parses (${rows.length} top-level entr${rows.length === 1 ? 'y' : 'ies'}, ${analysis.insertForm} insert-form, ${webOverride.found} web fetch-provider override, ${disableRows} native-team disable) — ${analysis.issues.length} row${analysis.issues.length === 1 ? '' : 's'} would be silently skipped (P-8: no matching target row by id)`,
       analysis.issues,
     )
   }
   return check(
     'cordis',
     'pass',
-    `cordis.yml parses: ${analysis.insertForm} insert-form patch entr${analysis.insertForm === 1 ? 'y' : 'ies'} + ${analysis.recognizedOverrides.length} web fetch-provider override row(s) (no silent-skip rows)`,
+    `cordis.yml parses: ${analysis.insertForm} insert-form patch entr${analysis.insertForm === 1 ? 'y' : 'ies'} + ${webOverride.found} web fetch-provider override row(s) + ${disableRows} native-team disable row(s) (no silent-skip rows)`,
   )
 }
 
