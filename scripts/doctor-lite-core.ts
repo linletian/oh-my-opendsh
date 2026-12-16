@@ -865,6 +865,82 @@ export function unwrapJsScalar(value: unknown): string | null {
   return String(value)
 }
 
+/**
+ * The four profile links that make the concerto's plugin rows resolvable
+ * (`<profileDir>/node_modules/@oh-my-opendsh/omo-{agents,hooks,commands,team}`).
+ * In an artifact-installed profile they are symlinks into the SAME install root the omo-lsp
+ * row pins, so a link that is missing, dangling, or aimed at another root is launch data
+ * that has drifted even though the LSP row itself still looks perfect.
+ */
+export const LSP_PLUGIN_LINKS = ['omo-agents', 'omo-commands', 'omo-hooks', 'omo-team'] as const
+
+export interface LspLinkFacts {
+  readonly linksDir: string
+  readonly linksDirPresent: boolean
+  /**
+   * Whether THIS patch lives in a dsh profile layout, where the four links are mandatory.
+   * Derived from the patch facts (its name/path shape + the row names it carries), never
+   * from the link directory's own existence — deciding the layout from the thing we are
+   * about to check is the fail-open reviewers caught (B2-01).
+   */
+  readonly profileLayout: boolean
+  readonly layoutEvidence: string
+  readonly links: readonly {
+    name: string
+    target: string | null
+    resolves: boolean
+    insideAnchor: boolean
+    /** false when the path exists but is a plain directory/file rather than a link */
+    isSymbolicLink: boolean
+    /** whether anything at all sits at the link path (lstat succeeded) */
+    exists: boolean
+  }[]
+}
+
+/**
+ * A profile layout is where dsh keeps a profile: `<…>/profiles/<name>/cordis.patch.yml`,
+ * and the concerto rows name the four @oh-my-opendsh plugins. Both halves must hold, which
+ * is what keeps the repo's own `cordis.yml` (same five rows, different shape) out of the
+ * "links are mandatory" bucket instead of turning it red.
+ */
+export function lspProfileLayoutExpected(patchPath: string, patchText: string): { profileLayout: boolean; evidence: string } {
+  const namesRows = LSP_PLUGIN_LINKS.filter((n) => patchText.includes(`@oh-my-opendsh/${n}`))
+  const fileShape = patchPath.endsWith('cordis.patch.yml') || patchPath.split('/').includes('profiles')
+  const evidence = `${namesRows.length}/4 @oh-my-opendsh row name(s) in ${patchPath}${fileShape ? ' + profile file shape (cordis.patch.yml under profiles/)' : ' but NOT a profile file shape'}`
+  return { profileLayout: namesRows.length > 0 && fileShape, evidence }
+}
+
+export function analyzeLspPluginLinks(facts: LspLinkFacts): { problems: string[]; status: 'pass' | 'warn' | 'fail' } {
+  if (!facts.profileLayout) {
+    return {
+      status: 'warn',
+      problems: [`no profile link directory required at ${facts.linksDir} — the four @oh-my-opendsh plugin links cannot be verified in this layout (a repo cordis.yml resolves differently; this is reported, not guessed; layout evidence: ${facts.layoutEvidence})`],
+    }
+  }
+  const problems: string[] = []
+  const notes: string[] = []
+  if (!facts.linksDirPresent) {
+    // B2-01: a profile patch whose link directory is GONE must not read as "cannot check".
+    for (const name of LSP_PLUGIN_LINKS) {
+      problems.push(`plugin link '${name}' is MISSING at ${facts.linksDir}/${name} — the link directory itself is absent although this is a profile layout (${facts.layoutEvidence}), so the row names @oh-my-opendsh/${name} and nothing resolves it: that plugin silently never mounts`)
+    }
+    return { problems, status: 'fail' }
+  }
+  for (const link of facts.links) {
+    if (link.exists && !link.isSymbolicLink) {
+      // a plain directory at the link path is a different fact from "nothing there":
+      // node still resolves it, so it is named as a shape surprise, never as MISSING (R1-B2-04)
+      notes.push(`plugin link path '${link.name}' is a plain directory, not a link (${facts.linksDir}/${link.name}) — it resolves through ordinary lookup rather than through the installer's link, so verify it is the payload you expect; not counted as missing`)
+      continue
+    }
+    if (!link.exists || link.target === null) problems.push(`plugin link '${link.name}' is MISSING at ${facts.linksDir}/${link.name} — the row names @oh-my-opendsh/${link.name} but nothing resolves it, so that plugin silently never mounts`)
+    else if (!link.resolves) problems.push(`plugin link '${link.name}' → ${link.target} is DANGLING (target does not exist) — re-run the installer for this install root`)
+    else if (!link.insideAnchor) problems.push(`plugin link '${link.name}' → ${link.target} points OUTSIDE the install root anchored by the omo-lsp row — the rows and the links disagree about which root is live (link drift, not a missing plugin)`)
+  }
+  const status = problems.length > 0 ? 'fail' : notes.length > 0 ? 'warn' : 'pass'
+  return { problems: [...problems, ...notes], status }
+}
+
 export interface LspRuntimeLayer {
   readonly layer: 1 | 2 | 3
   readonly name: string
@@ -888,6 +964,8 @@ export function analyzeLspRuntimeLayers(opts: {
   readonly servers: readonly { id: string; bin: string; available: boolean; hint: string }[]
   /** how many server keys the definition table actually carries (parsed < total ⇒ the probe is blind) */
   readonly serverKeyTotal: number
+  /** omit when the layout has no profile link dir to inspect (see analyzeLspPluginLinks) */
+  readonly links?: LspLinkFacts
 }): readonly LspRuntimeLayer[] {
   const { facts } = opts
   const layers: LspRuntimeLayer[] = []
@@ -930,6 +1008,18 @@ export function analyzeLspRuntimeLayers(opts: {
     p2.push(`the entry resolved inside the checkout (${opts.repoRoot}) — the install root is not being used, so an install without this checkout would fail at this row`)
   } else {
     detail2 = `entry resolves inside the install root: ${opts.entryPath}`
+  }
+  // link drift is a LAYER-2 problem, not a layer-1 one: the row is present and its own
+  // entry resolves, but the neighbours the rows depend on point somewhere else.
+  const links = opts.links
+  if (links !== undefined) {
+    const verdict = analyzeLspPluginLinks(links)
+    p2.push(...verdict.problems)
+    if (verdict.status === 'fail') status2 = 'fail'
+    else if (verdict.status === 'warn' && status2 === 'pass') status2 = 'warn'
+    detail2 += verdict.status === 'pass'
+      ? ` + all ${LSP_PLUGIN_LINKS.length} @oh-my-opendsh plugin links resolve inside the anchored root`
+      : ` + plugin links: ${links.links.filter((l) => l.target !== null && l.resolves && l.insideAnchor).length}/${LSP_PLUGIN_LINKS.length} healthy (dir ${links.linksDir})`
   }
   layers.push({ layer: 2, name: 'server entry resolvable', status: status2, detail: detail2, problems: p2 })
 

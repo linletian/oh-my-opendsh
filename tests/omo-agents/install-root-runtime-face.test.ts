@@ -17,9 +17,9 @@
 // OMO_INSTALL_ROOT under /tmp. The real ~/.dsh and the real ~/.omo/runtime are read-only
 // inputs at most (the provisioned sg is COPIED, never executed in place).
 import { afterAll, describe, expect, it } from 'vitest'
-import { spawnSync } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, chmodSync } from 'node:fs'
-import { delimiter, join } from 'node:path'
+import { spawn, spawnSync } from 'node:child_process'
+import { accessSync, constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, readdirSync, renameSync, realpathSync, rmSync, symlinkSync, writeFileSync, chmodSync } from 'node:fs'
+import { delimiter, dirname, join } from 'node:path'
 import { runDoctor } from '../../scripts/doctor-lite.mjs'
 import { analyzeLspRuntimeLayers, expandPatchRows, LSP_RUNTIME_ROW_ID as LSP_ROW_ID, readLspRowFacts } from '../../scripts/doctor-lite-core.ts'
 
@@ -33,21 +33,32 @@ const ARTIFACT = (() => {
   return join(DIST, found[0] ?? 'no-artifact-in-this-checkout.tar.gz')
 })()
 const MANIFEST = `${ARTIFACT}.manifest.json`
+/** the first `dsh` on the AMBIENT PATH, resolved once at load, before any stub exists */
+const REAL_DSH: string | null = (process.env.PATH ?? '').split(delimiter)
+  .map((d) => (d ? join(d, 'dsh') : ''))
+  .find((c) => c !== '' && existsSync(c)) ?? null
+
 const RELEASE = ARTIFACT.replace(/^.*oh-my-opendsh-/, '').replace(/\.tar\.gz$/, '')
 const NEED_READY = {
   tarball: existsSync(ARTIFACT),
   manifest: existsSync(MANIFEST),
   // the real pinned binary the provisioner already put in place (version-checked below)
   sg: existsSync(join(process.env.HOME ?? '', '.omo/runtime/ast-grep/linux-x64/sg')),
+  // the REAL host dsh: the boot leg starts a real server; the stub dsh built by
+  // installed() only satisfies the installer's version probe and is never on this PATH.
+  dsh: REAL_DSH !== null,
 } as const
 
-type Need = 'tarball' | 'manifest' | 'sg'
+type Need = 'tarball' | 'manifest' | 'sg' | 'dsh'
 const LEG_NEEDS = new Map<string, Need[]>()
 const SKIP_LOG = new Map<string, Need[]>()
 /** legs that actually reached the wrapper — a `-t` filtered run sees a subset, and the
  *  skip table may only be audited against a complete run (or it reads false red). */
 const SEEN_LEGS = new Set<string>()
 const CAPTURED_NOTES: string[] = []
+/** R2-B2-06: which provision branch ran must be visible in the note line, not only in a
+ *  separate warn, so a real download and a blocked (offline) run can be told apart in the log. */
+let PROVISION_OUTCOME = 'not-run'
 const SANDBOXES: string[] = []
 function temp(tag: string): string {
   const d = mkdtempSync(join('/tmp', `p7t8-${tag}-`))
@@ -96,6 +107,30 @@ function installed(): Installed {
   expect(r.status, `${r.stdout ?? ''}${r.stderr ?? ''}`).toBe(0)
   INSTALLED = { home, root, productRoot: join(root, 'releases', RELEASE), patch: join(pd, 'cordis.patch.yml'), bin }
   return INSTALLED
+}
+
+
+/**
+ * The stdio transport frames messages as `Content-Length: N\r\n\r\n<body>` with NO gap
+ * between a body and the next header, so splitting on the separator corrupts every middle
+ * frame (the first attempt in this batch did exactly that and read id 2 as unparseable).
+ * Frames are therefore cut by their declared byte length.
+ */
+function readJsonRpcFrames(out: string): any[] {
+  // Content-Length counts BYTES; the engine text contains em-dashes, so the scan runs on a
+  // one-byte-per-char view and the body is decoded out of the Buffer at byte offsets.
+  const buf = Buffer.from(out, 'utf8')
+  const view = buf.toString('latin1')
+  const frames: any[] = []
+  const re = /Content-Length:\s*(\d+)\r\n\r\n/g
+  let m: RegExpExecArray | null
+  while ((m = re.exec(view)) !== null) {
+    const start = m.index + m[0].length
+    const body = buf.toString('utf8', start, start + Number(m[1]))
+    re.lastIndex = start + Number(m[1])
+    try { frames.push(JSON.parse(body)) } catch { /* a short frame means the child died mid-write */ }
+  }
+  return frames
 }
 
 /** One-line spawner: launches the row's command/args exactly as composed (cwd = the row's
@@ -323,6 +358,295 @@ describe('P7-T8 批1: absence is named, and the doctor separates three layers', 
     }
   })
 
+
+  // ── batch 2: request level, four links, real provision, real boot ────────────────
+  t7('a request-level diagnostics call through the installed LSP server answers missing_dependency with the engine action text', ['tarball', 'manifest'], () => {
+    const { productRoot } = installed()
+    // The server resolves a request's cwd from process.cwd() when the client sends no
+    // _meta envelope (request-context.ts:78), and a path outside that cwd is refused
+    // (`LSP file path must be inside request cwd`, client-wrapper.ts:60). The server's cwd
+    // IS the pinned install root — so the probe file lives inside the product root, which
+    // is exactly the semantics this face is about.
+    const project = join(productRoot, '.p7t8-probe')
+    mkdirSync(project, { recursive: true })
+    const file = join(project, 'a.ts')
+    writeFileSync(file, 'export function greet(name: string) { return `hi ${name}` }\ngreet("x")\n')
+    // The MCP stdio transport is Content-Length framed (vendor/mcp-stdio-core/transport.ts),
+    // so the request is written exactly the way dsh writes it — no shortcut, no fake server.
+    const state = temp('reqstate')
+    const emptyBin = temp('emptybin')
+    const msgs = [
+      { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'p7t8-face', version: '1' } } },
+      { jsonrpc: '2.0', method: 'notifications/initialized' },
+      { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'diagnostics', arguments: { filePath: file } } },
+      // then record a decline through the engine's OWN tool and ask again: the second
+      // answer must switch to the declined one-liner, proving the decision channel is
+      // request-level state, not a hardcoded string.
+      { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'lsp_install_decision', arguments: { server_id: 'typescript', decision: 'declined' } } },
+      { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'diagnostics', arguments: { filePath: file } } },
+    ].map((m) => {
+      const body = JSON.stringify(m)
+      return `Content-Length: ${Buffer.byteLength(body, 'utf8')}\r\n\r\n${body}`
+    }).join('')
+    // HOME-based defaults would read the OPERATOR's real ~/.codex/lsp-install-decisions.json
+    // (typescript is declined there on this host) — the leg pins both paths into the sandbox.
+    const run = spawnSync(process.execPath, ['plugins/vendor/lsp-core/src/cli.ts'], {
+      cwd: productRoot, input: msgs, encoding: 'utf8', timeout: 120_000,
+      // A bare `typescript-language-server` on the OPERATOR's PATH would make this leg
+      // resolve a real server and the whole missing_dependency path would vanish. The child
+      // therefore gets an EMPTY bin dir as PATH: on any host the server is absent by
+      // construction, so the leg is host-independent instead of host-lucky.
+      env: {
+        ...process.env as Record<string, string>,
+        DSH_PROFILE_DIR: productRoot,
+        LSP_TOOLS_MCP_USER_CONFIG: join(state, 'lsp-client.json'),
+        LSP_TOOLS_MCP_INSTALL_DECISIONS: join(state, 'lsp-install-decisions.json'),
+        PATH: emptyBin,
+      },
+    })
+    const frames = readJsonRpcFrames(run.stdout)
+    const reply = frames.find((j: any) => j?.id === 2) as any
+    expect(reply, `the server must answer the tools/call (stdout: ${run.stdout.slice(0, 400)} stderr: ${run.stderr.slice(0, 300)})`).toBeTruthy()
+    const text: string = reply.result?.content?.[0]?.text ?? JSON.stringify(reply).slice(0, 400)
+    // the T2 probe form, reproduced from the INSTALL ROOT (not from a checkout)
+    expect(text).toMatch(/is NOT INSTALLED/)
+    expect(text).toMatch(/Command not found: typescript-language-server/)
+    expect(text).toMatch(/ACTION REQUIRED/)
+    expect(text).toContain('npm install -g typescript-language-server typescript')
+    expect(reply.result?.details?.errorKind, 'the machine-readable kind must be missing_dependency').toBe('missing_dependency')
+    // R2-B2-05: pin the machine-readable block field by field, not as a substring soup.
+    const avail = reply.result?.details?.availability as any
+    expect(avail, 'the answer must carry the availability block').toBeTruthy()
+    expect(avail.kind, 'a server the table knows but PATH cannot resolve is not_installed').toBe('not_installed')
+    expect(avail.serverId).toBe('typescript')
+    expect(avail.command).toEqual(['typescript-language-server', '--stdio'])
+    expect([...avail.extensions].sort()).toEqual(['.cjs', '.cts', '.js', '.jsx', '.mjs', '.mts', '.ts', '.tsx'].sort())
+    expect(avail.installHint).toBe('npm install -g typescript-language-server typescript')
+    expect(avail.installDecisionTool).toBe(true)
+    expect(avail.installDecisionsPath).toBe(join(state, 'lsp-install-decisions.json'))
+    // the declined follow-up (id 4) is the OTHER half of the same request channel
+    const declined = frames.find((j: any) => j?.id === 4) as any
+    expect(declined, 'the server must answer the retry after the recorded decline').toBeTruthy()
+    const declinedText: string = declined.result?.content?.[0]?.text ?? ''
+    expect(declinedText).toMatch(/is NOT INSTALLED/)
+    expect(declinedText).toContain('user previously declined installation')
+    expect(declinedText).not.toContain('ACTION REQUIRED')
+    // the decision really landed on disk at the pinned path
+    // the decisions file is read back and pinned by content, not just by existence
+    const decisions = JSON.parse(readFileSync(join(state, 'lsp-install-decisions.json'), 'utf8'))
+    const entry = decisions?.decisions?.typescript ?? decisions?.typescript
+    expect(entry, `the recorded decision must be readable in the decisions file: ${JSON.stringify(decisions).slice(0, 200)}`).toBeTruthy()
+    expect(entry?.decision ?? entry, 'the recorded decision must say declined').toBe('declined')
+    rmSync(project, { recursive: true, force: true })
+  })
+
+  t7('L2 also verifies the four @oh-my-opendsh plugin links, and link drift turns L2 red by name', ['tarball', 'manifest'], async () => {
+    const { patch, productRoot } = installed()
+    const linksDir = join(dirname(patch), 'node_modules', '@oh-my-opendsh')
+    // the installer really creates all four, aimed inside the anchored root
+    for (const name of ['omo-agents', 'omo-commands', 'omo-hooks', 'omo-team']) {
+      const link = join(linksDir, name)
+      expect(existsSync(link), `the installer must leave a resolvable link for ${name}`).toBe(true)
+      expect(realpathSync(link).startsWith(`${productRoot}/`), `${name} must resolve inside the product root: ${realpathSync(link)}`).toBe(true)
+    }
+    const clean = await runDoctor(patch)
+    const c0 = clean.checks.find((x: any) => x.name === 'lsp-runtime') as any
+    expect(c0.message).toContain('L2 server entry resolvable=pass')
+    expect(c0.message).toContain('links=4/4 in-anchor')
+    expect(c0.issues.filter((i: string) => i.includes('plugin link'))).toEqual([])
+
+    // drift 1: a link replaced by one aimed at another root
+    const victim = join(linksDir, 'omo-hooks')
+    const backup = readlinkSync(victim)
+    const impostor = temp('otherroot')
+    mkdirSync(join(impostor, 'plugins/omo-hooks'), { recursive: true })
+    rmSync(victim)
+    symlinkSync(join(impostor, 'plugins/omo-hooks'), victim)
+    // drift 2: a dangling link
+    const victim2 = join(linksDir, 'omo-team')
+    const backup2 = readlinkSync(victim2)
+    rmSync(victim2)
+    symlinkSync(join(linksDir, '..', 'definitely-not-there'), victim2)
+    try {
+      const drifted = await runDoctor(patch)
+      const c1 = drifted.checks.find((x: any) => x.name === 'lsp-runtime') as any
+      expect(c1.status, 'a drifted or dangling link cannot leave L2 green').toBe('fail')
+      expect(c1.message).toMatch(/L2 server entry resolvable=fail/)
+      const joined = c1.issues.join(' ')
+      expect(joined).toContain(`plugin link 'omo-hooks' → ${join(impostor, 'plugins/omo-hooks')}`)
+      expect(joined).toContain('OUTSIDE the install root')
+      expect(joined).toContain("plugin link 'omo-team'")
+      expect(joined).toContain('DANGLING')
+      expect(c1.message).toContain('links=2/4 in-anchor')
+    } finally {
+      rmSync(victim); symlinkSync(backup, victim)
+      rmSync(victim2); symlinkSync(backup2, victim2)
+    }
+    const restored = await runDoctor(patch)
+    expect((restored.checks.find((x: any) => x.name === 'lsp-runtime') as any).message).toContain('L2 server entry resolvable=pass')
+  })
+
+  t7('the provisioner really downloads the pinned ast-grep, verifies sha256, installs atomically, and the binary reports the pinned version', [], async () => {
+    const mod = await import('../../patches/omo-dsh/omo-hooks/src/ast-grep/sg-provisioner.ts')
+    const man = await import('../../patches/omo-dsh/omo-hooks/src/ast-grep/sg-manifest.ts')
+    const target = temp('prov')
+    let outcome: 'downloaded' | 'blocked'
+    try {
+      const binary = await mod.provisionSgBinary({ targetDir: target })
+      outcome = 'downloaded'
+      PROVISION_OUTCOME = 'downloaded'
+      expect(existsSync(binary), 'the provisioned binary must exist').toBe(true)
+      accessSync(binary, constants.X_OK)
+      const v = spawnSync(binary, ['--version'], { encoding: 'utf8', timeout: 30_000 })
+      expect(v.status, `${binary} --version failed: ${v.stderr}`).toBe(0)
+      expect(`${v.stdout}${v.stderr}`, 'the real binary must report the pinned version').toContain(man.SG_PINNED_VERSION)
+      // only the final binary is left behind: no .partial debris
+      expect(readdirSync(target).filter((f) => f.includes('.partial')), 'atomic install leaves no partial file').toEqual([])
+      // the checksum gate really bites: a wrong sha256 over the same URL must be bad_checksum
+      const slug = man.runtimeSlug(process.platform, process.arch)
+      const real = man.SG_RELEASE_ASSETS[slug]
+      let bad: unknown
+      try {
+        await mod.provisionSgBinary({ targetDir: temp('prov-bad'), releaseAssets: { [slug]: { ...real, sha256: 'deadbeef'.repeat(8) } } })
+      } catch (e) { bad = e }
+      expect(bad, 'a wrong sha256 must be refused').toBeInstanceOf(mod.SgProvisionError)
+      expect((bad as any).code).toBe('bad_checksum')
+      console.warn(`[p7t8][PROVISION] downloaded and verified ast-grep ${man.SG_PINNED_VERSION} (sha256 gate verified by the bad_checksum control)`)
+    } catch (e) {
+      outcome = 'blocked'
+      PROVISION_OUTCOME = 'blocked-network'
+      // honest degradation: the download is unreachable here, so what the leg proves is
+      // that the provisioner NAMES the failure (download_failed + the pinned release URL)
+      // and writes nothing partial. This branch is recorded, never reported as a download.
+      expect(e, 'unexpected provision failure shape').toBeInstanceOf(mod.SgProvisionError)
+      expect((e as any).code).toBe('download_failed')
+      expect(String((e as any).message)).toContain(String(man.SG_RELEASE_ASSETS[man.runtimeSlug(process.platform, process.arch)].url ?? 'ast-grep'))
+      expect(readdirSync(target).filter((f) => f.includes('.partial')), 'a failed download leaves no partial binary').toEqual([])
+      console.warn(`[p7t8][PROVISION] BLOCKED (network): ${(e as Error).message.slice(0, 140)} — degraded to the named-failure + no-debris assertion`)
+    }
+    expect(['downloaded', 'blocked']).toContain(outcome)
+  })
+
+  t7('the installed product root really boots from ANOTHER process cwd and announces the lsp-mcp marker', ['tarball', 'manifest', 'dsh'], async () => {
+    const { home, productRoot } = installed()
+    const project = temp('bootproj')
+    const log: string[] = []
+    const child = spawn(REAL_DSH as string, ['--profile', 'web', '--port', '0', '--no-open'], {
+      cwd: project,
+      env: {
+        ...process.env as Record<string, string>,
+        HOME: home, DSH_HOME: join(home, '.dsh'),
+        XDG_CONFIG_HOME: join(home, '.config'), DSH_AGENTS_HOME: join(home, 'agents'),
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    const collect = (buf: Buffer) => { log.push(buf.toString()) }
+    child.stdout.on('data', collect)
+    child.stderr.on('data', collect)
+    const deadline = Date.now() + 60_000
+    while (Date.now() < deadline) {
+      const text = log.join('')
+      if (text.includes('dsh web:') && text.includes('[lsp-mcp] stdio server starting')) break
+      await new Promise((r) => setTimeout(r, 500))
+    }
+    const text = log.join('')
+    // direct child ⇒ the signal reaches dsh itself (the shell-wrapper leak from batch 1
+    // is not repeated here), and its lsp-mcp child dies with it.
+    child.kill('SIGTERM')
+    // R1-B2-06: the close must be EARNED, not assumed — a promise that always resolves on a
+    // timer cannot tell a clean shutdown from a wedged server.
+    let closed = false
+    child.once('close', () => { closed = true })
+    for (let waited = 0; waited < 15_000 && !closed; waited += 250) await new Promise((r) => setTimeout(r, 250))
+    if (!closed) {
+      child.kill('SIGKILL')
+      for (let waited = 0; waited < 10_000 && !closed; waited += 250) await new Promise((r) => setTimeout(r, 250))
+    }
+    expect(closed, 'the boot process must exit after SIGTERM (SIGKILL fallback also failed to reap it)').toBe(true)
+    // and its LSP child must not survive it: an orphaned stdio server outlives the assertion
+    const orphan = spawnSync('sh', ['-c', "ps -eo pid,args | grep 'plugins/vendor/lsp-core/src/cli.ts' | grep -v grep | wc -l"], { encoding: 'utf8', timeout: 20_000 })
+    expect(parseInt((orphan.stdout ?? '0').trim(), 10), 'no lsp-mcp child process may outlive the booted server').toBe(0)
+    expect(text, `boot output must show the server came up (first 400 chars: ${text.slice(0, 400)})`).toContain('dsh web:')
+    expect(text).toContain('[lsp-mcp] stdio server starting')
+    for (const m of ['[omo-agents]', '[omo-hooks]', '[omo-commands]', '[omo-team]']) expect(text, `missing plugin marker ${m}`).toContain(m)
+    expect(text).not.toMatch(/Cannot find module/)
+    expect(text).not.toMatch(/patch: entry .* not found/)
+    // (no self-evident assertion here: the meaningful pin is the marker above, produced by a
+    //  process whose cwd was a scratch project — the row's cwd scalar did the anchoring.)
+  })
+
+
+  t7('deleting the whole link directory in a profile layout is four named MISSING links, not an unverifiable layout (B2-01)', ['tarball', 'manifest'], async () => {
+    const { patch } = installed()
+    const linksDir = join(dirname(patch), 'node_modules', '@oh-my-opendsh')
+    const backup = join(dirname(linksDir), '.omo-p7t8-links-backup')
+    const before = await runDoctor(patch)
+    expect((before.checks.find((x: any) => x.name === 'lsp-runtime') as any).message).toContain('links=4/4 in-anchor')
+    renameSync(linksDir, backup)
+    try {
+      const gone = await runDoctor(patch)
+      const c = gone.checks.find((x: any) => x.name === 'lsp-runtime') as any
+      expect(c.status, 'a profile patch whose link dir is gone cannot stay green').toBe('fail')
+      expect(c.message).toMatch(/L2 server entry resolvable=fail/)
+      expect(c.message).toContain('links=0/4 in-anchor')
+      const joined = c.issues.join(' ')
+      for (const name of ['omo-agents', 'omo-commands', 'omo-hooks', 'omo-team']) {
+        expect(joined, `the missing link '${name}' must be named`).toContain(`plugin link '${name}' is MISSING`)
+      }
+      expect(joined, 'the layout decision must cite the patch, not the link dir').toContain('the link directory itself is absent although this is a profile layout')
+      expect(joined).toContain('4/4 @oh-my-opendsh row name(s)')
+    } finally {
+      renameSync(backup, linksDir)
+    }
+    const restored = await runDoctor(patch)
+    expect((restored.checks.find((x: any) => x.name === 'lsp-runtime') as any).message).toContain('links=4/4 in-anchor')
+  })
+
+  t7('one deleted link is a named MISSING and links=3/4, with the other three still healthy (R1-B2-03)', ['tarball', 'manifest'], async () => {
+    const { patch } = installed()
+    const linksDir = join(dirname(patch), 'node_modules', '@oh-my-opendsh')
+    const victim = join(linksDir, 'omo-commands')
+    const backup = join(linksDir, '.omo-p7t8-victim')
+    renameSync(victim, backup)
+    try {
+      const c = (await runDoctor(patch)).checks.find((x: any) => x.name === 'lsp-runtime') as any
+      expect(c.status).toBe('fail')
+      expect(c.message).toContain('links=3/4 in-anchor')
+      const joined = c.issues.join(' ')
+      expect(joined).toContain("plugin link 'omo-commands' is MISSING")
+      for (const name of ['omo-agents', 'omo-hooks', 'omo-team']) {
+        expect(joined, `'${name}' is still linked and must not be reported missing`).not.toContain(`plugin link '${name}' is MISSING`)
+      }
+    } finally {
+      renameSync(backup, victim)
+    }
+    expect(((await runDoctor(patch)).checks.find((x: any) => x.name === 'lsp-runtime') as any).message).toContain('links=4/4 in-anchor')
+  })
+
+  t7('a plain directory where a link is expected is named as a shape surprise, never as MISSING (R1-B2-04)', ['tarball', 'manifest'], async () => {
+    const { patch } = installed()
+    const linksDir = join(dirname(patch), 'node_modules', '@oh-my-opendsh')
+    const victim = join(linksDir, 'omo-team')
+    const backup = join(linksDir, '.omo-p7t8-victim-team')
+    const target = readlinkSync(victim)
+    renameSync(victim, backup)
+    mkdirSync(victim, { recursive: true })
+    try {
+      const c = (await runDoctor(patch)).checks.find((x: any) => x.name === 'lsp-runtime') as any
+      const joined = c.issues.join(' ')
+      expect(joined).toContain("plugin link path 'omo-team' is a plain directory, not a link")
+      expect(joined).not.toContain("plugin link 'omo-team' is MISSING")
+      expect(c.status, 'a plain dir is a warn-level surprise, not a launch failure').not.toBe('fail')
+      expect(c.message).toContain('+plain-dir')
+    } finally {
+      rmSync(victim, { recursive: true, force: true })
+      symlinkSync(target, victim)
+    }
+    const back = (await runDoctor(patch)).checks.find((x: any) => x.name === 'lsp-runtime') as any
+    expect(back.message).toContain('links=4/4 in-anchor')
+    expect(back.issues.join(' ')).not.toContain('plain directory')
+  })
+
   t7('fake-sg is an acceptance fixture only: no production source names it, and these legs never put it on PATH', [], () => {
     const fixture = join(REPO_ROOT, 'tests', 'e2e', 'fixtures', 'fake-sg.sh')
     expect(existsSync(fixture), 'the fixture stays where the P6-T6 seal put it').toBe(true)
@@ -380,9 +704,14 @@ describe('P7-T8 批1: absence is named, and the doctor separates three layers', 
 const REG_LEG = 'every leg registers through t7 and the skip table matches the hand-written truth'
 
 t7('every leg registers through t7 and the skip table matches the hand-written truth', [], () => {
-  const state = NEED_READY.tarball && NEED_READY.manifest ? (NEED_READY.sg ? 'full' : 'no-sg') : 'no-artifact'
-  const expectTotal = 7
-  const expectSkipped = state === 'full' ? 0 : state === 'no-artifact' ? 4 : 1
+  // hand-written skip counts per host state, keyed by the readiness tuple
+  // (artifact, manifest, pinned sg, resolvable dsh) — a drift between a leg's declared
+  // needs and its realised skips shows up as a mismatch against this table.
+  const needKey = `${NEED_READY.tarball && NEED_READY.manifest ? 1 : 0}${NEED_READY.sg ? 1 : 0}${NEED_READY.dsh ? 1 : 0}`
+  const SKIP_TABLE: Record<string, number> = { '111': 0, '101': 1, '110': 1, '100': 2, '011': 10, '001': 10, '010': 10, '000': 10 }
+  const state = needKey === '111' ? 'full' : needKey === '101' ? 'no-sg' : needKey === '110' ? 'no-dsh' : needKey === '100' ? 'no-sg+no-dsh' : 'no-artifact'
+  const expectTotal = 14
+  const expectSkipped = SKIP_TABLE[needKey] as number
   expect(LEG_NEEDS.size, 'the hand-written leg count').toBe(expectTotal)
   if (SEEN_LEGS.size === expectTotal) {
     expect(SKIP_LOG.size, `skips in state «${state}» must equal the hand-written row`).toBe(expectSkipped)
@@ -399,18 +728,31 @@ t7('every leg registers through t7 and the skip table matches the hand-written t
 afterAll(() => {
   // SKIP_LOG is only complete once every leg has run, so the registration line is built
   // here — a beforeAll version always reported "0 of N" and went red on a degraded host.
-  const state = NEED_READY.tarball && NEED_READY.manifest ? (NEED_READY.sg ? 'full' : 'no-sg') : 'no-artifact'
-  const expectTotal = 7
-  const expectSkipped = state === 'full' ? 0 : state === 'no-artifact' ? 4 : 1
+  // hand-written skip counts per host state, keyed by the readiness tuple
+  // (artifact, manifest, pinned sg, resolvable dsh) — a drift between a leg's declared
+  // needs and its realised skips shows up as a mismatch against this table.
+  const needKey = `${NEED_READY.tarball && NEED_READY.manifest ? 1 : 0}${NEED_READY.sg ? 1 : 0}${NEED_READY.dsh ? 1 : 0}`
+  const SKIP_TABLE: Record<string, number> = { '111': 0, '101': 1, '110': 1, '100': 2, '011': 10, '001': 10, '010': 10, '000': 10 }
+  const state = needKey === '111' ? 'full' : needKey === '101' ? 'no-sg' : needKey === '110' ? 'no-dsh' : needKey === '100' ? 'no-sg+no-dsh' : 'no-artifact'
+  const expectTotal = 14
+  const expectSkipped = SKIP_TABLE[needKey] as number
   const complete = SEEN_LEGS.size === expectTotal
   if (complete) expect(SKIP_LOG.size, `realised skips in state «${state}» must match the hand-written table`).toBe(expectSkipped)
   const note = `${complete ? '' : '[FILTERED-RUN] '}${SKIP_LOG.size === 0
     ? `0 of ${expectTotal} legs skipped`
     : `SKIPPED ${SKIP_LOG.size} of ${expectTotal} legs`}`
   const noteTail = SKIP_LOG.size === 0
-    ? ` — artifact, manifest and the provisioned pinned sg are all present`
-    : ` — missing: ${state === 'no-artifact' ? 'the release artifact/manifest (.omo/dist is gitignored)' : 'the provisioned pinned sg (~/.omo/runtime/ast-grep/<slug>/sg)'}. Un-skippable legs that still ran: ${expectTotal - SKIP_LOG.size}.`
-  const noteLine = `[p7t8][SKIP-REGISTERED] ${note}${noteTail}`
+    ? complete
+      ? ` — artifact, manifest and the provisioned pinned sg are all present`
+      // a filtered run never saw the legs whose needs were missing, so it must NOT claim
+      // "all present": report only what was seen.
+      : ` — filtered run: skip accounting is not auditable (legs seen ${SEEN_LEGS.size}/${expectTotal})`
+    : ` — missing: ${[
+        ...(NEED_READY.tarball && NEED_READY.manifest ? [] : ['the release artifact/manifest (.omo/dist is gitignored)']),
+        ...(NEED_READY.sg ? [] : ['the provisioned pinned sg (~/.omo/runtime/ast-grep/<slug>/sg)']),
+        ...(NEED_READY.dsh ? [] : ['a resolvable dsh on PATH (the boot leg needs the real binary)']),
+      ].join('; ')}. Un-skippable legs that still ran: ${expectTotal - SKIP_LOG.size}.`
+  const noteLine = `[p7t8][SKIP-REGISTERED] ${note}${noteTail} · provision=${PROVISION_OUTCOME}`
   void note
   // gated on a COMPLETE run: a `-t` filtered run in a degraded host legitimately sees a
   // subset of legs, and demanding the full skip wording there would be a false red

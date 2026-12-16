@@ -37,7 +37,7 @@
 | P7-T5 | SSRF DNS rebinding 终态 | [x] | 同址核心+provider+统一默认（仲裁 B′）；私网零到达；7 项评审发现闭环；47/47 e2e 三次独立全绿；见 T5 证据栏 |
 | P7-T6 | 生产 release artifact、构建器与候选准备基础 | [x] | 构建器+候选验证+prepare/publish 双 APPROVE；干净环境 boot 健康；zod/dsh.bundle 取舍裁定保留现状；见 T6 证据栏 |
 | P7-T7 | 完整插件安装器与迁移/回滚 | [x] | 批1–批7+结构收尾双 APPROVE（47 例三态，工件 d9455d71…）；见 T7 证据栏 |
-| P7-T8 | 安装根独立化及 LSP/ast-grep 可运行性 | [~] | 批1 双 APPROVE（两 cwd 矩阵+缺席三腿+doctor 三层）；请求级腿/provision 下载/四链接校验=批2；见 T8 证据栏 |
+| P7-T8 | 安装根独立化及 LSP/ast-grep 可运行性 | [~] | 批1+批2–5 双 APPROVE（14 腿四态+真 provision 下载+L2 链接 fail-closed）；删 sg 同形腿/双 cwd 请求矩阵归 T9；见 T8 证据栏 |
 | P7-T9 | 工件隔离的完整 fresh-install 驱动与 bundle/升级负例 | [ ] | 待填 |
 | P7-T10 | fallback/retry 裁定与必要实现 | [ ] | 待填 |
 | P7-T11 | 视觉/S-30/图片预算与 prompt 成本 | [ ] | 待填 |
@@ -346,7 +346,9 @@
 - **doctor 三层**：lsp-runtime 新 check+core 纯函数（readLspRowFacts/expandPatchRows/unwrapJsScalar/analyzeLspRuntimeLayers+身份守卫防重复下钻）；L3=warn 不 fail 裁定依据（fail 会让 shape-gate 两条腿把健康安装判红）；--help 6-check 单清单；双通道=人类 message 有界摘要（前 8 id+计数+指向 --json）+--json 全清单（安装根 42/repo 43 读数分语境钉在腿内）。
 - **评审链**（4 轮）：tester PASS（1 潜在 MINOR：leg7 降级宿主假红）→R1 3 MAJOR（L3 枚举漏 11 引号键+0 解析静默 pass；hint 正则 \s 折叠 31/31 落空=假绿；issues 仅 --json 可见与报告矛盾）/R2 3 项（hint 实锤+leg7 时序+--help）→批2 修复→R1 1 MAJOR（宿主硬假设：装 TS LS 的开发机假红）+R2 3 MINOR→批3（onPath/notOnPath 条件化+parsed==keys 宿主无关脊骨+假 TS/deno server 在 PATH 仍 7 passed）→终确认 R1 APPROVE（1 非阻塞 M1：filtered+no-sg 组合）+R2 1 行勘误→批4（语境分列+M1 complete 门控）→双 APPROVE。评审2号链 minimax-cn 节点0 一次乱码输出失败（如实登记）。
 - **如实登记**：builder 批1 自伤事故（doctor-lite.mjs 被自身 python 切片写坏）经 tester+双评审独立核验无损还原（+3,985B、函数各 1、node --check）；矩阵脚本 & 后台化致 12 个进程残留已改 exec timeout 并清零；批4 清理误删一个非本批 /tmp 目录（p7t8-r2-emptyhome，如实登记）。
-- **未决（批2/T9 承接）**：missing_dependency 请求级端到端腿；真 provision 下载（pinned 已在场未实跑下载）；L2 未校验四 node_modules 链接指向；boot-marker 腿（产品根真 boot+[lsp-mcp]）；安装根语境的 missing_dependency 读回已有（42 条），完整两 cwd 请求级矩阵归 T9。
+- **批2–批5（双 APPROVE，face 7→14 腿）**：请求级端到端腿（真 MCP 客户端帧协议 byte-length 切帧+latin1；missing_dependency 响应=T2 形态原文+机读六字段逐钉+decisions 沙箱 env 钉定防真实 ~/.codex 泄入（前后 sha 9d5bc7dd… 双列）+decline 后切 "user previously declined"）；真 provision 下载实跑（pinned 0.43.0+归档 sha 校验+坏 sha 对照 bad_checksum+无 .partial）；L2 四链接三判据（MISSING/DANGLING/OUTSIDE）+**布局判定改 patch 事实**（lspProfileLayoutExpected：行名 4/4+profile 形制——修复整目录删除⇒"非 profile 布局"warn 全绿的 fail-open 洞，变异红）+plain-dir 分流具名（修复两处 builder 自身同源缺陷如实登记）；boot-marker 套件腿（close 挣得+SIGKILL 兜底+孤儿 ps 断言）；44 条勘误三处（repo 语境=42 L3+1 L2+1 links warn）；~/.codex 前后 sha 双列+provision 分支标注（downloaded/not-run/blocked-network）。
+- **未决（批3/T9 承接，R1/R2 复核一致）**：安装根语境删 sg 同形腿；请求级两 cwd 矩阵+现代 _meta.cwd 形态；provision blocked-network 分支未见证；SKIP_TABLE 110/100 声明未见证（登记诚实）。T8 完成判定③"任意 cwd+缺失依赖"请求级单锚已证、双 cwd 矩阵按 §6 LSP-4/LSP-5 归 T9。
+- **门（批5）**：face 14 腿四态 0 failed+变异红；doctor58；artifact47；decl75；scripts64；omo-lsp 23；sg-provision 11；static 44；typecheck=0。
 - **门**：face7 四态 0 failed（full 7/7、假 server 在 PATH 7/7、无 sg 6+1、无工件 3+4、filtered+降级 0 failed）+两变异红；doctor58 58/58；artifact47 47/47；declaration 75/75；scripts64 64/64；static 44/44；typecheck=0。
 
 **依赖**：P7-T7。**量级**：2–3 天。

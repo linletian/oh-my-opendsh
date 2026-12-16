@@ -64,6 +64,11 @@
 //                      boot-B shape); L3 which language servers are actually
 //                      resolvable on PATH, named one by one with the ENGINE's own
 //                      install hint. No boot, no spawn: rows + filesystem + PATH.
+//                      Layer 2 ALSO verifies the four @oh-my-opendsh plugin links that sit
+//                      next to the profile patch: MISSING / DANGLING / pointing OUTSIDE the
+//                      anchored root each get their own named problem and turn L2 red; a
+//                      layout without that link dir (a repo cordis.yml) is reported as
+//                      unverifiable, never guessed.
 //                      L3 degrades to WARN (the product answers missing_dependency
 //                      per request), and a table it cannot fully parse is reported
 //                      as a blind probe instead of a pass.
@@ -81,9 +86,9 @@
 // Exit code: 1 iff any check reported FAIL (warn/skip do not affect it).
 
 import { execFile } from 'node:child_process'
-import { accessSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs'
+import { accessSync, constants, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { delimiter, dirname, join, resolve } from 'node:path'
+import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import {
@@ -108,7 +113,7 @@ import {
   shapeCensusProblems,
   shapeCensusSummary,
   staticRuntimeShape,
-  readLspRowFacts, analyzeLspRuntimeLayers,
+  readLspRowFacts, analyzeLspRuntimeLayers, LSP_PLUGIN_LINKS, lspProfileLayoutExpected,
 } from './doctor-lite-core.ts'
 
 const execFileAsync = promisify(execFile)
@@ -1222,6 +1227,59 @@ async function checkLspRuntime(cordisPath) {
   } else {
     servers.push({ id: '(server definitions unreadable)', bin: defFile, available: false, hint: `no server-definitions.ts at ${defFile} — the LSP engine in this root is incomplete; re-install the artifact` })
   }
+  // The four @oh-my-opendsh plugin links live NEXT TO the profile patch. MISSING (no
+  // entry) and DANGLING (entry, dead target) are different facts and get different
+  // wording; a link that resolves but lands outside the root the omo-lsp row anchors is
+  // drift — the rows and the links disagree about which root is live.
+  const linksDir = join(dirname(cordisPath), 'node_modules', '@oh-my-opendsh')
+  const linksDirPresent = (() => {
+    try { return statSync(linksDir).isDirectory() } catch { return false }
+  })()
+  // B2-01: the layout is decided from the PATCH (its file shape + the plugin row names it
+  // carries), never from whether the link directory happens to exist — deriving the layout
+  // from the very thing being checked is fail-open: deleting the whole directory would then
+  // read as "not a profile layout, cannot check" and stay green.
+  // the evidence is read from the patch TEXT (the parsed rows only carry part of the
+  // structure, and a name we cannot see must not silently flip the layout verdict)
+  const patchText = (() => { try { return readFileSync(cordisPath, 'utf8') } catch { return JSON.stringify(rows) } })()
+  const layout = lspProfileLayoutExpected(cordisPath, patchText)
+  const links = {
+    linksDir,
+    linksDirPresent,
+    profileLayout: layout.profileLayout,
+    layoutEvidence: layout.evidence,
+    links: LSP_PLUGIN_LINKS.map((name) => {
+      const linkPath = join(linksDir, name)
+      let target = null
+      let isSymbolicLink = false
+      let resolves = false
+      let exists = false
+      let probePath = linkPath
+      try {
+        const st = lstatSync(linkPath)
+        exists = true
+        isSymbolicLink = st.isSymbolicLink()
+        if (isSymbolicLink) {
+          target = readlinkSync(linkPath)
+          probePath = resolve(isAbsolute(target) ? target : join(linksDir, target))
+          resolves = existsSync(probePath)
+        } else {
+          // a plain directory/file sitting at the link path is a shape surprise, not a hole
+          resolves = true
+        }
+      } catch { /* nothing at the path at all: MISSING */ }
+      let real = null
+      try { real = realpathSync(probePath) } catch { real = null }
+      return {
+        name,
+        target,
+        isSymbolicLink,
+        exists,
+        resolves,
+        insideAnchor: real !== null && anchorRoot !== null && (real === anchorRoot || real.startsWith(`${anchorRoot}/`)),
+      }
+    }),
+  }
   const layers = analyzeLspRuntimeLayers({
     facts,
     entryPath,
@@ -1229,6 +1287,7 @@ async function checkLspRuntime(cordisPath) {
     repoRoot: REPO_ROOT,
     servers,
     serverKeyTotal,
+    links,
   })
   const order = { pass: 0, warn: 1, fail: 2 }
   const worst = layers.reduce((acc, l) => (order[l.status] > order[acc] ? l.status : acc), 'pass')
@@ -1239,6 +1298,13 @@ async function checkLspRuntime(cordisPath) {
   // so the message carries a bounded summary (first ids + the true count) and the full
   // list stays in the JSON channel. Two channels, one fact — the message never claims to
   // be exhaustive.
+  // the link verdict rides in the message too: a reader must be able to see WHY L2 is
+  // green/red without opening the JSON channel.
+  // keyed on the LAYOUT, not on the directory's own presence (that would hide the count
+  // exactly in the whole-directory-deleted case reviewers flagged as B2-01)
+  const linkSummary = links.profileLayout
+    ? ` · links=${links.links.filter((l) => l.target !== null && l.resolves && l.insideAnchor).length}/${LSP_PLUGIN_LINKS.length} in-anchor${links.links.some((l) => !l.isSymbolicLink && l.resolves) ? ' (+plain-dir)' : ''}`
+    : ' · links=n/a (the patch is not a profile layout: no mandatory node_modules/@oh-my-opendsh here)'
   const missingIds = servers.filter((x) => !x.available && !x.id.startsWith('(')).map((x) => x.id)
   const missingSummary = missingIds.length === 0
     ? ''
@@ -1248,7 +1314,7 @@ async function checkLspRuntime(cordisPath) {
     worst,
     // "L2 entry resolvable", NOT "L2 server 真启动": nothing in this check starts a server,
     // the layer only proves the row's launch data points at a file that exists in the root.
-    `L1 插件行在场 / L2 entry resolvable(入口可解析) / L3 语言服务器可用 → ${detail} · anchor=${anchorRoot} · entry=${entryPath ?? 'none'}  · servers=${servers.filter((s) => s.available).length} available / ${servers.length} parsed / ${serverKeyTotal} keys${missingSummary}`,
+    `L1 插件行在场 / L2 entry resolvable(入口可解析) / L3 语言服务器可用 → ${detail}${linkSummary} · anchor=${anchorRoot} · entry=${entryPath ?? 'none'}  · servers=${servers.filter((s) => s.available).length} available / ${servers.length} parsed / ${serverKeyTotal} keys${missingSummary}`,
     issues,
     { layers },
   )
@@ -1356,7 +1422,7 @@ function parseArgs(argv) {
         'doctor-lite: 6-check environment gate (PRD §8 L3; P7-T8 批1 adds lsp-runtime)\n'
         // the OLD five-check line is gone: it still advertised the pre-T8 surface and
         // contradicted the list above. Its exit-code sentence rides the current list.
-        + 'checks: dsh-version · cordis · cordis-plugins · llm-adapters · subagent-config · lsp-runtime (L1 插件行在场 / L2 entry resolvable / L3 语言服务器可用) — exit 1 iff any FAIL\n'
+        + 'checks: dsh-version · cordis · cordis-plugins · llm-adapters · subagent-config · lsp-runtime (L1 插件行在场 / L2 entry resolvable + 四条 @oh-my-opendsh 链接指向 / L3 语言服务器可用) — exit 1 iff any FAIL\n'
         + 'usage: node scripts/doctor-lite.mjs [--json] [--cordis <path>]\n'
         + '       OMO_DOCTOR_CORDIS_PATH=<path> overrides the cordis.yml location (env form)',
       )
