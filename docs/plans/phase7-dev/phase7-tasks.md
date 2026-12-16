@@ -4,7 +4,7 @@
 >
 > **用法**：这是**唯一**记录 Phase 7 进度的地方。每完成一项，勾选并填入真实证据（命令、退出码、关键输出和产物路径）。计划书定义最终交付范围，本清单定义执行顺序和完成判定。
 >
-> **状态**：✅ **已评审修订，6/17 完成（P7-T1/T2/T3/T5/T6/T7）+T4 主体收口进行中**。评审报告 8 项发现均已确认并回填本清单。`[ ]` = 未开始 · `[~]` = 进行中 · `[x]` = 完成（证据已填）· ~~删除线~~ = 经决策取消并记录理由。
+> **状态**：✅ **已评审修订，6/17 完成（P7-T1/T2/T3/T5/T6/T7）+T4/T8 主体收口进行中**。评审报告 8 项发现均已确认并回填本清单。`[ ]` = 未开始 · `[~]` = 进行中 · `[x]` = 完成（证据已填）· ~~删除线~~ = 经决策取消并记录理由。
 >
 > **编号**：`P7-T<n>`。工作包归属见计划书 §6；证据默认归档到 `.omo/evidence/p7t<n>/`，真实模型总证据归档到 `.omo/evidence/p7-l2/`。
 >
@@ -37,7 +37,7 @@
 | P7-T5 | SSRF DNS rebinding 终态 | [x] | 同址核心+provider+统一默认（仲裁 B′）；私网零到达；7 项评审发现闭环；47/47 e2e 三次独立全绿；见 T5 证据栏 |
 | P7-T6 | 生产 release artifact、构建器与候选准备基础 | [x] | 构建器+候选验证+prepare/publish 双 APPROVE；干净环境 boot 健康；zod/dsh.bundle 取舍裁定保留现状；见 T6 证据栏 |
 | P7-T7 | 完整插件安装器与迁移/回滚 | [x] | 批1–批7+结构收尾双 APPROVE（47 例三态，工件 d9455d71…）；见 T7 证据栏 |
-| P7-T8 | 安装根独立化及 LSP/ast-grep 可运行性 | [ ] | 待填 |
+| P7-T8 | 安装根独立化及 LSP/ast-grep 可运行性 | [~] | 批1 双 APPROVE（两 cwd 矩阵+缺席三腿+doctor 三层）；请求级腿/provision 下载/四链接校验=批2；见 T8 证据栏 |
 | P7-T9 | 工件隔离的完整 fresh-install 驱动与 bundle/升级负例 | [ ] | 待填 |
 | P7-T10 | fallback/retry 裁定与必要实现 | [ ] | 待填 |
 | P7-T11 | 视觉/S-30/图片预算与 prompt 成本 | [ ] | 待填 |
@@ -319,7 +319,7 @@
 
 ---
 
-### [ ] P7-T8 — 安装根独立化及 LSP/ast-grep 可运行性
+### [~] P7-T8 — 安装根独立化及 LSP/ast-grep 可运行性
 
 **产出**
 
@@ -340,7 +340,14 @@
 - 删除 LSP 入口或 `sg` 后得到具名失败，不再静默缺工具；
 - 任意 cwd、重启和缺失依赖三类证据齐全。
 
-**证据栏**：待填（cwd 矩阵、进程/工具日志、真实检索结果、负例）。
+**证据栏**（2026-12-16 批1 进行中 `[~]`；双 APPROVE 于批4 收口后）：
+- **路径机制结论**：T7-2 cwd 钉定已足够——安装根语境 compose 行=相对 args+`cwd: !!js '"<产品根>"'` 绝对字面量 ⇒ 相对 args 由子进程 cwd 解析、锚在安装根；零安装器/工件改动（工件 sha d9455d71… 不变）。两 cwd×重启矩阵（raw：cwdA/cwdB 各 2 启=ready+四插件 loaded+[lsp-mcp]+零 MODULE_NOT_FOUND）+负对照去钉⇒rc=1+ERR_MODULE_NOT_FOUND（承重证明）。
+- **缺席三腿具名**：入口缺席⇒L2 fail+点名路径+"re-run the installer"+failOnStartupError:false 警示；cwd 退化 process.cwd()⇒L2 warn（repo cordis 实落此支）；语言服务器缺席⇒L3 逐 id 具名（安装根语境 issues=42 条全 L3；引擎 LSP_INSTALL_HINTS 原文在册，兜底句禁现）；sg 缺席留 omo-hooks 供给层（P6-T9 语义）。
+- **doctor 三层**：lsp-runtime 新 check+core 纯函数（readLspRowFacts/expandPatchRows/unwrapJsScalar/analyzeLspRuntimeLayers+身份守卫防重复下钻）；L3=warn 不 fail 裁定依据（fail 会让 shape-gate 两条腿把健康安装判红）；--help 6-check 单清单；双通道=人类 message 有界摘要（前 8 id+计数+指向 --json）+--json 全清单（安装根 42/repo 43 读数分语境钉在腿内）。
+- **评审链**（4 轮）：tester PASS（1 潜在 MINOR：leg7 降级宿主假红）→R1 3 MAJOR（L3 枚举漏 11 引号键+0 解析静默 pass；hint 正则 \s 折叠 31/31 落空=假绿；issues 仅 --json 可见与报告矛盾）/R2 3 项（hint 实锤+leg7 时序+--help）→批2 修复→R1 1 MAJOR（宿主硬假设：装 TS LS 的开发机假红）+R2 3 MINOR→批3（onPath/notOnPath 条件化+parsed==keys 宿主无关脊骨+假 TS/deno server 在 PATH 仍 7 passed）→终确认 R1 APPROVE（1 非阻塞 M1：filtered+no-sg 组合）+R2 1 行勘误→批4（语境分列+M1 complete 门控）→双 APPROVE。评审2号链 minimax-cn 节点0 一次乱码输出失败（如实登记）。
+- **如实登记**：builder 批1 自伤事故（doctor-lite.mjs 被自身 python 切片写坏）经 tester+双评审独立核验无损还原（+3,985B、函数各 1、node --check）；矩阵脚本 & 后台化致 12 个进程残留已改 exec timeout 并清零；批4 清理误删一个非本批 /tmp 目录（p7t8-r2-emptyhome，如实登记）。
+- **未决（批2/T9 承接）**：missing_dependency 请求级端到端腿；真 provision 下载（pinned 已在场未实跑下载）；L2 未校验四 node_modules 链接指向；boot-marker 腿（产品根真 boot+[lsp-mcp]）；安装根语境的 missing_dependency 读回已有（42 条），完整两 cwd 请求级矩阵归 T9。
+- **门**：face7 四态 0 failed（full 7/7、假 server 在 PATH 7/7、无 sg 6+1、无工件 3+4、filtered+降级 0 failed）+两变异红；doctor58 58/58；artifact47 47/47；declaration 75/75；scripts64 64/64；static 44/44；typecheck=0。
 
 **依赖**：P7-T7。**量级**：2–3 天。
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// scripts/doctor-lite.mjs — T21 (PRD §8 L3): a 5-check environment gate for the
+// scripts/doctor-lite.mjs — T21 (PRD §8 L3): a 6-check environment gate for the
 // oh-my-opendsh MVP. Reference pattern: OMO doctor (feasibility report §14.6,
 // docs/feasibility-report_zh-CN.md:1522-1557) — every check returns
 // { status: "pass"|"fail"|"warn"|"skip", message, issues[] }, `skip` is a
@@ -7,7 +7,7 @@
 // reason, never faked into pass/fail), `--json` emits a single machine-readable
 // object, and any fail exits 1 — so doctor-lite doubles as a CI gate.
 //
-// The five checks (PRD §8 L3; 2b added by P3-T3):
+// The six checks (PRD §8 L3; 2b added by P3-T3; 6. lsp-runtime added by P7-T8 批1):
 //   1. dsh-version     `dsh --version` exists and is the pinned 0.2.x
 //                      (decision D7, minor flipped 1→2 by the D17 cutover,
 //                      P4.5-T12b) — fail if missing or outside 0.2.x,
@@ -56,6 +56,17 @@
 //                      shipped because schema legality was the ONLY gate
 //                      (docs/dsh-0.1.5-rc.1-review.md §6). Imports impossible
 //                      → skip with reason, not fail.
+//   6. lsp-runtime     three layers, kept apart on purpose (P7-T8 批1): L1 the
+//                      omo-lsp plugin row is PRESENT in the profile; L2 the row's
+//                      own launch data resolves — its entry script exists and its
+//                      cwd scalar anchors the install root rather than the
+//                      invoker's cwd (a `process.cwd()` scalar is a WARN, the T6
+//                      boot-B shape); L3 which language servers are actually
+//                      resolvable on PATH, named one by one with the ENGINE's own
+//                      install hint. No boot, no spawn: rows + filesystem + PATH.
+//                      L3 degrades to WARN (the product answers missing_dependency
+//                      per request), and a table it cannot fully parse is reported
+//                      as a blind probe instead of a pass.
 //
 // Zero npm dependencies of its own: the only external modules are read-only
 // imports from the installed dsh (checks 2, 2b and 4). No boot anywhere: checks
@@ -70,9 +81,9 @@
 // Exit code: 1 iff any check reported FAIL (warn/skip do not affect it).
 
 import { execFile } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { accessSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { delimiter, dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import {
@@ -97,6 +108,7 @@ import {
   shapeCensusProblems,
   shapeCensusSummary,
   staticRuntimeShape,
+  readLspRowFacts, analyzeLspRuntimeLayers,
 } from './doctor-lite-core.ts'
 
 const execFileAsync = promisify(execFile)
@@ -1158,8 +1170,138 @@ async function checkSubagentConfig(check1) {
   }
 }
 
+// ── check 6: the LSP runtime face in three layers (P7-T8 批1, 安装根独立化) ────
+
 /**
- * Runs the five checks in order (3 and 4 depend on 1's cascade state; 2b reads
+ * Layer 1 = the omo-lsp plugin row is in the composition. Layer 2 = the row's own
+ * launch data (cwd scalar + relative args) resolves to an entry script that EXISTS
+ * and does it WITHOUT borrowing the checkout this doctor happens to run from. Layer
+ * 3 = the language servers that started server would spawn are resolvable.
+ * The three are reported SEPARATELY: a green layer 1 says nothing about 2, and a
+ * green 2 says nothing about 3 (failOnStartupError:false means a dead child never
+ * fails the boot, so this is the only channel that can say WHY nothing answers).
+ * No boot, no spawn: rows + filesystem + PATH only.
+ */
+async function checkLspRuntime(cordisPath) {
+  let rows = []
+  try {
+    rows = await loadYamlDialect(cordisPath)
+  } catch {
+    return check('lsp-runtime', 'skip', 'cannot read patch rows — layer 1/2/3 not evaluated')
+  }
+  const facts = readLspRowFacts(Array.isArray(rows) ? rows : [])
+  const entry = facts.args[0] ?? null
+  // The row carries its own anchor, so the install root is NEVER assumed from here:
+  // an absolute quoted cwd scalar ⇒ the product root; the dev form ⇒ this checkout.
+  const anchorRoot = facts.productRoot ?? REPO_ROOT
+  const entryPath = entry === null ? null : (entry.startsWith('/') ? entry : join(anchorRoot, entry))
+  const defFile = join(anchorRoot, facts.productRoot ? 'plugins/vendor/lsp-core/src/lsp/server-definitions.ts' : 'patches/omo-dsh/vendor/lsp-core/src/lsp/server-definitions.ts')
+  const servers = []
+  let serverKeyTotal = 0
+  if (existsSync(defFile)) {
+    const text = readFileSync(defFile, 'utf8')
+    const block = lspServerBlock(text)
+    if (block !== null) {
+      // BOTH key forms count and both must parse: the table mixes bare keys (typescript,
+      // deno) with quoted ones ("ruby-lsp", "bash-ls", "yaml-ls" …). A key pattern that
+      // accepts only bare identifiers silently drops 11 of 42 servers, and those 11 can
+      // then never be reported absent — the face stays green while it is blind.
+      const keyRe = /(?:^|[,{])\s*(?:"([^"]+)"|([A-Za-z][\w-]*))\s*:\s*\{/gm
+      let km
+      while ((km = keyRe.exec(block)) !== null) serverKeyTotal += 1
+      const hints = lspInstallHints(text)
+      const entryRe = /(?:^|[,{])\s*(?:"([^"]+)"|([A-Za-z][\w-]*))\s*:\s*\{[\s\S]{0,240}?command:\s*\[\s*"([^"]+)"/gm
+      let m
+      while ((m = entryRe.exec(block)) !== null) {
+        const id = m[1] ?? m[2]
+        servers.push({ id, bin: m[3], available: whichOnPath(m[3]) !== null, hint: hints.get(id) ?? `install the '${id}' language server so its command resolves on PATH` })
+      }
+    } else {
+      servers.push({ id: '(server definitions unreadable)', bin: defFile, available: false, hint: `no BUILTIN_SERVERS table at ${defFile} — the LSP engine in this root is incomplete; re-install the artifact` })
+    }
+  } else {
+    servers.push({ id: '(server definitions unreadable)', bin: defFile, available: false, hint: `no server-definitions.ts at ${defFile} — the LSP engine in this root is incomplete; re-install the artifact` })
+  }
+  const layers = analyzeLspRuntimeLayers({
+    facts,
+    entryPath,
+    entryExists: entryPath !== null && existsSync(entryPath),
+    repoRoot: REPO_ROOT,
+    servers,
+    serverKeyTotal,
+  })
+  const order = { pass: 0, warn: 1, fail: 2 }
+  const worst = layers.reduce((acc, l) => (order[l.status] > order[acc] ? l.status : acc), 'pass')
+  const issues = layers.flatMap((l) => [...l.problems])
+  const detail = layers.map((l) => `L${l.layer} ${l.name}=${l.status}`).join(' · ')
+  // R1-R4: the HUMAN report prints each check's message, and issues[] only reach a reader
+  // through --json. A 42-item issue array therefore stays invisible in the default output,
+  // so the message carries a bounded summary (first ids + the true count) and the full
+  // list stays in the JSON channel. Two channels, one fact — the message never claims to
+  // be exhaustive.
+  const missingIds = servers.filter((x) => !x.available && !x.id.startsWith('(')).map((x) => x.id)
+  const missingSummary = missingIds.length === 0
+    ? ''
+    : ` · L3 缺席 ${missingIds.length} 个: ${missingIds.slice(0, 8).join(', ')}${missingIds.length > 8 ? ` …（共 ${missingIds.length} 个，全清单见 --json 的 issues 数组）` : ''}`
+  return check(
+    'lsp-runtime',
+    worst,
+    // "L2 entry resolvable", NOT "L2 server 真启动": nothing in this check starts a server,
+    // the layer only proves the row's launch data points at a file that exists in the root.
+    `L1 插件行在场 / L2 entry resolvable(入口可解析) / L3 语言服务器可用 → ${detail} · anchor=${anchorRoot} · entry=${entryPath ?? 'none'}  · servers=${servers.filter((s) => s.available).length} available / ${servers.length} parsed / ${serverKeyTotal} keys${missingSummary}`,
+    issues,
+    { layers },
+  )
+}
+
+/** `which` over the ambient PATH (same order discipline as the sg resolver: first hit wins). */
+function whichOnPath(bin) {
+  if (bin.includes('/')) return existsSync(bin) ? bin : null
+  for (const dir of (process.env.PATH ?? '').split(delimiter)) {
+    if (!dir) continue
+    const candidate = join(dir, bin)
+    try {
+      accessSync(candidate, constants.X_OK)
+      if (statSync(candidate).isFile()) return candidate
+    } catch { /* not here */ }
+  }
+  return null
+}
+
+/**
+ * The engine's own install hints, parsed from `LSP_INSTALL_HINTS` in the same file and
+ * built from REGEX LITERALS on purpose: an earlier version interpolated `\s` into a
+ * template string, JS collapsed the escape to a bare `s`, every lookup fell through to
+ * the generic sentence, and 31/31 servers "named" a hint the engine never wrote — a
+ * green face that proved nothing. Both key forms are accepted, exactly like the table:
+ * bare (`typescript:`) and quoted (`"kotlin-ls":`). A value split across lines with `+`
+ * yields its first chunk, which is still the engine's own wording.
+ */
+function lspInstallHints(text) {
+  const hints = new Map()
+  const at = text.indexOf('LSP_INSTALL_HINTS')
+  if (at === -1) return hints
+  const block = /LSP_INSTALL_HINTS[^{]*\{([\s\S]*?)\n\}/.exec(text.slice(at))
+  if (block === null) return hints
+  const re = /(?:^|[,{])\s*(?:"([^"]+)"|([A-Za-z][\w-]*))\s*:\s*(?:"((?:[^"\\]|\\.)*)"|`((?:[^`\\]|\\.)*)`)/gm
+  let m
+  while ((m = re.exec(block[1])) !== null) {
+    const value = m[3] ?? m[4]
+    if (value !== undefined) hints.set(m[1] ?? m[2], value)
+  }
+  return hints
+}
+
+/** The body of the engine's `BUILTIN_SERVERS` table, or null when it is absent. */
+function lspServerBlock(text) {
+  const at = text.indexOf('BUILTIN_SERVERS')
+  if (at === -1) return null
+  const block = /BUILTIN_SERVERS[^{]*\{([\s\S]*?)\n\}/.exec(text.slice(at))
+  return block === null ? null : block[1]
+}
+
+/**
+ * Runs the six checks in order (3 and 4 depend on 1's cascade state; 2b reads
  * the same file 2 parsed). Returns { checks: [{name, status, message, issues}],
  * pass } where `pass` is false iff any check reported FAIL. Never throws:
  * unexpected errors are folded into a final fail check so the doctor never
@@ -1175,6 +1317,7 @@ export async function runDoctor(cordisPath) {
     results.push(await checkCordisPlugins(cordisPath, c1, c2))
     results.push(await checkLlmAdapters(cordisPath, c1))
     results.push(await checkSubagentConfig(c1))
+    results.push(await checkLspRuntime(cordisPath))
   } catch (error) {
     results.push(check(
       'doctor-lite',
@@ -1210,10 +1353,12 @@ function parseArgs(argv) {
     else if (arg === '--cordis') cordisPath = argv[++i]
     else if (arg === '-h' || arg === '--help') {
       console.log(
-        'doctor-lite: 5-check environment gate (PRD §8 L3)\n'
+        'doctor-lite: 6-check environment gate (PRD §8 L3; P7-T8 批1 adds lsp-runtime)\n'
+        // the OLD five-check line is gone: it still advertised the pre-T8 surface and
+        // contradicted the list above. Its exit-code sentence rides the current list.
+        + 'checks: dsh-version · cordis · cordis-plugins · llm-adapters · subagent-config · lsp-runtime (L1 插件行在场 / L2 entry resolvable / L3 语言服务器可用) — exit 1 iff any FAIL\n'
         + 'usage: node scripts/doctor-lite.mjs [--json] [--cordis <path>]\n'
-        + '       OMO_DOCTOR_CORDIS_PATH=<path> overrides the cordis.yml location (env form)\n'
-        + 'checks: dsh-version, cordis, cordis-plugins, llm-adapters, subagent-config — exit 1 iff any FAIL',
+        + '       OMO_DOCTOR_CORDIS_PATH=<path> overrides the cordis.yml location (env form)',
       )
       process.exit(0)
     }

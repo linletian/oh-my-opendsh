@@ -423,11 +423,18 @@ export function collectInsertRowIds(rows: unknown[]): string[] {
  * Collects every row with the given id, descending through group `config`
  * lists (the delegation group nests its tool rows in `config`).
  */
-export function findRowsById(rows: unknown[], id: string): Array<Record<string, unknown>> {
+export function findRowsById(rows: readonly unknown[], id: string): Array<Record<string, unknown>> {
   const found: Array<Record<string, unknown>> = []
-  const walk = (list: unknown[]): void => {
+  const seen = new Set<unknown>()
+  const walk = (list: readonly unknown[]): void => {
     for (const row of list) {
       if (!isMappingRow(row)) continue
+      // identity guard: a row can be reachable twice — directly in the list AND through a
+      // container row's `config` array (the preset form), or when the caller hands over an
+      // already-expanded list. Counting it twice makes one row look like two, and the
+      // layer verdicts then disagree with the row face.
+      if (seen.has(row)) continue
+      seen.add(row)
       if (row.id === id) found.push(row)
       if (Array.isArray(row.config)) walk(row.config)
     }
@@ -740,3 +747,214 @@ export function shapeCensusSummary(input: ShapeCensusInput): string {
   return `census rendered=${String(input.renderedRowIds.length)} childPresetMounted=${String(input.newFormMountedRowIds.length)} delegationRows=${String(input.delegationRowIds.length)}`
 }
 
+
+// ─────────────────────────────────────────────────────────────────────────────
+// P7-T8 批1 · LSP 运行面「三层区分」(安装根独立化第一段)
+//
+// WHY THREE LAYERS AND NOT ONE BOOLEAN
+// The omo-lsp row can be *in the composition* (layer 1), and the composition can
+// be *correct*, and the child can still never start (layer 2: the entry script is
+// gone or the row's `cwd` scalar still says `process.cwd()`, i.e. the row only
+// resolves while somebody happens to stand inside a repo checkout), and even a
+// started server can be *useless* (layer 3: no language server binary on PATH, so
+// every request answers `missing_dependency`). P6-T9 deliberately kept `ast-grep`
+// out of doctor-lite (it is not a composition row — see the block above
+// `EXPECTED_INSERT_ROW_IDS`), so this section covers ONLY the omo-lsp row and the
+// language servers THAT row's server would spawn. It never boots and never spawns:
+// every fact is read off the composed row + the filesystem + PATH, which is what
+// keeps it usable as an absence signal (a boot cannot report why it did not boot).
+//
+// THE PORTABILITY TEST IS THE POINT OF LAYER 2
+// `cwd: !!js process.cwd()` (the repo/dev form, cordis.yml:168) resolves the row's
+// RELATIVE args against the invoker's directory — that is exactly the T6 boot-B
+// failure (3× `Cannot find module` from a scratch cwd). The installer's artifact
+// face rewrites it to an absolute quoted literal (T7-2), and only that form is
+// install-root portable. A row in the dev form is therefore a WARN with a named
+// remedy, never a silent pass.
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** The one row this section inspects (P6-T4; the fifth insert row). */
+export const LSP_RUNTIME_ROW_ID = 'omo-lsp'
+
+/** The dev-form cwd scalar: resolves relative to the invoker's cwd, not the install root. */
+export const LSP_REPO_COUPLED_CWD = 'process.cwd()'
+
+export interface LspRowFacts {
+  readonly rowFound: boolean
+  readonly rowIds: readonly string[]
+  readonly serverName: string | null
+  /** every non-empty `args` entry, verbatim (the entry script is args[0]) */
+  readonly args: readonly string[]
+  /** raw `cwd` scalar text with the `!!js ` tag stripped, as composed */
+  readonly cwdScalar: string | null
+  /** set only when the cwd scalar is a QUOTED ABSOLUTE literal ⇒ a product root */
+  readonly productRoot: string | null
+  /** true ⇒ the row resolves its relative args from the invoker's cwd (repo-coupled) */
+  readonly repoCoupledCwd: boolean
+  readonly problems: string[]
+}
+
+/** Read the omo-lsp row's launch facts out of composed patch rows (never a boot). */
+export function readLspRowFacts(rows: readonly unknown[]): LspRowFacts {
+  const found = findRowsById(expandPatchRows(rows), LSP_RUNTIME_ROW_ID)
+  const problems: string[] = []
+  if (found.length === 0) {
+    return {
+      rowFound: false, rowIds: [], serverName: null, args: [], cwdScalar: null,
+      productRoot: null, repoCoupledCwd: false,
+      problems: [`no insert row with id '${LSP_RUNTIME_ROW_ID}' — the LSP surface is not mounted at all (the plugin row face, not the server face)`],
+    }
+  }
+  const row = found[0] as Record<string, unknown>
+  const cfg = (row.config ?? {}) as Record<string, unknown>
+  const args = Array.isArray(cfg.args) ? (cfg.args as unknown[]).map((a) => String(a)).filter((a) => a.length > 0) : []
+  const cwdRaw = unwrapJsScalar(cfg.cwd)
+  const serverName = unwrapJsScalar(cfg.serverName)
+  // a quoted absolute literal: `!!js '"/abs/root"'` / `"/abs/root"` (the installer's form)
+  let productRoot: string | null = null
+  if (cwdRaw !== null) {
+    const m = /^!!js\s*(['"])(\/[^'"]*)\1$/.exec(cwdRaw.trim()) ?? (/^(['"])(\/[^'"]*)\1$/.exec(cwdRaw.trim()))
+    if (m) productRoot = m[2]
+  }
+  const repoCoupledCwd = cwdRaw !== null && cwdRaw.includes(LSP_REPO_COUPLED_CWD)
+  if (args.length === 0) problems.push(`row '${LSP_RUNTIME_ROW_ID}' carries no args — there is no entry script to launch, so no marker line can ever appear`)
+  if (cwdRaw === null) problems.push(`row '${LSP_RUNTIME_ROW_ID}' carries no cwd — relative args would resolve from the harness cwd`)
+  if (productRoot === null && !repoCoupledCwd) problems.push(`row '${LSP_RUNTIME_ROW_ID}' cwd scalar «${cwdRaw}» is neither a quoted absolute product root nor the documented dev form — its relative args are not resolvable by inspection`)
+  return {
+    rowFound: true,
+    rowIds: found.map((r) => String((r as Record<string, unknown>).id)),
+    serverName, args, cwdScalar: cwdRaw, productRoot, repoCoupledCwd, problems,
+  }
+}
+
+/**
+ * Patch overlays wrap their rows: a top-level entry is `{ insert: [...] }`, and the
+ * plugin rows live INSIDE `insert` (cordis.yml:160 is two levels down). findRowsById
+ * descends `config` arrays (the in-row child rows) but not `insert`, so the row list
+ * is expanded here rather than teaching a shared helper about a second container.
+ */
+export function expandPatchRows(rows: readonly unknown[]): unknown[] {
+  const out: unknown[] = []
+  const seen = new Set<unknown>()
+  const walk = (list: readonly unknown[]): void => {
+    for (const row of list) {
+      // identity-dedupe: findRowsById descends `config` again, so an in-row child would
+      // otherwise be found twice (its id counted twice) once the list is expanded
+      if (seen.has(row)) continue
+      seen.add(row)
+      out.push(row)
+      if (isMappingRow(row)) {
+        if (Array.isArray(row.insert)) walk(row.insert)
+        if (Array.isArray(row.config)) walk(row.config)
+      }
+    }
+  }
+  walk(rows)
+  return out
+}
+
+/**
+ * The loader keeps a `!!js` scalar as `{ __jsExpr: '<source text>' }`; the row's
+ * launch facts are exactly that source text, so they must be unwrapped before any
+ * string test on them (String() would give «[object Object]» and every layer would
+ * silently report an unusable row).
+ */
+export function unwrapJsScalar(value: unknown): string | null {
+  if (value === undefined || value === null) return null
+  if (isMappingRow(value) && typeof value.__jsExpr === 'string') return value.__jsExpr
+  return String(value)
+}
+
+export interface LspRuntimeLayer {
+  readonly layer: 1 | 2 | 3
+  readonly name: string
+  readonly status: 'pass' | 'warn' | 'fail'
+  readonly detail: string
+  readonly problems: readonly string[]
+}
+
+/**
+ * The three-layer verdict. Inputs are facts the CALLER has already read (the
+ * composed row, an existsSync of the resolved entry, and a PATH probe per
+ * language-server command) so the classifier itself stays pure and testable.
+ */
+export function analyzeLspRuntimeLayers(opts: {
+  readonly facts: LspRowFacts
+  /** resolved entry script path (args[0] against the row's own product root, or against the repo in dev form) */
+  readonly entryPath: string | null
+  readonly entryExists: boolean
+  /** the checkout this doctor run is standing in — layer 2 flags an entry that ONLY exists there */
+  readonly repoRoot: string
+  readonly servers: readonly { id: string; bin: string; available: boolean; hint: string }[]
+  /** how many server keys the definition table actually carries (parsed < total ⇒ the probe is blind) */
+  readonly serverKeyTotal: number
+}): readonly LspRuntimeLayer[] {
+  const { facts } = opts
+  const layers: LspRuntimeLayer[] = []
+
+  layers.push({
+    layer: 1,
+    name: 'plugin row present',
+    status: facts.rowFound ? 'pass' : 'fail',
+    detail: facts.rowFound ? `row '${LSP_RUNTIME_ROW_ID}' present (serverName=${facts.serverName ?? '?'}, args=${facts.args.length})` : `row '${LSP_RUNTIME_ROW_ID}' absent`,
+    // a present row's launch problems are LAYER-2 problems; repeating them under L1
+    // would make one defect look like two
+    problems: facts.rowFound ? [] : facts.problems,
+  })
+
+  if (!facts.rowFound) {
+    layers.push({ layer: 2, name: 'server entry resolvable', status: 'fail', detail: 'not evaluated — no row to launch', problems: [`layer 2 cannot be evaluated while '${LSP_RUNTIME_ROW_ID}' is absent`] })
+    layers.push({ layer: 3, name: 'language server usable', status: 'warn', detail: 'not evaluated — the server never starts without layer 2', problems: [`layer 3 cannot be evaluated while the entry is unresolved`] })
+    return layers
+  }
+
+  // layer 2 — does the row's OWN launch data name a file that exists, and does it do
+  // so without borrowing the checkout the doctor happens to run from?
+  const p2: string[] = [...facts.problems]
+  let status2: 'pass' | 'warn' | 'fail' = 'pass'
+  let detail2: string
+  if (facts.args.length === 0) {
+    status2 = 'fail'
+    detail2 = 'no args to resolve'
+  } else if (!opts.entryExists || opts.entryPath === null) {
+    status2 = 'fail'
+    detail2 = `entry script MISSING at ${opts.entryPath ?? '(unresolvable: no product root and no repo fallback)'}`
+    p2.push(`the omo-lsp entry script named by the row does not exist at ${opts.entryPath ?? '(unresolvable)'} — re-run the installer for this install root (the artifact ships it at plugins/vendor/lsp-core/src/cli.ts); a row pointing at a deleted entry still composes and still boots green because failOnStartupError:false`)
+  } else if (facts.repoCoupledCwd) {
+    status2 = 'warn'
+    detail2 = `entry resolves ONLY from a checkout cwd: ${opts.entryPath} (cwd scalar is ${LSP_REPO_COUPLED_CWD})`
+    p2.push(`row '${LSP_RUNTIME_ROW_ID}' keeps cwd = ${LSP_REPO_COUPLED_CWD}: its relative args resolve against the invoker's directory, so from any other cwd the child dies with Cannot find module (T6 boot B, 3×). The artifact-installed form pins an ABSOLUTE product root; re-run the installer (OMO_INSTALL_ARTIFACT) instead of booting the repo row from elsewhere`)
+  } else if (opts.entryPath.startsWith(`${opts.repoRoot}/`)) {
+    status2 = 'warn'
+    detail2 = `entry lives inside the checkout: ${opts.entryPath}`
+    p2.push(`the entry resolved inside the checkout (${opts.repoRoot}) — the install root is not being used, so an install without this checkout would fail at this row`)
+  } else {
+    detail2 = `entry resolves inside the install root: ${opts.entryPath}`
+  }
+  layers.push({ layer: 2, name: 'server entry resolvable', status: status2, detail: detail2, problems: p2 })
+
+  // layer 3 — language servers the started server would spawn (PATH semantics).
+  const missing = opts.servers.filter((s) => !s.available)
+  const blind: string[] = []
+  if (opts.servers.length === 0) {
+    blind.push(`layer 3 parsed NO language-server definition (the table carries ${opts.serverKeyTotal} key(s)) — an unparsed table is a BLIND probe, not a healthy one; the parser and the definition table have drifted`)
+  } else if (opts.servers.length < opts.serverKeyTotal) {
+    blind.push(`layer 3 parsed ${opts.servers.length} of ${opts.serverKeyTotal} language-server definitions — quoted keys (e.g. "ruby-lsp", "bash-ls") were dropped, so their absence can never be reported`)
+  }
+  // LAYER 3 IS NEVER A FAIL, and that is a deliberate asymmetry with layer 2:
+  // a missing language-server binary is a DEGRADED surface the product already handles
+  // per request (missing_dependency, with the engine's own install hint), and a host is
+  // allowed to install the product without ever using a given language. Layer 1/2 failures
+  // are different: there the row itself cannot start, so nothing answers at all. Making
+  // layer 3 a fail would also make `doctor-lite` exit non-zero on a healthy install
+  // (measured: it broke doctor-lite-shape-gate's two legs that execFile the doctor and
+  // treat a non-zero exit as a crash).
+  layers.push({
+    layer: 3,
+    name: 'language server usable',
+    detail: `${opts.servers.length - missing.length}/${opts.servers.length} language-server command(s) resolvable on PATH (parsed ${opts.servers.length}/${opts.serverKeyTotal} definition keys)` + (missing.length > 0 ? ` — absent: ${missing.map((m) => m.id).join(', ')}` : ''),
+    status: blind.length > 0 || missing.length > 0 || layers[1].status === 'fail' ? 'warn' : 'pass',
+    problems: [...blind, ...missing.map((m) => `language server '${m.id}' is not resolvable on PATH (command '${m.bin}') — the LSP server starts but every request for that language answers missing_dependency: ${m.hint}`)],
+  })
+  return layers
+}
