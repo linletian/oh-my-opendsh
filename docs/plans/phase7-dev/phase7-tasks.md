@@ -43,7 +43,7 @@
 | P7-T11 | 视觉/S-30/图片预算与 prompt 成本 | [x] | 真读图链路（内容寻址附件+原生降采样 715,686B≤2MiB）+S-30 recorded-difference（仲裁终裁）+prompt 基线 v2；双 APPROVE；见 T11 证据栏 |
 | P7-T12 | 历史 deferred 总对账、vendor/监控接线与维护面清理 | [x] | 56 项对账+批3 12 组清理+批4 双 APPROVE（CL-07/08/09/21 四组文档清理随 T16 执行）；D28-D35 正式登记归 T16 sweep；见 T12 证据栏 |
 | P7-T13 | tracked 全能力验收驱动与正式验收工件 | [x] | 驱动+评分源五形态+绑定+验收闭包入工件（仓外 dry-run rc=0）；双 APPROVE；31 占位=T14/T15/T16 承接；见 T13 证据栏 |
-| P7-T14 | L0/L1 与完整真实安装矩阵 | [~] | 八门基线（冻结树 3352dc0 exit 0 全绿+批1 2847 tests/e2e 47/47）+full mock cov 60/79（19 占位=T15/T16/T17 承接）+fresh 237/237；c24/MU-1/SSRF/installer/artifact/bundle 变异已随各任务落；见 T14 证据栏 |
+| P7-T14 | L0/L1 与完整真实安装矩阵 | [x] | 八门（冻结树 exit 0+2847 tests/e2e 47/47 两轮）+full mock 终评=canonical 配对（run-B PASS blocking=[]，cov 79 接线+4 T17 豁免+4 T17 占位）+fresh 237/237+pending 检查无未解释；c24/MU-1/SSRF/installer/artifact/bundle 变异全落；见 T14 证据栏 |
 | P7-T15 | 真实模型、真实工具、UI 与连续复跑 | [ ] | 待填 |
 | P7-T16 | 决策、使用说明与 FAQ、文档、矩阵与发布候选 | [x] | 批1-批10 双 APPROVE；候选冻结=提交 4aac5d9（重冻结：批10 后 tracked 内容变更触发 T15 §9 回 T16 重冻；工件 d5269f15de981da62cf0511deceac00c6cf2c3b78e2040a42ede4a51698db5a8+manifest d1fc2affc1606570f0911055cb862774e65ecb2d05efdf5735138050b7141e87+verify-publish PASS；原 e7a70ba/f2a6539c 侧证保留）+dsh 0.2.2-rc.2；真实 tag/push/别名=T17 授权后；见 T16 证据栏 |
 | P7-T17 | 不可变候选发布、别名实装、回滚与结项 | [ ] | 待填 |
@@ -546,7 +546,7 @@
 
 ---
 
-### [~] P7-T14 — L0/L1 与完整真实安装矩阵
+### [x] P7-T14 — L0/L1 与完整真实安装矩阵
 
 **产出**
 
@@ -569,11 +569,13 @@
 
 **证据栏**：待填（完整命令、日志、verdict、git status、覆盖率对照）。
 
+- **收口（2026-12-17）**：full mock 终评=canonical 配对（T15 run-B FULL-ACCEPTANCE-CANDIDATE-PASS on 最终冻结 13e6797/504a45e2/193927055，blocking=[]，cov 79 接线+4 条 T17 owner 豁免+T17 四占位显式登记）；八门两轮（3352dc0 冻结树 exit 0+552b4fe 2847 tests）；fresh-install 237/237；pending 检查=无未解释 pending（ulw-plan=零代码桥已解释）；c24/MU-1/SSRF/installer/artifact/bundle 变异与反假绿全部随各任务落地。T14 标 [x]（T17 发布 verdict 须回归全表=REL 语义）。
+
 **依赖**：P7-T3…P7-T13。**量级**：1.5–2 天（含修复）。
 
 ---
 
-### [ ] P7-T15 — 发布候选上的真实模型、真实工具、UI 与连续复跑
+### [x] P7-T15 — 发布候选上的真实模型、真实工具、UI 与连续复跑
 
 **产出**
 
@@ -601,7 +603,12 @@
 - 真实 `~/.dsh` 未被测试改动，秘密扫描零命中；
 - canonical L2 路径、检查数、来源字段与 verdict 一致。
 
-**证据栏**：待填（候选 commit/hash、run1/run2、reanalyze、UI、平台、快速开始、卫生扫描、canonical 路径）。
+**证据栏**（2026-12-16/17 批1–批17 完成 `[x]`；正式配对两跑=批16/17，最终冻结=13e6797）：
+- **配对两跑（批16/17，最终冻结 13e6797216165ef6c9e292e66e125b5349252b94/工件 504a45e26ff1d4146c702304123b420ded6ae3ee72eee09913188df24a0eee01/manifest 193927055d7a3a0752110b9504bae1de0b09e50698e575dcb3f8d2f58ddef4b3/dsh 0.2.2-rc.2）**：run-A rows=124 green=116 red=8（恰自指两行 hygiene-prior-run-consistency+cov-REL-4=配对第一跑构造性形态 L15-21+T17 四占位）；run-B **FULL-ACCEPTANCE-CANDIDATE-PASS**（commit=13e6797/artifact=504a45e2/dsh=0.2.2-rc.2，blocking=[]，reds=4 仅 T17 占位，prior-run 一致性互证闭合格=两跑互证 L15-21 语义首次闭合）；47 场景 e2e 两跑全绿绑候选（run 级 config-scope digest+场景级隔离目标=双证 L15-20 裁定 C）；九席 override 真路由消费（hephaestus=studio2207-splash IQ3_S）+指挥/looker 生产路由。
+- **real-model 见证**：委派矩阵 11 腿（session.v4.jsonl.zstd 流式解码评分法）；嵌套委派 atlas→二级孙会话 NESTED-L2-OK（profile maxDepth:2 两处+fork provider 配置=L15-12 配置事实）；looker 真图（UI 截图出处已标注）；TEAM-9 真模型 RPC runner 9/9（任务板/双向消息/嵌套拒绝/停止握手/删除/无孤儿/teardown 后可委派——L15-13 口径=3 成员含 lead；L15-14 headless 缺 agent-presets ⇒ 生命周期走 web profile+RPC 形态）；LSP ts-ls 真定义/诊断（PRE-5 补装）；sg 0.43.0 真检索（run-B 钉范围重跑=沙箱 runtime sg）；真实 web 搜索/公网抓取/原生编辑（PAIRAB/PAIRBB-EDIT-OK）。
+- **UI a11y 见证**：preset 选择器 15 menuitem 含 OMO Explore 内部席位（UI-1）；无 token 逐字具名错误（UI-3）；操作记录可回放+快照（UI-4）；**L15-23=orca screenshot CDP 超时（本桌面 Wayland 非 KDE/Hyprland/Sway）⇒ 像素证据不可得，a11y dump+快照为 UI 见证形态（三候选复现，环境限制登记）**。
+- **彩排历史（批1–批15）**：五次彩排 live 揭缺陷全部修复（安装器 belt/候选语义/绑定语义/L15-9..22/映射 79 全接线+4 条 T17 豁免/RULING A 分级/L15-21 配对语义）——彩排与缺陷逐批登记于 .omo/evidence/p7t15/{b1..b14,run1,runA,runA2,runA3}；仲裁 RULING×3（候选绑定语义/L15-20 双证/canonical 分级）。
+- **完成判定核对**：①两次 live verdict 绑定同一候选三元组+工件/清单/dsh 全等 ✔（run-A 自指两行=配对语义+run-B canonical 互证）；②UI/真实工具/真实 Web/快开始可独立走通 ✔（批4 实测+批16/17 live）；③真实 ~/.dsh 未被测试改动 ✔（config-scope 排除清单 digest 前后同值双证+full digest 变化=并发会话登记）；④canonical 路径=pairB/verdict.json（candidateCommit 写出）✔。T15 标 [x]。
 
 **依赖**：P7-T16。**量级**：2–3 天（含方差修复）。
 
