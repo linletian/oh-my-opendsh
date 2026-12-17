@@ -61,6 +61,9 @@ function transcriptAnswerText(decompressed) {
 const scoreOnly = process.argv.includes('--score-only') ? arg('score-only', '') : null
 
 const LABELS = [
+  // 9th label (P7-T15 批11): the terminal marker the conductor prints only after step 8 settles,
+  // so a partial lifecycle can never score 8/9 and be read as complete.
+  'TEAM9DONE',
   'TEAM9-CREATE-3-MEMBER',
   'TEAM9-TASKBOARD-CREATED',
   'TEAM9-MSG-BIDIRECTIONAL-REAL-MODEL',
@@ -171,8 +174,11 @@ const startedMs = Date.now() - 5_000
 const deadline = startedMs + Number(process.env.TEAM9_CEILING_MS ?? 900_000)
 while (Date.now() < deadline) {
   await new Promise((r) => setTimeout(r, 10_000))
-  const rec = findSessionRecord(sessionId) ?? newestSessionRecord()
-  if (!rec) continue
+  // No silent fallback: with concurrent sessions in the same cwd slug the "newest record" guess
+  // scored the WRONG session and reported 0/9 (measured in run-A'). The created id is authoritative;
+  // a missing record is named, not papered over.
+  const rec = findSessionRecord(sessionId)
+  if (!rec) { appendFileSync(out, `# transcript record for ${sessionId} not found under ${sessionRoot} yet\n`); continue }
   try { transcript = transcriptAnswerText(zstdStream(rec.file)) } catch {}
   if (transcript.includes('TEAM9DONE')) break
 }
