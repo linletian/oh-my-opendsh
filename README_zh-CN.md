@@ -67,6 +67,8 @@ bash /absolute/path/to/install-concerto.sh
 
 本源码树不宣称 Phase 7 Release 已发布。不可变 tag 与移动别名的规则、精确下载命令、写盘前预检清单和本地候选安装方法，见[安装协奏完整产品](./docs/install-concerto_zh-CN.md)（[English](./docs/install-concerto.md)）。
 
+`v0.3` 别名与在线两跳安装将在正式发布（T17）后生效；此前请使用不可变 tag 或本地工件安装。
+
 ## 启动、配置与使用
 
 ```bash
@@ -106,7 +108,7 @@ export OMO_EXPLORE_MODEL=deepseek-flash
 
 🟢 完整产品实现、工件构建器、安装器和 tracked 验收驱动已在仓库中。**CI pin** 现为 **0.2.2-rc.2**；compat `tested` 的 dsh 已测试上界为 **0.2.2-rc.2**，该精确版本也是默认安装唯一受支持目标。
 
-仓库版本为 **0.3.0**，当前渠道别名为 **`v0.3`**。Phase 7 仍未结项：本页不宣称最终候选已冻结、canonical L2 已新鲜、macOS 已完成最终验收、Phase 7 Release 已发布或 T15–T17 已完成。历史 1+1/静态 preset 材料仅是迁移或明确降级的 LKG 输入，不是当前产品定义。
+仓库版本为 **0.3.0**，当前渠道别名为 **`v0.3`**。候选已冻结（**`e7a70ba`** / 工件 SHA-256 **`f2a6539c…`**）；本页仍不宣称 canonical L2 证据（T15）、macOS 最终验收取证或 Phase 7 正式发布（T17）。历史 1+1/静态 preset 材料仅是迁移或明确降级的 LKG 输入，不是当前产品定义。
 
 既有 mock e2e 行为参照包括 `roster-parade`、`atlas-nested-delegation`、`explore-write-denied`、`host-global-restriction`、`team-create-and-message`、`team-task-claim`、`team-teardown-no-orphans`、`lsp-definition-double-roundtrip`、`ast-grep-sg-via-bash`、`web-search-fetch-roundtrip`。这些场景名标识回归覆盖，不替代最终 live 验收。见[手工测试指南](./docs/manual-testing_zh-CN.md)（[English](./docs/manual-testing.md)）。
 
