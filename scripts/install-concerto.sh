@@ -2791,7 +2791,32 @@ PYROW
 stage_sources() { # <下载目标目录>
   [ "$#" -eq 1 ] || { echo "error: stage_sources <dir>" >&2; return 2; }
   mkdir -p "$1"
-  if [ "${OMO_INSTALL_FROM_LOCAL:-}" = "1" ]; then
+  if [ -n "${OMO_INSTALL_ARTIFACT:-}" ]; then
+    # P7-T15 批12 (B2-11 semantic, ruling): the COMPLETE-PRODUCT artifact face must
+    # not depend on an online preset fetch. Measured failure: the tag legs below point
+    # at `${TAG}/patches/omo-dsh/omo-agents-current/preset/…`, and when the release tag
+    # is not on the remote (a re-freeze moves it, or the machine is offline) the artifact
+    # install dies with `curl: (22) … 404` before a single byte is written — the artifact
+    # itself already ships both templates byte-for-byte:
+    #   <top>/plugins/omo-agents/concerto/agent.cordis.child-preset.yml
+    #   <top>/plugins/omo-agents/concerto/preset.yml
+    # (verified with cmp against patches/omo-dsh/omo-agents/concerto/ in this checkout).
+    # So the artifact face stages them out of the container — zero network beyond the
+    # dsh/pnpm preflight, and no coupling between an installed artifact and a mutable tag.
+    _af_art="${ARTIFACT_PATH:-${OMO_INSTALL_ARTIFACT}}"
+    _af_a="$(tar tzf "$_af_art" 2>/dev/null | grep -E '/plugins/omo-agents/concerto/agent\.cordis\.child-preset\.yml$' | head -n 1)"
+    _af_p="$(tar tzf "$_af_art" 2>/dev/null | grep -E '/plugins/omo-agents/concerto/preset\.yml$' | head -n 1)"
+    if [ -z "$_af_a" ] || [ -z "$_af_p" ]; then
+      echo "error: the artifact '${_af_art}' does not contain the preset templates (looked for */plugins/omo-agents/concerto/agent.cordis.child-preset.yml and */plugins/omo-agents/concerto/preset.yml) — an artifact-face install is self-contained by definition, so a container without them is refused rather than silently fetched from tag ${TAG}. Nothing has been written here." >&2
+      exit 1
+    fi
+    tar -xzOf "$_af_art" "$_af_a" > "$1/agent.cordis.yml" || { echo "error: cannot read ${_af_a} out of ${_af_art}" >&2; exit 1; }
+    tar -xzOf "$_af_art" "$_af_p" > "$1/preset.yml" || { echo "error: cannot read ${_af_p} out of ${_af_art}" >&2; exit 1; }
+    echo "==> staged the preset sources OUT OF THE RELEASE ARTIFACT (self-contained, zero network): ${_af_a} + ${_af_p} (tag ${TAG} is NOT consulted on this face)"
+    if [ -n "${EXPLORE_PROVIDER:-}${EXPLORE_MODEL:-}" ]; then
+      echo "==> note (artifact face): EXPLORE_PROVIDER/EXPLORE_MODEL is applied to the container-staged template below; on this face the template carries 10 agentOptions rows, so the rewriter has teeth — the counters it prints are the proof, not this line"
+    fi
+  elif [ "${OMO_INSTALL_FROM_LOCAL:-}" = "1" ]; then
     # T11-B1 ruling 6 (dev-only): copy the preset sources from THIS checkout so
     # the fresh-install driver (B2) can verify changes that no tag carries yet.
     # Resolved from $0 — which means it only works from a checkout, never through
@@ -2932,7 +2957,11 @@ if not isinstance(bundles, list) or WEB_APP not in bundles:
 print('==> %s bundles %s — agent-preset-registry is in scope for the declared row'
       % (path, WEB_APP))
 PYASSERT
-echo "==> installing concerto preset (tag ${TAG}) as a declared row of ${DECL_PATCH}"
+if [ -n "${OMO_INSTALL_ARTIFACT:-}" ]; then
+  echo "==> installing concerto preset (staged from the release artifact, not from tag ${TAG}) as a declared row of ${DECL_PATCH}"
+else
+  echo "==> installing concerto preset (tag ${TAG}) as a declared row of ${DECL_PATCH}"
+fi
 TMP_SRC="$(mktemp -d)"
 # EXIT cleans up on the normal/error path; the signal trap must also EXIT —
 # a handler that only deletes the staging dir lets the script run on past the

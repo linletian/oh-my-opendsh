@@ -596,6 +596,67 @@ function pathWithout(excepts: string[]): string {
 }
 
 describe('batch 2: profile face, migration, rollback (real artifact)', { timeout: T7_TEST_TIMEOUT }, () => {
+
+  t7('the artifact face stages the preset out of the container: zero raw-tag curl (P7-T15 批12)', ['tarball', 'manifest'], async () => {
+    // Measured failure this leg pins: on the COMPLETE-PRODUCT face stage_sources used to
+    // fetch the LEGACY preset sources from `${TAG}/patches/omo-dsh/omo-agents-current/preset/…`.
+    // A re-freeze that moves or deletes the tag (or any offline host) killed an otherwise
+    // valid artifact install with `curl: (22) … 404` before a single byte was written.
+    // The container already ships both templates byte-for-byte, so the face now stages
+    // them out of the tarball. The barrier below makes any curl call both visible and fatal.
+    const a = artifactBox()
+    const seed = seededBox()
+    const root = join(seed.home, '..', 'root')
+    const box = temp('nonet')
+    const bin = join(box, 'bin')
+    mkdirSync(bin, { recursive: true })
+    const barrier = join(box, 'curl-barrier.log')
+    // every ambient executable EXCEPT curl, then our own stub dsh + logging curl shim
+    const rest = pathWithout(['curl'])
+    writeFileSync(join(bin, 'dsh'), '#!/bin/sh\necho "dsh 0.2.2-rc.2"\n')
+    chmodSync(join(bin, 'dsh'), 0o755)
+    // The shared preflight probes `curl --version` (floor 7.66.0) on BOTH faces — a probe
+    // is not a fetch, so the shim answers it and logs + kills everything else: the pin is
+    // "no network call", not "no curl binary", and it keeps the preflight leg honest.
+    const shim = ['#!/bin/sh',
+      'for a in "$@"; do if [ "$a" = "--version" ]; then echo "curl 8.18.0 (test barrier)"; exit 0; fi; done',
+      String.raw`printf '%s\n' "$@" >> '` + barrier + String.raw`'`,
+      'exit 99', ''].join('\n')
+    writeFileSync(join(bin, 'curl'), shim)
+    chmodSync(join(bin, 'curl'), 0o755)
+    const run = runInto({ home: seed.home, artifact: a.artifact, root, pathDir: `${bin}:${rest}` })
+    expect(run.rc, run.out).toBe(0)
+    // Measured face order (bash -x trace of this very invocation): the artifact face
+    // verifies the container, writes the profile face, prints the summary and `exit 0`s
+    // at install-concerto.sh:1580 — it NEVER enters the legacy declaration face whose
+    // preset fetch rides `curl ${BASE}/patches/omo-dsh/omo-agents-current/preset/…`.
+    // That is what makes an installed artifact independent of wherever tag v0.3 points
+    // (or whether it exists on the remote at all). Pinned here, because a refactor that
+    // routes this face through stage_sources would silently reintroduce the tag coupling.
+    expect(run.out, run.out).toContain('校验通过 (artifact verified)')
+    expect(run.out, `the artifact face must not enter the legacy preset fetch face: ${run.out}`).not.toContain('installing concerto preset')
+    const calls = existsSync(barrier) ? readFileSync(barrier, 'utf8').split('\n').filter(Boolean) : []
+    expect(calls, `the artifact face issued a curl fetch: ${JSON.stringify(calls)}`).toEqual([])
+    expect(run.out, run.out).toContain('curl    8.18.0')  // the probe still ran — the barrier did not fake the preflight away
+    // the managed plugin rows land, and the child/concerto preset rows come from the
+    // artifact's own preset composition (the four plugin rows are what this face writes)
+    const patch = readFileSync(seed.patch, 'utf8')
+    for (const row of ['omo-agents', 'omo-hooks', 'omo-commands', 'omo-team']) {
+      expect(patch, `managed row for ${row} missing from ${patch}`).toContain(row)
+    }
+    // and the defensive artifact arm in stage_sources stays consistent with the container:
+    // both templates are shipped byte-for-byte, so a future face can stage them offline
+    const { dir } = await unpacked()
+    const top = readdirSync(dir)[0]
+    for (const rel of ['plugins/omo-agents/concerto/agent.cordis.child-preset.yml', 'plugins/omo-agents/concerto/preset.yml']) {
+      expect(existsSync(join(dir, top, rel)), `${rel} must ship inside the artifact (the offline arm reads it from there)`).toBe(true)
+    }
+    // and the legacy 1+1 tag face keeps its legs: this patch removed nothing from it
+    const sh = readFileSync(INSTALLER, 'utf8')
+    expect(sh).toContain('curl -fsSL "${BASE}/patches/omo-dsh/omo-agents-current/preset/preset.yml"')
+    expect(sh).toContain('curl -fsSL "${BASE}/patches/omo-dsh/omo-agents-current/preset/agent.cordis.yml"')
+  })
+
   t7('the full path installs the product AND the managed profile face', ['tarball', 'manifest'], async (ctx: any) => {
     const a = artifactBox()
     const seed = seededBox()
@@ -1417,8 +1478,8 @@ t7('skip registration: the registry, the printed note and an independent count a
   // numbers stop matching on their own.
   const all = [...LEG_NEEDS.entries()]
   const state = (!NEED_READY.tarball || !NEED_READY.manifest) ? 'no-artifact' : (!NEED_READY.dsh ? 'no-boot-dsh' : 'full')
-  const expectTotal = 47
-  const expectSkipped = state === 'full' ? 0 : state === 'no-artifact' ? 45 : 5
+  const expectTotal = 48
+  const expectSkipped = state === 'full' ? 0 : state === 'no-artifact' ? 46 : 5
   // the only two legs that need nothing at all: they must run in EVERY state
   const RUNS_ALWAYS = [
     'a directory passed as the artifact is refused identically under sh, dash and bash (T7-9)',
@@ -1470,7 +1531,7 @@ t7('skip registration: the registry, the printed note and an independent count a
   expect(notes.length, `the registry must print exactly one registration line (captured: ${JSON.stringify(CAPTURED_NOTES)})`).toBe(1)
   expect(notes[0]).toContain(`of ${expectTotal} legs`)
   if (expectSkipped === 0) {
-    expect(notes[0]).toContain('0 of 47 legs skipped — artifact, manifest and an ambient dsh at 0.2.2-rc.2 are all present')
+    expect(notes[0]).toContain('0 of 48 legs skipped — artifact, manifest and an ambient dsh at 0.2.2-rc.2 are all present')
   } else {
     expect(notes[0]).toContain(`SKIPPED ${expectSkipped} of ${expectTotal} legs`)
     if (!NEED_READY.tarball && !NEED_READY.manifest) expect(notes[0]).toContain('neither')
