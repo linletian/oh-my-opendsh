@@ -831,4 +831,33 @@ describe('P7-T14 批3: sanitizer residue guard, per-suite judgement, sidecar gen
       rmSync(dir, { recursive: true, force: true })
     }
   })
+
+  it('the real-home hygiene digest is config-scope, with the exclusion named and the teeth kept (L15-20 ruling C, 批15)', () => {
+    // Ruling C pair of proofs: the e2e scenario guard runs against an isolated digest target, and the
+    // run-level hygiene face digests the REAL home over its config face, excluding runtime/session
+    // state that a live workstation writes by itself. This leg pins both halves of that claim: the
+    // excluded entries must not flip the digest, and a rewritten config file MUST flip it.
+    const dir = mkdtempSync(join(tmpdir(), 'b15-digest-'))
+    try {
+      const runtime = (D as any).DSH_HOME_CONFIG_EXCLUSIONS as string[]
+      expect(runtime.length).toBeGreaterThan(0)
+      for (const n of [...runtime, 'profiles', 'patches']) mkdirSync(join(dir, n))
+      writeFileSync(join(dir, 'profiles', 'cordis.patch.yml'), 'one')
+      writeFileSync(join(dir, 'patches', 'x.yml'), 'one')
+      writeFileSync(join(dir, runtime[0], 'a.jsonl'), 'one')
+      const before = (D as any).realDshHomeDigest(dir)
+      expect(before.digest).toMatch(/^[0-9a-f]{64}$/)
+      expect([...before.skipped].sort()).toEqual([...runtime].sort())
+
+      // runtime/session state churn does not flip a config-scope claim
+      writeFileSync(join(dir, runtime[0], 'b.jsonl'), 'churn')
+      expect((D as any).realDshHomeDigest(dir).digest).toBe(before.digest)
+
+      // and a rewritten config file does — the narrowing did not disarm the check
+      writeFileSync(join(dir, 'profiles', 'cordis.patch.yml'), 'two')
+      expect((D as any).realDshHomeDigest(dir).digest).not.toBe(before.digest)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
 })

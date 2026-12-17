@@ -655,16 +655,41 @@ export function secretScan(text) {
 }
 
 /** Digest of the REAL dsh home: name+size+mtime of its top-level entries. Read-only. */
-export function realDshHomeDigest(home) {
+// DSH_HOME_CONFIG_EXCLUSIONS — L15-20 ruling C (P7-T15 批15).
+// The run-level hygiene face digests the REAL dsh home before/after the run to prove the run did
+// not touch a user's dsh. A live workstation writes that home continuously (the user own sessions
+// append to `sessions/`, caches, attachments, storages), so a whole-tree digest could only ever be
+// green on an idle machine — the 47-scenario e2e driver hit exactly that (47/47 scenarios PASS yet
+// the run verdict went FAIL). The fix keeps the teeth and narrows the CLAIM to its real subject:
+// the config face. Entries in this list are runtime/session state, not configuration, and the
+// exclusion is printed in the verdict detail so the narrower claim is never silently asserted.
+// Anything that changes under profiles/, patches/, skills*/ or the settings files still goes red.
+export const DSH_HOME_CONFIG_EXCLUSIONS = ['sessions', 'cache', 'attachments', 'storages']
+
+export function realDshHomeDigest(home, exclusions = DSH_HOME_CONFIG_EXCLUSIONS) {
   if (!home || !existsSync(home)) return null
   const entries = []
+  const skipped = []
   for (const name of readdirSync(home).sort()) {
+    if (exclusions.includes(name)) { skipped.push(name); continue }
     try {
       const st = statSync(join(home, name))
       entries.push(`${name}|${st.size}|${Math.round(st.mtimeMs)}`)
+      // depth 2 inside the config face: a top-level directory mtime alone does NOT move when a file
+      // inside it is rewritten, so a content edit would slip through (proved by a temp-dir probe:
+      // rewriting profiles/p.yml left the old digest untouched). Listing one level in is what makes
+      // the config-scope claim actually mean "no config byte changed".
+      if (st.isDirectory()) {
+        for (const child of readdirSync(join(home, name)).sort()) {
+          try {
+            const cs = statSync(join(home, name, child))
+            entries.push(`${name}/${child}|${cs.size}|${Math.round(cs.mtimeMs)}`)
+          } catch { entries.push(`${name}/${child}|unreadable`) }
+        }
+      }
     } catch { entries.push(`${name}|unreadable`) }
   }
-  return { digest: createHash('sha256').update(entries.join('\n')).digest('hex'), entries: entries.length }
+  return { digest: createHash('sha256').update(entries.join('\n')).digest('hex'), entries: entries.length, skipped }
 }
 
 export function run({ argv, log = console.log }) {
@@ -1154,7 +1179,7 @@ export function run({ argv, log = console.log }) {
   if (opts.dshHome) {
     const after = realDshHomeDigest(opts.dshHome)
     const ok = !!realHomeBefore && !!after && realHomeBefore.digest === after.digest
-    emit('hygiene-real-dsh-home-untouched', ok, ok ? `${opts.dshHome}: ${after.entries} top-level entries, digest ${after.digest.slice(0, 16)}… identical before/after the run` : `digest mismatch or home unreadable (before=${realHomeBefore?.digest?.slice(0, 16) ?? 'none'} after=${after?.digest?.slice(0, 16) ?? 'none'})`)
+    emit('hygiene-real-dsh-home-untouched', ok, ok ? `${opts.dshHome}: ${after.entries} config-scope top-level entries, digest ${after.digest.slice(0, 16)}… identical before/after the run (excluded as runtime/session state, L15-20 ruling C: ${(after.skipped ?? []).join(',') || 'none'})` : `digest mismatch or home unreadable (before=${realHomeBefore?.digest?.slice(0, 16) ?? 'none'} after=${after?.digest?.slice(0, 16) ?? 'none'})`)
   } else emit('hygiene-real-dsh-home-untouched', false, `NOT_BOUND_FOR_MODE: no --dsh-home digest was captured, so the run cannot prove the real dsh home was untouched`)
 
   // hermetic: judge only THIS run's own process tree. A global pattern match turned a
