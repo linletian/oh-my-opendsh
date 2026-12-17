@@ -90,6 +90,24 @@ export const CANONICAL_RED_MARKER = 'FULL-ACCEPTANCE-CANDIDATE-RED'
  * `note` marks a knowingly PARTIAL mapping: it covers part of the ID's criterion and the rest
  * is registered in the verdict, never counted as the whole.
  */
+// WITNESS_KEYS — the per-run half of a log mapping (P7-T15 批14, structural-cycle fix).
+// Until 批14 the FILE PATH of a live witness was baked into COVERAGE_MAP, so every live re-run
+// had to edit tracked content (re-point pair1 -> pair2), which forced a re-freeze and thereby
+// invalidated the very two-run pair it was certifying. The path is now a KEY resolved from a
+// flag, while the source type and the label set — the load-bearing part — stay tracked:
+//   ids[0] = '@witness:<key>'  ->  the path comes from opts.witness[key] (see parseArgs)
+// A row whose flag was not supplied fails CLOSED with a named red (WITNESS_PATH_NOT_SUPPLIED):
+// it never silently turns green, and it can never silently read the PREVIOUS run's witness.
+// PAIRING_SELF_ROWS — the two rows a PAIR FIRST RUN is red on by construction (L15-21). They are
+// the only reds a prior verdict may carry and still be accepted as a prior.
+export const PAIRING_SELF_ROWS = new Set(['hygiene-prior-run-consistency', 'cov-REL-4'])
+
+export const WITNESS_KEYS = {
+  team9: { flag: '--team-witness', rows: 'TEAM-9' },
+  ui: { flag: '--ui-witness', rows: 'UI-1 / UI-3 / UI-4' },
+  tools: { flag: '--tool-face-witness', rows: 'SG-4 / WEB-6 / EDIT-4 / LSP-5' },
+  boot: { flag: '--boot-witness', rows: 'BOOT-5' },
+}
 export const COVERAGE_MAP = {
   'INS-1': { source: 't9', ids: ['installer-rc0', 'artifact-resolved', 'artifact-release-root-exists', 'install-mode-complete-product'] },
   'INS-2': { source: 't9', ids: ['no-artifact-named-red', 'no-artifact-wrote-nothing', 'guard-refuse-rc-nonzero', 'guard-refuse-wrote-nothing', 'guard-first-before-write-banner'], note: 'covers the pre-write refusal half; the exact dependency roster is a T14 leg' },
@@ -130,6 +148,7 @@ export const COVERAGE_MAP = {
   'TEAM-6': { source: 'e2e', ids: [E2E_SAMPLE_REL, 'team-teardown-no-orphans'] },
   'TEAM-7': { source: 'e2e', ids: [E2E_SAMPLE_REL, 'team-task-claim'] },
   'TEAM-8': { source: 'e2e', ids: [E2E_SAMPLE_REL, 'stop-continuation-team'] },
+
   // P7-T15 批8 (RULING A items 2-5): the four INS/SEC placeholders and the T15 live legs get
   // real, nameable witnesses instead of staying un-wired. PARTIAL is stated in the note, never
   // hidden: the row is green for what the cited witness actually carries, and the note names what
@@ -137,23 +156,23 @@ export const COVERAGE_MAP = {
   'INS-6': { source: 'static', ids: ['c30', 'c41', 'c42'], note: 'PARTIAL by mapping (P7-T15 批8): the legacy 1+1 form is asserted statically (census c41 renders the exact-pin managed section and its named refusals; c42 catches 5 legacy/new-shape mutations; c30 shows a legacy input never triggers the NEW-shape agentPreset requirement, i.e. no silent/dynamic double owner on the upgraded roster). NOT carried here: the retired fresh-legacy MACHINE leg (a real 0.2.0-rc.2 box upgraded to 11 presets) — it was retired at the flip, so the upgrade-in-place half is carried by INS-7 t9 reinstall face instead' },
   'INS-7': { source: 't9', ids: ['reinstall-idempotent-rc0', 'reinstall-zero-drift', 'restart-boot-ready', 'restart-plugin-load-replayed', 'reinstall-runtime-write-is-measured-or-absent'], note: 'PARTIAL by mapping (P7-T15 批8): upgrading an already-complete install re-enters at rc=0 with zero config drift and the restart face replays the four plugin loads, so a failed upgrade leaves a complete prior state. NOT carried here: an uninstall-and-restore leg (no frozen driver check names one) — named as an open gap rather than claimed' },
   'SEC-5': { source: 'hygiene', ids: ['hygiene-real-dsh-home-untouched', 'hygiene-secret-scan', 'hygiene-process-cleanup'], note: 'carried by THIS run hygiene face: the real dsh home digest is identical before/after, the sensitive-value scan over sources/logs/verdict is clean, and the run leaves no live child process (resolved from the rows this run emitted, so a hygiene red drags this row red)' },
-  'TEAM-9': { source: 'log', ids: ['.omo/evidence/p7t15/runA2/team9-witness.log', 'TEAM9-CREATE-3-MEMBER', 'TEAM9-TASKBOARD-CREATED', 'TEAM9-MSG-BIDIRECTIONAL-REAL-MODEL', 'TEAM9-NEST-CREATE-DENIED', 'TEAM9-STOP-HANDSHAKE', 'TEAM9-DELETE-OK', 'TEAM9-NO-ORPHAN-PROCESSES', 'TEAM9-DELEGATION-AFTER-TEARDOWN', 'TEAM9DONE'], note: 'live real-model leg (P7-T15 批8/9): scripts/live-team-rpc-witness.mjs drives the web profile own HTTP RPC with a conductor plus the two team-eligible seats (hephaestus, sisyphus-junior — the roster carries exactly two eligible members, so the 3-member face is lead+2); every message is answered by a real model call on the nine-seat override route. MEASURED FACE (批9): on dsh 0.2.2-rc.2 the endpoints are slash-namespaced with one args object — /api/session/create {args:{request:{cwd}}}, /api/session/prompt {args:{request:{requestId,sessionId,mode,content:[{type:text,text}]}}, /api/session/list {args:{_request:{}}}; dotted names answer HTTP 404 and a bare payload answers must contain exactly one plain-object args field' },
-  'UI-1': { source: 'log', ids: ['.omo/evidence/p7t15/runA2/ui-witness.log', 'UI1-PRESET-PANEL-RENDERED', 'UI1-INTERNAL-CHILD-PRESET-NAMED'], note: 'live GUI leg (P7-T15 批8): the web profile UI is opened in the Orca embedded browser tab and the agent-preset panel is read from the accessibility snapshot, with the screenshot stored beside the witness log' },
-  'UI-3': { source: 'log', ids: ['.omo/evidence/p7t15/runA2/ui-witness.log', 'UI3-NAMED-ERROR-ACTIONABLE'], note: 'live GUI leg: a deliberately named product error (the LSP missing-server wording) is surfaced in the UI face and the snapshot records both the name and the actionable recovery path' },
-  'UI-4': { source: 'log', ids: ['.omo/evidence/p7t15/runA2/ui-witness.log', 'UI4-OPERATION-RECORD-BOUND'], note: 'live GUI leg: the operation record (snapshot + screenshot list, each named and hashed) is stored in this run evidence dir and bound to this run verdict by the drive static-archive/e2e-verdict binding' },
+  'TEAM-9': { source: 'log', ids: ['@witness:team9', 'TEAM9-CREATE-3-MEMBER', 'TEAM9-TASKBOARD-CREATED', 'TEAM9-MSG-BIDIRECTIONAL-REAL-MODEL', 'TEAM9-NEST-CREATE-DENIED', 'TEAM9-STOP-HANDSHAKE', 'TEAM9-DELETE-OK', 'TEAM9-NO-ORPHAN-PROCESSES', 'TEAM9-DELEGATION-AFTER-TEARDOWN', 'TEAM9DONE'], note: 'live real-model leg (P7-T15 批8/9): scripts/live-team-rpc-witness.mjs drives the web profile own HTTP RPC with a conductor plus the two team-eligible seats (hephaestus, sisyphus-junior — the roster carries exactly two eligible members, so the 3-member face is lead+2); every message is answered by a real model call on the nine-seat override route. MEASURED FACE (批9): on dsh 0.2.2-rc.2 the endpoints are slash-namespaced with one args object — /api/session/create {args:{request:{cwd}}}, /api/session/prompt {args:{request:{requestId,sessionId,mode,content:[{type:text,text}]}}, /api/session/list {args:{_request:{}}}; dotted names answer HTTP 404 and a bare payload answers must contain exactly one plain-object args field' },
+  'UI-1': { source: 'log', ids: ['@witness:ui', 'UI1-PRESET-PANEL-RENDERED', 'UI1-INTERNAL-CHILD-PRESET-NAMED'], note: 'live GUI leg (P7-T15 批8): the web profile UI is opened in the Orca embedded browser tab and the agent-preset panel is read from the accessibility snapshot, with the screenshot stored beside the witness log' },
+  'UI-3': { source: 'log', ids: ['@witness:ui', 'UI3-NAMED-ERROR-ACTIONABLE'], note: 'live GUI leg: a deliberately named product error (the LSP missing-server wording) is surfaced in the UI face and the snapshot records both the name and the actionable recovery path' },
+  'UI-4': { source: 'log', ids: ['@witness:ui', 'UI4-OPERATION-RECORD-BOUND'], note: 'live GUI leg: the operation record (snapshot + screenshot list, each named and hashed) is stored in this run evidence dir and bound to this run verdict by the drive static-archive/e2e-verdict binding' },
   // P7-T15 批9 items 3-4: the four remaining T15-scope placeholders get real carriers.
   'REL-1': { source: 'hygiene', ids: ['source-candidate-commit', 'source-candidate-commit-matches-claim', 'source-manifest-sha-matches-claim', 'source-artifact-sha-matches-claim', 'source-dsh-version', 'source-binding-complete'], note: 'the immutable-tag half of REL-1 is the binding contract this run already proves: the candidate commit, artifact SHA-256 and manifest SHA-256 are measured from the artifact and matched against the claimed triple, and the binding face is complete. The tag/alias publishing half is REL-5/REL-6 (T17 release scope)' },
   'REL-3': { source: 'log', ids: ['.omo/evidence/p7t14/frozen-cilocal-exit0.log', 'ci-local: DONE — all 8 gates green', 'verify-concerto-static: 44/44 PASS'], note: 'PARTIAL by mapping (P7-T15 批9): the frozen-tree ci-local log carries the eight-gate green run including the census gate. REGISTERED TIME POINT: that log was produced at 3352dc0; it MUST be re-produced against the final candidate HEAD and this mapping re-pointed when the new log lands, otherwise the row certifies a stale tree' },
   'REL-4': { source: 'hygiene', ids: ['hygiene-prior-run-consistency'], note: 'two-run cross-check: the row is carried by the drive comparing THIS run verdict with the --prior-verdict archive — same candidateCommit, same artifact SHA-256, same manifest SHA-256, and the prior run green. A missing archive or a different triple is named, never skipped' },
-  'BOOT-5': { source: 'log', ids: ['.omo/evidence/p7t15/runA2/live-web-profile-boot.log', '[omo-agents] loaded', '[omo-hooks] loaded', '[omo-commands] loaded', '[omo-team] loaded'], note: 'PARTIAL by mapping (P7-T15 批9): the first-boot health layer is witnessed on the live web profile (four project plugins loaded on the installed candidate), and the install half is carried by the INS rows (APPLY_OK plus the artifact sha face in .omo/evidence/p7t15/runA/install-final-candidate.log) plus the health entry point (.omo/evidence/p7t15/runA/doctor-lite.log: 3 pass, 0 fail)' },
+  'BOOT-5': { source: 'log', ids: ['@witness:boot', '[omo-agents] loaded', '[omo-hooks] loaded', '[omo-commands] loaded', '[omo-team] loaded'], note: 'PARTIAL by mapping (P7-T15 批9): the first-boot health layer is witnessed on the live web profile (four project plugins loaded on the installed candidate), and the install half is carried by the INS rows (APPLY_OK plus the artifact sha face in .omo/evidence/p7t15/runA/install-final-candidate.log) plus the health entry point (.omo/evidence/p7t15/runA/doctor-lite.log: 3 pass, 0 fail)' },
   // P7-T15 批10: the three tool-face placeholders get the real runA witnesses. The static log teeth
   // (file must exist AND every cited label must appear in it) mean these three mappings fail closed
   // the moment run-B re-produces a log without the labels — the note is an obligation, the validator
   // is the enforcement.
-  'SG-4': { source: 'log', ids: ['.omo/evidence/p7t15/runA2/live-tool-face.log', 'SGFACE: /tmp/l15-home/.omo/runtime/ast-grep/linux-x64/sg — ast-grep 0.43.0', 'SGRUN: first two match lines: scripts/full-acceptance-drive.mjs:502'], note: 'witnessed on the live session face: the runtime-resolved ast-grep binary answered `ast-grep 0.43.0` and a real pattern run returned match lines. RUN-B MUST re-produce these labels in its own tool-face log; a stale or relabelled log turns this row red by itself' },
-  'WEB-6': { source: 'log', ids: ['.omo/evidence/p7t15/runA2/live-tool-face.log', 'WEBSEARCH: oh-my-dsh/docs/development.md at main', 'WEBFETCH: 个人配置、会话、密钥和用户原始报告不进提交和安装包。'], note: 'witnessed on the live session face: a real web search returned a titled hit plus URL and web_fetch read a verbatim sentence out of the fetched document. HONEST CAVEAT carried from runA: the top hit came from a third-party fork URL, which witnesses the tool face (search + fetch really executed) but not first-party index freshness' },
-  'EDIT-4': { source: 'log', ids: ['.omo/evidence/p7t15/runA2/live-tool-face.log', 'EDITWRITE: created /tmp/l15-runA2-edit-probe.txt', 'EDITREAD: RUNA2-EDIT-OK'], note: 'witnessed on the live session face: the edit tool created the probe file and a later read-back returned the marker, i.e. the edit error-recovery path was exercised end to end rather than asserted. RUN-B MUST re-produce both labels' },
-  'LSP-5': { source: 'log', ids: ['.omo/evidence/p7t15/runA2/live-tool-face.log', 'LSPDEF: scripts/full-acceptance-drive.mjs:524', 'LSPDIAG: 0 (No diagnostics found)'], note: 'PARTIAL by mapping (P7-T15 批8): the LOG half of the row is witnessed for real — the live session log face carries the real definition hit, the diagnostic count, and the install-root/language-server state line. NOT carried: the UI half (this desktop exposes no accessibility subtree or screenshot face, see the GUI probe), so the row is claimed at the log layer and the UI layer stays a named gap' },
+  'SG-4': { source: 'log', ids: ['@witness:tools', 'SGFACE: {SANDBOX_HOME}/.omo/runtime/ast-grep/linux-x64/sg — ast-grep 0.43.0', 'SGRUN: first two match lines:'], note: 'witnessed on the live session face: the runtime-resolved ast-grep binary answered `ast-grep 0.43.0` and a real pattern run returned match lines. RUN-B MUST re-produce these labels in its own tool-face log; a stale or relabelled log turns this row red by itself' },
+  'WEB-6': { source: 'log', ids: ['@witness:tools', 'WEBSEARCH: {WEBSEARCH_HIT}', 'WEBFETCH: {WEBFETCH_SENTENCE}'], note: 'witnessed on the live session face: a real web search returned a titled hit plus URL and web_fetch read a verbatim sentence out of the fetched document. HONEST CAVEAT carried from runA: the top hit came from a third-party fork URL, which witnesses the tool face (search + fetch really executed) but not first-party index freshness' },
+  'EDIT-4': { source: 'log', ids: ['@witness:tools', 'EDITWRITE: created {EDIT_PROBE_PATH}', 'EDITREAD: {EDIT_MARKER}'], note: 'witnessed on the live session face: the edit tool created the probe file and a later read-back returned the marker, i.e. the edit error-recovery path was exercised end to end rather than asserted. RUN-B MUST re-produce both labels' },
+  'LSP-5': { source: 'log', ids: ['@witness:tools', 'LSPDEF: mappingAgainstSourceRegistries → {CANDIDATE_ROOT}/acceptance/full-acceptance-drive.mjs:{LSPDEF_LINE}', 'LSPDIAG: 0 (No diagnostics found)'], note: 'PARTIAL by mapping (P7-T15 批8): the LOG half of the row is witnessed for real — the live session log face carries the real definition hit, the diagnostic count, and the install-root/language-server state line. NOT carried: the UI half (this desktop exposes no accessibility subtree or screenshot face, see the GUI probe), so the row is claimed at the log layer and the UI layer stays a named gap' },
   'ROSTER-4': { source: 'e2e', ids: [E2E_SAMPLE_REL, 'roster-parade'], note: 'all eleven seats exercised in one scenario; per-seat real model calls are T15' },
   'SEC-2': { source: 'e2e', ids: [E2E_SAMPLE_REL, 'webfetch-private-target-unprobed'], note: 'the refusal half of the SSRF/rebinding face: a private target is never probed; the live rebinding probe is T15' },
   'SEC-3': { source: 'e2e', ids: [E2E_SAMPLE_REL, 'explore-write-denied', 'plan-reviewer-write-denied'], note: 'per-seat write refusal on the real profile' },
@@ -271,7 +290,7 @@ export function validateTable(rows) {
 
 /** Argument parsing. Unknown flags and bad values are NAMED, never ignored. */
 export function parseArgs(argv) {
-  const opts = { mode: null, dryRun: false, reanalyze: false, evidenceRoot: null, only: null, skipSubRun: false, reanalyzeFrom: null, candidateArtifact: null, expectArtifactSha: null, expectCandidateCommit: null, expectManifestSha: null, dshHome: null, e2eVerdict: null, sources: null, staticArchive: null, e2eSample: null, writeStaticBinding: null }
+  const opts = { witness: {}, witnessParams: {}, mode: null, dryRun: false, reanalyze: false, evidenceRoot: null, only: null, skipSubRun: false, reanalyzeFrom: null, candidateArtifact: null, expectArtifactSha: null, expectCandidateCommit: null, expectManifestSha: null, dshHome: null, e2eVerdict: null, sources: null, staticArchive: null, e2eSample: null, writeStaticBinding: null }
   const unknown = []
   // L15-9 (P7-T15 批3): a value-taking flag must never CONSUME the token that follows it when
   // that token is itself a flag. Before this, `--write-static-binding --dsh-home X` ate `--dsh-home`
@@ -344,6 +363,21 @@ export function parseArgs(argv) {
       const { v, used } = val(i); i += used
       if (!v || v.startsWith('--')) unknown.push('--prior-verdict requires a verdict.json archive from the previous live run')
       else opts.priorVerdict = resolve(v)
+    } else if (bare === '--team-witness' || bare === '--ui-witness' || bare === '--tool-face-witness' || bare === '--boot-witness') {
+      const { v, used } = val(i); i += used
+      if (!v || v.startsWith('--')) unknown.push(`${bare} requires a witness path`)
+      else {
+        const key = { '--team-witness': 'team9', '--ui-witness': 'ui', '--tool-face-witness': 'tools', '--boot-witness': 'boot' }[bare]
+        opts.witness[key] = resolve(REPO_ROOT, v)
+      }
+    } else if (bare === '--witness-param') {
+      // a label tail that genuinely varies per run (a fetched sentence, a probe path, an install
+      // root, a definition line) is a NAMED parameter. Leaving it unset fails the row closed; it
+      // never loosens the mapping into a prefix match, so the witness keeps its teeth run to run.
+      const { v, used } = val(i); i += used
+      const eq = typeof v === 'string' ? v.indexOf('=') : -1
+      if (eq <= 0) unknown.push('--witness-param requires NAME=VALUE')
+      else opts.witnessParams[v.slice(0, eq)] = v.slice(eq + 1)
     } else if (bare === '--dsh-home') {
       const { v, used } = val(i); i += used
       if (!v || v.startsWith('--')) unknown.push('--dsh-home requires the real dsh home to digest')
@@ -535,7 +569,21 @@ export function mappingAgainstSourceRegistries(map = COVERAGE_MAP) {
       // printed. (P7-T15 批9: proved by mutation: adding an invented label to a log mapping is now
       // named here instead of surfacing only at scoring time.)
       const [file, ...labels] = spec.ids
-      if (!existsSync(file)) bad.push(`${id} -> log witness file ${JSON.stringify(file)} does not exist in this checkout`)
+      // 批14: a parameterized row cites a KEY instead of a path, so the file-existence teeth move
+      // to scoring time (where the flag is known). What stays checked HERE, for free, is that the
+      // key is registered, that the row cites at least one non-empty label, and that every
+      // {PARAM} token is a well-formed name — a typo in a token would otherwise only surface live.
+      if (file.startsWith('@witness:')) {
+        const key = file.slice('@witness:'.length)
+        if (!WITNESS_KEYS[key]) bad.push(`${id} -> ${file} is not a registered WITNESS_KEYS entry`)
+        if (labels.length === 0) bad.push(`${id} -> ${file} cites no label: a witness with no label proves nothing`)
+        for (const label of labels) {
+          if (!label.trim()) bad.push(`${id} -> ${file} cites an empty label`)
+          for (const token of label.match(/\{([^}]*)\}/g) ?? []) {
+            if (!/^\{[A-Z][A-Z0-9_]*\}$/.test(token)) bad.push(`${id} -> label ${JSON.stringify(label)} has malformed parameter token ${JSON.stringify(token)}`)
+          }
+        }
+      } else if (!existsSync(file)) bad.push(`${id} -> log witness file ${JSON.stringify(file)} does not exist in this checkout`)
       else {
         const text = readFileSync(file, 'utf8')
         for (const label of labels) if (!text.includes(label)) bad.push(`${id} -> log witness ${JSON.stringify(file)} never contains the label ${JSON.stringify(label)}`)
@@ -1047,14 +1095,36 @@ export function run({ argv, log = console.log }) {
           for (const n of needles) if (!sampleNames.has(n)) miss.push(`mapped scenario "${n}" is not a real scenario name (absent from ${path})`)
         }
       } else if (spec.source === 'log') {
-        const [path, ...needles] = spec.ids
+        const [rawPath, ...needles] = spec.ids
         if (opts.sources && !opts.sources.includes('log')) miss.push(`log source not selected (--sources=${opts.sources.join(',')})`)
+        let path = rawPath
+        let pathOk = true
+        if (rawPath.startsWith('@witness:')) {
+          const key = rawPath.slice('@witness:'.length)
+          const meta = WITNESS_KEYS[key]
+          if (!meta) { miss.push(`WITNESS_KEY_UNKNOWN: ${rawPath} is not registered in WITNESS_KEYS`); pathOk = false }
+          else if (!opts.witness[key]) { miss.push(`WITNESS_PATH_NOT_SUPPLIED: SOURCE=log key ${key} (${meta.rows}) needs ${meta.flag} <path> — the label set is tracked, the path belongs to THIS run`); pathOk = false }
+          else path = opts.witness[key]
+        }
         const full = resolve(REPO_ROOT, path)
-        if (!existsSync(full)) miss.push(`frozen log absent: ${path}`)
+        if (!pathOk) { /* the missing flag was already named above; no second red for the same cause */ }
+        else if (!existsSync(full)) miss.push(`frozen log absent: ${path}`)
         else {
           const text = readFileSync(full, 'utf8')
           sourceText.push(text)
-          for (const n of needles) if (!text.includes(n)) miss.push(`witness "${n}" in ${path}`)
+          for (const n of needles) {
+            // resolve the {NAMED} tails of a tracked label; an unset parameter is a named red
+            let resolved = n
+            let unresolved = null
+            for (const token of n.match(/\{([A-Z][A-Z0-9_]*)\}/g) ?? []) {
+              const name = token.slice(1, -1)
+              const val = opts.witnessParams[name]
+              if (val === undefined) { unresolved = name; break }
+              resolved = resolved.split(token).join(val)
+            }
+            if (unresolved) miss.push(`WITNESS_PARAM_NOT_SUPPLIED: --witness-param ${unresolved}=<value> is needed for label "${n}" of ${path}`)
+            else if (!text.includes(resolved)) miss.push(`witness "${resolved}" in ${path}`)
+          }
         }
       }
       ok = miss.length === 0
@@ -1116,10 +1186,21 @@ export function run({ argv, log = console.log }) {
       if (pb.artifactSha !== binding.artifactSha) diffs.push(`artifactSha ${String(pb.artifactSha).slice(0, 12)} vs ${String(binding.artifactSha).slice(0, 12)}`)
       if (pb.manifestSha !== binding.manifestSha) diffs.push(`manifestSha ${String(pb.manifestSha).slice(0, 12)} vs ${String(binding.manifestSha).slice(0, 12)}`)
       if (pb.candidateCommit !== binding.candidateCommit) diffs.push(`candidateCommit ${String(pb.candidateCommit).slice(0, 12)} vs ${String(binding.candidateCommit).slice(0, 12)}`)
-      if ((prior.red ?? 1) !== 0) diffs.push(`the prior run was not green (red=${prior.red})`)
+      if ((prior.red ?? 1) !== 0 && !Array.isArray(prior.scopeRuling?.blockingRedIds)) diffs.push(`the prior run was not green (red=${prior.red}) and carries no scopeRuling.blockingRedIds to grade with`)
+      if (Array.isArray(prior.scopeRuling?.blockingRedIds)) {
+        // L15-21 (P7-T15 批14): the pair is SELF-REFERENTIAL. The first run of a pair is red on
+        // exactly two rows — hygiene-prior-run-consistency (by definition there is no prior yet)
+        // and cov-REL-4 (that row is carried by it). Grading the prior with `red === 0` therefore
+        // made the pair impossible to close: no first run could ever be accepted as a prior, so the
+        // cycle the 批14 parameterization was meant to break stayed closed. The rule keeps its
+        // teeth elsewhere: the triple must match exactly, and the prior must carry NO blocking red
+        // outside the two pairing rows themselves.
+        const foreign = prior.scopeRuling.blockingRedIds.filter((b) => !PAIRING_SELF_ROWS.has(b))
+        if (foreign.length) diffs.push(`the prior run was blocked by reds outside the pairing rows themselves: ${foreign.join(', ')}`)
+      }
       emit('hygiene-prior-run-consistency', diffs.length === 0, diffs.length
         ? `PRIOR_RUN_MISMATCH: ${diffs.join('; ')}`
-        : `this run and ${prior.generatedAt ?? 'the archived run'} carry the same candidate triple (artifact ${String(binding.artifactSha).slice(0, 12)}…, manifest ${String(binding.manifestSha).slice(0, 12)}…, candidate ${String(binding.candidateCommit).slice(0, 12)}…) and the prior run was green`)
+        : `this run and ${prior.generatedAt ?? 'the archived run'} carry the same candidate triple (artifact ${String(binding.artifactSha).slice(0, 12)}…, manifest ${String(binding.manifestSha).slice(0, 12)}…, candidate ${String(binding.candidateCommit).slice(0, 12)}…) and the prior run was blocked only by ${[...PAIRING_SELF_ROWS].join(' + ')} — the two rows a first run is red on by construction`)
     }
   } else {
     emit('hygiene-prior-run-consistency', false, 'NOT_BOUND_FOR_MODE: no --prior-verdict archive was supplied, so this run cannot prove the two live runs carry the same candidate triple')

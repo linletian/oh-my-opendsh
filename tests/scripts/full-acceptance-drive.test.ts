@@ -730,4 +730,105 @@ describe('P7-T14 批3: sanitizer residue guard, per-suite judgement, sidecar gen
     expect(missingLog.rc).not.toBe(0)
     expect(missingLog.out).toContain('REFUSED: the census log')
   })
+
+  it('a live witness PATH is a per-run flag while its LABEL SET stays tracked (P7-T15 批14 cycle fix)', () => {
+    // Why this leg exists: the witness FILE PATH used to be baked into COVERAGE_MAP, so certifying
+    // a second live run required editing tracked content, which forced a re-freeze and invalidated
+    // the very pair being certified. The path is now `--team-witness/--ui-witness/
+    // --tool-face-witness/--boot-witness`; what stays pinned here is that the labels — the
+    // load-bearing half — come from the tracked mapping and are enforced fail-closed.
+    const dir = mkdtempSync(join(tmpdir(), 'b14-witness-'))
+    try {
+      const map = (D as any).COVERAGE_MAP
+      const team9 = join(dir, 'team9-witness.log')
+      const tools = join(dir, 'tool-face.log')
+      // the fixture is GENERATED from the tracked label set: change a label in the mapping and the
+      // fixture stops matching, so this leg cannot drift into approving a weakened witness
+      writeFileSync(team9, map['TEAM-9'].ids.slice(1).join('\n') + '\n')
+      const sgLabels: string[] = map['SG-4'].ids.slice(1)
+      const token: string = (sgLabels.join('\n').match(/\{([A-Z][A-Z0-9_]*)\}/g) ?? [''])[0]
+      expect(token, 'the SG-4 mapping is expected to carry a named parameter token').not.toBe('')
+      // every cited label is written into the fixture, token substituted — a label added to the
+      // tracked mapping without the fixture knowing about it turns this leg red
+      writeFileSync(tools, sgLabels.map((l) => l.split(token).join('b14-probe-value')).join('\n') + '\n')
+      const sgLabel: string = sgLabels.find((l) => l.includes(token)) ?? ''
+      expect(sgLabel).not.toBe('')
+      const base = ['--mode=live', '--sources=log', '--only=TEAM-9,SG-4', `--evidence-root=${join(dir, 'ev')}`]
+
+      // (1) the flag is missing ⇒ named red, and the name says which flag to pass
+      const noFlag = runDrive(base, 120_000)
+      expect(noFlag.out).toContain('WITNESS_PATH_NOT_SUPPLIED: SOURCE=log key team9 (TEAM-9) needs --team-witness <path>')
+      expect(noFlag.out).toContain('WITNESS_PATH_NOT_SUPPLIED: SOURCE=log key tools (SG-4 / WEB-6 / EDIT-4 / LSP-5) needs --tool-face-witness <path>')
+
+      // (2) the flag is there and the tracked labels are in the file ⇒ green, with no path in tracked content
+      const withFlag = runDrive([...base, `--team-witness=${team9}`, `--tool-face-witness=${tools}`, '--witness-param', 'SANDBOX_HOME=b14-probe-value'], 120_000)
+      expect(withFlag.out).toContain('PASS cov-TEAM-9 — source=log green: 10 witness(es)')
+      expect(withFlag.out).toContain('PASS cov-SG-4 — source=log green: 3 witness(es)')
+      const raw = readFileSync(join(REPO, 'scripts', 'full-acceptance-drive.mjs'), 'utf8')
+      for (const stale of ['.omo/evidence/p7t15/pair1/team9-witness.log', '.omo/evidence/p7t15/pair1/ui-witness.log', '.omo/evidence/p7t15/pair1/live-tool-face.log', '.omo/evidence/p7t15/pair1/live-web-profile-boot.log']) {
+        expect(raw, `a per-run witness path must not be baked into the mapping again: ${stale}`).not.toContain(stale)
+      }
+
+      // (3) a named parameter left unset is a named red — the mapping never loosens into a prefix match
+      const noParam = runDrive([...base, `--team-witness=${team9}`, `--tool-face-witness=${tools}`], 120_000)
+      expect(noParam.out).toContain(`WITNESS_PARAM_NOT_SUPPLIED: --witness-param SANDBOX_HOME=<value> is needed for label "${sgLabel}"`)
+
+      // (4) direction test: a parameter value the witness never printed is red by name
+      const wrongParam = runDrive([...base, `--team-witness=${team9}`, `--tool-face-witness=${tools}`, '--witness-param', 'SANDBOX_HOME=b14-WRONG-value'], 120_000)
+      expect(wrongParam.out).toContain(`witness "${sgLabel.split(token).join('b14-WRONG-value')}" in ${tools}`)
+
+      // (5) the static self-check still has teeth for the parameterized rows: an unregistered key
+      // and a malformed token are named without running anything
+      const badMap = { 'ZZ-1': { source: 'log', ids: ['@witness:nosuchkey', 'LABEL'] }, 'ZZ-2': { source: 'log', ids: ['@witness:team9', 'x {lower} y'] } }
+      const problems = (D as any).mappingAgainstSourceRegistries(badMap) as string[]
+      expect(problems.some((p) => p.includes('ZZ-1 -> @witness:nosuchkey is not a registered WITNESS_KEYS entry')), JSON.stringify(problems)).toBe(true)
+      expect(problems.some((p) => p.includes('malformed parameter token')), JSON.stringify(problems)).toBe(true)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('a pair first run may serve as the prior of its pair — and only for that (P7-T15 批14, L15-21)', () => {
+    // The pairing face used to demand `prior.red === 0`. A pair FIRST run is red on exactly two
+    // rows by construction — hygiene-prior-run-consistency (no prior exists yet) and cov-REL-4
+    // (carried by it) — so no first run could ever be accepted as a prior and the pair could never
+    // close. The replacement rule grades the prior by its recorded BLOCKING set and keeps the
+    // candidate-triple equality, which is what the row was always meant to prove.
+    const dir = mkdtempSync(join(tmpdir(), 'b14-prior-'))
+    try {
+      const artifact = join(dir, 'candidate.tar.gz')
+      writeFileSync(artifact, 'pairing-face-fixture-bytes')
+      const candCommit = execFileSync('git', ['rev-list', '--max-parents=0', 'HEAD'], { cwd: REPO, encoding: 'utf8' }).trim()
+      writeFileSync(`${artifact}.manifest.json`, JSON.stringify({ product: { version: '0.0.0' }, source: { commit: candCommit } }))
+      const sha = (f: string) => createHash('sha256').update(readFileSync(f)).digest('hex')
+      const artSha = sha(artifact), manSha = sha(`${artifact}.manifest.json`)
+      const priorFile = (blocking: string[], artifactSha = artSha) => {
+        const f = join(dir, `prior-${blocking.length}-${artifactSha.slice(0, 6)}.json`)
+        writeFileSync(f, JSON.stringify({
+          generatedAt: 'fixture', mode: 'live', rows: 124, green: 116, red: 8, reds: [],
+          sourceBinding: { artifactSha, manifestSha: manSha, candidateCommit: candCommit, dshVersion: DSH_VERSION },
+          scopeRuling: { blockingRedIds: blocking },
+        }))
+        return f
+      }
+      const mkdir = join(dir, 'dsh-home'); mkdirSync(mkdir, { recursive: true })
+      const base = ['--mode=live', '--sources=log', `--candidate-artifact=${artifact}`, `--expect-candidate-commit=${candCommit}`,
+        `--expect-manifest-sha=${manSha}`, `--expect-artifact-sha=${artSha}`, `--dsh-home=${mkdir}`, `--evidence-root=${join(dir, 'ev')}`]
+
+      const paired = runDrive([...base, `--prior-verdict=${priorFile(['hygiene-prior-run-consistency', 'cov-REL-4'])}`], 120_000)
+      expect(paired.out).toContain('PASS hygiene-prior-run-consistency —')
+      expect(paired.out).toContain('PASS cov-REL-4 —')
+
+      // a prior blocked by anything else is still refused, by name
+      const foreign = runDrive([...base, `--prior-verdict=${priorFile(['hygiene-prior-run-consistency', 'cov-REL-4', 'cov-INS-1'])}`], 120_000)
+      expect(foreign.out).toContain('the prior run was blocked by reds outside the pairing rows themselves: cov-INS-1')
+
+      // and the candidate triple must still be identical — the pairing face keeps its real teeth
+      const other = runDrive([...base, `--prior-verdict=${priorFile(['hygiene-prior-run-consistency', 'cov-REL-4'], createHash('sha256').update('other candidate').digest('hex'))}`], 120_000)
+      expect(other.out).toContain('PRIOR_RUN_MISMATCH: artifactSha')
+      expect((D as any).PAIRING_SELF_ROWS).toEqual(new Set(['hygiene-prior-run-consistency', 'cov-REL-4']))
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
 })
