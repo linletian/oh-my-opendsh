@@ -45,7 +45,7 @@
 | P7-T13 | tracked 全能力验收驱动与正式验收工件 | [x] | 驱动+评分源五形态+绑定+验收闭包入工件（仓外 dry-run rc=0）；双 APPROVE；31 占位=T14/T15/T16 承接；见 T13 证据栏 |
 | P7-T14 | L0/L1 与完整真实安装矩阵 | [~] | 八门基线（冻结树 3352dc0 exit 0 全绿+批1 2847 tests/e2e 47/47）+full mock cov 60/79（19 占位=T15/T16/T17 承接）+fresh 237/237；c24/MU-1/SSRF/installer/artifact/bundle 变异已随各任务落；见 T14 证据栏 |
 | P7-T15 | 真实模型、真实工具、UI 与连续复跑 | [ ] | 待填 |
-| P7-T16 | 决策、使用说明与 FAQ、文档、矩阵与发布候选 | [ ] | 待填 |
+| P7-T16 | 决策、使用说明与 FAQ、文档、矩阵与发布候选 | [~] | 批1-8 双 APPROVE（D28-D35 中英+双语使用说明 18 FAQ+README 三件套+CL 四组+实现侧联动）；候选冻结待业主版本裁定；见 T16 证据栏 |
 | P7-T17 | 不可变候选发布、别名实装、回滚与结项 | [ ] | 待填 |
 
 ---
@@ -609,7 +609,7 @@
 
 ## WP-5 发布与结项
 
-### [ ] P7-T16 — 决策、使用说明与 FAQ、文档、矩阵与发布候选
+### [~] P7-T16 — 决策、使用说明与 FAQ、文档、矩阵与发布候选
 
 **产出**
 
@@ -642,7 +642,15 @@
 - 候选提交包含全部发布文档和版本变更，候选工件含正式验收工具，commit/hash/dsh 已记录；
 - 候选冻结后的文档、署名、链接、静态检查与秘密扫描全绿，可以直接进入 T15。
 
-**证据栏**：待填（决策编号、使用说明命令/FAQ 验证矩阵、matrix renderer、docs/licenses/static/链接/秘密扫描、候选提交/工件清单与哈希）。
+**证据栏**（2026-12-16/17 批1–批8 文档批完成 `[~]`→批1-8 双 APPROVE；候选冻结（节 8）待业主版本裁定后执行）：
+- **决策 sweep（批1+批7）**：D28–D35 八条中英登记（fallback/retry=原生接缝默认有界同路由+recorded-difference；S-30=recorded-difference 不移植；O3=单产品工件关闭；O5=实测边界关闭；Q-11=过渡接受+T15 复核；平台=保留 macOS 宣称补取证；托管=Release tarball+SHA-256+候选先实装；安装依赖=随包闭包禁 install）+开放维度表更新（O3→D30/O5→D31/R2→D28）+EN 块位置修正（M1）。D31 经仲裁 B 按实测口径勘误（批6）：默认生产 collector 披露+两种硬关+opt-in 双条件+feedback 实传归 T15——五对文档同步。
+- **使用说明与 FAQ（批2+批5）**：docs/user-guide.md(603 行)+user-guide_zh-CN.md(602 行)五部分+FAQ 18 条（现象→原因→处理→恢复确认→依据）+12 个 LIVE 标记（真实模型/公网/视觉/UI/macOS 归 T15/T17，不冒称）；批4 干净环境实测揭 D1–D4（releases/current 指针文件用法/doctor-lite 路径分列/subagent-config SKIP 预期/settings.yaml 第二路由）→批5 全部修复。
+- **文档同步（批1+批3+批8）**：compat.yaml tested 行→预定 canonical 路径（check-l2 预期红=T15 前阻断，已披露）+matrix renderer --check 绿；CHANGELOG 根文件补 Phase 6.5 后续+Phase 7（含"工件不含安装器"更正——M4）；release-process 中英全重写（prepare/publish/候选冻结才 live/不可变先实装/两类回滚/dry-run 实限）；README 中英重写为完整产品入口；install-concerto/manual-testing 中英更新（旧 pin/cutoff/1+1/settings 当前态清零）。
+- **CL-07/08/09/21 四组**：全部执行（install 文档旧 pin/cutoff、manual-testing ci-local 内容锚 DONE 行、DP-4 语义/哨兵 dist-tags 说明）。
+- **实现侧联动（批6 M3+T7 域）**：install-concerto.sh 健康行改为解析 releases/current 指向件内 acceptance/doctor-lite.mjs（59facc19→90234e66）；installer face 47/47+实装验证 4 pass。
+- **评审链**：批1-批8 双评审（R1 REQUEST_CHANGES 1 MAJOR D31 超证+R2 REQUEST_CHANGES M1-M3+M4→仲裁 B+批6/批7/批8 修复→双 APPROVE）；批4 实测（8 步走通+AC-5 负例+遥测零外联+FAQ 5 条复现）。
+- **待办（节 8）**：D13 版本裁定（业主）→prepare 冻结候选提交→从该提交重建唯一候选工件→重跑受影响文档/静态/链接/署名门→记录候选 HEAD/工件/清单哈希——**候选冻结待业主输入**。
+- **门**：docs 12/12、matrix --check 绿、链接 152→88/88 有效、受影响 grep 零残留。
 
 **依赖**：各 WP 持续同步；候选冻结依赖 P7-T14。**量级**：1.5–2 天。
 

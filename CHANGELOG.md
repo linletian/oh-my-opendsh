@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### Phase 7 execution snapshot (2026-12-17) — complete-product packaging and hardening; release still pending
+
+- **Product artifact**: added the reproducible, commit-bound single-product builder and prepare/publish verification primitives. The artifact carries all four project plugins, the five consumed vendor packages, materialized and lockfile-bound `zod`/`undici`, license/notice files, `cordis.yml`, and the formal fresh-install/full-acceptance closure (drivers, mock/fixtures, static gate, and doctor-lite). It does not carry `install-concerto.sh`; the bootstrap installer comes separately from the immutable raw tag. D35 records that installation verifies and links this bundled closure and never runs dependency installation.
+- **Complete installation**: the `OMO_INSTALL_ARTIFACT` path installs the full 11-preset/four-plugin product outside the checkout, with manifest and per-file SHA-256 verification, managed profile composition, 1+1 migration, atomic current-pointer updates, idempotent reinstall, reverse-order failure recovery, uninstall, and LKG restoration. The old checkout-supplement path is not a production fallback.
+- **Runtime hardening**: landed the c24 child-face accounting, MU-1 recovery ring, exact-activation Team teardown, best-effort message-delivery diagnostics, pinned-http SSRF/rebinding defenses, and explicit bundle refusal for unsupported combinations. The Team clock issue remains an explicitly documented KEEP/OPEN residual; these entries do not claim that every final live/UI leg has run.
+- **Capability rulings**: D28 keeps the host's default bounded same-route retry and records cross-seat/provider fallback as an explicit human route change; D29 keeps native image resize/quality/offload handling and does not add a second resizer. D30–D35 close or register product naming, telemetry, preset presentation, platform evidence, hosting, and dependency policy.
+- **Acceptance**: added the tracked full-acceptance driver, source-bound verdict schema, dry-run/mock/live/reanalyze modes, and emitted-ID reconciliation. Recorded development baselines include the frozen-tree eight-gate PASS, 2847 unit tests, e2e 47/47, fresh-install 237/237, and full-mock coverage 60/79 with 19 explicitly owned placeholders. These are dated baseline readings, not a substitute for T15's two final live runs or T17 publication.
+- **Status**: T1–T13 are complete and T14 remains partial in the task ledger; T15–T17 remain pending. This Unreleased entry does not assert a frozen final candidate, fresh canonical L2 evidence, macOS verification, a published Release, or Phase 7 closure.
+
+### Phase 6.5 follow-up (2026-12-14 … 2026-12-17) — activation-only composition and release-safety fixes
+
+- Completed the DSH `0.2.2-rc.2` adaptation on the single child-preset/`startActivation` shape, including the exact installer pin, atomic 11-preset health, per-child tool restriction, session/catalog v4/v3 adaptations, and removal of the obsolete legacy runtime arm.
+- Follow-up batches hardened registration/disposer rollback, team member route overrides behind explicit test opt-ins, MOCKROLE lane injection without production defaults, web-fetch redirect denial, and the G-family formerly red scenarios. The dated Phase 6.5/F8 gate baseline is 47/47 e2e with the known-red waiver retired.
+- Added the formal decision history through D27 and reconciled historical deferred work, vendor provenance, compatibility-sentinel behavior, and maintenance wording. The fixed OMO `v4.19.4` comparison recorded 321/321 verbatim upstream-tag files; the six-package repository inventory (454 files) is intentionally distinct from the five-package product artifact inventory (425 files).
+- Documentation now treats old 0.1.x/0.2.0 pins, static `.agent-presets` installation, and 1+1 as historical inputs rather than the current complete-product shape. Final candidate freshness and source binding remain Phase 7 release gates.
+
 ### Phase 6 close-up (P6-T10, 2026-10) — four legs landed under three fork rulings + bilingual doc parity + coverage baseline at final state
 
 - **Goal**: the four Phase 6 legs — LSP, ast-grep, web search/fetch, and the editing model — each

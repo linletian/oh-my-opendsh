@@ -1,273 +1,198 @@
-# 安装协奏模式
+# 安装协奏完整产品
 
-> 如何在你自己的 DeepSeek Harness 上安装 oh-my-opendsh 协奏模式（Concerto Mode）MVP。
-> 已在当前 DSH 运行时验证（2026-09-04，`concerto_verify` 22/22 PASS、`standingKeyFor` mounted OK）
-> ——**那是 0.1.x 时代的事**；dsh ≥ 0.2 上安装面是本指南描述的声明行（`.agent-presets/` 没有
-> 运行时读，`standingKeyFor` 是 0.1.x 机制）。完整实现与验证报告：
-> [docs/concerto-current-dsh_zh-CN.md](./concerto-current-dsh_zh-CN.md)（已加时代锚定）。
-> English: [docs/install-concerto.md](./install-concerto.md)。
+> 在你自己的 DeepSeek Harness 上安装单一 **oh-my-opendsh** 产品。中文对偶稿；English primary：[Installing the Complete Concerto Product](./install-concerto.md)。
+>
+> **产品入口：**完整 11-preset/四插件安装由 `OMO_INSTALL_ARTIFACT` 显式选择。裸跑安装器不是本文档的完整产品路径。日常配置、使用和排障见[使用说明与 FAQ](./user-guide_zh-CN.md)（[English](./user-guide.md)）。
 
-## 两个部件
+## 1. 支持目标与前置条件
 
-| 部件 | 文件 | 生命周期 | 用途 |
-|---|---|---|---|
-| **持久化 preset（核心）— dsh ≥ 0.2（declaration）** | `${DSH_HOME:-$HOME/.dsh}/profiles/web/cordis.patch.yml`（web profile，安装器锁定 `web`）里声明的 `preset-concerto` 那一行 | 磁盘持久，重启无损 | 日常使用：0.2 起不读 `.agent-presets/`，preset 声明了才存在 |
-| 动态插件（可选） | `patches/omo-dsh/omo-agents-current/concerto-plugin.host.js` | 进程级，重启即失 | 验证/观测/演示（`concerto_verify`、`concerto_demo`、路由强制与观测、Hard Blocks 注入） |
-
-> 🚫 **dsh < 0.2 不受支持（裁决 D17，2026-10-06，提交 `2323658`）。** 安装器原有的 **0.1.x
-> filediscovery 形态**——把 `agent.cordis.yml` + `preset.yml` 写进
-> `${DSH_HOME:-$HOME/.dsh}/.agent-presets/concerto/`——已在 **P4.5-T13 删除**：版本门现在
-> **具名拒绝 dsh < 0.2**（`error: unsupported dsh version '<ver>' — dsh < 0.2 is NOT supported:
-> 0.1.x compatibility was dropped by ruling D17 …`），**先于一切写盘**，退出码 1。declaration 是
-> 安装器唯一形态：0.2.x 上两个 YAML 文件下到临时目录，内容整体内联（重缩进 8 空格）进声明行——
-> `.agent-presets/` 里不留任何东西。下文的手动 0.1.x 步骤仅作为带标签的历史参考保留。
-
-基础体验只需 preset：指挥 persona 与 explore 绑定（persona + `toolFilter` + `maxDepth:1` +
-双路由）全部烘焙在两个 YAML 文件里，自包含、无仓库依赖。
-
-> 📌 **本通道的范围（2026-09-14）。** 本文下面装的全部是 **1+1 preset**——指挥 + 唯一的 `explore`
-> 委派绑定——来自冻结归档 [`patches/omo-dsh/omo-agents-current/`](../patches/omo-dsh/omo-agents-current/)
-> （v0.2 动态插件的逐字存档）。**完整 11-agent 名册**（指挥 `sisyphus` + 10 个委派目标，见
-> [README](../README_zh-CN.md) 的"名册路由与 env 覆盖表"）只存在于开发树，随**未来 release** 提供；
-> 是否/何时经本 installer 通道下发属 **Phase 7** 的发布节奏决策，不是本文的承诺。在那之前，本文的
-> 安装途径与开发树的名册**预期就是不一致的**——这个分歧被如实记录，而不是粉饰过去。
-
-## 前置条件
-
-- DeepSeek Harness（含 agent preset 体系；依赖与 shipped `standard` preset 同套包）。
-- DSH 凭证里已配置 `DEEPSEEK_API_KEY`（两条路由共用；pi-ai 走 api.deepseek.com 兼容端点）。
-- pi-ai 目录里的 `deepseek-flash` 模型（没有则改 `agentOptions`，见"适配"）。
-- **仅 dsh ≥ 0.2**：PATH 上要有 `python3`，**且带 PyYAML 模块**（`pip install pyyaml`）。declaration
-  形态下安装器用 python3 + PyYAML 渲染那条声明行，并在创建任何东西之前先检查；缺模块就停下，打印
-  `error: PyYAML required for the dsh >= 0.2 install path (pip install pyyaml)` 并以非 0 退出码结束。
-  ~~dsh 0.1.x 形态两者都不需要——除非你设了 `EXPLORE_PROVIDER` / `EXPLORE_MODEL`，那本来就是需要
-  `python3` 的场景。~~ *（P4.5-T13，裁决 D17：0.1.x 形态已不存在——安装器在检查任何东西之前就先
-  具名拒绝 dsh < 0.2。）* macOS 自带的 python3 **不带** PyYAML。（与安装器 Usage 头部的 `Requirements:`
-  一段一致。）
-
-## 快速安装
-
-> ⚠️ **临时警示（v0.2.2 发版后删除本段）**：`v0.2` 别名仍指向切换前的旧版。今天走**方式 A**
-> 拿到的是该 tag 的旧安装器——它把 preset 写进 `.agent-presets/`，而 dsh ≥ 0.2 根本不读这个
-> 目录（静默零 preset 安装）；**方式 B** 的提示词拉的也是该 tag 的 preset 文件（0.1.x 时代的
-> 旧模型 id）。发版前移别名之前，请用**方式 C**——仓库 checkout 里的才是本页描述的声明式
-> 安装器。（PR #12 评审；别名内容由 release.sh step 7b 硬门把关、周哨兵盯梢。）
-
-> 🧪 **Phase 6.5 激活翻转（2026-12-07）；DP-1' 精确 pin 门（2026-12-10，ARB-4 D1-A）。** compat `tested` 行——
-> 如今也是安装器**唯一受支持版本**——是 **0.2.2-rc.2**。DP-1' 取代了旧的已测试区间门：默认路径**只装精确的
-> `0.2.2-rc.2`**，其余一切版本——`0.2.0-rc.1`、`0.2.0-rc.2`、`0.2.1-*`、`0.2.2-rc.1`、stable `0.2.2`、
-> 以及任何更高的版本——都在任何下载、目录或写盘之前被**具名拒绝**，拒绝文案打印升级命令
-> `npm i -g @deepseek-ai/dsh@0.2.2-rc.2`。「界内但实际不兼容仍放行」正是 ARB-4 R1-2 阻断点：当前单形
-> child-preset 的 HEAD 在这些宿主上根本跑不起来，而旧守卫曾让 0.2.0-rc.x 成功写盘。npm
-> **`next`** 与 **`latest`**（2026-12-07 实测，raw 见 `.omo/evidence/p65t12b/flip-fix/`）均为
-> **`0.2.2-rc.5`**（`alpha` = `0.2.3-alpha.4`）：在 pin 之上，即使带 override 也被具名拒绝。
-> dist-tag 漂移由周哨兵 `check-compat-probes` 登记。
-> `v0.2` 别名保持冻结（业主裁定 F-8）。全局 dsh 自本翻转起**就是** `0.2.2-rc.2`
-> （`npm i -g @deepseek-ai/dsh@0.2.2-rc.2`，`dsh --version` 亲验）。任何双运行时测试工作仍须
-> 使用独立的 `DSH_HOME`、profile、session store 路径。
- >
-> **版本门（DP-1'）。** checkout 安装器携带 `NEW_SHAPE_PIN_EXACT="0.2.2-rc.2"`（支持 pin；只与 compat
-> `tested` 行同步移动）与 `TESTED_MAX="0.2.2-rc.2"`——后者的旧「已测试上界守卫」职责已**退役**，现在只作
-> **dev override 的上界**。真值表（由 T33 `tests/omo-agents/installer-declaration-face.test.ts` 钉死，
-> c41/c41.1 `scripts/verify-concerto-static.mjs` 镜像）：
-> - `0.2.2-rc.2`（原始字符串精确匹配，容忍 banner 前缀）→ 以 child-preset 形安装，**无声**。
-> - 其余任何版本、无 override → **具名拒绝**（版本 + 支持版本 + 升级命令），零写盘。
-> - `OMO_ALLOW_UNTESTED_DSH=1` + 版本**不高于 `TESTED_MAX`** → 安装 child-preset 形并打印**响亮 WARNING**
->   （开发实验；该组合不被任何 compat `tested` 行覆盖，支持声明仍只有 `0.2.2-rc.2`）。旧的界内/越界二分已
->   退役——override 只有一条开发臂与一个上界问题。
-> - `OMO_ALLOW_UNTESTED_DSH=1` + 版本**高于 `TESTED_MAX`** → **具名拒绝**——上界是绝对的，override 也从不
->   把版本带过 `0.2.2-rc.2`。
-> - `dsh < 0.2` / 版本不可读 → 下界门的职责，不变（见下方）。
-> **legacy 形已不存在**——legacy 形在 rc.2 族已被证坏（T4-B2b），并在 T12b 删除，安装器从此只渲染
-> child-preset 一种形；override 也从不选择其他形态。
-
-三种方式跑的是同一个 `scripts/install-concerto.sh`，它在动手前先跑 `dsh --version` 分流：**精确的 dsh
-`0.2.2-rc.2`** 把 preset 渲染成**一条声明行**写进 `${DSH_HOME:-$HOME/.dsh}/profiles/web/cordis.patch.yml`；
-其余每一个版本都被具名拒绝（DP-1'，见上方）。
-~~**dsh 0.1.x** 才按老样子把两个 YAML 落到 `.agent-presets/concerto/`。~~
-**dsh < 0.2 会被具名拒绝**——`error: unsupported dsh version '<ver>' — dsh < 0.2 is NOT supported:
-0.1.x compatibility was dropped by ruling D17 …`，退出码 1，零写盘*（P4.5-T13；老形态已删除，
-不再是安装路径）*。版本探测不到（dsh 不在 PATH、或输出里解析不出
-MAJOR.MINOR）就响亮报错停下、提示先装 dsh——绝不瞎猜。0.2 形态下脚本也**不会**创建
-`profiles/web/package.json`（dsh 首次启动时自己补）。
-
-> 🚫 **安装器唯一会响亮拒绝的一种形态（dsh ≥ 0.2）**：如果你的 `cordis.patch.yml` 里已经存在一行
-> `- id: preset-concerto`，而且它**嵌在某个 group 行的 `config:` 列表里面**，安装器会直接打出一条
-> `error: … nested INSIDE the config: list …` 并以非 0 退出码停下。"group 行"按 dsh 自己的定义算——
-> `group: true`、`name: cordis:group`、`name: @deepseek-ai/cordis-plugin-group` **三者任一**，这正是 dsh
-> 自己的 profile 预检所用的并集（dsh-app-boot/lib/index.js:2100），安装器只会比它更宽、绝不更窄。
-> 其中两个 `name:` 写法自己就能把 `config:` 列表挂起来，所以哪怕整个文件里一个 `group:` 键都没有，
-> 嵌在里面的 preset 行照样会生效。安装器没法在不改写你自己 group 结构的前提下替换它，而把它和
-> 新生成的那条一起装进去，就会留下两条 `config.id: concerto`，下次启动 harness 直接抛
-> `Duplicate agent preset: concerto`。
-> 拒绝的时候一个字节都不写：patch 文件不动，连 `.bak` 都不会产生。**手工修**：把那一嵌套的行删掉，
-> 再重跑安装器。（嵌套的 preset 行如果带 `disabled: true`，那**不算**问题，照常装——被禁用的行永远不会
-> 注册，也就永远不会重复；**但除非那一行自己还带着真值 `group:`**：loader 的禁用判定在 `options.group`
-> 上直接短路（cordis-plugin-loader/lib/index.js:335），**自称 group 的行会无视自己的 `disabled`** 照样
-> 挂载，这种行和其它嵌套声明行一样会被拦下。插件行自己 `config:` 里的 `id: preset-concerto` 是那个
-> 插件自己的配置 id，不是 preset 声明，同样不会被拦。）
-
-**方式 A（最快）——一行命令**（脚本锁定 v0.2 标签；默认启用 pi-ai 路由）：
+默认唯一受支持运行时是 **dsh 精确 `0.2.2-rc.2`**。必须显式安装并核对：
 
 ```bash
-curl -fsSL https://linletian.github.io/oh-my-opendsh/install | sh
+npm install --global @deepseek-ai/dsh@0.2.2-rc.2 \
+  --before=2026-11-12T17:10:58.765Z
+dsh --version
 ```
 
-（备用直链：`https://raw.githubusercontent.com/linletian/oh-my-opendsh/v0.2/scripts/install-concerto.sh`）
+不要换成 `latest`、其他 rc/stable、旧 0.1.x，或带额外后缀的版本。`--before` cutoff 与当前 pin 一起验证过，只能随重新验证的 pin 一起改变。
 
-可选环境变量（管道前加前缀即可）：`NO_PIAI=1`（跳过 pi-ai 段）、
-`EXPLORE_PROVIDER`/`EXPLORE_MODEL`（覆盖 explore 第二路由）——`CONCERTO_TAG`、`DSH_HOME`
-在（唯一的、声明式）安装形态下语义都不变。注意：`OMO_TEST_MOCKROLE` / `OMO_TEST_MOCKROLE_MAP`
-是 e2e 驱动专用测试缝（D27），**不是**安装配置项——安装器与 release 工件都不消费它们：
+| 依赖 | 安装器要求 | 实际用途 |
+|---|---|---|
+| Node | `>=24.0.0` | 产品运行时；安装器绝不代装 |
+| pnpm | `>=9.0.0` | 只做存在性/版本探针：`pnpm --version` |
+| curl | `>=7.66.0` | 声明的引导/下载辅助依赖及版本探针 |
+| python3 | `>=3.9.0` | manifest、闭包和 profile 校验核心 |
+| PyYAML | `>=6.0.0`，且能被该 python3 导入 | YAML 解析；用 `import yaml` 检查 |
+| POSIX 工具 | `mktemp`、`sed`、`cut` 及正常文件/链接工具 | staging、输出解析与文件操作 |
+
+执行真实探针，且不打印凭据：
 
 ```bash
-curl -fsSL https://linletian.github.io/oh-my-opendsh/install | NO_PIAI=1 EXPLORE_MODEL=my-model sh
+node --version
+pnpm --version
+curl --version
+python3 -c 'import sys, yaml; print(sys.version.split()[0], yaml.__version__)'
 ```
 
-然后重启 harness、确认 `DEEPSEEK_API_KEY` 凭证已配置，新会话选「协奏模式」即可。
-（无 curl 网络时的手工等价步骤见文末 details。）
+按实际路由准备 provider 凭据/endpoint。典型 DeepSeek 部署需要 `DEEPSEEK_API_KEY`；绝不能 echo 其值。Linux x86_64 有既有基线；macOS 保留支持目标，但对应最终验收是发布硬前置；Windows/WSL 不支持（D9/D33）。
 
-**方式 B（最原生）——把下面这段话发给任意 DSH 会话，让它自己装**：
+工件已经携带生产 `node_modules`、冻结的 `zod`/`undici` 内容、vendor 链接、插件运行文件、许可证/署名和验收工具。安装**不得**运行 npm/pnpm install/update、从 registry 补齐产品依赖、接受 `.ignored` 依赖树或隐式执行 `pip install`（D35）。宿主前置缺失时由用户自行准备，再重跑安装。
 
-```
-请在本机 DSH 用户目录安装 oh-my-opendsh 协奏模式（锁定 tag v0.2）：
-1) 先跑 `dsh --version`；输出里解析不出 MAJOR.MINOR 就报错停下，不要猜版本。
-   - dsh < 0.2：停下并报告 dsh < 0.2 不受支持（裁决 D17，2026-10-06 放弃）——不要创建
-     .agent-presets/concerto/，不要把 preset 文件下载进去；该形态已删除，官方安装器具名拒绝这些版本。
-   - dsh ≥ 0.2：0.2 起已不读 .agent-presets/——把同样两个文件下载到临时目录，再往
-     ${DSH_HOME:-~/.dsh}/profiles/web/cordis.patch.yml 追加**恰好一个** `- insert:` 块，声明
-     `- id: preset-concerto`（name: '@deepseek-ai/dsh-agent-preset'；config 里 id 为 concerto，
-     name/description 取自 preset.yml，plugins 内联 agent.cordis.yml 的内容并整体右移 8 个空格）。
-     写之前先把该文件备份成 cordis.patch.yml.bak.<时间戳>；只新增/替换 preset-concerto 这一行，
-     用户自己写的其它行一个都不许删改。
-   任一下载失败就报错停下，不要臆造内容。
-2) 若 ${DSH_HOME:-~/.dsh}/settings.yaml 尚无 llm-pi-ai 段，追加
-   providers.deepseek.apiKeyEnv=DEEPSEEK_API_KEY；不要改动文件其他部分。
-3) 检查 DEEPSEEK_API_KEY 凭证是否已配置（只看键名，绝不输出值）；缺失则明确提醒我。
-4) 完成后报告：重启后如何选模式、以及 30 秒自检步骤。不要修改任何其他文件。
+## 2. 取得并验证同一不可变候选
+
+有效发布必须从**同一版本、同一候选**提供三件资产：
+
+```text
+oh-my-opendsh-<version>-<candidate-short-sha>.tar.gz
+oh-my-opendsh-<version>-<candidate-short-sha>.tar.gz.manifest.json
+<该 Release 页面上 companion SHA-256 的真实文件名>
 ```
 
-**方式 C（可重复/可配置）——仓库脚本**（幂等；与方式 A 同一脚本，只是本地运行或自定义参数）：
+使用 Release 页的真实名称，不要为迎合示例重命名字节。不可变 raw `vX.Y.Z` tag 只提供引导安装器；产品载荷是对应的、带候选键的 GitHub Release 资产（D34）。移动 `vX.Y` 与 Pages 别名只有在不可变候选实装通过后才更新；本文不宣称 Phase 7 Release 已发布。
+
+替换全部占位符后，下载形状如下：
 
 ```bash
-git clone https://github.com/linletian/oh-my-opendsh.git
-sh oh-my-opendsh/scripts/install-concerto.sh
-NO_PIAI=1 EXPLORE_MODEL=my-model sh oh-my-opendsh/scripts/install-concerto.sh   # 自定义第二路由
+VERSION='<X.Y.Z>'
+CANDIDATE='<candidate-short-sha>'
+ARTIFACT="oh-my-opendsh-${VERSION}-${CANDIDATE}.tar.gz"
+SHA256_ASSET='<companion SHA-256 的真实资产名>'
+RELEASE_BASE="https://github.com/linletian/oh-my-opendsh/releases/download/v${VERSION}"
+
+curl -fLO "$RELEASE_BASE/$ARTIFACT"
+curl -fLO "$RELEASE_BASE/$ARTIFACT.manifest.json"
+curl -fLO "$RELEASE_BASE/$SHA256_ASSET"
+curl -fsSL "https://raw.githubusercontent.com/linletian/oh-my-opendsh/v${VERSION}/scripts/install-concerto.sh" \
+  -o install-concerto.sh
 ```
 
-### 这些选项到底改了啥？（白话版）
-
-先记住三句话：
-
-1. 协奏模式有两个人：**指挥**（用你会话的默认模型）+ 检索小弟 **explore**（自己单独一路模型）。
-2. 默认安装已经给 explore 配好了一路模型：pi-ai 的 deepseek 路由 + `deepseek-flash`（快、便宜）。
-3. 所有选项改的都只是 explore 这一路"**换谁来干活**"。指挥、只读限制、禁嵌套委派，一概不动。
-
-| 选项 | 白话解释 |
-|---|---|
-| 什么都不加（默认） | explore 走 pi-ai 路由 + v4-flash。快、省；日志里能看到指挥和 explore 走两条不同的 provider（好看，也符合原始设计）。 |
-| `EXPLORE_MODEL=xxx` | 换 explore 用的**模型**。这是真正影响答案的旋钮：换强模型（如 v4-pro）→ 检索结论更深、更慢、更贵；换小模型 → 更快、更省、可能更浅。 |
-| `EXPLORE_PROVIDER=xxx` | 换 explore 走的**路由身份**。一般只在没有 pi-ai 时用；同模型换路由，回答内容基本不变，只是配置面少一段、日志里记的路由对不一样。 |
-| `NO_PIAI=1` | 告诉安装器"**别动我的 settings.yaml**"。⚠️ 单独用会坏：explore 那行还指着 pi-ai 路由，路由没激活 → 每次委派直接报错。跳过 pi-ai 必须同时给 `EXPLORE_PROVIDER`（最好连 `EXPLORE_MODEL` 一起给）。 |
-
-怎么确认换没换成？装完委派一次，解压子会话日志看 `request/context` 那一行（文件名带 session-format 代际——`session.vN.jsonl[.zstd]`，今天为 `v3`；更老的会话仍是裸名 `session.jsonl[.zstd]`）：
+Linux 上，若 companion 是常见的首字段为 64 位 hash 的格式：
 
 ```bash
-unzstd -c ~/.dsh/sessions/<工作区目录>/<子会话id>/session.v3.jsonl.zstd | grep request/context
-# {"provider":"deepseek","model":"deepseek-flash"}                ← 默认（pi-ai）
-# {"provider":"deepseek-official","model":"deepseek-flash"}       ← 同 provider 降级
+read -r EXPECTED_SHA256 _ < "$SHA256_ASSET"
+printf '%s  %s\n' "$EXPECTED_SHA256" "$ARTIFACT" | sha256sum -c -
 ```
 
-三个常见组合（带白话注释）：
+macOS 可执行 `shasum -a 256 "$ARTIFACT"`，与 companion 逐字符比较。companion 是额外的下载校验；安装器还会独立比较实际工件与 manifest 的 `artifactSha256`，并校验 inner tar 和每个随包文件。
+
+## 3. 调用完整产品入口
+
+让 tarball 与 manifest 保持同目录，并使用绝对路径：
 
 ```bash
-# 默认：pi-ai 路由 + v4-flash，最省事
-curl -fsSL https://linletian.github.io/oh-my-opendsh/install | sh
-
-# 没有 pi-ai：换到官方 deepseek 路由 + 同一个模型，回答和默认几乎没差
-curl -fsSL https://linletian.github.io/oh-my-opendsh/install | NO_PIAI=1 EXPLORE_PROVIDER=deepseek-official EXPLORE_MODEL=deepseek-flash sh
-
-# 想更省/更快：给 explore 换个小模型
-curl -fsSL https://linletian.github.io/oh-my-opendsh/install | EXPLORE_MODEL=<更小更快的模型名> sh
+export DSH_HOME="${DSH_HOME:-$HOME/.dsh}"
+export OMO_INSTALL_ROOT="${OMO_INSTALL_ROOT:-$HOME/.omo/opendsh}"
+export OMO_INSTALL_ARTIFACT="$PWD/$ARTIFACT"
+export OMO_INSTALL_MANIFEST="$PWD/$ARTIFACT.manifest.json"
+bash "$PWD/install-concerto.sh"
 ```
 
-<details><summary>手动 3 步（历史参考——dsh 0.1.x，自裁决 D17（2026-10-06）起不受支持）</summary>
+`OMO_INSTALL_ARTIFACT` 只接受可读的已构建 `.tar.gz`，**不接受**目录、checkout、`patches/` 树或插件源码目录。`OMO_INSTALL_MANIFEST` 默认是 `<artifact>.manifest.json`，通常无需另设。
 
-> ⚠️ **整段为历史参考**，只面向仍持有切换前 0.1.x 安装的机器。dsh 0.1.x **不是受支持的目标**（裁决 D17）：安装器具名拒绝它，0.1.x 上没有受支持的协奏安装方式。这套手动步骤对应安装器曾有过的 **0.1.x filediscovery** 形态。dsh ≥ 0.2 上 `.agent-presets/` 里的东西根本不会被读到——preset 必须**声明**才存在，请走方式 A/C（安装器会替你改 `profiles/web/cordis.patch.yml`：幂等、只动 `preset-concerto` 那一行、写前自动备份）。
+安装根必须是专用、规范化的绝对路径，位于 `DSH_HOME`、源码 checkout 和调用者当前目录之外。相对路径和携带 `..` 的路径都会被拒绝。安装结果为：
 
-1. **复制 preset**（从 clone，或从任意已有该 preset 的机器拷这两个文件）：
+```text
+$OMO_INSTALL_ROOT/releases/<version>-<candidate-short-sha>/   # 不可变产品根
+$OMO_INSTALL_ROOT/releases/current                            # 指向该 release 的原子文本指针
+$OMO_INSTALL_ROOT/.staging/                                   # 临时校验区
+```
 
-   ```bash
-   git clone https://github.com/linletian/oh-my-opendsh.git
-   mkdir -p ~/.dsh/.agent-presets/concerto
-   cp oh-my-opendsh/patches/omo-dsh/omo-agents-current/preset/agent.cordis.yml ~/.dsh/.agent-presets/concerto/
-   cp oh-my-opendsh/patches/omo-dsh/omo-agents-current/preset/preset.yml ~/.dsh/.agent-presets/concerto/
-   ```
+`releases/current` 是指针文件，不是第二份产品安装。不要在 release 内运行包管理器；依赖变化必须重新 prepare/build/verify 一个新候选。
 
-   （`~/.dsh` = `${DSH_HOME:-$HOME/.dsh}`；roster 会报告每个 preset 的真实路径。）
+## 4. profile/release 晋升前检查什么
 
-2. **激活 pi-ai 路由**（explore 的独立模型路由）——在 `~/.dsh/settings.yaml` 追加：
+安装器 fail-closed。在创建自己的 staging 区之前检查：
 
-   ```yaml
-   llm-pi-ai:
-     providers:
-       deepseek:
-         apiKeyEnv: DEEPSEEK_API_KEY
-   ```
+1. dsh 精确 pin 与开发 override 的绝对上界；
+2. Node/pnpm/curl/python3/PyYAML 下限及必要 POSIX 工具；
+3. 工件和 manifest 是否以普通文件存在；
+4. 安装根的规范化边界；
+5. web profile 的 bundle 声明。只支持内置 `@deepseek-ai/dsh-base` + `@deepseek-ai/dsh-web-app` 模板对；其他组合在写入本次 profile 内容前具名拒绝。
 
-   并确认 `DEEPSEEK_API_KEY` 已在 DSH 凭证中。
+随后只解包到 staging，并验证：
 
-3. **重启 harness**，新开会话 → preset 选择器选「协奏模式 (Concerto Mode)」
-   （与标准/极简/创造/代码同级出现）。
+- manifest 必备字段、40 位来源 commit、候选短 SHA 命名和 vendor 门脚本 hash；
+- 工件 SHA-256、inner-tar SHA-256、安全 tar 成员和唯一预期顶层目录；
+- 双向文件清单、逐文件 SHA-256/类型/mode、manifest 计数和 symlink 目标；
+- 具体化第三方包的名称/版本/内容 hash；
+- 全部产品相对 vendor 链接；
+- `omo-agents`、`omo-hooks`、`omo-commands`、`omo-team` 的 `exports["."]`。
 
-</details>
+缺件、多件、修改、不安全成员或断链都具名失败。校验失败会移除本次 staging 输出，绝不晋升半套 release 或写入半套 profile。若版本化 release 已存在，重入会按 manifest 重验其安装字节；漂移会被拒绝，而不是覆盖。
 
-## 30 秒验证
+## 5. 受管 profile 变化与迁移
 
-- 问"你的角色定位？"→ 应自称指挥（orchestrator）。
-- 问"你有哪些委派工具？"→ 应**只有** `call_omo_explore`（通用 `subagent`/`subagent_fork`
-  行已在 P-19 加固中移除）。
-- 给检索任务（"这个仓库的 README 讲了什么？"）→ 指挥调用 `call_omo_explore`，子 agent
-  读完回传、指挥总结；子 agent 无 `write`/`edit`、不能再委派。
+校验通过后，安装器只维护 `$DSH_HOME/profiles/web/` 中产品自有的面：
 
-安装只指向一个结果、落在唯一受支持的运行时上：dsh ≥ 0.2 下 preset 来自 `profiles/web/cordis.patch.yml` 里的声明行——不存在第二个安装形态（0.1.x filediscovery 形态已在 P4.5-T13 删除；dsh < 0.2 被具名拒绝，裁决 D17）。0.2 这条形态已在真机上验证过一次——在 **dsh 0.2.x** 上跑过一次真实的沙箱
-全新安装 + 真实 harness 启动验证：preset 出现在 roster 里（5 个 preset 之一），那一行没有 `broken`
-标记，并且用这个 preset 成功建起了会话。那次验证**没有**跑上面这三条所描述的运行时行为，包括委派
-那条——沙箱里没有真实凭据。这三条得你自己跑。
+- `package.json`：四个 `@oh-my-opendsh/omo-*` 依赖，以 `link:` 指向选中的 release；
+- `node_modules/@oh-my-opendsh/`：四个对应产品 symlink，由安装器直接创建，不经包管理器；
+- `cordis.patch.yml`：由 `# ── BEGIN oh-my-opendsh MANAGED SECTION` 与 `# ── END oh-my-opendsh MANAGED SECTION ──` 包围的唯一受管段。
 
-完整 9 步人工验证见 [docs/concerto-current-dsh_zh-CN.md §10](./concerto-current-dsh_zh-CN.md)。
+MANAGED SECTION 从工件自己的 composition 渲染，携带四插件组成、cwd 钉到产品根的 LSP MCP 接线、选定的 Web provider 覆盖，以及原生 experimental Team 面的隔离。不要手改受管锚内内容。锚外用户自有行以最小编辑保留；不受管的依赖冲突、链接冲突或不可表达 profile 形状会被拒绝，而不是覆盖。
 
-## 适配你自己的环境
+升级历史 1+1 安装时，安装器只删除能证明归自己所有的旧静态/overlay 字节形。形似但属用户的行会保留并报告。动态 `omo-agents` composition 必须是完整产品唯一 owner；静态/动态双 owner 不是受支持结果。
 
-- **dsh ≥ 0.2**：preset 就住在 `profiles/web/cordis.patch.yml` 里——要换 explore 路由，改那份文件里
-  `preset-concerto` 那条声明的 `agentOptions`；或者带 `EXPLORE_MODEL=…` 重跑安装器（幂等：只换那一行，
-  写前自动备份）。
-- **不想用 pi-ai**：把 preset 里 `tool-subagent-explore` 行的 `agentOptions` 改成你的第二路由，
-  例如 `provider: deepseek-official`、`model: <你的小模型>`（AC-5 只要求两对路由不同）。
-- **pi-ai 目录模型不同**：相应调整 `agentOptions.model`。
-- **凭证变量名不同**：改 settings 段的 `apiKeyEnv`。
+当前 pin 下四条 `dsh.bundle` “plain dependency, not a profile layer” 是已登记输出。不要为了消音添加 bundle 元数据。
 
-## 可选：动态插件
+## 6. 备份、幂等与失败恢复
 
-在**你自己的会话**里对归档的 `concerto-plugin.host.js` 执行 `cordis_define` + `cordis_run`
-（步骤见 [其 README](../patches/omo-dsh/omo-agents-current/README.md)），即可获得
-`concerto_verify`（22 项断言）、`concerto_demo`（真实委派链 + 负向探针）、路由强制与观测、
-Hard Blocks 注入。插件是会话专属、进程级的——不影响其他会话，其他用户也无需安装。
+替换既有 profile 文件前，安装器会打印 `.bak.<14位时间戳>` 备份路径，并把最初原件保留为 `.bak.first`。每个 profile 文件保留最新三份安装器时间戳备份，绝不会把用户其他命名备份当成自己的。备份可能含敏感配置：限制权限，分享前脱敏。
 
-## 卸载
+同一已验证工件的重装是幂等的：重验已有 release、调和当前链接/face，并原地替换受管段。升级也走同一受管路径，但使用新的已验证候选。
 
-- **历史遗留 dsh 0.1.x 安装（切换前遗留；自裁决 D17 起不受支持——安装器已不再往那里装，具名拒绝 < 0.2）**：删除 `${DSH_HOME:-$HOME/.dsh}/.agent-presets/concerto/` 目录即可清理切换前安装器留下的东西（在该运行时上 preset 从 roster 消失）。
-- **dsh ≥ 0.2（declaration）**：⚠️ **不要 `rm -rf` `${DSH_HOME:-$HOME/.dsh}/profiles/web/cordis.patch.yml` 整个文件**——那里面还有你自己的行。要么手工编辑该文件，只删掉 `- id: preset-concerto` 所在的那个 `- insert:` 块；要么用**安装器**留下的最新备份还原：
-  `cp "$(ls -t "${DSH_HOME:-$HOME/.dsh}"/profiles/web/cordis.patch.yml.bak.[0-9]* 2>/dev/null | head -n 1)" "${DSH_HOME:-$HOME/.dsh}/profiles/web/cordis.patch.yml"`
-  ——通配符**故意**写成带时间戳的形状（`.bak.` 后面紧跟一个数字）：裸的 `.bak.*` 也会匹配**你自己**命名的存档，
-  比如 `cordis.patch.yml.bak.mine`，而 `ls -t` 会把那一份当成最新文件交给你，而不是安装器真正写下的备份
-  （安装器的清理策略从来不吃这类文件，所以它们可以在目录里躺很多年，并且正好是目录里 mtime 最新的那个）。
-  ——但**前提是确实有备份**：安装器只在 patch 文件当时已经存在的情况下才备份，所以之前装过一次才有
-  备份，首次安装一个备份都不会产生。没有备份时通配符展开为空，这条命令就成了 `cp "" …`，只会报一条
-  针对空路径的 stat 错误——它不损坏文件，但读起来像装坏了。首次安装请直接手工编辑该文件，删掉
-  `- id: preset-concerto` 所在的那个 `- insert:` 块。
-  安装器**第一次**改写前的状态还会额外存一份 `cordis.patch.yml.bak.first`——只写一次、永不覆盖，
-  且在保留策略的形状之外（prune 只认 `.bak.<14 位数字>`），所以无论之后重装多少次，安装前的原件
-  都在（PR #12 第二轮：只有「最新 3 份」保留时，真实变更的重装会把它淘汰掉）。
-- 可选：从 `settings.yaml` 删除 `llm-pi-ai` 段。
-- 动态插件随会话消失（或 `cordis_stop` / `cordis_undefine`）。
+正常 apply 失败走安装器的逆序恢复，报告已恢复/撤销的内容并以 **1** 退出。如果回滚本身不能恢复所有具名路径，安装器以 **2** 退出，明确报告回滚 **INCOMPLETE**，并刻意保留 release/现场供人工修复。绝不能把 `rc=2` 读成逐字节恢复成功。保留输出，从匹配的 `.bak.first` 或时间戳备份逐个恢复具名路径，检查全部 profile 引用，然后才考虑删除保留的 release/current。
+
+`OMO_T7_FAIL_AT` 与 `OMO_T7_FAIL_ROLLBACK` 只用于故障矩阵测试，生产环境不得使用。
+
+## 7. 成功输出、首次启动与健康检查
+
+成功输出会列出 product root、`releases/current`、两个 profile 文件、启动、路由、健康/验收指针和 undo 指引。把它当作后续检查的地图，而不是健康模型工作流的证明；仅有 `exit 0` 不够。
+
+用相同的预期 `HOME`、`DSH_HOME`、路由 env 和 web profile 启动：
+
+```bash
+dsh --profile web
+```
+
+打开完整认证 Web URL，新建会话并选择 **`concerto`**。按 D32 过渡呈现，也可能看到十个内部 `OMO <Seat>` 条目；它们不是独立产品。随后发起一次只读 `explore` 委派，核对真实子路由和 `read` 结果。
+
+`releases/current` 是文本指针，必须先解析再拼接 doctor 路径。安装工件的入口是 `acceptance/doctor-lite.mjs`，源码 checkout 的入口是 `scripts/doctor-lite.mjs`。批4实测候选中两个入口的 SHA-256 相同。两面都接受 `--cordis <path>` 与 `--json`，并可用 `-h`/`--help` 查看用法；doctor-lite **没有 `--profile` 选项**。要指定 profile，应把其 patch 经 `--cordis` 传入：
+
+```bash
+CUR=$(cat "$OMO_INSTALL_ROOT/releases/current")
+node "$OMO_INSTALL_ROOT/releases/$CUR/acceptance/doctor-lite.mjs" \
+  --cordis "$DSH_HOME/profiles/web/cordis.patch.yml" --json
+# 源码 checkout 的对等用法：
+node scripts/doctor-lite.mjs \
+  --cordis "$DSH_HOME/profiles/web/cordis.patch.yml" --json
+```
+
+在安装工件闭包内，`subagent-config` 因不含源码 `patches/` 树而 SKIP（`validator imports impossible`）是预期行为，不是产品能力缺失；需要该校验时使用源码 checkout 入口。
+
+确认 11 preset 均无 `broken`；`[omo-agents]`、`[omo-hooks]`、`[omo-commands]`、`[omo-team]`、`[lsp-mcp]` 启动；14 hooks、六命令面、19 skills 在场；所需 provider/model 已注册且可调用。按[完整运行判定清单](./user-guide_zh-CN.md)与[手工测试指南](./manual-testing_zh-CN.md)验收，不以单个 boot marker 代替。
+
+## 8. 路由、遥测与生产边界
+
+每席都有 `OMO_<SEAT>_PROVIDER` / `OMO_<SEAT>_MODEL` 覆盖对，完整表见[使用说明 §2](./user-guide_zh-CN.md)。在启动 DSH 的环境中设置并重启。`sisyphus` 与 `explore` 的完整 provider+model 对必须不同（AC-5），`multimodal-looker` 必须保留图像能力。D28 保留宿主有界同路由 retry；没有自动跨席位/provider fallback。
+
+`L2_SEAT_ROUTE_OVERRIDE`、`OMO_TEST_SEAT_ROUTE_OVERRIDE`、`OMO_TEST_MOCKROLE*` 是测试专用，不是安装推荐。`OMO_ALLOW_UNTESTED_DSH=1` 是有上界的开发实验，不能用于生产修复，也绝不能越过已测试上界。
+
+安装器不新增遥测 SDK、上报调用、受管默认禁用或 URL 预检（D31）。宿主出厂为 `FEEDBACK_ONLY`，默认生产 collector 是 `https://dsh-otel-collector.deepseeksvc.com/v1/logs`：普通聊天不持续上传，但未自设 URL 时主动反馈可能把此前历史前缀与上下文发到该地址。硬关闭可二选一：`DSH_TELEMETRY_MODE=DISABLED`，或任意非空 `DSH_TELEMETRY_DISABLED`（含 `0`/`false`）。主动 opt-in 必须同时设置自己的 `DSH_TELEMETRY_OTLP_URL` 与 `DSH_TELEMETRY_MODE=FEEDBACK_ONLY`；已授权前缀可能经定时 flush 或有界 shutdown drain 继续发送。实际去向、正文脱敏、flush/shutdown 续传及两种硬关闭后的零上传仍属 T15 最终 live 项，安装成功不构成这些声明。
+
+## 9. 升级、卸载、LKG 恢复与渠道回退
+
+- **升级：**停止 DSH；下载并验证新的精确工件；以相同预期 `HOME`、`DSH_HOME`、profile、`OMO_INSTALL_ROOT` 重跑；检查备份、pointer、链接、受管行和真实 boot。
+- **卸载：**当前没有单独声明的 uninstall 命令。先停止 DSH 并另存当前用户配置。按输出的 undo 路径恢复匹配的两个 profile 备份，或手工只移除产品 MANAGED SECTION、四个 `link:` 行和四个产品 symlink。确认没有残留 profile 引用后，再删除对应版本目录与 `releases/current`。绝不删除整个 patch、profile 或凭据。备份后若有用户编辑，先合并而不是直接覆盖。
+- **恢复已升级本地安装：**用精确 LKG 工件/manifest 重跑，或恢复已验证的匹配备份；再核对 pointer、四链接/exports、用户自有行和真实行为。仅改变 pointer 不算恢复。
+- **发布渠道回退：**维护者按[发布流程](./release-process_zh-CN.md)只把移动 `vX.Y` 与 Pages 保持/恢复到 LKG。永不改写不可变 `vX.Y.Z` tag 或其资产。渠道回退不会修复已升级的本地 profile；本地恢复必须另做。
+
+若明确选择的历史 LKG 是 1+1，必须记录能力下降并确保静态/动态最终只有一个 owner，不能把该降级形态称为完整产品。
+
+## 10. dry-run、网络、离线与本地源码边界
+
+- `install-concerto.sh` **没有安装器 `--dry-run` 模式**。真实工件路径会按上文执行校验和受管写入。
+- 从已发布 Release 下载工件及引导安装器需要网络。精确 tarball/manifest 已在本地后，工件安装器不会下载产品文件，也不需要 checkout；curl 仍是声明的预检依赖。这不允许删除 hash/manifest 校验。
+- 候选 prepare 是维护者工作，不是终端用户安装路径。T6 的 `node scripts/build-release-artifact.mjs --prepare-release X.Y.Z --dry-run` 需要 git checkout/可执行文件，零写入，只报告冻结前 parent 与占位候选名。它不会创建最终 commit/hash、运行安装验收、发布或证明远端资产存在。真实 prepare 要求 tracked 树干净及同源具体化 pnpm store；store 缺内容不会由安装器静默补装。
+- **`OMO_INSTALL_FROM_LOCAL` 在两种安装面语义不同。**在**完整产品工件面**它不是 checkout/源码选择器：最多只是有效 `OMO_INSTALL_ARTIFACT` 旁的冗余兼容拼写，绝不会把 checkout 变成产品载荷；应只用工件变量。在**历史 1+1 声明面**，旧的开发专用行为仍保留：`OMO_INSTALL_FROM_LOCAL=1` 会使 `stage_sources` 从当前 checkout 的 `patches/omo-dsh/omo-agents-current/preset/` 复制 `agent.cordis.yml` 与 `preset.yml`，不再下载（安装器源码 27–35 行及 `stage_sources` 2787–2802 行）。该臂要求 checkout，不能用于 curl 一键引导，仅是历史升级/测试输入，不得用于安装或补充完整产品工件。
+
+逐命令快速开始证据与“现象→原因→处理→恢复确认”见[使用说明与 FAQ](./user-guide_zh-CN.md)。dry-run 与发布的证据边界见[发布流程](./release-process_zh-CN.md)。

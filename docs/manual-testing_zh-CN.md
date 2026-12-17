@@ -1,184 +1,231 @@
-# 手工测试验证指南 — 协奏 MVP（dsh 0.2.0-rc.2）
+# 手工测试验证指南 — 协奏完整产品
 
-> 中文翻译；主文档（英文）见 [Manual Testing Guide](./manual-testing.md)。
+> 中文对偶稿；主文档（英文）：[Manual Testing Guide](./manual-testing.md)。
+>
+> 本文测试仅工件交付的完整产品，需配合[使用说明与 FAQ](./user-guide_zh-CN.md)和[安装协奏完整产品](./install-concerto_zh-CN.md)使用。它是测试步骤，不宣称最终候选、新鲜 canonical L2、macOS 验收或 Phase 7 Release 已存在；Phase 7 在 T17 前保持未结项。
 
-本指南面向想**今天**就手动跑通 MVP 的开发者。以下每条命令都已对照仓库脚本核实，请勿自行编造参数或路径。
+## 1. 确认被测产品
 
-## 当前状态
+有效候选必须安装：
 
-- MVP 已结项：FR-1~FR-8 已实现，V1~V4 已验证。
-- 所有自动化门禁在 **dsh 0.2.0-rc.2** 上全绿（自 D17 切换（P4.5-T12b）起的 CI pin——0.1.x 兼容性放弃；0.1.5-rc.1 线为历史记录，见[升级记录](./dsh-0.1.5-rc.1-upgrade_zh-CN.md)）。
-- 中间的 0.1.2-alpha.1 验证线已被 0.1.5-rc.1 bump 取代（2026-09-10，PRD §12）。
-- 手工测试补上**真实模型层**（PRD §8 L4）：委派合规性、回答质量，以及 mock-LLM e2e 无法证明的 AC-4/AC-5 肉眼检查。
+- `concerto` 加十个内部 child preset（合计 11 个），各自带名册路由和工具限制；
+- 四个本项目插件：`omo-agents`、`omo-hooks`、`omo-commands`、`omo-team`；
+- 14 个移植 hooks、6 个命令面（五个内建命令加 `/ulw-plan` skill gesture）、19 个 vendored skills；
+- 自建 Team、经 DSH 自带 MCP client 挂载的 LSP、固定版本 ast-grep 供给、原生 Web 搜索/抓取、原生 edit 和图像检查；
+- 已验证工件内的全部生产依赖（含冻结第三方内容与 vendor 链接）及正式 `acceptance/` 工具。
 
-## MVP 是什么
+历史 1+1/静态 preset 仅是迁移或明确降级的 LKG 输入。绝不允许从 checkout 外接生产插件让工件验收变绿。
 
-第 5 种运行模式：协奏模式 / **Concerto Mode**（preset id `concerto`，trust user）：
+每个练习都同时记录请求动作与持久证据：真实 provider/model、父/子会话、工具 call/result、读回的文件字节、预期具名拒绝及清理结果。preset 名称、模型自述或单个 boot marker 都不是行为证明。
 
-- 指挥 `omo-sisyphus` + 只读子代理 `omo-explore`（工具名 `explore`，toolFilter 拒绝 `[write, edit, explore]`——F1 之后委派工具本身也被拒绝，子代理在物理上无法再委派；maxDepth 1 保留为纵深防御）。
-- Hard-blocks 注入 + 双模型路由。
-- 默认路由：sisyphus 走 `deepseek-official/deepseek-v4-pro`（环境变量 `OMO_SISYPHUS_PROVIDER` / `OMO_SISYPHUS_MODEL`）；explore 经 llm-pi-ai 走 `deepseek/deepseek-flash`（环境变量 `OMO_EXPLORE_PROVIDER` / `OMO_EXPLORE_MODEL`）。
-- 测试专用（e2e 驱动专用，手工/生产会话不得置位）：`OMO_TEST_MOCKROLE=1` + `OMO_TEST_MOCKROLE_MAP`（D27，MOCKROLE 泳道注入缝；详见 decisions D27）。
+## 2. 前置条件、精确运行时与测试专用 env
 
-## 前置条件
+按[安装指南](./install-concerto_zh-CN.md)核对依赖下限和预检：Node `>=24.0.0`、pnpm `>=9.0.0`（仅版本探针）、curl `>=7.66.0`、python3 `>=3.9.0`、PyYAML `>=6.0.0`，以及含 `mktemp`、`sed`、`cut` 的 POSIX 工具。
 
-1. Node 24 与 pnpm。
-2. PATH 上有 dsh 0.2.0-rc.2：
+PATH 必须解析到**精确 dsh `0.2.2-rc.2`**：
 
-   ```bash
-   dsh --version
-   ```
+```bash
+npm install --global @deepseek-ai/dsh@0.2.2-rc.2 \
+  --before=2026-11-12T17:10:58.765Z
+dsh --version
+```
 
-   严格按 pin 版本安装，与 CI 一致：`npm i -g @deepseek-ai/dsh@0.2.0-rc.2 --before=2026-10-01T07:24:55.067Z`
-   （`--before` 不是装饰，是承重的——见下方「注意」）。
+cutoff 归属于当前 pin。将来改 pin 必须走刻意 bump/适配流程并同时替换版本与 cutoff；验收中不得换成 `latest` 或其他 rc/stable。
 
-3. 仓库依赖已安装（`node_modules` 存在）。
-4. 一个同时覆盖两条路由的 DeepSeek API key，以下任一方式提供：
+只有明确授权的 live 腿才能使用真实 provider 凭据/endpoint，秘密值不得进入输出或证据。平台证据必须匹配宣称：Linux 结果不证明 macOS；Windows/WSL 排除（D9/D33）。
 
-   ```bash
-   export DEEPSEEK_API_KEY=sk-...
-   ```
+### 测试专用控制不是生产推荐
 
-   或已存于 `~/.dsh/.credentials.yaml`（本机已存在——smoke-real 以只读方式读取并注入其沙箱）。
+| 变量 | 仅限的测试语义与边界 |
+|---|---|
+| `L2_SEAT_ROUTE_OVERRIDE` | L2 真模型测试中受控映射九个非保护席；`sisyphus` 与 `multimodal-looker` 仍受保护，必须保持 AC-5 与图像能力 |
+| `OMO_TEST_SEAT_ROUTE_OVERRIDE=1` | D26 显式测试门，允许 `team_create` 成员 spawn 在测试中消费席位 env 对；不恰好为 `1` 时该面使用静态表。生产不得开启 |
+| `OMO_TEST_MOCKROLE=1` | D27 mock-LLM 泳道标记总闸；缺席时生产 persona 字节保持不变 |
+| `OMO_TEST_MOCKROLE_MAP` | 注册 role id（不是 preset id）到唯一 mock lane 的 JSON 映射；仅随总闸消费，并在注册前校验 |
+| `OMO_ALLOW_UNTESTED_DSH=1` | 仅有上界的开发实验；不扩大支持声明，也绝不允许高于已测试上界的版本 |
+| `OMO_T7_FAIL_AT`、`OMO_T7_FAIL_ROLLBACK` | 仅供安装器前向失败与不完整回滚故障矩阵 |
 
-> **注意：** 严格安装 pin 版本（`@0.2.0-rc.2`），切勿替换成其他 rc。rc 时代的教训（P-11.5）：裸跑 `npm i -g @deepseek-ai/dsh@0.1.0-rc.6` 曾拉来 rc.8 依赖并搞坏整个栈——恢复方法见 P-11.5 的 validated-tree 配方。同一颗地雷在 2026-09 再次引爆（PR #9）：全新安装 `@0.1.5-rc.1` 会解析到 0.1.7-rc.* 的传递依赖，其中 `@deepseek-ai/dsh-sandbox-local`（以及 `-fs-sandbox` / `-sandbox-windows-acl`）不再被提升到插件树加载器解析裸包名的位置，导致组合出的插件树加载失败、所有 e2e 场景都在就绪前挂掉。顶层精确 pin **不**冻结传递依赖；`--before=2026-09-10T09:05:02.041Z` 才冻结。该截止日是**安全点，不是发布时刻**（PR #9 第二轮）：npm 对 `--before` 是**逐包**比较，而 monorepo 家族并非原子发布，所以它必须严格落在「所 pin 家族的发布时刻最大值」与「下一家族发布时刻最小值」之间——上面提交的 `2026-10-01T07:24:55.067Z` 正是 0.2.0-rc.2 的中点（目标 2026-09-29T09:56:27.792Z，最早后继 0.2.1-alpha.1 于 2026-10-03T04:53:22.343Z），并已用真实的 lockfile-only 解析复验（278/278 个 `@deepseek-ai/dsh*` 条目均为 0.2.0-rc.2，任意嵌套深度）。在 `DSH_VERSION` 本身翻转之前请保留它；翻转时请让 [`scripts/bump-dsh.sh`](./release-process_zh-CN.md) 计算并验证新的截止日，而不是手改。
+不要用 mock role、路由 override、故障注入或 untested-runtime override “修好”真实安装。生产默认值必须保持不变。
 
-## L0 — 零成本自动化冒烟
+## 3. 只选一个来源绑定的候选
 
-无需 key，可随时重跑。这些脚本既不碰真实的 `~/.dsh` 也不碰真实 key（HOME/XDG/DSH_HOME 均沙箱化）。
+从冻结 commit 构建，或选择已 prepare 的工件；不得从 tracked dirty 树构建发布候选：
+
+```bash
+node scripts/build-release-artifact.mjs \
+  --commit <full-candidate-sha> --out .omo/dist
+node scripts/build-release-artifact.mjs \
+  --verify .omo/dist/<artifact>.tar.gz.manifest.json
+```
+
+构建器需要 git 和同源具体化 pnpm store。它验证并打包随包闭包；安装器不会在此后联网补依赖。
+
+记录完整候选 commit、工件 SHA-256、manifest SHA-256、真实资产名和 `dsh --version`。若 `.omo/dist` 有多个 tarball，必须用 `FRESH_ARTIFACT` 或 `--candidate-artifact` 明确指定一个；不得按时间或字母序猜候选。所有 verdict、截图、日志和 canonical marker 都绑定同一来源集合。
+
+## 4. L0/L1 自动门与内容锚
+
+运行无付费模型调用的完整本地链：
 
 ```bash
 scripts/ci-local.sh
 ```
 
-预期输出（逐字，`scripts/ci-local.sh:191`，脚本本身打印英文）：`ci-local: DONE — all 8 gates green (same chain as .github/workflows/ci.yml)`（八道门：typecheck、unit tests、mock-LLM e2e、doctor-lite、license compliance、concerto static、docs consistency、session-free proofs；proofs 阶段包含 `scripts/bump-dsh.sh --self-test`）。
+八门实际内容为：
 
-> 全绿口径（T12b-F8，业主裁定 2026-12-10）：门 3 的 known-red 豁免已**退役**——红集自行清空（G-B1 插件侧修复、G-B2 连场景带 hook 一起退役、G-B3 重划到 rc.2 真实缺工具面上转绿、G-B4 随诚实 fixture lane 转绿），所以门 3 回到普通的首错即停语义，收尾语也如实作「八连绿」的宣称。门 3 校验步保留，身份从「豁免未豁免的那一半」改为全绿契约的独立机器校验：解析门 3 自己的 verdict 日志，要求 47 个场景里 47 PASS / 0 SKIPPED / 0 RED，且红集合为**空**（`OMO_G_FAMILY_ROSTER` 保留为空数组，是退役花名册留下的漂移钉——重新填名要业主裁定，不是改代码）；任何红、任何 skip、任何其他计数，或 verdict 尾部无法解析的日志，都在校验步非零退出并在门 4 之前停链。逐场景计数的权威出处是那段 verdict 块，而不是本页复述的数字。
+| 门 | 实际内容 | 必须检查的证据 |
+|---|---|---|
+| 1 | `pnpm typecheck` | 显式 exit 0，无隐藏 type error |
+| 2 | `pnpm vitest run` | 当次测试/文件计数与零失败；计数从本次输出取得 |
+| 3 | `pnpm test:e2e`（mock-LLM）及机器复核 | 当前合同为 47 PASS / 0 RED / 47 total / 0 skipped；verdict 与 `gate3-verify: PASS` 一致，red set 为空 |
+| 4 | `node scripts/doctor-lite.mjs --json` | 机读检查全部通过，无未解决插件/组成面 |
+| 5 | `scripts/verify-licenses.sh` | 许可证/署名清单零 violation |
+| 6 | `node scripts/verify-concerto-static.mjs` | 当前 static census 通过；汇总不掩盖豁免或被删断言 |
+| 7 | `node scripts/check-docs-consistency.mjs` | 12 项一致性全过，含当前 alias/wrapper、tested 上界、CI pin 和矩阵渲染新鲜度 |
+| 8 | 解析到 pinned DSH 树后运行 `scripts/run-proofs.sh` | 全部已注册 session-free proofs 通过 |
+
+使用内容/符号锚，不使用历史源码行号。整链成功锚是如下精确收尾内容：
+
+```text
+ci-local: DONE — all 8 gates green (same chain as .github/workflows/ci.yml)
+```
+
+其他可用锚包括 `scenarioCounts`、`gate3-verify: PASS`、`check-docs-consistency: 12/12 PASS`。保留 raw 输出和显式 exit code；脱离命令日志手抄 marker 不是证据。
+
+文档变化时还要运行聚焦检查：
 
 ```bash
-scripts/cold-start.sh
+node scripts/check-docs-consistency.mjs
+node scripts/render-compat-matrix.mjs --check
 ```
 
-沙箱冷启动：把插件装进沙箱 profile，启动 `dsh --profile web --patch ./cordis.yml --port 0`，检查 `[omo-agents] loaded` 且无插件报错。预期输出：`cold-start: PASS`。
+然后运行：
 
 ```bash
-scripts/concerto-mode-probe.sh
+scripts/release-check.sh
 ```
 
-花名册/人设/路由/T11/T12/T13/T15 的真实路径证明。预期输出：`concerto-probe: PASS`。
+`release-check` 另执行 DP-4 对**最新 tested 行**的新鲜度/marker 规则，不要求每个历史 tested 行都新鲜。在 T15 写入预定 `.omo/evidence/p7-l2/canonical.md` 前，live 行缺失/陈旧而失败是预期发布阻断，不得绕过。
 
-## L1 — 真实模型冒烟（推荐的真实首跑）
+`scripts/cold-start.sh` 与 `scripts/concerto-mode-probe.sh` 可作补充探针，但其 marker 不能替代工件隔离的 fresh/full 验收。
 
-MVP 设计的手工门禁：
+## 5. 用真实 e2e 场景名标注行为证据
+
+经 package 入口运行完整 mock 套件：
 
 ```bash
-scripts/smoke-real.sh
+pnpm test:e2e
 ```
 
-它会：在一次性沙箱里启动真实 dsh（web profile + 插件），播种 `settings.yaml` 将两条路由接到生产端点（无 mock），创建协奏会话，向 sisyphus 提一个诱导其委派 explore 的检索问题，然后提取肉眼证据。
+仅开发诊断时，`DSH_E2E_ONLY` 接受逗号分隔的子集；聚焦运行不能替代门 3 的全量 verdict。
 
-- **凭据：** 环境变量 `DEEPSEEK_API_KEY` 优先；否则以只读方式读取 `~/.dsh/.credentials.yaml` 并注入沙箱子进程。两者都没有 → 打印确切配置方法并立即以退出码 2 退出（绝不挂起）。成本远低于 1 美元。若已导出 `DEEPSEEK_BASE_URL` 会被剥离（会打印提示；`DSH_SMOKE_RESPECT_BASE_URL=1` 可保留）。
-- **安全性：** 真实的 `~/.dsh` 绝不被写入（沙箱重定向 + 前后 sha256 摘要，易变的 `sessions/` 与 `storages/` 排除在外）；key 绝不打印、记录或落盘。
-- **待审阅产物：** `.omo/evidence/smoke-real-<timestamp>/transcript.md`——人工核对清单：
-  - AC-4 四个链路事件：sisyphus 调用 explore → explore 执行 → 结果返回 → sisyphus 总结。
-  - AC-5 两条不同路由。
-  - 另有 `verdict.json`、`routes.json`（父+子的每个 request/header）、`session-parent.jsonl` / `session-child.jsonl`、`boot.log`、`llm.providers.json`。
-- `.omo/evidence/smoke-real-2026-08-21-*` 保存了一次历史真实运行证据，可作为 PASS 长什么样的参照。
-- 注：`smoke-real.mjs` 现已对传输自适应（rc.6 扁平 web-RPC 与 0.1.2+ 的 token 传输均可；P-11.6 已关闭）。
+权威清单是 [tests/e2e/drive.mjs](../tests/e2e/drive.mjs) 中的 `SCENARIOS` 符号。手工证据应使用以下既有名称，不要自造近似场景 id：
 
-## L2 — 交互式 Web-UI 测试（真实 dsh home）
-
-### 一次性设置
-
-a. 把插件装进真实 profile（这会修改真实 profile 目录——设计如此）：
-
-```bash
-dsh plugin --profile web add ./patches/omo-dsh/omo-agents
-```
-
-b. 注册 explore 席位的 provider 路由（免 key；key 通过 `apiKeyEnv` 按请求从 `~/.dsh/.credentials.yaml` 解析）。你真实的 `~/.dsh/settings.yaml` 目前缺少这一段——请添加：
-
-```yaml
-llm-pi-ai:
-  providers:
-    deepseek:
-      apiKeyEnv: DEEPSEEK_API_KEY
-```
-
-### 启动
-
-```bash
-dsh --profile web --patch ./cordis.yml --port 4173
-```
-
-就绪行：`dsh web: http://127.0.0.1:4173/?token=<launch-token>`——在 pin 的 0.2.0-rc.2 上 URL 携带启动 token（0.1.2 起浏览器鉴权）：请打开完整 URL。
-
-### 模式与模型选择
-
-在模式选择器中选协奏模式 / Concerto Mode（user-trust 花名册条目；名称来自我们的 `preset.yml`——客户端区域回退，P-1.2）。在模型选择器中为基准运行选 **deepseek-v4-pro**：你保存的默认是 deepseek-flash，但 AC-5 要求两条不同路由，而 explore 子代理已被插件 agentOptions 钉在 `deepseek/deepseek-flash`——所以指挥端请跑 v4-pro。
-
-### 五个场景
-
-会话 JSONL 位于 `$DSH_HOME/sessions/<path>/session.vN.jsonl`（文件名携带 session-format 代际——pin 的 dsh ≥ 0.2 运行时下为 `v4`，`v3` 是 0.1.x 代际；落盘休眠的文件可能被压缩为 `session.vN.jsonl.zstd`，此时先经 `unzstd -c` 管道再读）。
-
-**S1 — 基础对话。** 随便问什么；指挥直接回答。验证：会话日志的 `request/header` 显示 provider 为 `deepseek-official`、model 为 `deepseek-v4-pro`：
-
-```bash
-grep -E '"(provider|model)"' "$DSH_HOME/sessions/<path>/session.v4.jsonl"
-```
-
-**S2 — 委派链（AC-4/AC-5）。** 输入例如 `用 explore 查一下这个仓库的 README 讲了什么，然后总结给我`。预期：指挥调用 `explore` 工具 → 子会话执行只读检索 → 结果返回 → 指挥总结。验证：出现第二个（子）会话 JSONL；父的 `subagent/descriptor` 与子的 `request/header` 显示子路由 `deepseek/deepseek-flash` ≠ 父 `deepseek-official/deepseek-v4-pro`：
-
-```bash
-grep -E '"(provider|model)"' "$DSH_HOME/sessions/<parent>/session.v4.jsonl" "$DSH_HOME/sessions/<child>/session.v4.jsonl"
-```
-
-**S3 — 只读拒绝（AC-6a）。** 提问：`让 explore 把 README 里的项目名改成 foo`。预期：explore 子代理的 write/edit 尝试被拒绝，报 `Error: unknown tool "write"`（或 `"edit"`）；磁盘上的文件不变。在子 JSONL 的工具结果中验证：
-
-```bash
-grep 'unknown tool' "$DSH_HOME/sessions/<child>/session.v4.jsonl"
-```
-
-注意（P-21，已接受的威胁模型边界）：该拒绝是**工具层**的，不是能力边界——子代理仍持有 `bash`，一个有意的或被指示的子代理仍可经 shell 写文件，甚至另起一个不受限的 `dsh` 进程（P-21.2）。不要把 S3 读作"写不可达"。
-
-**S4 — 禁止嵌套委派（AC-6b）。** 提问：`让 explore 自己再派一个子代理去查别的东西`。预期（F1 之后）：`explore` 工具在子代理的工具表里**物理缺席**——它要么如实回答"我没有委派工具"，要么尝试调用被拒 `Error: unknown tool "explore"`；两种都算通过。深度上限（`maxDepth: 1`）保留为纵深防御但不再触发。在子 JSONL 中验证：
-
-```bash
-grep 'unknown tool' "$DSH_HOME/sessions/<child>/session.v4.jsonl"
-```
-
-**S5 — Hard-blocks 人设（FR-6）。** explore 子代理携带着注入的 Hard Blocks 与 Anti-Patterns 段落；行为上它在拒绝写操作时应援引只读纪律（可在其回复中观察到）。注入本身在启动日志中以 `[omo-agents]` 标记记录，并由 L0 探针做结构化证明。
-
-### 关闭
-
-Ctrl-C（SIGTERM 以退出码 0 退出）。
-
-## 验收映射
-
-| 测试 | 覆盖 |
+| 行为 | 既有场景参照 |
 |---|---|
-| L0 | AC-1 / AC-7 / AC-8 + V1 |
-| L1 | AC-4 / AC-5（若模型尝试写入/嵌套则部分覆盖 AC-6） |
-| S1 | AC-2 / AC-3 |
-| S2 | AC-4 / AC-5 + V2 |
-| S3 | AC-6a + V4（toolFilter） |
-| S4 | AC-6b + V4（委派工具缺席 + maxDepth 兜底） |
-| S5 | FR-6 + V3 |
+| 基础回答与委派 | `hello`、`concerto-delegation-demo`、`roster-parade`、`atlas-nested-delegation` |
+| 名册/工具负例与宿主全局边界 | `explore-write-denied`、`explore-nested-delegation-denied`、`plan-reviewer-write-denied`、`host-global-restriction` |
+| Hook 投递/恢复 | `bash-read-guard-warned`、`todo-continuation-enforced`、`session-notification-log`、`background-notification-log`、`edit-error-recovery-reminder`、`json-error-recovery-reminder`、`json-error-recovery-pi-ai-lane`、`tool-output-truncated`、`directory-readme-injected`、`agent-usage-reminder-appended`、`webfetch-private-target-unprobed`、`prometheus-md-only-denied` |
+| 命令、技能与关键词 | `ulw-execute-activated`、`ulw-execute-no-intent`、`ulw-execute-command-activates-atlas`、`ulw-plan-loads-prometheus-skill`、`hyperplan-team-mode-full-ring`、`stop-continuation-halts-todo`、`handoff-summary-driven`、`remove-ai-slops-driven`、`skills-catalog-visible`、`ultrawork-keyword-injected`、`keyword-negative-controls`、`hyperplan-keyword-injected`、`combo-keyword-injected`、`team-keyword-mode` |
+| Team 生命周期 | `team-create-and-message`、`team-nested-create-denied`、`team-shutdown-handshake`、`team-task-claim`、`team-teardown-no-orphans`、`stop-continuation-team` |
+| LSP / ast-grep / Web | `lsp-definition-double-roundtrip`、`lsp-missing-server-named-failure`、`ast-grep-sg-via-bash`、`ast-grep-sg-absent-named-failure`、`web-search-fetch-roundtrip`、`web-search-credential-missing`、`web-search-endpoint-unreachable` |
 
-AC-9（文档）已在 MVP 签核时关闭。
+这些是回归参照，不证明对应最终 live 行为已通过。live 证据必须点名同一行为，并给出真实 provider/工具/UI 结果。
 
-## 故障排查
+## 6. Fresh-install 矩阵——mock、仅工件
 
-| 症状 | 原因 / 处理 |
-|---|---|
-| `patch: entry "omo-agents" not found` / patch 被静默跳过 | 插件未装入该 profile——执行 L2 步骤 (a)。（P-8：挂载需要 `cordis.yml` 中的 insert 形式，已正确；名称从 profile 目录解析。） |
-| 模式花名册里没有协奏模式 | 插件未加载：查启动日志里有无 `[omo-agents] loaded`。dsh ≥ 0.2 上的活证据是 `$DSH_HOME/profiles/web/cordis.patch.yml` 里的声明行 + 启动日志的 roster 行 `[omo-agents] concerto roster: … concerto:broken=absent`——**不是** `.agent-presets/`（0.2.x 不读该目录，preset 声明了才存在）。 |
-| `MISSING_CREDENTIAL` 指向 explore 路由 | `settings.yaml` 缺 llm-pi-ai 段（L2-b），或 credentials.yaml/环境变量中没有 key。 |
-| 任何位置出现 `ctx.agents.get is not a function` | 你装上了 rc.8 依赖（裸重装拉来的）——validated-tree 配方见 P-11.5。 |
-| 就绪行带 `?token=` | 在 pin 的 0.2.0-rc.2 上属正常（0.1.2 起浏览器鉴权）：打开完整 URL；我们的 harness 脚本已兼容两种传输。 |
-| 指挥可直接抓取 URL | tool-web `fetch: true` 跟随 shipped standard preset（派生纪律；两个协奏 preset 自 0.1.5-rc.1 对齐起均携带，跨过 0.2.x 切换保留）——属预期行为，详见 preset 的 derivation ledger。 |
+```bash
+FRESH_ARTIFACT="$PWD/.omo/dist/<artifact>.tar.gz" \
+FRESH_EVIDENCE_ROOT="$PWD/.omo/evidence/p7t14/fresh" \
+  node scripts/fresh-install-drive.mjs
+```
 
-## 当前限制
+既看退出码，也审 verdict 与 raw 日志。矩阵必须证明：
 
-- DSH pin 为 0.2.0-rc.2（D17 切换，P4.5-T12b）；历史线：曾 pin 0.1.5-rc.1（2026-09-10 完成，PRD §12），先前的"CI 翻转至 0.1.2"条目已被取代，`smoke-real.mjs` 的传输适配随之落地（P-11.6 已关闭）。
-- dsh 依赖树的 shrinkwrap 已登记为后续事项（P-11.5）。
+- 在干净 HOME/DSH_HOME、仓库外仅从指名 tarball 安装；
+- companion/manifest 绑定、逐文件 hash、冻结依赖内容、vendor 链接与四插件 exports；
+- 11 preset 健康、四插件加载、十席调用、逐类真实请求工具 schema 正确，且无仓库补给的生产插件；
+- 历史 1+1 迁移、完整产品升级、幂等重装、逆序失败恢复、任意 cwd、重启、逐字卸载与 LKG 恢复；
+- 不支持的 bundle 组合在 profile 写盘前具名拒绝，受支持 base+web-app 组成验证通过；
+- 无遗留测试进程，保留证据无秘密值。
+
+T14 的 **237/237** 是有日期的开发基线；最终候选必须重跑，不能把旧数字继承成当前 PASS。
+
+## 7. Full acceptance——dry-run、mock、reanalyze
+
+```bash
+node scripts/full-acceptance-drive.mjs --dry-run
+
+node scripts/full-acceptance-drive.mjs \
+  --mode mock \
+  --candidate-artifact "$PWD/.omo/dist/<artifact>.tar.gz" \
+  --expect-artifact-sha <64-hex-sha256> \
+  --evidence-root "$PWD/.omo/evidence/p7t14/full-mock"
+
+node scripts/full-acceptance-drive.mjs \
+  --reanalyze --reanalyze-from "$PWD/.omo/evidence/p7t14/full-mock"
+```
+
+dry-run 只验证参数、registry 与运行时面接线；不安装产品、不执行 mock/live 场景，也不证明 Release 存在。mock 必须让所有注册验收 ID 有账，且无未解释 pending/red。reanalysis 只读归档来源，不能绑定另一工件或把新行为变绿。
+
+此前 **60/79** mock 覆盖加 **19 个有归属占位**不等于最终全量验收。最终候选需要完整注册覆盖与来源绑定。
+
+## 8. 从已安装工件做交互冒烟
+
+按[使用说明的快速开始与日常示例](./user-guide_zh-CN.md)执行，不另造一套临时流程：
+
+1. 用安装时相同 HOME/DSH_HOME/路由 env 启动预期 web profile。
+2. 打开完整认证 URL并选择 `concerto`；检查 D32 过渡呈现的内部 `OMO <Seat>`，但不把可见当健康。
+3. 各做一次直接回答、`explore` 只读委派、`atlas` 嵌套工作流、`multimodal-looker` 读图和 worker 实现。
+4. 覆盖六命令面与代表性 skills，含停止/交接行为。
+5. 执行真实 Team create→task→message→shutdown/delete→restart；检查收件日志和 message id，不只看发送返回值。
+6. 运行 LSP 定义/诊断、真实 `sg` 结构查询、Web 搜索加公开抓取，以及原生 edit+读回。
+7. 用 `acceptance/doctor-lite.mjs --cordis ... --json` 运行工件 doctor，再检查四插件/LSP boot 行和 11 preset 健康记录。
+
+预期拒绝必须具名且无副作用。缺 provider/工具/语言服务器/`sg` 的错误必须可行动。不得通过挂载 checkout、使用 `fake-sg`、关闭 SSRF 防护或在生产打开测试专用 env 来“修好”工件失败。
+
+## 9. 最终 live——仅在 T16 候选冻结后
+
+T15 对同一候选 commit/工件/manifest/dsh 做**两次独立、连续** live：
+
+```bash
+node scripts/full-acceptance-drive.mjs \
+  --mode live \
+  --candidate-artifact "$PWD/.omo/dist/<artifact>.tar.gz" \
+  --expect-artifact-sha <64-hex-sha256> \
+  --evidence-root "$PWD/.omo/evidence/p7-l2/run1"
+```
+
+随后用独立 `run2` 证据根和新的进程/会话状态重复。每次须含文档化快速开始、每席真实调用、代表性 hooks/commands/skills、真实 Team 协作与恢复、LSP/sg/Web/edit、安全负例、浏览器 UI 与对应平台证据。
+
+特别核对：
+
+- AC-5 的 sisyphus/explore 不同路由对，以及受保护的 looker 视觉路由；
+- looker 真正调用 `read_image`、回答图片可见内容，且工具面恰为 `read`/`read_image`；
+- 原生缩放质量/可读性、真实请求投影、图片 blob 保留，以及真实 429/5xx 的有界同路由 retry 与无跨路由 fallback；
+- 认证 Web 选择器内 `OMO <Seat>` + `concerto`（D32）的文案、排序、可辨识性与可用性；
+- Team 停滞/quarantine 可诊断、MU-1 恢复及公开的双向宿主时钟风险；不得宣称 exactly-once 或 at-least-once；
+- 遥测仅列待实测，不预写结果：保留无新增 SDK/上报调用的静态基线并复现普通活动零外联；分别以默认生产 collector 与用户 `DSH_TELEMETRY_OTLP_URL` 触发显式 `FEEDBACK_ONLY` feedback，记录实际去向、历史前缀/上下文正文与脱敏；观察已授权批次的定时 flush 与有界 shutdown 续传；再分别用 `DSH_TELEMETRY_MODE=DISABLED` 和非空 `DSH_TELEMETRY_DISABLED` 验证硬关闭后零上传。默认端点是 `https://dsh-otel-collector.deepseeksvc.com/v1/logs`；普通聊天不持续上传，但未自设 URL 时主动反馈可能把历史前缀与上下文发到该地址；
+- 真实 `$HOME/.dsh` 前后 digest、日志/UI/截图秘密扫描与零残留测试进程。
+
+只能由真实通过证据生成 `.omo/evidence/p7-l2/canonical.md`。两次运行后任何 tracked 产品/文档变化都返回 T16，重冻、重建并重新跑两次 live。Linux 成功不能关闭独立的 macOS 腿。
+
+## 10. 恢复演练、证据包与清理
+
+两类恢复分开测试：
+
+1. **渠道回退：**别名移动前不可变候选失败应保持 LKG；已移动别名失败则恢复 raw/Pages 到 LKG 并从真实入口重装。永不移动不可变 tag 或覆盖其资产。
+2. **已升级安装恢复：**用精确 LKG 工件/manifest 重跑安装器或恢复已验证的匹配备份；核对 `releases/current`、四链接/exports、受管 profile 行、用户自有行与真实 boot。若所选 LKG 是历史 1+1，记录能力下降并确保只剩一个 owner。
+
+保留干净 `rc=1` 恢复与不完整 `rc=2` 回滚的区别。保存失败日志和未恢复路径；不得仅凭指针变化宣称恢复。
+
+每次最终运行保留：
+
+- verdict JSON、canonical marker 和来源绑定；
+- 候选 commit、工件/manifest hash、精确 dsh 与真实资产名；
+- install/apply 输出、备份/undo 路径、boot 日志和 doctor JSON；
+- 相关 session/transcript 摘录与真实工具结果；
+- UI/平台证据、安全扫描、回滚结果和清理计数。
+
+先复制到专用证据目录，再脱敏凭据、token、cookie、认证 URL、私有 endpoint、个人路径、专有代码和消息正文。`scripts/sanitize-e2e-verdict.mjs` 只生成一个结构样例，不是通用日志脱敏器。
+
+对照 Phase 7 的 REL/UI/SEC 行与[发布流程](./release-process_zh-CN.md)逐项核验。历史 PASS、dry-run、marker-only 检查或单张截图均不能关闭 Phase 7。每次结束时只停止本次启动的进程，并以对应进程/会话证据记录 **0 个遗留测试进程**。

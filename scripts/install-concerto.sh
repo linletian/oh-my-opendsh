@@ -1567,7 +1567,14 @@ PYAPPLY
   echo "    profile rows      : ${PROFILE_DIR}/cordis.patch.yml (MANAGED SECTION) + ${PROFILE_DIR}/package.json (four link: faces)"
   echo "    启动 (start)      : dsh --profile web   (重启 harness 后开新会话即得完整产品；无需再选协奏模式)"
   echo "    路由 env (routes) : DEEPSEEK_API_KEY 等模型凭据仍在 ${D}/.credentials.yaml；第二路由走 settings.yaml 的 llm-pi-ai（批3 前不变）"
-  echo "    健康检查 (health) : scripts/doctor-lite.mjs --profile web ；boot 日志应见 [omo-agents]/[omo-hooks]/[omo-commands]/[omo-team] loaded 行与 [lsp-mcp] stdio server starting"
+  # P7-T16 批6 (M3): the health pointer used to name scripts/doctor-lite.mjs, a path that
+  # does not exist inside an installed artifact — copying it verbatim gives MODULE_NOT_FOUND.
+  # The success output now resolves the releases/current POINTER FILE (14-byte text, not a
+  # directory) and names the in-artifact entry; the source-checkout path stays as a separate
+  # hint so a developer reading this from a repo-side run is not misled.
+  T7_HEALTH_REL="$(cat "${OMO_ROOT}/releases/current" 2>/dev/null || true)"
+  [ -n "$T7_HEALTH_REL" ] || T7_HEALTH_REL="$T7_REL"
+  echo "    健康检查 (health) : ${OMO_ROOT}/releases/${T7_HEALTH_REL}/acceptance/doctor-lite.mjs --cordis ${PROFILE_DIR}/cordis.patch.yml ；工件内入口，指针 releases/current 已解析（doctor-lite 只声明 --json/--cordis/-h，其余参数被静默忽略 —— docs 批7 R1-02）；源码 checkout 里同一脚本才是 scripts/doctor-lite.mjs ；boot 日志应见 [omo-agents]/[omo-hooks]/[omo-commands]/[omo-team] loaded 行与 [lsp-mcp] stdio server starting"
   echo "    验收 (acceptance) : 完整产品 = 四插件挂载 + 动态 omo-agents preset 组成；1+1 不再是上限（旧静态 preset 行已按受管字节清理）"
   echo "    卸载/回滚 (undo)  : profile 文件恢复各自的 .bak.<14位时间戳>（或从未被剪的 .bak.first），删除 ${T7_DEST} 与 ${OMO_ROOT}/releases/current 即回到安装前"
   exit 0

@@ -37,24 +37,22 @@ our:
   tag_alias: "v0.2"
 
 tested:
-  # P6.5-T12b ACTIVATION FLIP (chain_attempt=ACT-B-1; the T12a-B4 pending list
-  # .omo/evidence/p65t12a/b4/pending-activation.md §1/§2/§6 steps 1-2): the
-  # 0.2.2-rc.2 row moves `untested:` -> `tested:` in the SAME commit that flips
-  # the installer's tested-upper-bound guard (TESTED_MAX in
-  # scripts/install-concerto.sh) — never earlier, never later. `our:
-  # "unreleased"` is the develop line's PRE-REGISTRATION per release-process §2a
-  # (release-bump.mjs upgrades this row in place at release). `evidence:` is a
-  # SAME-DAY fresh L2 record (check-l2-evidence.mjs: exists + <=7d + a
-  # '**PASS — N passed, 0 failed' marker); the 22-vs-28 check-count difference
-  # against the older .omo/evidence/p65t12a/l2-run3/l2-rc2.md is explained in
-  # this flip's evidence INDEX.
+  # P7-T16 (2026-12-17): this remains the current exact support pin. The
+  # evidence pointer below is the PLANNED Phase 7 canonical L2 destination;
+  # it is not a claim that the file exists, is fresh, or has passed. T15 must
+  # create it with two consecutive live runs bound to the frozen candidate
+  # commit, artifact SHA-256, manifest hash and exact dsh; T17 re-checks that
+  # binding. The superseded Phase 6.5 evidence remains valid only for the code
+  # and date it names: .omo/evidence/p65t12b/l2-flip/l2-rc2.md (2026-12-06).
+  # check-l2-evidence.mjs gates freshness on the latest tested row only (DP-4);
+  # older tested rows are historical and freshness-exempt.
   - our: "unreleased"
     dsh: "0.2.2-rc.2"
     omo: "4.19.4"
     date: "2026-12-06"
-    evidence: ".omo/evidence/p65t12b/l2-flip/l2-rc2.md"
-    note_en: "phase 6.5 target runtime — TESTED at the T12b activation flip; since DP-1' (ARB-4 D1-A, 2026-12-10) this row is also the installer's EXACT SUPPORT PIN: in the single-form child-preset world it is the ONLY version the installer installs on the default path, every other version is refused by name before any write (upgrade command printed), and the dev override (OMO_ALLOW_UNTESTED_DSH=1) admits only versions at/below the TESTED_MAX ceiling — which equals this pin — with a loud warning. Static review report: docs/dsh-0.2.2-rc.2-review_zh-CN.md; the T0 isolated probe tree / DSH_HOME evidence: .omo/evidence/p65t0/; fresh L2 for this row: the evidence column above. The global dsh is 0.2.2-rc.2 from this flip on (npm i -g, verified by `dsh --version`). npm next/latest (measured 2026-12-07) are 0.2.2-rc.5 — above the pin, refused by name at the gate even under the override; installing this row's supported target must name it explicitly (@deepseek-ai/dsh@0.2.2-rc.2). Dist-tag drift is registered weekly by the check-compat-probes sentinel; the auxiliary rows below are support-refused by default and watched by the same sentinel"
-    note_zh: "phase 6.5 目标运行时——在 T12b 激活翻转点转为已测试；自 DP-1'（ARB-4 D1-A，2026-12-10）起本行同时是安装器的精确支持 pin：单形 child-preset 世界里，这是默认路径唯一可安装的版本，其余版本在任何写盘前被具名拒绝（并打印升级命令），dev override（OMO_ALLOW_UNTESTED_DSH=1）只放行不高于 TESTED_MAX 上界（上界即本 pin）的版本且打印响亮警告。静态复核报告：docs/dsh-0.2.2-rc.2-review_zh-CN.md；T0 的隔离安装树 / DSH_HOME 证据：.omo/evidence/p65t0/；本行的新鲜 L2 见证据列。全局 dsh 自本翻转起为 0.2.2-rc.2（npm i -g，`dsh --version` 亲验）。npm next/latest（2026-12-07 实测）为 0.2.2-rc.5——在 pin 之上，即使带 override 也被具名拒绝；安装本行受支持目标须显式指定 @deepseek-ai/dsh@0.2.2-rc.2。dist-tag 漂移由周哨兵 check-compat-probes 登记；下方辅助行默认即被拒绝安装，由同一哨兵盯梢"
+    evidence: ".omo/evidence/p7-l2/canonical.md"
+    note_en: "phase 6.5 target runtime — TESTED at the T12b activation flip; since DP-1' (ARB-4 D1-A, 2026-12-10) this row is also the installer's EXACT SUPPORT PIN: in the single-form child-preset world it is the ONLY version the installer installs on the default path, every other version is refused by name before any write (upgrade command printed), and the dev override (OMO_ALLOW_UNTESTED_DSH=1) admits only versions at/below the TESTED_MAX ceiling — which equals this pin — with a loud warning. Static review report: docs/dsh-0.2.2-rc.2-review_zh-CN.md; the T0 isolated probe tree / DSH_HOME evidence: .omo/evidence/p65t0/; The evidence column is the PLANNED Phase 7 canonical path, not a fresh-PASS claim: T15/T17 must create and source-bind it to the frozen candidate before release; the superseded 2026-12-06 Phase 6.5 record is .omo/evidence/p65t12b/l2-flip/l2-rc2.md. The global dsh is 0.2.2-rc.2 from this flip on (npm i -g, verified by `dsh --version`). npm next/latest (measured 2026-12-07) are 0.2.2-rc.5 — above the pin, refused by name at the gate even under the override; installing this row's supported target must name it explicitly (@deepseek-ai/dsh@0.2.2-rc.2). Dist-tag drift is registered weekly by the check-compat-probes sentinel; the auxiliary rows below are support-refused by default and watched by the same sentinel"
+    note_zh: "phase 6.5 目标运行时——在 T12b 激活翻转点转为已测试；自 DP-1'（ARB-4 D1-A，2026-12-10）起本行同时是安装器的精确支持 pin：单形 child-preset 世界里，这是默认路径唯一可安装的版本，其余版本在任何写盘前被具名拒绝（并打印升级命令），dev override（OMO_ALLOW_UNTESTED_DSH=1）只放行不高于 TESTED_MAX 上界（上界即本 pin）的版本且打印响亮警告。静态复核报告：docs/dsh-0.2.2-rc.2-review_zh-CN.md；T0 的隔离安装树 / DSH_HOME 证据：.omo/evidence/p65t0/；证据列是 Phase 7 预定 canonical 路径，不是新鲜 PASS 宣称：T15/T17 必须生成它并绑定冻结候选后才可发布；被取代的 2026-12-06 Phase 6.5 记录为 .omo/evidence/p65t12b/l2-flip/l2-rc2.md。全局 dsh 自本翻转起为 0.2.2-rc.2（npm i -g，`dsh --version` 亲验）。npm next/latest（2026-12-07 实测）为 0.2.2-rc.5——在 pin 之上，即使带 override 也被具名拒绝；安装本行受支持目标须显式指定 @deepseek-ai/dsh@0.2.2-rc.2。dist-tag 漂移由周哨兵 check-compat-probes 登记；下方辅助行默认即被拒绝安装，由同一哨兵盯梢"
 
   # P4.5-T13 cross-section migration (plan §4.7, review R1-I1): the 0.2.0-rc.2 row
   # moved here from `untested:` with the {our, date, evidence} field set completed.
