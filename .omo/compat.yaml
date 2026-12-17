@@ -33,8 +33,8 @@
 schema: 1
 
 our:
-  latest: "0.2.1"
-  tag_alias: "v0.2"
+  latest: "0.3.0"
+  tag_alias: "v0.3"
 
 tested:
   # P7-T16 (2026-12-17): this remains the current exact support pin. The
@@ -46,7 +46,7 @@ tested:
   # and date it names: .omo/evidence/p65t12b/l2-flip/l2-rc2.md (2026-12-06).
   # check-l2-evidence.mjs gates freshness on the latest tested row only (DP-4);
   # older tested rows are historical and freshness-exempt.
-  - our: "unreleased"
+  - our: "0.3.0"
     dsh: "0.2.2-rc.2"
     omo: "4.19.4"
     date: "2026-12-06"

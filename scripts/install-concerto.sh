@@ -1,11 +1,11 @@
 #!/bin/sh
 # install-concerto.sh — one-shot installer for the oh-my-opendsh Concerto Mode
-# (协奏模式) persistent preset. Idempotent; sources pinned to the v0.2 tag by
+# (协奏模式) persistent preset. Idempotent; sources pinned to the v0.3 tag by
 # default. The same install can be done with a single curl one-liner — see
 # docs/install-concerto.md.
 #
 # Usage:
-#   curl -fsSL https://raw.githubusercontent.com/linletian/oh-my-opendsh/v0.2/scripts/install-concerto.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/linletian/oh-my-opendsh/v0.3/scripts/install-concerto.sh | sh
 #   (or run from a checkout: sh scripts/install-concerto.sh)
 #
 # Options (env):
@@ -58,7 +58,7 @@
 #   leg would install nothing and say nothing.
 set -eu
 
-TAG="${CONCERTO_TAG:-v0.2}"
+TAG="${CONCERTO_TAG:-v0.3}"
 BASE="https://raw.githubusercontent.com/linletian/oh-my-opendsh/${TAG}"
 D="${DSH_HOME:-${HOME}/.dsh}"
 # The one install target (P4.5-T13: the two-face split is gone — only the

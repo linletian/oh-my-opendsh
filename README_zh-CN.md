@@ -106,7 +106,7 @@ export OMO_EXPLORE_MODEL=deepseek-flash
 
 🟢 完整产品实现、工件构建器、安装器和 tracked 验收驱动已在仓库中。**CI pin** 现为 **0.2.2-rc.2**；compat `tested` 的 dsh 已测试上界为 **0.2.2-rc.2**，该精确版本也是默认安装唯一受支持目标。
 
-仓库版本为 **0.2.1**，当前渠道别名为 **`v0.2`**。Phase 7 仍未结项：本页不宣称最终候选已冻结、canonical L2 已新鲜、macOS 已完成最终验收、Phase 7 Release 已发布或 T15–T17 已完成。历史 1+1/静态 preset 材料仅是迁移或明确降级的 LKG 输入，不是当前产品定义。
+仓库版本为 **0.3.0**，当前渠道别名为 **`v0.3`**。Phase 7 仍未结项：本页不宣称最终候选已冻结、canonical L2 已新鲜、macOS 已完成最终验收、Phase 7 Release 已发布或 T15–T17 已完成。历史 1+1/静态 preset 材料仅是迁移或明确降级的 LKG 输入，不是当前产品定义。
 
 既有 mock e2e 行为参照包括 `roster-parade`、`atlas-nested-delegation`、`explore-write-denied`、`host-global-restriction`、`team-create-and-message`、`team-task-claim`、`team-teardown-no-orphans`、`lsp-definition-double-roundtrip`、`ast-grep-sg-via-bash`、`web-search-fetch-roundtrip`。这些场景名标识回归覆盖，不替代最终 live 验收。见[手工测试指南](./docs/manual-testing_zh-CN.md)（[English](./docs/manual-testing.md)）。
 

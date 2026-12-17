@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## v0.3.0 (2026-12-17) — complete-product packaging and hardening; candidate frozen, publication pending
+
+The Phase 7 work below is the content of this release: the frozen candidate commit, its
+artifact SHA-256 and manifest hash are recorded in `.omo/evidence/p7t16/b9/`. The immutable
+`v0.3.0` tag, the moving `v0.3` alias, the GitHub Release and the Pages wrapper move happen
+only after T15/T17 authorization — until then the `v0.3` raw URLs named by the installer
+header, the `install` wrapper and this file's guidance do not resolve remotely.
+
 ### Phase 7 execution snapshot (2026-12-17) — complete-product packaging and hardening; release still pending
 
 - **Product artifact**: added the reproducible, commit-bound single-product builder and prepare/publish verification primitives. The artifact carries all four project plugins, the five consumed vendor packages, materialized and lockfile-bound `zod`/`undici`, license/notice files, `cordis.yml`, and the formal fresh-install/full-acceptance closure (drivers, mock/fixtures, static gate, and doctor-lite). It does not carry `install-concerto.sh`; the bootstrap installer comes separately from the immutable raw tag. D35 records that installation verifies and links this bundled closure and never runs dependency installation.

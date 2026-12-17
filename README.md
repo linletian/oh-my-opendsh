@@ -106,7 +106,7 @@ A clean reverse-order failure recovery (`rc=1`) differs from **incomplete rollba
 
 🟢 The complete-product implementation, artifact builder, installer, and tracked acceptance drivers are present. The **CI pin** is **0.2.2-rc.2**; the compat `tested` dsh upper bound is **0.2.2-rc.2**, and that exact version is the only supported default installation target.
 
-The repository version is **0.2.1** and the current channel alias is **`v0.2`**. Phase 7 remains open: this page does not claim a frozen final candidate, fresh canonical L2 evidence, macOS final acceptance, a published Phase 7 Release, or completion of T15–T17. Historical 1+1/static-preset material is a migration or explicitly downgraded LKG input only, not the current product definition.
+The repository version is **0.3.0** and the current channel alias is **`v0.3`**. Phase 7 remains open: this page does not claim a frozen final candidate, fresh canonical L2 evidence, macOS final acceptance, a published Phase 7 Release, or completion of T15–T17. Historical 1+1/static-preset material is a migration or explicitly downgraded LKG input only, not the current product definition.
 
 Existing mock e2e behavior references include `roster-parade`, `atlas-nested-delegation`, `explore-write-denied`, `host-global-restriction`, `team-create-and-message`, `team-task-claim`, `team-teardown-no-orphans`, `lsp-definition-double-roundtrip`, `ast-grep-sg-via-bash`, and `web-search-fetch-roundtrip`. These scenario names identify regression coverage; they are not substitutes for final live acceptance. See [Manual Testing](./docs/manual-testing.md) ([中文](./docs/manual-testing_zh-CN.md)).
 
