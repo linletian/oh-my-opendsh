@@ -793,7 +793,7 @@
 | REL | REL-5 | 不可变 tag、版本化工件/SHA-256 与 Release 先可访问，并在移动别名前完成真实完整安装和哈希核对。 | T17 | `.omo/evidence/p7t17/` | L2 |
 | REL | REL-6 | raw 移动别名与 Pages 入口经有界轮询后分别完成真实安装，内容哈希仍等于候选，缓存/缺资产不得判绿。 | T17 | `.omo/evidence/p7t17/` | L2 |
 | REL | REL-7 | 渠道回退与已升级安装状态恢复分别演练；若 LKG 为 1+1，降级能力明示且无静态/动态双 owner。 | T17 | `.omo/evidence/p7t17/` | L1/L2 |
-| REL | REL-8 | O3/O5、Team OPEN 与历史 deferred 均有终态，矩阵/CHANGELOG/ROADMAP/署名及中英使用说明和 FAQ 同步且步骤有实测证据。 | T16/T17 | `.omo/evidence/p7t16/`、`.omo/evidence/p7t17/` | L1 |
+| REL | REL-8 | O3/O5、Team OPEN 与历史 deferred 均有终态，矩阵/CHANGELOG/ROADMAP/署名及中英使用说明和 FAQ 同步且步骤有实测证据。 | T17 | `.omo/evidence/p7t16/`、`.omo/evidence/p7t17/` | L1 |
 
 ---
 
