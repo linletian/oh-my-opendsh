@@ -37,14 +37,14 @@
 | P7-T5 | SSRF DNS rebinding 终态 | [x] | 同址核心+provider+统一默认（仲裁 B′）；私网零到达；7 项评审发现闭环；47/47 e2e 三次独立全绿；见 T5 证据栏 |
 | P7-T6 | 生产 release artifact、构建器与候选准备基础 | [x] | 构建器+候选验证+prepare/publish 双 APPROVE；干净环境 boot 健康；zod/dsh.bundle 取舍裁定保留现状；见 T6 证据栏 |
 | P7-T7 | 完整插件安装器与迁移/回滚 | [x] | 批1–批7+结构收尾双 APPROVE（47 例三态，工件 d9455d71…）；见 T7 证据栏 |
-| P7-T8 | 安装根独立化及 LSP/ast-grep 可运行性 | [~] | 批1+批2–5 双 APPROVE（14 腿四态+真 provision 下载+L2 链接 fail-closed）；删 sg 同形腿/双 cwd 请求矩阵归 T9（§6 LSP-4/5）；repo 语境 issues=44（42 L3+1 L2+1 links warn）；见 T8 证据栏 |
+| P7-T8 | 安装根独立化及 LSP/ast-grep 可运行性 | [x] | 批1-批3 双 APPROVE（16 腿+真 provision 下载+L2 链接 fail-closed+双 cwd/_meta 探测+blocked 分支见证+SKIP_TABLE 见证）；repo 语境 issues=44（42 L3+1 L2+1 links warn）；见 T8 证据栏 |
 | P7-T9 | 工件隔离的完整 fresh-install 驱动与 bundle/升级负例 | [x] | 227 checks 全绿+20/20 矩阵（标准/倒序）+bundle ON 拒绝臂+D-1 时序闭环；双 APPROVE；见 T9 证据栏 |
 | P7-T10 | fallback/retry 裁定与必要实现 | [x] | 原生接缝有且默认有界同路由（探针 11 例）；我方零改动+recorded-difference 材料（拟议 D28）+6 钉测试；见 T10 证据栏 |
 | P7-T11 | 视觉/S-30/图片预算与 prompt 成本 | [x] | 真读图链路（内容寻址附件+原生降采样 715,686B≤2MiB）+S-30 recorded-difference（仲裁终裁）+prompt 基线 v2；双 APPROVE；见 T11 证据栏 |
 | P7-T12 | 历史 deferred 总对账、vendor/监控接线与维护面清理 | [x] | 56 项对账+批3 12 组清理+批4 双 APPROVE（CL-07/08/09/21 四组文档清理随 T16 执行）；D28-D35 正式登记归 T16 sweep；见 T12 证据栏 |
 | P7-T13 | tracked 全能力验收驱动与正式验收工件 | [x] | 驱动+评分源五形态+绑定+验收闭包入工件（仓外 dry-run rc=0）；双 APPROVE；31 占位=T14/T15/T16 承接；见 T13 证据栏 |
 | P7-T14 | L0/L1 与完整真实安装矩阵 | [x] | 八门（冻结树 exit 0+2847 tests/e2e 47/47 两轮）+full mock 终评=canonical 配对（run-B PASS blocking=[]，cov 79 接线+4 T17 豁免+4 T17 占位）+fresh 237/237+pending 检查无未解释；c24/MU-1/SSRF/installer/artifact/bundle 变异全落；见 T14 证据栏 |
-| P7-T15 | 真实模型、真实工具、UI 与连续复跑 | [ ] | 待填 |
+| P7-T15 | 真实模型、真实工具、UI 与连续复跑 | [x] | canonical 配对两跑（run-B FULL-ACCEPTANCE-CANDIDATE-PASS 互证闭合格）+real-model/工具/UI/a11y 全见证；见 T15 证据栏 |
 | P7-T16 | 决策、使用说明与 FAQ、文档、矩阵与发布候选 | [x] | 批1-批10 双 APPROVE；候选冻结=提交 4aac5d9（重冻结：批10 后 tracked 内容变更触发 T15 §9 回 T16 重冻；工件 d5269f15de981da62cf0511deceac00c6cf2c3b78e2040a42ede4a51698db5a8+manifest d1fc2affc1606570f0911055cb862774e65ecb2d05efdf5735138050b7141e87+verify-publish PASS；原 e7a70ba/f2a6539c 侧证保留）+dsh 0.2.2-rc.2；真实 tag/push/别名=T17 授权后；见 T16 证据栏 |
 | P7-T17 | 不可变候选发布、别名实装、回滚与结项 | [ ] | 待填 |
 
