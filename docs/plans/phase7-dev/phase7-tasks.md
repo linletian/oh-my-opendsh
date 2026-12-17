@@ -33,7 +33,7 @@
 | P7-T1 | 基线复核、运行时选择与最终范围锁定 | [x] | 保持 dsh `0.2.2-rc.2`；PRE-1…7 已回填；ci-local 八门 exit 0 实跑；§6 已锁定 79 条验收 ID；见 T1 证据栏 |
 | P7-T2 | 单产品包装探针与 O3/O5/Q-11/平台/托管/安装依赖裁定 | [x] | 仓库外原型 boot 全绿；O5 零外联+opt-in 实测；六组裁定草稿+业主裁定（macOS 保留并补取证）；见 T2 证据栏 |
 | P7-T3 | c24 child-face 双向对账 | [x] | 计数臂 fail-loud+横幅限定+6 用例+变异有牙；tester 独立攻击 13 例 PASS；双评审双 APPROVE；见 T3 证据栏 |
-| P7-T4 | MU-1 dispose、Team 消息投递终态与 Team 回归 | [~] | MU-1 段+消息投递终态+三项裁定收口（两段各自双 APPROVE）；完整真机三联链按 TEAM-3 归属移交 T13/T14；见 T4 证据栏 |
+| P7-T4 | MU-1 dispose、Team 消息投递终态与 Team 回归 | [x] | MU-1 段+消息投递终态+三项裁定收口（各段双 APPROVE）；真机三联链=TEAM-3 已由 canonical 配对两跑 e2e 见证（T15 run-B blocking=[]，TEAM-3 行绿）；见 T4 证据栏 |
 | P7-T5 | SSRF DNS rebinding 终态 | [x] | 同址核心+provider+统一默认（仲裁 B′）；私网零到达；7 项评审发现闭环；47/47 e2e 三次独立全绿；见 T5 证据栏 |
 | P7-T6 | 生产 release artifact、构建器与候选准备基础 | [x] | 构建器+候选验证+prepare/publish 双 APPROVE；干净环境 boot 健康；zod/dsh.bundle 取舍裁定保留现状；见 T6 证据栏 |
 | P7-T7 | 完整插件安装器与迁移/回滚 | [x] | 批1–批7+结构收尾双 APPROVE（47 例三态，工件 d9455d71…）；见 T7 证据栏 |
@@ -163,7 +163,7 @@
 
 ---
 
-### [~] P7-T4 — MU-1 dispose、Team 消息投递终态与 Team 回归
+### [x] P7-T4 — MU-1 dispose、Team 消息投递终态与 Team 回归
 
 **产出**
 
@@ -202,7 +202,7 @@
 - **批4**：裁定登记落地（followup 文档 +30/−2 零代码零判据差量）；真机三联轴未闭合——插件纤维非生产 team 工具合法驱动面（roster-seats.ts:74-83 恒传 agentPreset + 宿主 child-agent.ts:193-195 在 childCtx get('agentPresets')，插件 boot 纤维无该服务且 `ctx.agent.subagents` 被拒），**按 §6 注册表 TEAM-3 归属（T4/T14）移交 e2e 车道至 T13/T14**；T8 侧证"拆除后同一 lead 可再委派"（新本地 child+dispose 无错）；LEG G 未定（须模型纤维复探，移交）。
 - **批5 收口修复（第 4 轮 delta 双 APPROVE）**：F1 审计读 try/catch（预算读抛错 ⇒ 具名 warn + note 无 clause + 成功主结果照常返回，重投窗口仍封死，MUT-F1 红）；H2 外来 token 无操作腿（按代码真实形状）；M3 文档"三种答复都不表示本次调用完成投递"口径统一；证据索引订正（b6 6 腿/b7 child id a32fe33e/锚点 560-567）；最终 omo-team 20 files/473 passed、全仓 2623 passed、typecheck=0、docs 12/12。
 - **最终门（主线程，批5 后最终树）**：全量 e2e **47 total/47 pass/0 skipped/0 red exit 0**（raw=`.omo/evidence/p7t4/final-e2e-delivery.log`）。
-- **T4 完成判定剩余未闭合（如实）**：①真机"首次 dispose reject → 恢复 → 拆除成功 → 再委派"完整链——真机侧已取得首败身份/闭闸/恢复面/再委派分段证据（b2/b7），完整链按 TEAM-3 归属在 e2e 车道由 T13/T14 承接；②LEG G reserved 既有本地 id 形状复探（T13/T14）；③studio2207 真模型三联轴（T14/T15）。
+- **收口（2026-12-17）**：①完整真机三联链=TEAM-3 已由 canonical 配对两跑 e2e 见证（T15 pair run-B FULL-ACCEPTANCE-CANDIDATE-PASS，TEAM-3 行绿）；②LEG G 未再复探=宿主域限制随 L15-11 recorded-difference 登记；③真模型三联轴=TEAM-9 真模型 RPC runner 9/9（T15 批9/批16/17）覆盖。T4 标 [x]。
 
 **依赖**：P7-T1。**量级**：2–3 天。
 
@@ -691,7 +691,10 @@
 - 无已知红、无豁免、无未归属阻断项，develop/main 发布状态同步；
 - Phase 7 结项后无需后续阶段即可完整运行，结项维护提交不改变已发布工件。
 
-**证据栏**：待填（release 版本/commit/tag、工件/hash、release-check、不可变/raw/alias/Pages 实装、两类回滚、roadmap 结项 commit）。
+**证据栏**（2026-12-17 本地部分完成 `[~]`；远端发布=业主裁定暂缓）：
+- **本地已完成**：候选冻结+verify-publish PASS（13e6797/504a45e2/193927055——T16）；frozen-tree ci-local 八门 exit 0（3352dc0 时点）+候选 HEAD 门（docs 12/12+static 44/44+licenses 67/0+秘密扫描 0）；canonical 配对两 live（T15）；卸载/恢复与回滚=installer face 套件（备份链/逆序回滚/FAIL_AT 五点/LKG 降级具名）+T15 重装回滚见证（旧依赖面具名拒绝+字节级逆序复原）。
+- **业主裁定（2026-12-17 ask_user）**：暂不推远端——不可变 tag v0.3.0/push/GitHub Release/v0.3 别名移动/Pages/渠道回退演练（远端半）与 roadmap 结项登记推迟到你后续授权；候选保持本地冻结。
+- **远端部分恢复时**：按 RULING（候选绑定语义）——发布分支形成预期 main HEAD 后在该 HEAD 重冻并重跑两次 live；check-l2-evidence 按 candidateCommit 核验；结项维护提交不重建工件。
 
 **依赖**：P7-T15 及此前全部任务。**量级**：2–3 天。
 
