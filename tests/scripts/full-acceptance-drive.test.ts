@@ -81,7 +81,9 @@ describe('P7-T13: the acceptance-ID registry is the plan table, in both directio
   it('every mapped witness exists in the source it claims (fabrication is named)', () => {
     expect(D.mappingAgainstSourceRegistries()).toEqual([])
     for (const spec of Object.values(D.COVERAGE_MAP) as any[]) {
-      expect(['t9', 'static', 'vitest', 'log', 'e2e']).toContain(spec.source)
+      // 'hygiene' joined the closed source set in P7-T15 批8 (SEC-5 is carried by this run's own
+      // hygiene face); a mapping outside these five named faces is still refused.
+      expect(['t9', 'static', 'vitest', 'log', 'e2e', 'hygiene']).toContain(spec.source)
     }
     const t9registry = T9.LEG_REQUIRED_CHECK_IDS['fresh-rc2']
     expect(t9registry).toContain('installer-rc0')
@@ -270,7 +272,16 @@ describe('P7-T13: fail-closed contract', () => {
       expect(verdict.reds.some((r: any) => r.id === 'cov-HOOK-1' && r.detail.startsWith('NOT_IMPLEMENTED'))).toBe(false)
       // a mapped ID is NOT green when its source did not run: the wiring is named, evidence absent
       expect(verdict.reds.some((r: any) => r.id === 'cov-HOOK-1' && r.detail.startsWith('dry-run:'))).toBe(true)
-      expect(verdict.reds.some((r: any) => r.id === 'cov-TEAM-9' && r.detail.startsWith('NOT_IMPLEMENTED'))).toBe(true)
+      // P7-T15 批8 wired TEAM-9 to a real log witness, so the placeholder expectation moved to a
+      // row the ruling left un-wired (REL-5, T17 release scope); the mapped row now shows wiring.
+      expect(verdict.reds.some((r: any) => r.id === 'cov-REL-5' && r.detail.startsWith('NOT_IMPLEMENTED'))).toBe(true)
+      // P7-T15 批10: the plan table's owner column is what grades release scope, so the exemption
+      // count is pinned here — REL-5/6/7 plus REL-8 (owner T16/T17 was split to T17 at 7f735d4).
+      // Re-adding a live-scope owner token to any of these rows changes this number and fails.
+      const marker = verdict.reds.find((r: any) => r.id === 'canonical-verdict-marker') as any
+      expect(marker.detail).toContain('release-scope placeholders excluded=4')
+      expect(verdict.reds.some((r: any) => r.id === 'cov-TEAM-9' && r.detail.startsWith('dry-run:'))).toBe(true)
+      expect(verdict.reds.some((r: any) => r.id === 'cov-SEC-5' && r.detail.startsWith('dry-run:'))).toBe(true)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

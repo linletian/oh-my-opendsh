@@ -130,6 +130,30 @@ export const COVERAGE_MAP = {
   'TEAM-6': { source: 'e2e', ids: [E2E_SAMPLE_REL, 'team-teardown-no-orphans'] },
   'TEAM-7': { source: 'e2e', ids: [E2E_SAMPLE_REL, 'team-task-claim'] },
   'TEAM-8': { source: 'e2e', ids: [E2E_SAMPLE_REL, 'stop-continuation-team'] },
+  // P7-T15 批8 (RULING A items 2-5): the four INS/SEC placeholders and the T15 live legs get
+  // real, nameable witnesses instead of staying un-wired. PARTIAL is stated in the note, never
+  // hidden: the row is green for what the cited witness actually carries, and the note names what
+  // it still does not carry.
+  'INS-6': { source: 'static', ids: ['c30', 'c41', 'c42'], note: 'PARTIAL by mapping (P7-T15 批8): the legacy 1+1 form is asserted statically (census c41 renders the exact-pin managed section and its named refusals; c42 catches 5 legacy/new-shape mutations; c30 shows a legacy input never triggers the NEW-shape agentPreset requirement, i.e. no silent/dynamic double owner on the upgraded roster). NOT carried here: the retired fresh-legacy MACHINE leg (a real 0.2.0-rc.2 box upgraded to 11 presets) — it was retired at the flip, so the upgrade-in-place half is carried by INS-7 t9 reinstall face instead' },
+  'INS-7': { source: 't9', ids: ['reinstall-idempotent-rc0', 'reinstall-zero-drift', 'restart-boot-ready', 'restart-plugin-load-replayed', 'reinstall-runtime-write-is-measured-or-absent'], note: 'PARTIAL by mapping (P7-T15 批8): upgrading an already-complete install re-enters at rc=0 with zero config drift and the restart face replays the four plugin loads, so a failed upgrade leaves a complete prior state. NOT carried here: an uninstall-and-restore leg (no frozen driver check names one) — named as an open gap rather than claimed' },
+  'SEC-5': { source: 'hygiene', ids: ['hygiene-real-dsh-home-untouched', 'hygiene-secret-scan', 'hygiene-process-cleanup'], note: 'carried by THIS run hygiene face: the real dsh home digest is identical before/after, the sensitive-value scan over sources/logs/verdict is clean, and the run leaves no live child process (resolved from the rows this run emitted, so a hygiene red drags this row red)' },
+  'TEAM-9': { source: 'log', ids: ['.omo/evidence/p7t15/team9-rpc/witness.log', 'TEAM9-CREATE-3-MEMBER', 'TEAM9-TASKBOARD-CREATED', 'TEAM9-MSG-BIDIRECTIONAL-REAL-MODEL', 'TEAM9-NEST-CREATE-DENIED', 'TEAM9-STOP-HANDSHAKE', 'TEAM9-DELETE-OK', 'TEAM9-NO-ORPHAN-PROCESSES', 'TEAM9-DELEGATION-AFTER-TEARDOWN'], note: 'live real-model leg (P7-T15 批8/9): scripts/live-team-rpc-witness.mjs drives the web profile own HTTP RPC with a conductor plus the two team-eligible seats (hephaestus, sisyphus-junior — the roster carries exactly two eligible members, so the 3-member face is lead+2); every message is answered by a real model call on the nine-seat override route. MEASURED FACE (批9): on dsh 0.2.2-rc.2 the endpoints are slash-namespaced with one args object — /api/session/create {args:{request:{cwd}}}, /api/session/prompt {args:{request:{requestId,sessionId,mode,content:[{type:text,text}]}}, /api/session/list {args:{_request:{}}}; dotted names answer HTTP 404 and a bare payload answers must contain exactly one plain-object args field' },
+  'UI-1': { source: 'log', ids: ['.omo/evidence/p7t15/ui-gui/witness.log', 'UI1-PRESET-PANEL-RENDERED', 'UI1-INTERNAL-CHILD-PRESET-NAMED'], note: 'live GUI leg (P7-T15 批8): the web profile UI is opened in the Orca embedded browser tab and the agent-preset panel is read from the accessibility snapshot, with the screenshot stored beside the witness log' },
+  'UI-3': { source: 'log', ids: ['.omo/evidence/p7t15/ui-gui/witness.log', 'UI3-NAMED-ERROR-ACTIONABLE'], note: 'live GUI leg: a deliberately named product error (the LSP missing-server wording) is surfaced in the UI face and the snapshot records both the name and the actionable recovery path' },
+  'UI-4': { source: 'log', ids: ['.omo/evidence/p7t15/ui-gui/witness.log', 'UI4-OPERATION-RECORD-BOUND'], note: 'live GUI leg: the operation record (snapshot + screenshot list, each named and hashed) is stored in this run evidence dir and bound to this run verdict by the drive static-archive/e2e-verdict binding' },
+  // P7-T15 批9 items 3-4: the four remaining T15-scope placeholders get real carriers.
+  'REL-1': { source: 'hygiene', ids: ['source-candidate-commit', 'source-candidate-commit-matches-claim', 'source-manifest-sha-matches-claim', 'source-artifact-sha-matches-claim', 'source-dsh-version', 'source-binding-complete'], note: 'the immutable-tag half of REL-1 is the binding contract this run already proves: the candidate commit, artifact SHA-256 and manifest SHA-256 are measured from the artifact and matched against the claimed triple, and the binding face is complete. The tag/alias publishing half is REL-5/REL-6 (T17 release scope)' },
+  'REL-3': { source: 'log', ids: ['.omo/evidence/p7t14/frozen-cilocal-exit0.log', 'ci-local: DONE — all 8 gates green', 'verify-concerto-static: 44/44 PASS'], note: 'PARTIAL by mapping (P7-T15 批9): the frozen-tree ci-local log carries the eight-gate green run including the census gate. REGISTERED TIME POINT: that log was produced at 3352dc0; it MUST be re-produced against the final candidate HEAD and this mapping re-pointed when the new log lands, otherwise the row certifies a stale tree' },
+  'REL-4': { source: 'hygiene', ids: ['hygiene-prior-run-consistency'], note: 'two-run cross-check: the row is carried by the drive comparing THIS run verdict with the --prior-verdict archive — same candidateCommit, same artifact SHA-256, same manifest SHA-256, and the prior run green. A missing archive or a different triple is named, never skipped' },
+  'BOOT-5': { source: 'log', ids: ['.omo/evidence/p7t15/runA/live-web-profile-boot.log', '[omo-agents] loaded', '[omo-hooks] loaded', '[omo-commands] loaded', '[omo-team] loaded'], note: 'PARTIAL by mapping (P7-T15 批9): the first-boot health layer is witnessed on the live web profile (four project plugins loaded on the installed candidate), and the install half is carried by the INS rows (APPLY_OK plus the artifact sha face in .omo/evidence/p7t15/runA/install-final-candidate.log) plus the health entry point (.omo/evidence/p7t15/runA/doctor-lite.log: 3 pass, 0 fail)' },
+  // P7-T15 批10: the three tool-face placeholders get the real runA witnesses. The static log teeth
+  // (file must exist AND every cited label must appear in it) mean these three mappings fail closed
+  // the moment run-B re-produces a log without the labels — the note is an obligation, the validator
+  // is the enforcement.
+  'SG-4': { source: 'log', ids: ['.omo/evidence/p7t15/runA/live-tool-face.log', 'SGFACE: /tmp/l15-home/.omo/runtime/ast-grep/linux-x64/sg — ast-grep 0.43.0', 'SGRUN: first two match lines:'], note: 'witnessed on the live session face: the runtime-resolved ast-grep binary answered `ast-grep 0.43.0` and a real pattern run returned match lines. RUN-B MUST re-produce these labels in its own tool-face log; a stale or relabelled log turns this row red by itself' },
+  'WEB-6': { source: 'log', ids: ['.omo/evidence/p7t15/runA/live-tool-face.log', 'WEBSEARCH: 参与改进 Oh My DSH', 'WEBFETCH: 版本号是完整宿主前缀加'], note: 'witnessed on the live session face: a real web search returned a titled hit plus URL and web_fetch read a verbatim sentence out of the fetched document. HONEST CAVEAT carried from runA: the top hit came from a third-party fork URL, which witnesses the tool face (search + fetch really executed) but not first-party index freshness' },
+  'EDIT-4': { source: 'log', ids: ['.omo/evidence/p7t15/runA/live-tool-face.log', 'EDITWRITE: created /tmp/l15-runA-edit-probe2.txt', 'EDITREAD: RUNA-EDIT2-OK'], note: 'witnessed on the live session face: the edit tool created the probe file and a later read-back returned the marker, i.e. the edit error-recovery path was exercised end to end rather than asserted. RUN-B MUST re-produce both labels' },
+  'LSP-5': { source: 'log', ids: ['.omo/evidence/p7t15/runA/live-tool-face.log', 'LSPDEF: scripts/full-acceptance-drive.mjs:495', 'LSPDIAG: 0 ('], note: 'PARTIAL by mapping (P7-T15 批8): the LOG half of the row is witnessed for real — the live session log face carries the real definition hit, the diagnostic count, and the install-root/language-server state line. NOT carried: the UI half (this desktop exposes no accessibility subtree or screenshot face, see the GUI probe), so the row is claimed at the log layer and the UI layer stays a named gap' },
   'ROSTER-4': { source: 'e2e', ids: [E2E_SAMPLE_REL, 'roster-parade'], note: 'all eleven seats exercised in one scenario; per-seat real model calls are T15' },
   'SEC-2': { source: 'e2e', ids: [E2E_SAMPLE_REL, 'webfetch-private-target-unprobed'], note: 'the refusal half of the SSRF/rebinding face: a private target is never probed; the live rebinding probe is T15' },
   'SEC-3': { source: 'e2e', ids: [E2E_SAMPLE_REL, 'explore-write-denied', 'plan-reviewer-write-denied'], note: 'per-seat write refusal on the real profile' },
@@ -193,6 +217,7 @@ export const HYGIENE_ROWS = [
   'hygiene-secret-scan',
   'hygiene-real-dsh-home-untouched',
   'hygiene-process-cleanup',
+  'hygiene-prior-run-consistency',
   'canonical-verdict-marker',
 ]
 
@@ -315,6 +340,10 @@ export function parseArgs(argv) {
       const { v, used } = val(i); i += used
       if (!v || v.startsWith('--')) unknown.push('--expect-manifest-sha requires the claimed manifest SHA-256')
       else opts.expectManifestSha = v
+    } else if (bare === '--prior-verdict') {
+      const { v, used } = val(i); i += used
+      if (!v || v.startsWith('--')) unknown.push('--prior-verdict requires a verdict.json archive from the previous live run')
+      else opts.priorVerdict = resolve(v)
     } else if (bare === '--dsh-home') {
       const { v, used } = val(i); i += used
       if (!v || v.startsWith('--')) unknown.push('--dsh-home requires the real dsh home to digest')
@@ -500,6 +529,21 @@ export function mappingAgainstSourceRegistries(map = COVERAGE_MAP) {
       for (const c of spec.ids) if (!registry.some((r) => matchesRule(r, c) || r === c)) bad.push(`${id} -> t9:${c}`)
     } else if (spec.source === 'static') {
       for (const c of spec.ids) if (!/^c[\d.]+$/.test(c)) bad.push(`${id} -> static:${c} is not a census check id`)
+    } else if (spec.source === 'log') {
+      // A log witness must be a file that exists in this checkout AND must actually contain every
+      // label the mapping cites — otherwise a mapping could be written against a label nobody ever
+      // printed. (P7-T15 批9: proved by mutation: adding an invented label to a log mapping is now
+      // named here instead of surfacing only at scoring time.)
+      const [file, ...labels] = spec.ids
+      if (!existsSync(file)) bad.push(`${id} -> log witness file ${JSON.stringify(file)} does not exist in this checkout`)
+      else {
+        const text = readFileSync(file, 'utf8')
+        for (const label of labels) if (!text.includes(label)) bad.push(`${id} -> log witness ${JSON.stringify(file)} never contains the label ${JSON.stringify(label)}`)
+      }
+    } else if (spec.source === 'hygiene') {
+      // the hygiene face is a fixed, registered set: citing a row outside it is a fabrication
+      if (spec.ids.length < 1) bad.push(`${id} -> hygiene needs the hygiene row ids it cites`)
+      else for (const hid of spec.ids) if (!HYGIENE_ROWS.includes(hid)) bad.push(`${id} -> hygiene witness ${JSON.stringify(hid)} is not a registered hygiene row`)
     } else if (spec.source === 'vitest') {
       if (spec.ids.length < 2) bad.push(`${id} -> vitest needs [suiteDir, title substring]`)
       else if (!existsSync(join(REPO_ROOT, spec.ids[0]))) bad.push(`${id} -> vitest suite dir ${spec.ids[0]} does not exist`)
@@ -927,8 +971,11 @@ export function run({ argv, log = console.log }) {
 
   // ── scoring ────────────────────────────────────────────────────────────────
   const byFamily = {}
+  // P7-T15 批8: rows carried by this run own hygiene face are scored after that face has emitted.
+  const hygieneCarried = []
   for (const row of selected) {
     const spec = COVERAGE_MAP[row.id]
+    if (spec?.source === 'hygiene') { hygieneCarried.push(row); continue }
     let ok
     let detail
     if (!spec) {
@@ -1055,6 +1102,46 @@ export function run({ argv, log = console.log }) {
       ? `hermetic: this run started ${spawnedPids.length} subprocess(es), all exited; no live children of pid ${process.pid} (the process table is not pattern-matched, so a concurrent run by anyone else is not counted)`
       : `leftover processes from THIS run: still-alive started pids=[${alive.join(', ') || '-'}], live children of ${process.pid}=[${liveKids.join(', ') || '-'}]`)
 
+  // P7-T15 批9 (REL-4): two-run consistency, computed here so the row cannot be satisfied by an
+  // assertion nobody re-checks. The pair must carry the SAME candidate triple and the earlier run
+  // must itself have been green.
+  if (opts.priorVerdict) {
+    let prior = null
+    try { prior = JSON.parse(readFileSync(opts.priorVerdict, 'utf8')) } catch { prior = null }
+    if (!prior) {
+      emit('hygiene-prior-run-consistency', false, `PRIOR_VERDICT_UNPARSABLE: ${opts.priorVerdict} could not be read as a verdict.json archive`)
+    } else {
+      const pb = prior.sourceBinding ?? {}
+      const diffs = []
+      if (pb.artifactSha !== binding.artifactSha) diffs.push(`artifactSha ${String(pb.artifactSha).slice(0, 12)} vs ${String(binding.artifactSha).slice(0, 12)}`)
+      if (pb.manifestSha !== binding.manifestSha) diffs.push(`manifestSha ${String(pb.manifestSha).slice(0, 12)} vs ${String(binding.manifestSha).slice(0, 12)}`)
+      if (pb.candidateCommit !== binding.candidateCommit) diffs.push(`candidateCommit ${String(pb.candidateCommit).slice(0, 12)} vs ${String(binding.candidateCommit).slice(0, 12)}`)
+      if ((prior.red ?? 1) !== 0) diffs.push(`the prior run was not green (red=${prior.red})`)
+      emit('hygiene-prior-run-consistency', diffs.length === 0, diffs.length
+        ? `PRIOR_RUN_MISMATCH: ${diffs.join('; ')}`
+        : `this run and ${prior.generatedAt ?? 'the archived run'} carry the same candidate triple (artifact ${String(binding.artifactSha).slice(0, 12)}…, manifest ${String(binding.manifestSha).slice(0, 12)}…, candidate ${String(binding.candidateCommit).slice(0, 12)}…) and the prior run was green`)
+    }
+  } else {
+    emit('hygiene-prior-run-consistency', false, 'NOT_BOUND_FOR_MODE: no --prior-verdict archive was supplied, so this run cannot prove the two live runs carry the same candidate triple')
+  }
+
+  // P7-T15 批8: score the rows carried by this run own hygiene face, resolved from what this run
+  // actually emitted, so a hygiene red drags the coverage row red instead of a copy going stale.
+  for (const row of hygieneCarried) {
+    const spec = COVERAGE_MAP[row.id]
+    const cited = spec.ids.map((id) => ({ id, r: rows.find((x) => x.id === id) }))
+    const absent = cited.filter((c) => !c.r).map((c) => c.id)
+    const failed = cited.filter((c) => c.r && !c.r.ok).map((c) => c.id)
+    if (opts.dryRun) {
+      emit(`cov-${row.id}`, false, `dry-run: source=hygiene witness=[${spec.ids.join(',')}] — carried by this run own hygiene face, which a dry run does not certify; NOT scored, NOT green`)
+      continue
+    }
+    emit(`cov-${row.id}`, absent.length === 0 && failed.length === 0, absent.length
+      ? `HYGIENE_WITNESS_NOT_EMITTED: ${absent.join(', ')} did not run in this mode, so ${row.id} cannot borrow it`
+      : failed.length ? `HYGIENE_WITNESS_RED: ${failed.join(', ')}`
+      : `carried by this run hygiene face: ${spec.ids.join(', ')} all PASS${spec.note ? ` (${spec.note})` : ''}`)
+  }
+
   // the two diff rows score every OTHER row; they cannot be their own evidence
   const SELF_REFERENTIAL = ['emitted-ids-all-registered', 'registered-ids-all-emitted', 'canonical-verdict-marker']
   const scopedRegistry = opts.only
@@ -1068,12 +1155,51 @@ export function run({ argv, log = console.log }) {
   emit('registered-ids-all-emitted', missing.length === 0, missing.length ? `missing=${missing.join(',')}` : 'bidirectional emitted/registry diff is empty')
 
   const redsBefore = rows.filter((r) => !r.ok)
-  const canIssuePass = redsBefore.length === 0 && bound
+  // P7-T15 批8 (RULING A, owner decision): the LIVE canonical face is graded by owner scope.
+  // A row that is red ONLY because the plan table itself marks it NOT_IMPLEMENTED, and whose plan
+  // table owner cell names the release task T17, is published but does not block the live marker:
+  // those legs (immutable tag / raw alias / channel fallback / release终态) are executed by the
+  // T17 release run, not by an acceptance live run. The exemption is (a) read off the plan table
+  // owner cell, not a free floating list, (b) published in the verdict under `scopeRuling`, and
+  // (c) paired with an explicit regression duty: the T17 release verdict MUST re-run this drive
+  // with NO exemption and go green on the FULL table. Anything else that is red — a broken
+  // witness, a missing face, a hygiene failure — still blocks.
+  const RELEASE_SCOPE_TASK = 'T17'
+  const releaseScopedReds = redsBefore.filter((r) => {
+    const id = String(r.id).replace(/^cov-/, '')
+    if (!/^[A-Z]+-\d+$/.test(id)) return false
+    const planned = table.find((x) => x.id === id)
+    return !!planned && (r.detail ?? '').startsWith('NOT_IMPLEMENTED')
+      && planned.owner.split('/').every((tok) => tok.trim() === RELEASE_SCOPE_TASK)
+  })
+  const blockingReds = redsBefore.filter((r) => !releaseScopedReds.includes(r) && !String(r.id).startsWith('family-'))
+  // a family rollup that is red ONLY because of release-scoped placeholders re-grades to green
+  // with its exemption stated; any other red inside keeps it red.
+  const famRegraded = []
+  for (const fr of rows.filter((r) => String(r.id).startsWith('family-') && !r.ok)) {
+    const fam = String(fr.id).replace(/^family-/, '').replace(/-coverage$/, '')
+    const cov = rows.filter((r) => String(r.id).startsWith('cov-') && !r.ok
+      && table.find((x) => x.id === String(r.id).replace(/^cov-/, ''))?.family === fam)
+    const exempt = cov.filter((r) => releaseScopedReds.includes(r))
+    if (cov.length > 0 && exempt.length === cov.length) {
+      fr.ok = true
+      fr.detail = `${fr.detail} — re-graded green under RULING A: every remaining red in this family is a ${RELEASE_SCOPE_TASK} release-scope placeholder [${exempt.map((r) => r.id).join(',')}]`
+      famRegraded.push(fr.id)
+    }
+  }
+  const canIssuePass = blockingReds.length === 0 && bound
+  const scopeRuling = {
+    ruling: `A (P7-T15 批8): live canonical is graded by plan-table owner scope; ${RELEASE_SCOPE_TASK}-owned NOT_IMPLEMENTED placeholders are published but do not block the live marker`,
+    releaseScopedRedIds: releaseScopedReds.map((r) => r.id),
+    blockingRedIds: blockingReds.map((r) => r.id),
+    familyRowsRegraded: famRegraded,
+    stillRequired: `the ${RELEASE_SCOPE_TASK} release verdict MUST re-run this drive with no owner-scope exemption and go green on the FULL table`,
+  }
   emit('canonical-verdict-marker', canIssuePass, canIssuePass
-    ? `${CANONICAL_PASS_MARKER} commit=${binding.gitHead} artifact=${binding.artifactSha} dsh=${binding.dshVersion} rows=${rows.length}`
-    : `${CANONICAL_RED_MARKER} reds=${redsBefore.length} bound=${bound} — no canonical PASS marker may be emitted`)
+    ? `${CANONICAL_PASS_MARKER} commit=${binding.gitHead} artifact=${binding.artifactSha} dsh=${binding.dshVersion} rows=${rows.length} scopeRuling=A releaseScoped=[${scopeRuling.releaseScopedRedIds.join(',') || '-'}]`
+    : `${CANONICAL_RED_MARKER} reds=${blockingReds.length} (release-scope placeholders excluded=${releaseScopedReds.length}) bound=${bound} — no canonical PASS marker may be emitted; blocking=[${scopeRuling.blockingRedIds.join(',') || '-'}]`)
 
-  return finish(rows, t0, opts, log, { evidenceRoot, injectedDigests: digests, byFamily, table: table.length, binding, sources: { t9: sources.t9.why, static: sources.static.why, vitest: sources.vitest.why, log: sources.log.why } })
+  return finish(rows, t0, opts, log, { evidenceRoot, injectedDigests: digests, byFamily, table: table.length, binding, scopeRuling, sources: { t9: sources.t9.why, static: sources.static.why, vitest: sources.vitest.why, log: sources.log.why } })
 }
 
 // NO_RUN = a mapping whose source face was not executed for this mode: red, counted, marker
@@ -1107,6 +1233,7 @@ function finish(rows, t0, opts, log, extra = {}) {
       e2ePolicy: E2E_POLICY,
       e2eFreshVerdict: opts.e2eVerdict ?? 'NOT_SUPPLIED_FOR_THIS_RUN',
       e2eMappedIds: E2E_MAPPED_IDS,
+      scopeRuling: extra.scopeRuling ?? null,
     }, null, 1) + '\n')
     log(`[full-rc2] verdict JSON -> ${join(extra.evidenceRoot, 'verdict.json')}`)
   }
