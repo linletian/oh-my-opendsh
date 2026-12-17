@@ -158,7 +158,7 @@ export const COVERAGE_MAP = {
   'ROSTER-7': { source: 't9', ids: ['dump-composition-health', 'resolve-concerto-present', 'resolve-omo-atlas-present', 'leg-required-checks-complete', 'leg-check-count-floor'], note: 'PARTIAL (R1-04 b): roster health + route resolution for the TWO named seats only (resolve-concerto-present, resolve-omo-atlas-present) + the leg-level all-or-nothing gate (a missing route/tool check reddens the whole leg, it cannot part-green). NOT covered: the other 8 roster seats have no per-seat resolve-* check here, and the deliberately-broken-seat negatives on the frozen candidate are a later T14 leg' },
   'BOOT-4': { source: 't9', ids: ['probe-face-assertions-sensitive-to-probe-absence', 'dump-no-unmatched-patch', 'dump-composition-health'], note: 'PARTIAL (R1-04 c): what these witnesses actually measure is that the boot face is sensitive to an absent PROBE (probe-face-assertions-sensitive-to-probe-absence: deleting the probe reddens the face instead of staying silently healthy) plus a no-unmatched-patch / composition-health read. NOT covered: reaction to an absent REQUIRED PROJECT PLUGIN or the MCP entry — no witness here removes one; that deletion leg on the frozen candidate is still a later T14 item' },
   'EDIT-3': { source: 'vitest', ids: ['tests/omo-hooks', 'a non-text block anywhere makes the rewrite refuse (no block can be dropped)', 'the append preserves the original text', 'a JSON parse error on a non-excluded tool gets the reminder'], note: 'refusal-without-mutation and original-text preservation on the recovery path (no silent wrong write, no false success claim); the edit-then-read-back / undo chain is a T15 leg' },
-  'REL-2': { source: 'vitest', ids: ['tests/scripts', 'a real artifact digest is measured, and the honest claim binds', 'dry-run certifies only the plan/registry contract, and never claims coverage', 'reanalyze re-scores only from archived logs, and a missing archive is named', 'every mapped witness exists in the source it claims (fabrication is named)', 'a stripped copy of the sample used as a fresh verdict is red on binding, not green on names', 'an invalid --sources list is refused by name'], note: 'the driver-face contract (dry-run/mock/live/reanalyze/evidence-root + anti-fake-green mutations red + bidirectional witness checks); the eight-gate exit-0 set on the frozen candidate is REL-3, owned jointly with T17' },
+  'REL-2': { source: 'vitest', ids: ['tests/scripts', 'the honest claim binds the CANDIDATE triple, and a HEAD ahead of the candidate stays a diagnostic', 'a clean candidate re-derives byte-identically, with store and gate digests reported', 'dry-run certifies only the plan/registry contract, and never claims coverage', 'reanalyze re-scores only from archived logs, and a missing archive is named', 'every mapped witness exists in the source it claims (fabrication is named)', 'a stripped copy of the sample used as a fresh verdict is red on binding, not green on names', 'an invalid --sources list is refused by name'], note: 'the driver-face contract (dry-run/mock/live/reanalyze/evidence-root + anti-fake-green mutations red + bidirectional witness checks); the eight-gate exit-0 set on the frozen candidate is REL-3, owned jointly with T17' },
 
 }
 
@@ -466,6 +466,32 @@ export function readVitestTitles(jsonText) {
 }
 
 /** A mapped witness is honoured only when the SOURCE registry can carry it at all. */
+/** The title literals a vitest suite dir actually declares (recursive over its test files).
+ *  Read from the sources, never from a run log: this is the free, pre-run half of the witness
+ *  contract; the scored half stays in the live path so a renamed test still reddens there. */
+const SUITE_TITLE_CACHE = new Map()
+export function suiteTitleLiterals(dir) {
+  if (SUITE_TITLE_CACHE.has(dir)) return SUITE_TITLE_CACHE.get(dir)
+  const root = join(REPO_ROOT, dir)
+  const out = []
+  if (existsSync(root)) {
+    const stack = [root]
+    while (stack.length) {
+      const d = stack.pop()
+      for (const entry of readdirSync(d, { withFileTypes: true })) {
+        const full = join(d, entry.name)
+        if (entry.isDirectory()) stack.push(full)
+        else if (/\.(test|spec)\.(ts|mjs|js)$/.test(entry.name)) {
+          const text = readFileSync(full, 'utf8')
+          for (const m of text.matchAll(/\b(?:it|test)(?:\.\w+)*\(\s*(['"`])((?:[^\\]|\\.)+?)\1/g)) out.push(m[2])
+        }
+      }
+    }
+  }
+  SUITE_TITLE_CACHE.set(dir, out)
+  return out
+}
+
 export function mappingAgainstSourceRegistries(map = COVERAGE_MAP) {
   const bad = []
   for (const [id, spec] of Object.entries(map)) {
@@ -477,6 +503,17 @@ export function mappingAgainstSourceRegistries(map = COVERAGE_MAP) {
     } else if (spec.source === 'vitest') {
       if (spec.ids.length < 2) bad.push(`${id} -> vitest needs [suiteDir, title substring]`)
       else if (!existsSync(join(REPO_ROOT, spec.ids[0]))) bad.push(`${id} -> vitest suite dir ${spec.ids[0]} does not exist`)
+      else {
+        // L15-16 (P7-T15 run1): the scoring face matches a vitest witness by TITLE SUBSTRING, so a
+        // title no test ever wrote is discovered only at live-scoring time — after a whole acceptance
+        // run was spent (REL-2 carried exactly such a title). The mapping is now checked against the
+        // claimed suite's own sources here, where a stale or borrowed title is named for free.
+        const found = suiteTitleLiterals(spec.ids[0])
+        if (found.length === 0) bad.push(`${id} -> vitest suite dir ${spec.ids[0]} yielded no test titles to check against`)
+        else for (const needle of spec.ids.slice(1)) {
+          if (!found.some((t) => t.includes(needle))) bad.push(`${id} -> vitest title ${JSON.stringify(needle)} is not a title of any test under ${spec.ids[0]}`)
+        }
+      }
     } else if (spec.source === 'log' || spec.source === 'e2e') {
       if (spec.ids.length < 2) bad.push(`${id} -> ${spec.source} needs [archive path, witness]`)
       else if (spec.source === 'e2e' && !existsSync(resolve(REPO_ROOT, spec.ids[0]))) bad.push(`${id} -> e2e archive ${spec.ids[0]} does not exist`)

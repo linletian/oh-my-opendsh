@@ -92,6 +92,10 @@ describe('P7-T13: the acceptance-ID registry is the plan table, in both directio
       'X-3': { source: 'vitest', ids: ['tests/nope-such-dir', 'whatever'] },
       'X-4': { source: 'vitest', ids: ['tests/omo-hooks'] },
       'X-5': { source: 'nope', ids: ['x'] },
+      // L15-16 (P7-T15 run1): a REAL suite dir whose title was never written. Before the fix the
+      // validator stopped at the directory, so REL-2 carried a title no test ever had and the
+      // discovery cost a whole live acceptance run.
+      'X-6': { source: 'vitest', ids: ['tests/omo-hooks', 'a title no test ever wrote'] },
     }
     const bad = D.mappingAgainstSourceRegistries(probe)
     expect(bad.some((b: string) => b.includes('t9:totally-invented-check'))).toBe(true)
@@ -99,6 +103,7 @@ describe('P7-T13: the acceptance-ID registry is the plan table, in both directio
     expect(bad.some((b: string) => b.includes('vitest suite dir'))).toBe(true)
     expect(bad.some((b: string) => b.includes('vitest needs [suiteDir'))).toBe(true)
     expect(bad.some((b: string) => b.includes('nope'))).toBe(true)
+    expect(bad.some((b: string) => b.includes('vitest title') && b.includes('a title no test ever wrote'))).toBe(true)
   })
 })
 

@@ -62,6 +62,8 @@ node scripts/build-release-artifact.mjs \
 
 记录完整候选 commit、工件 SHA-256、manifest SHA-256、真实资产名和 `dsh --version`。若 `.omo/dist` 有多个 tarball，必须用 `FRESH_ARTIFACT` 或 `--candidate-artifact` 明确指定一个；不得按时间或字母序猜候选。所有 verdict、截图、日志和 canonical marker 都绑定同一来源集合。
 
+只指定一个候选还不足以喂给验收驱动：驱动会拉起冻结的安装驱动，而后者自己在 `.omo/dist` 里解析工件，目录有歧义就 **fail-closed 拒绝**（`AMBIGUOUS artifact: 2 tarballs`）。所以任何安装或验收跑之前，`.omo/dist` 里只保留**一个**候选——tarball 加它的 manifest 与 release sidecar——被取代的旧候选移到 `.omo/dist-archive/`。
+
 ## 4. L0/L1 自动门与内容锚
 
 运行无付费模型调用的完整本地链：

@@ -62,6 +62,8 @@ The builder requires git and the same-source materialized pnpm store. It verifie
 
 Record the full candidate commit, artifact SHA-256, manifest SHA-256, actual asset names, and `dsh --version`. If `.omo/dist` contains multiple tarballs, name one explicitly with `FRESH_ARTIFACT` or `--candidate-artifact`; never let recency or alphabetical order select the candidate. Bind every verdict, screenshot, log, and canonical marker to that same source set.
 
+Naming one candidate is not enough for the acceptance drive: the drive spawns the frozen install driver, and that driver resolves the artifact from `.omo/dist` on its own and **refuses an ambiguous directory** (`AMBIGUOUS artifact: 2 tarballs`, fail-closed). So before any install or acceptance run, keep exactly one candidate — the tarball plus its manifest and release sidecar — in `.omo/dist`, and move superseded candidates to `.omo/dist-archive/`.
+
 ## 4. L0/L1 automated gates and content anchors
 
 Run the complete local chain without paid model calls:
