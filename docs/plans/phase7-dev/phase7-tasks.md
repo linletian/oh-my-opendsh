@@ -45,7 +45,7 @@
 | P7-T13 | tracked 全能力验收驱动与正式验收工件 | [x] | 驱动+评分源五形态+绑定+验收闭包入工件（仓外 dry-run rc=0）；双 APPROVE；31 占位=T14/T15/T16 承接；见 T13 证据栏 |
 | P7-T14 | L0/L1 与完整真实安装矩阵 | [~] | 八门基线（冻结树 3352dc0 exit 0 全绿+批1 2847 tests/e2e 47/47）+full mock cov 60/79（19 占位=T15/T16/T17 承接）+fresh 237/237；c24/MU-1/SSRF/installer/artifact/bundle 变异已随各任务落；见 T14 证据栏 |
 | P7-T15 | 真实模型、真实工具、UI 与连续复跑 | [ ] | 待填 |
-| P7-T16 | 决策、使用说明与 FAQ、文档、矩阵与发布候选 | [x] | 批1-批10 双 APPROVE；候选冻结=提交 e7a70ba（release: 0.3.0）+工件 f2a6539c…+manifest d817d045…+dsh 0.2.2-rc.2；真实 tag/push/别名=T17 授权后；见 T16 证据栏 |
+| P7-T16 | 决策、使用说明与 FAQ、文档、矩阵与发布候选 | [x] | 批1-批10 双 APPROVE；候选冻结=提交 4aac5d9（重冻结：批10 后 tracked 内容变更触发 T15 §9 回 T16 重冻；工件 d5269f15de981da62cf0511deceac00c6cf2c3b78e2040a42ede4a51698db5a8+manifest d1fc2affc1606570f0911055cb862774e65ecb2d05efdf5735138050b7141e87+verify-publish PASS；原 e7a70ba/f2a6539c 侧证保留）+dsh 0.2.2-rc.2；真实 tag/push/别名=T17 授权后；见 T16 证据栏 |
 | P7-T17 | 不可变候选发布、别名实装、回滚与结项 | [ ] | 待填 |
 
 ---
@@ -650,7 +650,7 @@
 - **实现侧联动（批6 M3+T7 域）**：install-concerto.sh 健康行改为解析 releases/current 指向件内 acceptance/doctor-lite.mjs（59facc19→90234e66）；installer face 47/47+实装验证 4 pass。
 - **评审链**：批1-批8 双评审（R1 REQUEST_CHANGES 1 MAJOR D31 超证+R2 REQUEST_CHANGES M1-M3+M4→仲裁 B+批6/批7/批8 修复→双 APPROVE）；批4 实测（8 步走通+AC-5 负例+遥测零外联+FAQ 5 条复现）。
 - **待办（节 8）**：D13 版本裁定（业主）→prepare 冻结候选提交→从该提交重建唯一候选工件→重跑受影响文档/静态/链接/署名门→记录候选 HEAD/工件/清单哈希——**候选冻结待业主输入**。
-- **候选冻结（批9+批10，2026-12-17）**：D13=0.3.0（业主裁定）；prepare 冻结候选提交 **e7a70ba**（release: 0.3.0，前置联动提交 f139b25：compat alias v0.3/tested 行/CHANGELOG v0.3.0/README+install wrapper 别名/matrix 重渲染）；候选工件 **oh-my-opendsh-0.3.0-e7a70ba.tar.gz artifactSha256=f2a6539cab1909b7130d854902648b672aa952ffc028e5b1f24a2a5bf5e9ab3b**、manifest=d817d0456cc22c60d67867184ea99c08a1c47f77eb1cceadce278764b666c4df（1610 files/192 dirs/5 symlinks）；候选 HEAD 门=docs 12/12+matrix current+static 44/44+licenses 67/0+秘密扫描 0+check-l2 预期红；verify/verify-candidate/verify-publish 全 PASS；B1-B3 缺陷批10 修复（release-bump 别名断言放宽+README 候选已冻结句+别名两跳待 T17 说明）；真实 tag/push/别名移动/Release=T17 授权后。
+- **候选冻结（批9+批10，2026-12-17）**：D13=0.3.0（业主裁定）；prepare 冻结候选提交 **e7a70ba**（release: 0.3.0，前置联动提交 f139b25：compat alias v0.3/tested 行/CHANGELOG v0.3.0/README+install wrapper 别名/matrix 重渲染）；候选工件 **oh-my-opendsh-0.3.0-4aac5d9.tar.gz artifactSha256=d5269f15de981da62cf0511deceac00c6cf2c3b78e2040a42ede4a51698db5a8**、manifest=d1fc2affc1606570f0911055cb862774e65ecb2d05efdf5735138050b7141e87（两连跑 cmp 一致；files 数见 manifest）；候选 HEAD 门=docs 12/12+matrix current+static 44/44+licenses 67/0+秘密扫描 0+check-l2 预期红；verify/verify-candidate/verify-publish 全 PASS；B1-B3 缺陷批10 修复（release-bump 别名断言放宽+README 候选已冻结句+别名两跳待 T17 说明）；真实 tag/push/别名移动/Release=T17 授权后。
 - **门**：docs 12/12、matrix --check 绿、链接 152→88/88 有效、受影响 grep 零残留。
 
 **依赖**：各 WP 持续同步；候选冻结依赖 P7-T14。**量级**：1.5–2 天。
