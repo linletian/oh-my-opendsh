@@ -183,7 +183,10 @@ export const HYGIENE_ROWS = [
   'e2e-sample-flagged-not-current',
   'e2e-sample-internally-consistent',
   'source-artifact-sha',
-  'source-git-head',
+  'source-git-head-diagnostic',
+  'source-candidate-commit',
+  'source-candidate-commit-matches-claim',
+  'source-manifest-sha-matches-claim',
   'source-dsh-version',
   'source-binding-complete',
   'source-artifact-sha-matches-claim',
@@ -243,9 +246,17 @@ export function validateTable(rows) {
 
 /** Argument parsing. Unknown flags and bad values are NAMED, never ignored. */
 export function parseArgs(argv) {
-  const opts = { mode: null, dryRun: false, reanalyze: false, evidenceRoot: null, only: null, skipSubRun: false, reanalyzeFrom: null, candidateArtifact: null, expectArtifactSha: null, dshHome: null, e2eVerdict: null, sources: null, staticArchive: null, e2eSample: null, writeStaticBinding: null }
+  const opts = { mode: null, dryRun: false, reanalyze: false, evidenceRoot: null, only: null, skipSubRun: false, reanalyzeFrom: null, candidateArtifact: null, expectArtifactSha: null, expectCandidateCommit: null, expectManifestSha: null, dshHome: null, e2eVerdict: null, sources: null, staticArchive: null, e2eSample: null, writeStaticBinding: null }
   const unknown = []
-  const val = (i) => (argv[i].includes('=') ? { v: argv[i].slice(argv[i].indexOf('=') + 1), used: 0 } : { v: argv[i + 1], used: 1 })
+  // L15-9 (P7-T15 批3): a value-taking flag must never CONSUME the token that follows it when
+  // that token is itself a flag. Before this, `--write-static-binding --dsh-home X` ate `--dsh-home`
+  // as a rejected value and then treated X as a stray argument, so the run silently lost the real
+  // dsh-home binding. Now the flag is left in place: the error is named AND the next flag still parses.
+  const val = (i) => (argv[i].includes('=')
+    ? { v: argv[i].slice(argv[i].indexOf('=') + 1), used: 0 }
+    : (argv[i + 1] === undefined || String(argv[i + 1]).startsWith('--'))
+      ? { v: argv[i + 1], used: 0 }
+      : { v: argv[i + 1], used: 1 })
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     const bare = a.split('=')[0]
@@ -296,6 +307,14 @@ export function parseArgs(argv) {
       const { v, used } = val(i); i += used
       if (!v || v.startsWith('--')) unknown.push('--expect-artifact-sha requires the claimed SHA-256')
       else opts.expectArtifactSha = v
+    } else if (bare === '--expect-candidate-commit') {
+      const { v, used } = val(i); i += used
+      if (!v || v.startsWith('--')) unknown.push('--expect-candidate-commit requires the claimed candidate commit SHA (the artifact\'s own manifest.source.commit)')
+      else opts.expectCandidateCommit = v
+    } else if (bare === '--expect-manifest-sha') {
+      const { v, used } = val(i); i += used
+      if (!v || v.startsWith('--')) unknown.push('--expect-manifest-sha requires the claimed manifest SHA-256')
+      else opts.expectManifestSha = v
     } else if (bare === '--dsh-home') {
       const { v, used } = val(i); i += used
       if (!v || v.startsWith('--')) unknown.push('--dsh-home requires the real dsh home to digest')
@@ -349,17 +368,24 @@ export function commitTime(head, root = REPO_ROOT) {
  * field against this run's binding; every problem is named so the red explains itself.
  */
 export function bindingCheck(b, binding, label) {
+  // RULING (P7-T15 批3): the binding key is the CANDIDATE commit read from the artifact's own
+  // manifest (`manifest.source.commit`), not the working tree's HEAD — HEAD legitimately moves
+  // ahead of a frozen candidate (docs/登记 commits), and scoring a run red for that would make
+  // the live legs un-passable by construction. `boundGitHead` stays accepted for archives written
+  // before this ruling, but it is a DIAGNOSTIC there, never the key.
+  const commitKey = binding.candidateCommit ?? binding.gitHead
+  const boundCommit = b?.boundCandidateCommit ?? b?.boundGitHead
   const missing = ['boundGitHead', 'boundDshVersion', 'boundGeneratedAt'].filter((k) => !b?.[k])
-  if (missing.length) return `${label}: missing binding field(s) [${missing.join(', ')}] - an injected archive must state boundGitHead, boundArtifactSha, boundDshVersion and boundGeneratedAt of the run that produced it`
+  if (missing.length) return `${label}: missing binding field(s) [${missing.join(', ')}] - an injected archive must state boundGitHead, boundArtifactSha, boundDshVersion and boundGeneratedAt of the run that produced it${boundCommit ? '' : ' (and under the candidate-binding ruling, boundCandidateCommit)'}`
   const t = Date.parse(b.boundGeneratedAt)
   if (!Number.isFinite(t)) return `${label}: boundGeneratedAt is not a parseable timestamp (${JSON.stringify(b.boundGeneratedAt)})`
   if (t > Date.now() + 15 * 60_000) return `${label}: boundGeneratedAt lies in the future (${b.boundGeneratedAt})`
-  if (binding.gitHead && b.boundGitHead !== binding.gitHead) return `${label}: commit mismatch (the archive says ${b.boundGitHead}, this run is ${binding.gitHead})`
+  if (commitKey && boundCommit !== commitKey) return `${label}: commit mismatch on the CANDIDATE (the archive says ${boundCommit}, this run's candidate is ${commitKey}${binding.gitHead && binding.gitHead !== commitKey ? `; HEAD ${binding.gitHead} is diagnostic only` : ''})`
   if (binding.artifactSha && b.boundArtifactSha !== binding.artifactSha) return `${label}: artifactSha mismatch (the archive says ${JSON.stringify(b.boundArtifactSha ?? null)}, this run measured ${binding.artifactSha})`
   if (!binding.artifactSha && !b.boundArtifactSha) return `${label}: boundArtifactSha is absent while this run has no artifact SHA either, so the archive cannot prove which artifact it came from`
   if (binding.dshVersion && b.boundDshVersion !== binding.dshVersion) return `${label}: dsh mismatch (the archive says ${b.boundDshVersion}, this run is ${binding.dshVersion})`
-  const ct = commitTime(binding.gitHead)
-  if (Number.isFinite(ct) && t / 1000 < ct) return `${label}: stale - the archive was generated at ${b.boundGeneratedAt}, before the candidate commit ${binding.gitHead} (${new Date(ct * 1000).toISOString()})`
+  const ct = commitTime(commitKey)
+  if (Number.isFinite(ct) && t / 1000 < ct) return `${label}: stale - the archive was generated at ${b.boundGeneratedAt}, before the candidate commit ${commitKey} (${new Date(ct * 1000).toISOString()})`
   return null
 }
 /**
@@ -535,8 +561,15 @@ export function run({ argv, log = console.log }) {
     const ver = installedDshVersion()
     if (!head || !ver?.version) { emit('static-binding-written', false, `REFUSED: cannot measure the binding (gitHead=${head || 'none'} dsh=${ver?.version ?? 'none'})`); return 1 }
     const sidecar = `${opts.writeStaticBinding}.binding.json`
-    writeFileSync(sidecar, JSON.stringify({ boundGitHead: head, boundArtifactSha: sha, boundDshVersion: ver.version, boundGeneratedAt: new Date().toISOString() }, null, 1))
-    emit('static-binding-written', true, `${sidecar.replace(REPO_ROOT + '/', '')} bound gitHead=${head.slice(0, 12)} artifactSha=${sha.slice(0, 16)}… dsh=${ver.version} @${new Date().toISOString()} (source: ${ver.path ?? 'installed dsh package.json'})`)
+    const mPath = `${opts.candidateArtifact}.manifest.json`
+    let candCommit = null, manifestSha = null
+    if (existsSync(mPath)) {
+      manifestSha = sha256File(mPath)
+      try { candCommit = JSON.parse(readFileSync(mPath, 'utf8'))?.source?.commit ?? null } catch { candCommit = null }
+    }
+    if (!candCommit) { emit('static-binding-written', false, `REFUSED: no candidateCommit readable from ${mPath} — the census sidecar must bind the candidate, not the moving git HEAD`); return 1 }
+    writeFileSync(sidecar, JSON.stringify({ boundCandidateCommit: candCommit, boundManifestSha: manifestSha, boundGitHead: head, boundArtifactSha: sha, boundDshVersion: ver.version, boundGeneratedAt: new Date().toISOString() }, null, 1))
+    emit('static-binding-written', true, `${sidecar.replace(REPO_ROOT + '/', '')} bound candidateCommit=${candCommit.slice(0, 12)} manifestSha=${(manifestSha ?? '').slice(0, 12)} gitHead(diagnostic)=${head.slice(0, 12)} artifactSha=${sha.slice(0, 16)}… dsh=${ver.version}`)
     emit('mode-is-known', true, `write-static-binding mode: the census log was NOT re-executed; run the census gate first, then this flag, then the scored run`)
     return 0
   }
@@ -605,7 +638,11 @@ export function run({ argv, log = console.log }) {
   const sources = { e2e: { ran: false, why: 'frozen verdict archives are read per mapping' }, t9: { passed: new Set(), failed: new Set(), ran: false, why: 'NOT_RUN' }, static: { passed: new Set(), failed: new Set(), ran: false, why: 'NOT_RUN' }, vitest: { titles: [], failedTitles: [], ran: false, why: 'NOT_RUN' }, log: { texts: new Map(), ran: false, why: 'NOT_RUN' } }
 
   // ── source binding (live face) ─────────────────────────────────────────────
-  const binding = { artifactSha: null, artifactPath: opts.candidateArtifact ?? null, gitHead: null, dshVersion: null, dshVersionPath: null }
+  // RULING (P7-T15 批3): the scored binding is the CANDIDATE triple — candidateCommit (from the
+  // artifact's own manifest), artifactSha, manifestSha and the exact dsh version. `gitHead` is kept
+  // as a DIAGNOSTIC: a frozen candidate is legitimately followed by docs/登记 commits, and scoring
+  // that red would make the live legs un-passable by construction.
+  const binding = { artifactSha: null, artifactPath: opts.candidateArtifact ?? null, candidateCommit: null, candidateCommitSource: null, manifestSha: null, manifestPath: null, releasePlanCandidateCommit: null, releasePlanPath: null, gitHead: null, dshVersion: null, dshVersionPath: null }
   if (opts.candidateArtifact) {
     if (!existsSync(opts.candidateArtifact)) emit('source-artifact-sha', false, `candidate artifact missing: ${opts.candidateArtifact}`)
     else {
@@ -614,20 +651,66 @@ export function run({ argv, log = console.log }) {
     }
   } else emit('source-artifact-sha', opts.mode !== 'live', `NOT_BOUND_FOR_MODE: no --candidate-artifact given (mode=${opts.mode ?? 'none'}; live binding is mandatory)`)
 
+  if (!opts.candidateArtifact) emit('source-candidate-commit', opts.mode !== 'live', `NOT_BOUND_FOR_MODE: no --candidate-artifact given, so no candidate commit can be named (mode=${opts.mode ?? 'none'}; live binding is mandatory)`)
+  else if (!existsSync(opts.candidateArtifact)) emit('source-candidate-commit', false, `candidate artifact missing: ${opts.candidateArtifact}`)
+  if (opts.candidateArtifact && existsSync(opts.candidateArtifact)) {
+    binding.manifestPath = `${opts.candidateArtifact}.manifest.json`
+    if (existsSync(binding.manifestPath)) {
+      binding.manifestSha = sha256File(binding.manifestPath)
+      try {
+        const m = JSON.parse(readFileSync(binding.manifestPath, 'utf8'))
+        binding.candidateCommit = m?.source?.commit ?? null
+        binding.candidateCommitSource = m?.source?.commit ? 'manifest.source.commit' : 'manifest.source.commit MISSING'
+      } catch (e) {
+        emit('source-candidate-commit', false, `the manifest ${binding.manifestPath} is not parseable JSON: ${e instanceof Error ? e.message : e}`)
+      }
+    } else emit('source-candidate-commit', false, `no manifest beside the artifact (looked for ${binding.manifestPath}) — live mode cannot name a candidate commit without it`)
+    // the release plan written by --prepare-release names the same candidate; disagreement is named
+    for (const cand of [`${opts.candidateArtifact}.release.json`, `${opts.candidateArtifact}.manifest.json.release.json`]) {
+      if (!existsSync(cand)) continue
+      binding.releasePlanPath = cand
+      try {
+        const plan = JSON.parse(readFileSync(cand, 'utf8'))
+        binding.releasePlanCandidateCommit = plan?.release?.candidateCommit ?? null
+      } catch { binding.releasePlanCandidateCommit = '(unparseable release plan)' }
+      break
+    }
+    const shape = /^[0-9a-f]{40}$/.test(String(binding.candidateCommit ?? ''))
+    const plan = binding.releasePlanCandidateCommit
+    // green requires: a full 40-hex candidate in the manifest, AND (no release plan beside the
+    // artifact, or a parseable one naming the SAME commit). A plan naming a different commit —
+    // or being unparseable — is a named red, never a silent pass.
+    const commitOk = shape && (plan === null ? true : plan === binding.candidateCommit)
+    emit('source-candidate-commit', commitOk, commitOk
+      ? `candidateCommit ${binding.candidateCommit} from ${binding.candidateCommitSource}${binding.manifestSha ? `; manifest ${binding.manifestSha.slice(0, 16)}… (${binding.manifestPath.replace(REPO_ROOT + '/', '')})` : ''}${binding.releasePlanPath ? `; release plan ${binding.releasePlanPath.replace(REPO_ROOT + '/', '')} names the same candidate` : ''}`
+      : `candidateCommit is not a full 40-hex SHA or disagrees with the release plan (manifest=${JSON.stringify(binding.candidateCommit ?? null)}, plan=${JSON.stringify(binding.releasePlanCandidateCommit ?? null)}) — refusing to score a live run against an unnamed candidate`)
+  } else if (binding.candidateCommit === null && opts.candidateArtifact && !existsSync(opts.candidateArtifact)) {
+    // already named above
+  }
   binding.gitHead = gitHead()
-  emit('source-git-head', !!binding.gitHead, binding.gitHead ? `${binding.gitHead} (git rev-parse HEAD of ${REPO_ROOT})` : 'git rev-parse HEAD failed')
+  emit('source-git-head-diagnostic', !!binding.gitHead, binding.gitHead
+    ? `git HEAD ${binding.gitHead} (diagnostic only under the candidate-binding ruling${binding.candidateCommit && binding.gitHead !== binding.candidateCommit ? `; it is AHEAD of the candidate ${binding.candidateCommit.slice(0, 12)} — not scored` : ''}) of ${REPO_ROOT}`
+    : 'git rev-parse HEAD failed')
 
   const ver = installedDshVersion()
   binding.dshVersion = ver?.version ?? null
   binding.dshVersionPath = ver?.path ?? null
   emit('source-dsh-version', !!binding.dshVersion, binding.dshVersion ? `dsh ${binding.dshVersion} from ${binding.dshVersionPath}` : 'installed dsh version could not be read')
 
-  const bound = !!(binding.artifactSha && binding.gitHead && binding.dshVersion)
-  emit('source-binding-complete', bound || opts.mode !== 'live', bound ? 'artifact sha + git HEAD + dsh version all bound' : `NOT_BOUND_FOR_MODE: artifact sha missing (mode=${opts.mode ?? 'none'}; live requires all three values in the verdict)`)
+  const bound = !!(binding.artifactSha && binding.candidateCommit && binding.manifestSha && binding.dshVersion)
+  emit('source-binding-complete', bound || opts.mode !== 'live', bound ? 'candidateCommit + artifact SHA + manifest SHA + dsh version all bound (git HEAD kept as a diagnostic)' : `NOT_BOUND_FOR_MODE: artifact sha missing (mode=${opts.mode ?? 'none'}; live requires all three values in the verdict)`)
   if (opts.expectArtifactSha) {
     const ok = !!binding.artifactSha && binding.artifactSha === opts.expectArtifactSha
     emit('source-artifact-sha-matches-claim', ok, ok ? `claimed SHA-256 ${opts.expectArtifactSha.slice(0, 16)}… equals the measured digest` : `CLAIM MISMATCH: claimed=${opts.expectArtifactSha} measured=${binding.artifactSha ?? '(none)'} — a live verdict may not be issued on a mismatched source`)
   } else emit('source-artifact-sha-matches-claim', opts.mode !== 'live', 'NOT_BOUND_FOR_MODE: no --expect-artifact-sha claim to check (live mode must supply the claim)')
+  if (opts.expectCandidateCommit) {
+    const ok = !!binding.candidateCommit && binding.candidateCommit === opts.expectCandidateCommit
+    emit('source-candidate-commit-matches-claim', ok, ok ? `claimed candidate commit ${opts.expectCandidateCommit.slice(0, 12)}… equals the artifact manifest's own source.commit` : `CLAIM MISMATCH: claimed ${JSON.stringify(opts.expectCandidateCommit)} vs measured ${JSON.stringify(binding.candidateCommit ?? null)} (the artifact's manifest is the authority, not the worktree)`)
+  } else emit('source-candidate-commit-matches-claim', opts.mode !== 'live', 'NOT_BOUND_FOR_MODE: no --expect-candidate-commit claim to check (live mode requires the candidate triple)')
+  if (opts.expectManifestSha) {
+    const ok = !!binding.manifestSha && binding.manifestSha === opts.expectManifestSha
+    emit('source-manifest-sha-matches-claim', ok, ok ? `claimed manifest SHA-256 ${opts.expectManifestSha.slice(0, 16)}… equals the measured digest of ${binding.manifestPath?.replace(REPO_ROOT + '/', '')}` : `CLAIM MISMATCH: claimed ${JSON.stringify(opts.expectManifestSha)} vs measured ${JSON.stringify(binding.manifestSha ?? null)}`)
+  } else emit('source-manifest-sha-matches-claim', opts.mode !== 'live', 'NOT_BOUND_FOR_MODE: no --expect-manifest-sha claim to check (live mode requires the candidate triple)')
   if (opts.reanalyze) {
     // re-analysis: ONLY archived files, no subprocess at all
     const from = opts.reanalyzeFrom
@@ -1002,8 +1085,11 @@ function finish(rows, t0, opts, log, extra = {}) {
     !(opts.dryRun && !DRY_RUN_CONTRACT.has(r.id)))
   // live source binding is not optional: an unbound or falsely claimed live run never exits 0,
   // even in --dry-run form (the dry form only certifies the plan/registry contract)
-  const liveUnbound = opts.mode === 'live' && (!extra.binding?.artifactSha || !extra.binding?.gitHead || !extra.binding?.dshVersion)
-  const claimMismatch = rows.some((r) => r.id === 'source-artifact-sha-matches-claim' && !r.ok && (r.detail ?? '').startsWith('CLAIM MISMATCH'))
+  // candidate-binding ruling: live mode is unbound when the CANDIDATE triple is incomplete — a
+  // moving git HEAD never makes a run unbound, and never rescues one.
+  const liveUnbound = opts.mode === 'live' && (!extra.binding?.artifactSha || !extra.binding?.candidateCommit || !extra.binding?.manifestSha || !extra.binding?.dshVersion)
+  const claimIds = new Set(['source-artifact-sha-matches-claim', 'source-candidate-commit-matches-claim', 'source-manifest-sha-matches-claim'])
+  const claimMismatch = rows.some((r) => claimIds.has(r.id) && !r.ok && (r.detail ?? '').startsWith('CLAIM MISMATCH'))
   if (hard.length > 0 || liveUnbound || claimMismatch) return 1
   if (!opts.dryRun && !opts.skipSubRun && reds.length > 0) return 2
   return 0

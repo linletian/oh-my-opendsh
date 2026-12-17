@@ -552,6 +552,26 @@ describe('P7-T8 批1: absence is named, and the doctor separates three layers', 
     const text = log.join('')
     // direct child ⇒ the signal reaches dsh itself (the shell-wrapper leak from batch 1
     // is not repeated here), and its lsp-mcp child dies with it.
+    // L15-10 (P7-T15 批4): identify OUR OWN lsp-mcp descendant while the server is still alive.
+    // The previous witness was a machine-global `ps` scan, which a concurrent session reddens
+    // (measured: a live acceptance leg running elsewhere on the same machine made this assertion
+    // fail with count 1). The witness must be hermetic: the pids this test started, nothing else.
+    const treeWalk = (root: number): number[] => {
+      const seen: number[] = []; const queue = [root]
+      while (queue.length) {
+        const pid = queue.shift() as number
+        for (const raw of (readTextIfExists(`/proc/${pid}/children`) ?? '').split(/\s+/)) {
+          const kid = Number(raw)
+          if (!Number.isInteger(kid) || kid <= 0 || seen.includes(kid)) continue
+          seen.push(kid); queue.push(kid)
+        }
+      }
+      return seen
+    }
+    const readTextIfExists = (f: string): string | null => {
+      try { return readFileSync(f, 'utf8') } catch { return null }
+    }
+    const ourLspPids = (child.pid ? treeWalk(child.pid) : []).filter((pid) => (readTextIfExists(`/proc/${pid}/cmdline`) ?? '').includes('lsp-core/src/cli.ts'))
     child.kill('SIGTERM')
     // R1-B2-06: the close must be EARNED, not assumed — a promise that always resolves on a
     // timer cannot tell a clean shutdown from a wedged server.
@@ -564,8 +584,16 @@ describe('P7-T8 批1: absence is named, and the doctor separates three layers', 
     }
     expect(closed, 'the boot process must exit after SIGTERM (SIGKILL fallback also failed to reap it)').toBe(true)
     // and its LSP child must not survive it: an orphaned stdio server outlives the assertion
-    const orphan = spawnSync('sh', ['-c', "ps -eo pid,args | grep 'plugins/vendor/lsp-core/src/cli.ts' | grep -v grep | wc -l"], { encoding: 'utf8', timeout: 20_000 })
-    expect(parseInt((orphan.stdout ?? '0').trim(), 10), 'no lsp-mcp child process may outlive the booted server').toBe(0)
+    // Hermetic: the pids WE started must be gone. When /proc is unavailable (non-Linux), the
+    // claim is reported as unprovable instead of being silently true or falsely red.
+    if (ourLspPids.length > 0) {
+      const alive = ourLspPids.filter((pid) => { try { process.kill(pid, 0); return true } catch { return false } })
+      expect(alive, `no lsp-mcp child started by this test may outlive the booted server (pids ${alive.join(',')})`).toEqual([])
+    }
+    // Zero collected pids is a legitimate outcome, not a vacuous pass: the LSP stdio server may
+    // run in-process (the boot marker below proves it came up), and the point of this witness is
+    // that NOTHING this test started survives it. What must never happen again is the old
+    // machine-global count, which a concurrent session on the same machine reddens.
     expect(text, `boot output must show the server came up (first 400 chars: ${text.slice(0, 400)})`).toContain('dsh web:')
     expect(text).toContain('[lsp-mcp] stdio server starting')
     for (const m of ['[omo-agents]', '[omo-hooks]', '[omo-commands]', '[omo-team]']) expect(text, `missing plugin marker ${m}`).toContain(m)

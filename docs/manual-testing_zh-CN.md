@@ -209,6 +209,10 @@ node scripts/full-acceptance-drive.mjs \
 
 只能由真实通过证据生成 `.omo/evidence/p7-l2/canonical.md`。两次运行后任何 tracked 产品/文档变化都返回 T16，重冻、重建并重新跑两次 live。Linux 成功不能关闭独立的 macOS 腿。
 
+### live 腿内部的 face 约定
+
+live 腿跑在**沙箱化**的 `HOME`/`DSH_HOME` 上。在会话自己的 bash face 里，`$HOME` 解析到的是那个进程 face，而不是你导出的产品 home，所以 live 脚本必须用**绝对路径**——`<沙箱home>/.omo/runtime/ast-grep/<platform>-<arch>/sg`，绝不写 `$HOME/.omo/...`。同样的规则适用于"不可用"结论：仅凭 `PATH` 查不到永远不能证明工具缺失，因为产品自带的二进制住在产品 runtime 目录，由 provision 钩子（`session/created`）解析，而不是由 `PATH` 解析。一条"工具不可用"的判断需要三个见证：runtime 目录清单、钩子日志里的 provision 标记、以及一次真实调用的失败输出。
+
 ## 10. 恢复演练、证据包与清理
 
 两类恢复分开测试：

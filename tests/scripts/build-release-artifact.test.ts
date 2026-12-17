@@ -911,7 +911,7 @@ describe('D-1 prepare rollback: a gate failure must leave no candidate commit', 
 })
 
 describe('D-3 CLI --secret-exceptions channel', () => {
-  it('the two registered zod exceptions are stale on the fixture; `none` clears them; a wrong path is still red', async () => {
+  it('the two registered zod exceptions are stale on the fixture; `none` clears them; a wrong path is still red', /* L15-10: these spawn several real CLI subprocesses; under full-suite load they exceeded the 5s default and reddened the whole face (measured in P7-T15 批3 full run). */ { timeout: 120_000 }, async () => {
     const A = await api()
     const g = gitRepo(fixtureFiles())
     const out = temp('p7t6-d3')
@@ -1073,7 +1073,7 @@ describe('B2-4 the executed gate bytes are pinned in the manifest', () => {
     expect(b.manifest!.vendorHook!.scriptSha256).toBe(good)
     expect(b.manifest!.vendorHook!.scriptSha256 !== weak).toBe(true)
   })
-  it('a tampered or missing vendorHook.scriptSha256 in the manifest is named, fail-closed', async () => {
+  it('a tampered or missing vendorHook.scriptSha256 in the manifest is named, fail-closed', /* L15-10: these spawn several real CLI subprocesses; under full-suite load they exceeded the 5s default and reddened the whole face (measured in P7-T15 批3 full run). */ { timeout: 120_000 }, async () => {
     const A = await api()
     const g = gitRepo(fixtureFiles())
     const b = A.build({ repoRoot: g.dir, commit: g.commit, outDir: temp('p7t6-b24c'), storeDir: fixtureStore(), secretExceptions: [] })
@@ -1132,7 +1132,7 @@ describe('B2-5 re-derivation defaults to an OS temp dir and cleans up', () => {
 
 describe('B2-6 secret-exception audit must match the candidate exactly', () => {
   const secretRepo = () => gitRepo(fixtureFiles({ 'patches/omo-dsh/omo-agents/src/leak.ts': LEAK }))
-  it('widening the exceptions for the re-derivation is RED, itemized per exception', async () => {
+  it('widening the exceptions for the re-derivation is RED, itemized per exception', /* L15-10: these spawn several real CLI subprocesses; under full-suite load they exceeded the 5s default and reddened the whole face (measured in P7-T15 批3 full run). */ { timeout: 120_000 }, async () => {
     const A = await api()
     const g = secretRepo()
     const exc: Exc = { path: 'plugins/omo-agents/src/leak.ts', pattern: 'npm-token', reason: 'fixture: a planted token we authorize on purpose' }

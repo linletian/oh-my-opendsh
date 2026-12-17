@@ -144,6 +144,18 @@ A normal apply failure uses the installer's reverse-order recovery and exits **1
 
 The test-only `OMO_T7_FAIL_AT` and `OMO_T7_FAIL_ROLLBACK` controls exist for failure-matrix tests. Never use them in production.
 
+### When the profile refuses a nested group row
+
+If a `group:` row is **nested inside the `config:` list of a group row**, the Loader refuses the
+composition: it prints `Duplicate agent preset: concerto` and **exits non-zero** before it touches
+the profile, so a failed run of that shape leaves **not even a `.bak`** file behind. The three legal
+group spellings are the short form `group: cordis:group`, the plugin-group form
+`@deepseek-ai/cordis-plugin-group`, and a bare group id under `groups:`. Two other shapes look
+scary but are ordinary plugin rows and never trigger the refusal: a row carrying `disabled: true`,
+and a row that ships with its **own config id**. The fix is mechanical — **delete that nested row**.
+The managed section writes group rows at the top level of the plugin list and never inside another
+row's `config:` list, so the repaired file is produced by rerunning the installer, not by hand.
+
 ## 7. Successful output, first start, and health
 
 Success output names the product root, `releases/current`, the two profile files, startup, routes, health/acceptance pointers, and undo guidance. Treat it as a map to the next checks, not as proof of a healthy model workflow; `exit 0` alone is insufficient.
@@ -183,6 +195,15 @@ The installer adds no telemetry SDK, reporting call, managed default-disable, or
 
 - **Upgrade:** stop DSH; download and verify the new exact artifact; rerun with the same intended `HOME`, `DSH_HOME`, profile, and `OMO_INSTALL_ROOT`; inspect backups, pointer, links, managed rows, and a real boot.
 - **Uninstall:** there is no separate declared uninstall command. Stop DSH and copy current user configuration first. Using the printed undo paths, restore the matching two profile backups or manually remove only the product MANAGED SECTION, four `link:` rows, and four product symlinks. After confirming no remaining profile reference, remove the selected version directory and `releases/current`. Never delete the whole patch, profile, or credentials. Merge later user edits instead of blindly overwriting them with an old backup.
+
+Restoring the patch face can only ever select an **installer backup**: the pattern names the 14-digit timestamp the installer printed, never a bare wildcard.
+
+```sh
+cp "$(ls -1t "$DSH_HOME/profiles/<profile>/cordis.patch.yml.bak.[0-9]*" | head -n 1)" \
+   "$DSH_HOME/profiles/<profile>/cordis.patch.yml"
+```
+
+Both sides of the copy are quoted because `DSH_HOME` may itself contain a space, while the glob metacharacters stay outside the quotes so the pattern still expands. Never restore from a `.bak` file the installer did not print, and prefer the newest installer backup over any older hand-made copy.
 - **Recover an upgraded local installation:** rerun with the exact LKG artifact/manifest or restore verified matching backups, then verify pointer, four links/exports, user rows, and real behavior. A pointer change alone is not recovery.
 - **Roll back the publication channel:** maintainers keep/restore moving `vX.Y` and Pages at LKG only after following the [release process](./release-process.md). Never rewrite an immutable `vX.Y.Z` tag or its assets. Channel rollback does not repair an already-upgraded local profile; perform local recovery separately.
 

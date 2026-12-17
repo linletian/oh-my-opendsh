@@ -209,6 +209,10 @@ Specifically verify:
 
 Write `.omo/evidence/p7-l2/canonical.md` only from actual passing live evidence. Any tracked product/document change after these runs returns to T16 for refreeze, rebuild, and two new lives. Linux success does not close the independent macOS leg.
 
+### Face conventions inside a live leg
+
+A live leg runs against a **sandboxed** `HOME`/`DSH_HOME`. Inside the session's own bash face, `$HOME` resolves to that process face rather than to the product home you exported, so a live script must use **absolute paths** — `<sandbox-home>/.omo/runtime/ast-grep/<platform>-<arch>/sg`, never `$HOME/.omo/...`. The same rule applies to availability claims: a `PATH` lookup alone never proves a tool is missing, because product-provisioned binaries live under the product runtime directory and are resolved by the provisioning hook (`session/created`) rather than by `PATH`. A "tool unavailable" finding therefore needs three witnesses: the runtime directory listing, the provisioning marker in the hook log, and one real failed invocation.
+
 ## 10. Recovery drills, evidence package, and cleanup
 
 Test two recovery classes separately:

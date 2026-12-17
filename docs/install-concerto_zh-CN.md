@@ -144,6 +144,10 @@ MANAGED SECTION 从工件自己的 composition 渲染，携带四插件组成、
 
 `OMO_T7_FAIL_AT` 与 `OMO_T7_FAIL_ROLLBACK` 只用于故障矩阵测试，生产环境不得使用。
 
+### profile 拒绝嵌套 group 行的形态
+
+如果某个 `group:` 行**嵌在某个 group 行的 `config:` 列表里面**，Loader 会拒绝这个组合：打印 `Duplicate agent preset: concerto`，并在动 profile 之前就以**非 0 退出码**结束，这种失败现场**连 `.bak` 都不会留下**。合法的 group 写法有三种：短写 `group: cordis:group`、插件组形式 `@deepseek-ai/cordis-plugin-group`、以及写在 `groups:` 下的裸 group id。另外两种形态看着吓人但只是普通插件行，不会触发拒绝：带 `disabled: true` 的行，以及带**插件自己的配置 id** 的行。修法是机械的——**把那一嵌套的行删掉**；受管段只把 group 行写在插件列表顶层，绝不写进别的行的 `config:` 列表，所以修好的文件由重跑安装器得到，而不是手工拼出来。
+
 ## 7. 成功输出、首次启动与健康检查
 
 成功输出会列出 product root、`releases/current`、两个 profile 文件、启动、路由、健康/验收指针和 undo 指引。把它当作后续检查的地图，而不是健康模型工作流的证明；仅有 `exit 0` 不够。
@@ -183,6 +187,15 @@ node scripts/doctor-lite.mjs \
 
 - **升级：**停止 DSH；下载并验证新的精确工件；以相同预期 `HOME`、`DSH_HOME`、profile、`OMO_INSTALL_ROOT` 重跑；检查备份、pointer、链接、受管行和真实 boot。
 - **卸载：**当前没有单独声明的 uninstall 命令。先停止 DSH 并另存当前用户配置。按输出的 undo 路径恢复匹配的两个 profile 备份，或手工只移除产品 MANAGED SECTION、四个 `link:` 行和四个产品 symlink。确认没有残留 profile 引用后，再删除对应版本目录与 `releases/current`。绝不删除整个 patch、profile 或凭据。备份后若有用户编辑，先合并而不是直接覆盖。
+恢复 patch face 时只可能选中**安装器备份**：模式写的是安装器打印的 14 位时间戳形态，绝不是裸通配。
+
+```sh
+cp "$(ls -1t "$DSH_HOME/profiles/<profile>/cordis.patch.yml.bak.[0-9]*" | head -n 1)" \
+   "$DSH_HOME/profiles/<profile>/cordis.patch.yml"
+```
+
+拷贝两侧都加引号，因为 `DSH_HOME` 自身可能含空格；glob 元字符留在引号外，模式才会展开。绝不要从安装器没打印过的 `.bak` 文件恢复，也优先用最新的安装器备份而不是更早的手工副本。
+
 - **恢复已升级本地安装：**用精确 LKG 工件/manifest 重跑，或恢复已验证的匹配备份；再核对 pointer、四链接/exports、用户自有行和真实行为。仅改变 pointer 不算恢复。
 - **发布渠道回退：**维护者按[发布流程](./release-process_zh-CN.md)只把移动 `vX.Y` 与 Pages 保持/恢复到 LKG。永不改写不可变 `vX.Y.Z` tag 或其资产。渠道回退不会修复已升级的本地 profile；本地恢复必须另做。
 

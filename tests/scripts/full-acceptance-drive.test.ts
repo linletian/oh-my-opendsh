@@ -14,8 +14,9 @@
  * run here; its reading lives in .omo/evidence/p7t13/b2/.
  */
 import { afterAll, describe, expect, it } from 'vitest'
-import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -32,7 +33,13 @@ const bindingBlock = (over: Record<string, string> = {}) => ({
   boundGitHead: GIT_HEAD, boundArtifactSha: 'ab'.repeat(32), boundDshVersion: DSH_VERSION, boundGeneratedAt: new Date().toISOString(), ...over,
 })
 const DRIVER = join(REPO, 'scripts', 'full-acceptance-drive.mjs')
-const ARTIFACT = join(REPO, '.omo', 'dist', 'oh-my-opendsh-0.2.1-2a477b9.tar.gz')
+// The binding tests need an artifact FILE, and the shipped dist tree is a moving target (a
+// re-freeze prunes older artifacts — that deleted-file dependency was itself a test defect).
+// The driver only hashes the file, so the fixture is a deterministic file the suite owns.
+const FIXTURE_DIR = mkdtempSync(join(tmpdir(), 'p7t13-artifact-'))
+const ARTIFACT = join(FIXTURE_DIR, 'oh-my-opendsh-0.0.0-fixture.tar.gz')
+writeFileSync(ARTIFACT, 'P7-T13 binding fixture — deterministic bytes, never a shipped artifact\n')
+afterAll(() => rmSync(FIXTURE_DIR, { recursive: true, force: true }))
 
 const D: any = await import(pathToFileURL(DRIVER).href)
 const T9: any = await import(pathToFileURL(join(REPO, 'scripts', 'fresh-install-drive.mjs')).href)
@@ -129,20 +136,81 @@ describe('P7-T13: fail-closed contract', () => {
     expect(wrongClaim.rc).not.toBe(0)
     expect(wrongClaim.out).toContain('source-artifact-sha —')
     expect(wrongClaim.out).toContain('CLAIM MISMATCH')
-    expect(wrongClaim.out).toMatch(/fefd8014[0-9a-f]{4}/)
+    expect(wrongClaim.out).toMatch(/source-artifact-sha — [0-9a-f]{16}… /)
+    expect(wrongClaim.out).toMatch(/CLAIM MISMATCH: claimed=deadbeef measured=[0-9a-f]{64}/)
   })
 
-  it('a real artifact digest is measured, and the honest claim binds (git HEAD + dsh version)', () => {
+  it('the honest claim binds the CANDIDATE triple, and a HEAD ahead of the candidate stays a diagnostic', () => {
+    // RULING (P7-T15 批3): the scored binding is candidateCommit + artifactSha + manifestSha + dsh,
+    // read from the ARTIFACT'S OWN manifest. git HEAD is recorded but never the key, because a
+    // frozen candidate is legitimately followed by docs/登记 commits. A candidate binding with HEAD
+    // ahead of it must therefore stay GREEN — that is the core of the new semantics.
     const dir = mkdtempSync(join(tmpdir(), 'p7t13-bind-'))
     try {
-      const { out } = runDrive(['--mode=live', '--dry-run', `--candidate-artifact=${ARTIFACT}`, '--evidence-root', dir])
-      expect(out).toMatch(/PASS source-artifact-sha — fefd8014/)
-      expect(out).toMatch(/PASS source-git-head — [0-9a-f]{40} \(git rev-parse HEAD/)
+      // a candidate commit that is provably BEHIND HEAD: the repository's root commit
+      const rootCommit = execFileSync('git', ['rev-list', '--max-parents=0', 'HEAD'], { cwd: REPO, encoding: 'utf8' }).trim()
+      const art = join(dir, 'oh-my-opendsh-0.0.0-cand.tar.gz')
+      copyFileSync(ARTIFACT, art)
+      writeFileSync(`${art}.manifest.json`, JSON.stringify({ product: { version: '0.0.0' }, source: { commit: rootCommit }, counts: {} }))
+      const { out } = runDrive(['--mode=live', '--dry-run', `--candidate-artifact=${art}`, '--evidence-root', dir])
+      expect(out).toMatch(/PASS source-artifact-sha — [0-9a-f]{16}… /)
+      expect(out).toMatch(new RegExp(`PASS source-candidate-commit — candidateCommit ${rootCommit} from manifest.source.commit`))
+      expect(out).toMatch(/PASS source-git-head-diagnostic — git HEAD [0-9a-f]{40} \(diagnostic only/)
+      expect(out).toMatch(/it is AHEAD of the candidate/)
       expect(out).toMatch(/PASS source-dsh-version — dsh 0\.2\.2-rc\.2 from /)
       const verdict = JSON.parse(readFileSync(join(dir, 'verdict.json'), 'utf8'))
-      expect(verdict.sourceBinding.artifactSha).toMatch(/^fefd8014[0-9a-f]{56}$/)
+      expect(verdict.sourceBinding.artifactSha).toMatch(/^[0-9a-f]{64}$/)
+      expect(verdict.sourceBinding.candidateCommit).toBe(rootCommit)
+      expect(verdict.sourceBinding.manifestSha).toMatch(/^[0-9a-f]{64}$/)
       expect(verdict.sourceBinding.gitHead).toMatch(/^[0-9a-f]{40}$/)
       expect(verdict.sourceBinding.dshVersion).toBe('0.2.2-rc.2')
+      // candidate-bound but HEAD ahead: the binding rows stay green (asserted on the emitted face
+      // above), while the summary still counts the unrun sources as red — the new semantics bind
+      // the candidate, they never paper over a missing leg. The verdict JSON's `rows` is the row
+      // COUNT, and `reds` is the id list.
+      expect(typeof verdict.rows).toBe('number')
+      expect(verdict.reds.some((r: { id: string }) => r.id === 'source-t9-run')).toBe(true)
+      expect(out).toContain('PASS source-binding-complete')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('candidate-triple claims are checked against the artifact manifest, not the worktree', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'p7t13-claims-'))
+    try {
+      const rootCommit = execFileSync('git', ['rev-list', '--max-parents=0', 'HEAD'], { cwd: REPO, encoding: 'utf8' }).trim()
+      const art = join(dir, 'oh-my-opendsh-0.0.0-claim.tar.gz')
+      copyFileSync(ARTIFACT, art)
+      const manifest = `${art}.manifest.json`
+      writeFileSync(manifest, JSON.stringify({ product: { version: '0.0.0' }, source: { commit: rootCommit }, counts: {} }))
+      const manifestSha = createHash('sha256').update(readFileSync(manifest)).digest('hex')
+      const good = runDrive(['--mode=live', '--dry-run', `--candidate-artifact=${art}`, `--expect-candidate-commit=${rootCommit}`, `--expect-manifest-sha=${manifestSha}`, '--evidence-root', dir])
+      expect(good.out).toMatch(/PASS source-candidate-commit-matches-claim —/)
+      expect(good.out).toMatch(/PASS source-manifest-sha-matches-claim —/)
+      const bad = runDrive(['--mode=live', '--dry-run', `--candidate-artifact=${art}`, `--expect-candidate-commit=${'f'.repeat(40)}`, '--evidence-root', dir])
+      expect(bad.rc).not.toBe(0)
+      expect(bad.out).toMatch(/CLAIM MISMATCH: claimed "f{40}" vs measured "[0-9a-f]{40}" \(the artifact's manifest is the authority, not the worktree\)/)
+      // an artifact with NO manifest cannot name a candidate: live mode refuses it
+      const naked = join(dir, 'oh-my-opendsh-0.0.0-naked.tar.gz')
+      copyFileSync(ARTIFACT, naked)
+      const nakedRun = runDrive(['--mode=live', '--dry-run', `--candidate-artifact=${naked}`, '--evidence-root', dir])
+      expect(nakedRun.rc).not.toBe(0)
+      expect(nakedRun.out).toMatch(/no manifest beside the artifact/)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('a value-taking flag never swallows the flag that follows it (L15-9)', () => {
+    // `--write-static-binding --dsh-home X` used to eat --dsh-home as a rejected value and then
+    // treat X as a stray argument, so the run silently lost the real dsh-home binding.
+    const dir = mkdtempSync(join(tmpdir(), 'p7t13-parse-'))
+    try {
+      const { out } = runDrive(['--mode=live', '--dry-run', '--write-static-binding', '--dsh-home', dir, '--evidence-root', dir])
+      expect(out).toMatch(/--write-static-binding requires the static census log/)
+      expect(out).not.toMatch(/unknown argument .*--dsh-home/)
+      expect(out).toContain(`${dir}: `) // the digest row of the real home still runs: the flag survived
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
@@ -625,10 +693,15 @@ describe('P7-T14 批3: sanitizer residue guard, per-suite judgement, sidecar gen
     writeFileSync(log, 'PASS c13 — manifest ↔ src/hooks file set: 14 ↔ 14\nverify-concerto-static: 44/44 PASS\n')
     const artifact = join(dir, 'candidate.tar.gz')
     writeFileSync(artifact, 'not-a-real-artifact-but-a-fixed-byte-source')
+    // the census sidecar binds the CANDIDATE named by the artifact's own manifest, not the moving HEAD
+    const candCommit = execFileSync('git', ['rev-list', '--max-parents=0', 'HEAD'], { cwd: REPO, encoding: 'utf8' }).trim()
+    writeFileSync(`${artifact}.manifest.json`, JSON.stringify({ product: { version: '0.0.0' }, source: { commit: candCommit }, counts: {} }))
     const run = runDrive(['--write-static-binding=' + log, '--candidate-artifact=' + artifact], 60_000)
     expect(run.rc).toBe(0)
     expect(run.out).toContain('PASS static-binding-written')
     const sidecar = JSON.parse(readFileSync(`${log}.binding.json`, 'utf8'))
+    expect(sidecar.boundCandidateCommit).toBe(candCommit)
+    expect(sidecar.boundManifestSha).toMatch(/^[0-9a-f]{64}$/)
     expect(sidecar.boundGitHead).toBe(GIT_HEAD)
     expect(sidecar.boundDshVersion).toBe(DSH_VERSION)
     expect(typeof sidecar.boundGeneratedAt).toBe('string')
