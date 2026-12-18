@@ -859,8 +859,14 @@ describe('P7-T14 批3: sanitizer residue guard, per-suite judgement, sidecar gen
       writeFileSync(join(dir, runtime[0], 'b.jsonl'), 'churn')
       expect((D as any).realDshHomeDigest(dir).digest).toBe(before.digest)
 
-      // and a rewritten config file does — the narrowing did not disarm the check
-      writeFileSync(join(dir, 'profiles', 'cordis.patch.yml'), 'two')
+      // and a rewritten config file does — the narrowing did not disarm the check.
+      // DETERMINISM (CI run 50238117709): realDshHomeDigest fingerprints `name|size|mtimeMs`, so an
+      // EQUAL-LENGTH rewrite moves the digest only through mtime — and where mtime resolution is
+      // coarse (both writes landing in the same millisecond, as measured on the CI runner; the dev
+      // face with ns-resolution ext4 always moved it) the digest stayed byte-identical and this leg
+      // went red. A SIZE change is the deterministic tooth; the mtime path stays a secondary signal
+      // the leg must not rely on.
+      writeFileSync(join(dir, 'profiles', 'cordis.patch.yml'), 'two-two')
       expect((D as any).realDshHomeDigest(dir).digest).not.toBe(before.digest)
     } finally {
       rmSync(dir, { recursive: true, force: true })
