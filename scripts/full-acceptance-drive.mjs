@@ -34,7 +34,7 @@
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   LEG_REQUIRED_CHECK_IDS,
@@ -564,29 +564,63 @@ export function mappingAgainstSourceRegistries(map = COVERAGE_MAP) {
     } else if (spec.source === 'static') {
       for (const c of spec.ids) if (!/^c[\d.]+$/.test(c)) bad.push(`${id} -> static:${c} is not a census check id`)
     } else if (spec.source === 'log') {
-      // A log witness must be a file that exists in this checkout AND must actually contain every
-      // label the mapping cites — otherwise a mapping could be written against a label nobody ever
-      // printed. (P7-T15 批9: proved by mutation: adding an invented label to a log mapping is now
-      // named here instead of surfacing only at scoring time.)
-      const [file, ...labels] = spec.ids
+      // A log witness cites a frozen evidence file plus the labels it must contain. The LABEL teeth
+      // live here: a mapping written against a label nobody ever printed is named at preflight
+      // instead of surfacing only at scoring time (P7-T15 批9: proved by mutation — adding an
+      // invented label to a log mapping is named here).
+      // arbiter-ci-fresh R1 (2026-12-18, PR #29 CI run 50230533222 / job 154919224951): the frozen
+      // evidence tree `.omo/evidence/` is gitignored, so a FRESH checkout — CI, or any first clone —
+      // does not carry it. Preflight is therefore a PRE-CHECK over the evidence that happens to be
+      // present here: it validates the SHAPE of a plain log path (repo-relative AND strictly inside
+      // `.omo/evidence/`, so no absolute path, no `..` escape, no `.omo/evidence-evil` sibling) plus
+      // the non-empty-label tooth, and it pre-validates label CONTENT only when the file exists.
+      // Existence and label content stay AUTHORITATIVE AT SCORING TIME (see the log scorer:
+      // `frozen log absent` + the per-label witness check), where any green requires the file to be
+      // present with every label — an absent frozen log is named there, so this relaxation cannot
+      // produce a fake green.
+      const ids = Array.isArray(spec.ids) ? spec.ids : []
+      const [file, ...labels] = ids
       // 批14: a parameterized row cites a KEY instead of a path, so the file-existence teeth move
       // to scoring time (where the flag is known). What stays checked HERE, for free, is that the
       // key is registered, that the row cites at least one non-empty label, and that every
       // {PARAM} token is a well-formed name — a typo in a token would otherwise only surface live.
-      if (file.startsWith('@witness:')) {
+      if (typeof file !== 'string' || file === '') bad.push(`${id} -> log needs [witness key or repo-relative log path, ...labels]: no witness path given`)
+      else if (file.startsWith('@witness:')) {
         const key = file.slice('@witness:'.length)
         if (!WITNESS_KEYS[key]) bad.push(`${id} -> ${file} is not a registered WITNESS_KEYS entry`)
         if (labels.length === 0) bad.push(`${id} -> ${file} cites no label: a witness with no label proves nothing`)
         for (const label of labels) {
-          if (!label.trim()) bad.push(`${id} -> ${file} cites an empty label`)
-          for (const token of label.match(/\{([^}]*)\}/g) ?? []) {
+          // rev1a follow-up (2026-12-18): a malformed row must never crash the self-check. A label
+          // that is not a string (number, null, object…) is a NAMED problem, and its token scan is
+          // skipped — the key registration, the flag names and the {PARAM} substitution semantics
+          // stay exactly as they were.
+          if (typeof label !== 'string' || !label.trim()) bad.push(`${id} -> ${file} cites an empty label`)
+          else for (const token of label.match(/\{([^}]*)\}/g) ?? []) {
             if (!/^\{[A-Z][A-Z0-9_]*\}$/.test(token)) bad.push(`${id} -> label ${JSON.stringify(label)} has malformed parameter token ${JSON.stringify(token)}`)
           }
         }
-      } else if (!existsSync(file)) bad.push(`${id} -> log witness file ${JSON.stringify(file)} does not exist in this checkout`)
-      else {
-        const text = readFileSync(file, 'utf8')
-        for (const label of labels) if (!text.includes(label)) bad.push(`${id} -> log witness ${JSON.stringify(file)} never contains the label ${JSON.stringify(label)}`)
+      } else {
+        // shape first, then (only when this checkout carries the file) the label content. The path is
+        // resolved exactly like the scorer resolves it, so preflight and scoring see the same file.
+        const evidenceRoot = resolve(REPO_ROOT, '.omo/evidence')
+        const full = resolve(REPO_ROOT, file)
+        // rev1a BLOCK-1 (2026-12-18): the evidence DIRECTORY itself is never a witness. resolve()
+        // normalizes `.omo/evidence`, `.omo/evidence/` and `.omo/evidence/.` to the same directory,
+        // so the containment is a strict prefix test only — a row is legal exactly when it points at
+        // something UNDER `.omo/evidence/`.
+        if (isAbsolute(file) || !full.startsWith(evidenceRoot + sep)) {
+          bad.push(`${id} -> log witness path ${JSON.stringify(file)} is not a repo-relative path under .omo/evidence/`)
+        } else {
+          if (labels.length === 0) bad.push(`${id} -> log witness ${JSON.stringify(file)} cites no label: a witness with no label proves nothing`)
+          for (const label of labels) if (typeof label !== 'string' || !label.trim()) bad.push(`${id} -> log witness ${JSON.stringify(file)} cites an empty label`)
+          let text = null
+          try { if (statSync(full).isFile()) text = readFileSync(full, 'utf8') } catch { text = null }
+          if (text === null) {
+            // present-but-unreadable (a directory, a permission hole) is a named problem; merely
+            // ABSENT is not one — the scoring face names it (`frozen log absent`) and never greens it
+            if (existsSync(full)) bad.push(`${id} -> log witness ${JSON.stringify(file)} exists in this checkout but is not a readable file`)
+          } else for (const label of labels) if (typeof label === 'string' && !text.includes(label)) bad.push(`${id} -> log witness ${JSON.stringify(file)} never contains the label ${JSON.stringify(label)}`)
+        }
       }
     } else if (spec.source === 'hygiene') {
       // the hygiene face is a fixed, registered set: citing a row outside it is a fabrication
@@ -1090,11 +1124,17 @@ export function run({ argv, log = console.log }) {
         // acceptance ID. Scoring needs the FRESH verdict of the run being certified.
         const [path, ...needles] = spec.ids
         const full = resolve(REPO_ROOT, path)
+        // arbiter-ci-fresh R2 (2026-12-18): the refusal order is fixed = NO_RUN → forbidden path
+        // (structural sample / --e2e-sample / the frozen archive) → file absent → parse+binding+
+        // scenario scoring. The forbidden-path comparison is LEXICAL (resolve, never realpath) and
+        // runs before any existence test. A fresh checkout (CI, PR #29 run 50230533222) has no
+        // `.omo/evidence/` tree, so the frozen archive is ABSENT there; naming it first is what
+        // keeps the refusal visible instead of degrading into a generic "fresh verdict absent" line.
         if (!opts.e2eVerdict) {
           miss.push(`NO_RUN: SOURCE=e2e-scenarios needs the fresh verdict of this run (--e2e-verdict, T14 on the final artifact); the structural sample at ${path} and any archived verdict cannot substitute (${E2E_POLICY})`)
-        } else if (!existsSync(opts.e2eVerdict)) miss.push(`fresh verdict absent: ${opts.e2eVerdict}`)
-        else if (resolve(opts.e2eVerdict) === resolve(full) || (opts.e2eSample && resolve(opts.e2eVerdict) === resolve(opts.e2eSample))) miss.push(`--e2e-verdict points at the structural sample (${path}); that file is flagged notCurrentEvidence and cannot certify`)
+        } else if (resolve(opts.e2eVerdict) === resolve(full) || (opts.e2eSample && resolve(opts.e2eVerdict) === resolve(opts.e2eSample))) miss.push(`--e2e-verdict points at the structural sample (${path}); that file is flagged notCurrentEvidence and cannot certify`)
         else if (resolve(opts.e2eVerdict) === resolve(REPO_ROOT, E2E_FROZEN_ARCHIVE)) miss.push(`--e2e-verdict points at the archived ${E2E_FROZEN_ARCHIVE}; an archive from an earlier run cannot certify`)
+        else if (!existsSync(opts.e2eVerdict)) miss.push(`fresh verdict absent: ${opts.e2eVerdict}`)
         else {
           let fresh = null
           try { fresh = JSON.parse(readFileSync(opts.e2eVerdict, 'utf8')) } catch (e) { miss.push(`fresh verdict unparseable: ${opts.e2eVerdict} (${e.message})`) }

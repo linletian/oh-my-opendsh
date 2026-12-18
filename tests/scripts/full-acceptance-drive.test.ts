@@ -155,19 +155,25 @@ describe('P7-T13: fail-closed contract', () => {
     const dir = mkdtempSync(join(tmpdir(), 'p7t13-bind-'))
     try {
       // a candidate commit that is provably BEHIND HEAD: the repository's root commit
+      // (arbiter-ci-fresh R3, 2026-12-18): shallow checkouts (actions/checkout depth=1) collapse the
+      // root commit onto HEAD, and the driver's diagnostic clause is keyed on
+      // candidateCommit !== gitHead, so a synthetic 40-hex stands in for "a candidate the HEAD is
+      // not equal to". It tests that BRANCH only — NOT ancestry, and it does not claim to verify a
+      // real topological AHEAD relationship.
       const rootCommit = execFileSync('git', ['rev-list', '--max-parents=0', 'HEAD'], { cwd: REPO, encoding: 'utf8' }).trim()
+      const behindCommit = rootCommit !== GIT_HEAD ? rootCommit : '0'.repeat(40)
       const art = join(dir, 'oh-my-opendsh-0.0.0-cand.tar.gz')
       copyFileSync(ARTIFACT, art)
-      writeFileSync(`${art}.manifest.json`, JSON.stringify({ product: { version: '0.0.0' }, source: { commit: rootCommit }, counts: {} }))
+      writeFileSync(`${art}.manifest.json`, JSON.stringify({ product: { version: '0.0.0' }, source: { commit: behindCommit }, counts: {} }))
       const { out } = runDrive(['--mode=live', '--dry-run', `--candidate-artifact=${art}`, '--evidence-root', dir])
       expect(out).toMatch(/PASS source-artifact-sha — [0-9a-f]{16}… /)
-      expect(out).toMatch(new RegExp(`PASS source-candidate-commit — candidateCommit ${rootCommit} from manifest.source.commit`))
+      expect(out).toMatch(new RegExp(`PASS source-candidate-commit — candidateCommit ${behindCommit} from manifest.source.commit`))
       expect(out).toMatch(/PASS source-git-head-diagnostic — git HEAD [0-9a-f]{40} \(diagnostic only/)
       expect(out).toMatch(/it is AHEAD of the candidate/)
       expect(out).toMatch(/PASS source-dsh-version — dsh 0\.2\.2-rc\.2 from /)
       const verdict = JSON.parse(readFileSync(join(dir, 'verdict.json'), 'utf8'))
       expect(verdict.sourceBinding.artifactSha).toMatch(/^[0-9a-f]{64}$/)
-      expect(verdict.sourceBinding.candidateCommit).toBe(rootCommit)
+      expect(verdict.sourceBinding.candidateCommit).toBe(behindCommit)
       expect(verdict.sourceBinding.manifestSha).toMatch(/^[0-9a-f]{64}$/)
       expect(verdict.sourceBinding.gitHead).toMatch(/^[0-9a-f]{40}$/)
       expect(verdict.sourceBinding.dshVersion).toBe('0.2.2-rc.2')
@@ -856,6 +862,208 @@ describe('P7-T14 批3: sanitizer residue guard, per-suite judgement, sidecar gen
       // and a rewritten config file does — the narrowing did not disarm the check
       writeFileSync(join(dir, 'profiles', 'cordis.patch.yml'), 'two')
       expect((D as any).realDshHomeDigest(dir).digest).not.toBe(before.digest)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('P7-T13 fresh-checkout face: preflight shape teeth vs scoring authority, and the e2e refusal order (arbiter-ci-fresh R1/R2, 2026-12-18)', () => {
+  // Why this group exists: PR #29 (feature/phase7-dev -> develop) CI gate 2 ran in a FRESH checkout
+  // (GitHub Actions run 50230533222 / job 154919224951) where the gitignored `.omo/evidence/` tree
+  // does not exist. Two tracked self-checks went red there for the WRONG reason: the log preflight
+  // demanded the presence of frozen evidence it cannot see in a fresh clone (SEC-1/REL-3), and the
+  // `--e2e-verdict` refusal against the frozen archive sat behind an existence test, so an absent
+  // archive degraded into a generic "fresh verdict absent" line instead of the named refusal.
+  // HERMETIC RULE (R4): no leg here renames, hides, or mutates the real `.omo/evidence/` tree. The
+  // fresh face is reproduced the way the artifact-face group already does it — a tmpdir face with
+  // copied drivers, whose REPO_ROOT simply carries no evidence tree — and everything else is a
+  // pure-function probe or a tmpdir path.
+  const sec1 = D.COVERAGE_MAP['SEC-1'] as { source: string; ids: string[] }
+  const rel3 = D.COVERAGE_MAP['REL-3'] as { source: string; ids: string[] }
+  expect(sec1.source).toBe('log')
+  expect(rel3.source).toBe('log')
+  const sec1Path = sec1.ids[0]
+  const rel3Path = rel3.ids[0]
+
+  // A tmpdir "face" = the same driver the CI runs, but rooted where nothing frozen exists.
+  const makeFace = (name: string) => {
+    const face = mkdtempSync(join(tmpdir(), `p7t13-fresh-${name}-`))
+    const faceDir = join(face, 'acceptance')
+    mkdirSync(faceDir, { recursive: true })
+    const cp = (from: string, to: string, rewrite?: [string, string]) => {
+      let text = readFileSync(from, 'utf8')
+      if (rewrite) text = text.split(rewrite[0]).join(rewrite[1])
+      writeFileSync(join(faceDir, to), text)
+    }
+    cp(join(REPO, 'scripts', 'full-acceptance-drive.mjs'), 'full-acceptance-drive.mjs')
+    cp(join(REPO, 'scripts', 'fresh-install-drive.mjs'), 'fresh-install-drive.mjs', ["'../tests/e2e/mock-llm-server.mjs'", "'./mock-llm-server.mjs'"])
+    cp(join(REPO, 'tests', 'e2e', 'mock-llm-server.mjs'), 'mock-llm-server.mjs')
+    cp(join(REPO, 'docs', 'plans', 'phase7-dev', 'phase7-tasks.md'), 'phase7-tasks.md')
+    cp(join(REPO, 'tests', 'e2e', 'fixtures', 'e2e-verdict-sanitized-sample.json'), 'e2e-verdict-sanitized-sample.json')
+    return face
+  }
+  const runFace = (face: string, args: string[]) => {
+    const res = spawnSync(process.execPath, [join(face, 'acceptance', 'full-acceptance-drive.mjs'), ...args], { cwd: face, encoding: 'utf8', timeout: 120_000 })
+    return { rc: res.status ?? -1, text: (res.stdout ?? '') + (res.stderr ?? '') }
+  }
+
+  it('an absent plain log mapping is NOT a preflight red; an absolute path, a `..` escape, a sibling prefix, a missing path and an empty label all are', () => {
+    // R1: the mapping is checked against the SOURCE REGISTRIES, not against this checkout. A legal
+    // frozen-log row pointing at evidence a fresh clone does not carry must stay silent here — the
+    // existence tooth belongs to scoring, where a green would otherwise be unfounded.
+    const absent = { 'SIM-OK': { source: 'log', ids: ['.omo/evidence/p7t99/nonexistent-sim.log', 'SIM-LABEL-THAT-NOBODY-PRINTED-YET'] } }
+    expect(D.mappingAgainstSourceRegistries(absent)).toEqual([])
+    const probe = {
+      'SIM-ABS': { source: 'log', ids: ['/etc/passwd', 'x'] },
+      'SIM-ESCAPE': { source: 'log', ids: ['.omo/evidence/../secrets.log', 'x'] },
+      'SIM-SIBLING': { source: 'log', ids: ['.omo/evidence-evil/x.log', 'x'] },
+      'SIM-OUTSIDE': { source: 'log', ids: ['tests/e2e/fixtures/e2e-verdict-sanitized-sample.json', 'x'] },
+      'SIM-NOLABEL': { source: 'log', ids: ['.omo/evidence/p7t99/sim.log'] },
+      'SIM-EMPTYLABEL': { source: 'log', ids: ['.omo/evidence/p7t99/sim.log', ''] },
+      'SIM-NONSTRINGLABEL': { source: 'log', ids: ['.omo/evidence/p7t99/sim.log', 42 as any] },
+      'SIM-EMPTYIDS': { source: 'log', ids: [] as any },
+      'SIM-NOTARRAY': { source: 'log', ids: '.omo/evidence/p7t99/sim.log' as any },
+    }
+    const bad = D.mappingAgainstSourceRegistries(probe) as string[]
+    // never a throw: a malformed row is a named problem, it does not crash the self-check
+    expect(bad.some((b) => b.includes('SIM-ABS') && b.includes('is not a repo-relative path under .omo/evidence/')), JSON.stringify(bad)).toBe(true)
+    expect(bad.some((b) => b.includes('SIM-ESCAPE') && b.includes('is not a repo-relative path under .omo/evidence/')), JSON.stringify(bad)).toBe(true)
+    expect(bad.some((b) => b.includes('SIM-SIBLING') && b.includes('is not a repo-relative path under .omo/evidence/')), JSON.stringify(bad)).toBe(true)
+    expect(bad.some((b) => b.includes('SIM-OUTSIDE') && b.includes('is not a repo-relative path under .omo/evidence/')), JSON.stringify(bad)).toBe(true)
+    expect(bad.some((b) => b.includes('SIM-NOLABEL') && b.includes('cites no label')), JSON.stringify(bad)).toBe(true)
+    expect(bad.some((b) => b.includes('SIM-EMPTYLABEL') && b.includes('cites an empty label')), JSON.stringify(bad)).toBe(true)
+    expect(bad.some((b) => b.includes('SIM-NONSTRINGLABEL') && b.includes('cites an empty label')), JSON.stringify(bad)).toBe(true)
+    expect(bad.some((b) => b.includes('SIM-EMPTYIDS') && b.includes('log needs [witness key')), JSON.stringify(bad)).toBe(true)
+    expect(bad.some((b) => b.includes('SIM-NOTARRAY') && b.includes('log needs [witness key')), JSON.stringify(bad)).toBe(true)
+    // and the tracked map itself stays clean on this face (no frozen log is demanded by name)
+    expect(D.mappingAgainstSourceRegistries()).toEqual([])
+    expect(D.mappingAgainstSourceRegistries(probe).some((b: string) => /SEC-1|REL-3/.test(b))).toBe(false)
+  })
+
+  it('the evidence directory itself is never a legal witness path — bare, trailing slash, or dot segment', () => {
+    // rev1a follow-up (2026-12-18): the containment tooth is a STRICT prefix test. resolve() turns
+    // `.omo/evidence`, `.omo/evidence/` and `.omo/evidence/.` into the evidence root itself, and a
+    // row that points at the tree rather than at a file under it is named — the previous form
+    // accepted the bare directory. A row one level deeper stays clean, so the tooth is the tree
+    // itself and not nesting depth.
+    const probe = {
+      'SIM-EVDIR': { source: 'log', ids: ['.omo/evidence', 'l'] },
+      'SIM-EVDIR-SLASH': { source: 'log', ids: ['.omo/evidence/', 'l'] },
+      'SIM-EVDIR-DOT': { source: 'log', ids: ['.omo/evidence/.', 'l'] },
+      'SIM-LEGAL-NESTED': { source: 'log', ids: ['.omo/evidence/p7t99/sim/nested-absent-sim.log', 'l'] },
+    }
+    const bad = D.mappingAgainstSourceRegistries(probe) as string[]
+    for (const id of ['SIM-EVDIR', 'SIM-EVDIR-SLASH', 'SIM-EVDIR-DOT']) {
+      expect(bad.some((b) => b.startsWith(`${id} -> log witness path`) && b.includes('is not a repo-relative path under .omo/evidence/')), JSON.stringify(bad)).toBe(true)
+    }
+    expect(bad.some((b) => b.startsWith('SIM-LEGAL-NESTED')), JSON.stringify(bad)).toBe(false)
+  })
+
+  it('a malformed @witness: label is a named problem and never crashes the self-check (key registration and {PARAM} semantics untouched)', () => {
+    // rev1a follow-up (2026-12-18): the keyed branch called label.trim()/label.match() on whatever
+    // the row carried, so a non-string label threw and took the whole preflight down with it. The
+    // guard makes it a NAMED problem; what must NOT change is the key-registration tooth, the flag
+    // names, and the {PARAM} token well-formedness check.
+    const probe = {
+      'SIM-W-NUM': { source: 'log', ids: ['@witness:team9', 42 as any] },
+      'SIM-W-NULL': { source: 'log', ids: ['@witness:team9', null as any] },
+      'SIM-W-GOOD': { source: 'log', ids: ['@witness:team9', 'TEAM9DONE'] },
+      'SIM-W-TOKEN': { source: 'log', ids: ['@witness:team9', 'x {lower} y'] },
+    }
+    let bad: string[] = []
+    expect(() => { bad = D.mappingAgainstSourceRegistries(probe) }).not.toThrow()
+    expect(bad.some((b) => b.includes('SIM-W-NUM -> @witness:team9 cites an empty label')), JSON.stringify(bad)).toBe(true)
+    expect(bad.some((b) => b.includes('SIM-W-NULL -> @witness:team9 cites an empty label')), JSON.stringify(bad)).toBe(true)
+    expect(bad.some((b) => b.startsWith('SIM-W-GOOD')), JSON.stringify(bad)).toBe(false)
+    expect(bad.some((b) => b.includes('SIM-W-TOKEN') && b.includes('malformed parameter token')), JSON.stringify(bad)).toBe(true)
+  })
+
+  it('a checkout that carries no frozen evidence scores those rows red by name and never green (fresh face)', () => {
+    // This is the CI face: the tracked mapping names `.omo/evidence/...` logs that a fresh clone
+    // never has. Preflight stays quiet about them; scoring names the absence — the pairing that
+    // makes the preflight relaxation safe (no fake-green path exists).
+    const face = makeFace('absent')
+    try {
+      const { text } = runFace(face, ['--mode=mock', '--sources=log', '--only=SEC-1,REL-3', `--evidence-root=${join(face, 'ev')}`])
+      expect(text).toMatch(new RegExp(`FAIL cov-SEC-1 — log witnesses missing=\\[frozen log absent: ${sec1Path.replace(/[/.]/g, '\\$&')}\\]`))
+      expect(text).toMatch(new RegExp(`FAIL cov-REL-3 — log witnesses missing=\\[frozen log absent: ${rel3Path.replace(/[/.]/g, '\\$&')}\\]`))
+      expect(text).not.toMatch(/PASS cov-SEC-1/)
+      expect(text).not.toMatch(/PASS cov-REL-3/)
+      expect(text).not.toMatch(/PASS canonical-verdict-marker/)
+      // the retired message is gone from the whole emitted face, and the preflight row does not
+      // name the two absent frozen logs. (That row is itself red on an unpacked face for the
+      // already-registered reason — the dev-only suite dirs and the tests/-face sample — which is
+      // exactly why the pin here is "no log witness is named at all", not "the row is green".)
+      expect(text).not.toContain('does not exist in this checkout')
+      const preflight = text.split('\n').find((l) => l.includes('coverage-ids-exist-in-source-registry')) ?? ''
+      expect(preflight, `preflight must not name absent frozen logs: ${preflight}`).not.toMatch(/SEC-1|REL-3/)
+      expect(preflight, `preflight must not name any log witness in a face with no evidence tree: ${preflight}`).not.toMatch(/log witness/)
+    } finally {
+      rmSync(face, { recursive: true, force: true })
+    }
+  })
+
+  it('a frozen log that IS present still gets its labels checked — an invented label is named twice (preflight + scoring)', () => {
+    // The anti-fabrication tooth from P7-T15 批9 survives the fresh-checkout relaxation: on a face
+    // that carries the file, a label the file never printed is a named preflight red AND a named
+    // scoring red. The face is a tmpdir copy, so no real evidence file is touched.
+    const face = makeFace('present')
+    try {
+      const log = join(face, sec1Path)
+      mkdirSync(join(log, '..'), { recursive: true })
+      const [keep, invented] = sec1.ids.slice(1)
+      writeFileSync(log, `${keep}\n(this face carries one of the two labels)\n`)
+      const { text } = runFace(face, ['--mode=mock', '--sources=log', '--only=SEC-1', `--evidence-root=${join(face, 'ev')}`])
+      expect(text).toMatch(new RegExp(`coverage-ids-exist-in-source-registry .*log witness ${JSON.stringify(sec1Path).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} never contains the label`))
+      expect(text).toMatch(new RegExp(`FAIL cov-SEC-1 — log witnesses missing=\\[witness "${invented}" in ${sec1Path.replace(/[/.]/g, '\\$&')}\\]`))
+      expect(text).not.toMatch(/PASS cov-SEC-1/)
+    } finally {
+      rmSync(face, { recursive: true, force: true })
+    }
+  })
+
+  it('the frozen-archive refusal is named on a face that carries no evidence tree at all (hermetic R2 pin)', () => {
+    // rev2 MINOR-1 (2026-12-18): the repo-face leg below points at the archive path as it exists in
+    // THIS checkout. The guarantee must not depend on that. On a tmpdir face whose REPO_ROOT carries
+    // no `.omo/evidence/`, the tracked relative form `E2E_FROZEN_ARCHIVE` resolves (lexically, which
+    // is what R2 requires) onto a file the face does not have — and the refusal is still named,
+    // never degraded into "fresh verdict absent". This is exactly the CI / fresh-checkout shape of
+    // PR #29 run 50230533222, reproduced without touching the real evidence tree.
+    const face = makeFace('e2erefusal')
+    try {
+      const { text } = runFace(face, ['--mode=mock', '--skip-mock-subrun', '--only=TEAM-3', `--e2e-verdict=${D.E2E_FROZEN_ARCHIVE}`, `--evidence-root=${join(face, 'ev')}`])
+      expect(text).toMatch(/FAIL cov-TEAM-3 — e2e witnesses missing=\[--e2e-verdict points at the archived \.omo\/evidence\/p5t12\/e2e-verdict-final\.json; an archive from an earlier run cannot certify\]/)
+      expect(text).not.toContain('fresh verdict absent')
+      expect(text).not.toMatch(/PASS cov-TEAM-3/)
+      expect(text).not.toMatch(/PASS canonical-verdict-marker/)
+    } finally {
+      rmSync(face, { recursive: true, force: true })
+    }
+  })
+
+  it('--e2e-verdict is refused for the sample and for the frozen archive BEFORE any existence test (R2)', () => {
+    // On the dev face the archive exists, so the old order still named it. On the CI/fresh face it
+    // does NOT exist, and there the old order reported only "fresh verdict absent" — the refusal
+    // vanished exactly where the guarantee mattered. Both faces are pinned here without touching
+    // the real tree: the relative form resolves against REPO and hits the archived path lexically.
+    const dir = mkdtempSync(join(tmpdir(), 'p7t13-refusal-'))
+    try {
+      const run = (args: string[]) => runDrive(['--mode=mock', '--skip-mock-subrun', '--only=TEAM-3', `--evidence-root=${join(dir, 'ev')}`, ...args], 60_000)
+      const archiveRel = run([`--e2e-verdict=${D.E2E_FROZEN_ARCHIVE}`])
+      expect(archiveRel.out).toMatch(new RegExp(`--e2e-verdict points at the archived ${D.E2E_FROZEN_ARCHIVE.replace(/[/.]/g, '\\$&')}; an archive from an earlier run cannot certify`))
+      expect(archiveRel.out).not.toContain('fresh verdict absent')
+      const archiveAbs = run([`--e2e-verdict=${join(REPO, D.E2E_FROZEN_ARCHIVE)}`])
+      expect(archiveAbs.out).toMatch(/points at the archived \.omo\/evidence\/p5t12\/e2e-verdict-final\.json/)
+      const sample = run([`--e2e-verdict=${join(REPO, 'tests/e2e/fixtures/e2e-verdict-sanitized-sample.json')}`])
+      expect(sample.out).toMatch(/--e2e-verdict points at the structural sample/)
+      const viaSampleFlag = run(['--e2e-sample', join(dir, 'my-sample.json'), `--e2e-verdict=${join(dir, 'my-sample.json')}`])
+      expect(viaSampleFlag.out).toMatch(/--e2e-verdict points at the structural sample/)
+      // a path that is merely not there keeps its own named red — the refusal order did not
+      // swallow the ordinary missing-file case
+      const absent = run([`--e2e-verdict=${join(dir, 'never-written-verdict.json')}`])
+      expect(absent.out).toMatch(/fresh verdict absent: [^\]]*never-written-verdict\.json/)
+      expect(absent.out).not.toMatch(/points at the archived|points at the structural sample/)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
