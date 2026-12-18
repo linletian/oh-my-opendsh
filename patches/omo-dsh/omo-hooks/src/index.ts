@@ -152,6 +152,11 @@ import {
   type StopContinuationSubagentsLike,
   type StopContinuationTeamQueryLike,
 } from './services/stop-continuation-guard.ts'
+// P7-T5 第二段 — the pinned fetch provider mount. NOT a manifest row and NOT a
+// listener: it registers a `ctx.web` fetch provider, so it lives with the other two
+// files outside `src/hooks/` and is called from `apply()` like P4-T8's guard is.
+// It never throws (see its header); the sixteens listeners are unaffected by it.
+import { registerPinnedFetchProvider } from './services/webfetch-pinned-provider-mount.ts'
 import { registerBashFileReadGuard } from './hooks/bash-file-read-guard.ts'
 import { registerTodoContinuationEnforcer } from './hooks/todo-continuation-enforcer.ts'
 import { registerSessionNotification } from './hooks/session-notification.ts'
@@ -654,6 +659,12 @@ export function apply(ctx: HooksRegistrationContext): void {
   // (H-03 reads it) — and the omo-commands plugin, whenever it mounts — can already
   // resolve it while listeners are being wired.
   provideStopContinuationGuard(ctx)
+  // P7-T5 第二段: register the pinned fetch provider with `ctx.web` BEFORE the
+  // listener loop, so a composition that pins `fetchProvider: pinned-http` can
+  // resolve it at the first fetch. Registration alone does NOT capture the default
+  // (dsh-base pins `fetchProvider: http`); that half is a composition decision, and
+  // the mount's own header + unit legs record exactly that boundary.
+  registerPinnedFetchProvider(ctx)
   runHookRegistrations(ctx, HOOK_MANIFEST, HOOK_REGISTRARS, (line) => {
     console.log(line)
   })

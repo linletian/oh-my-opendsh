@@ -250,8 +250,10 @@ export function apply(ctx: InjectingContext, config?: unknown): void {
   // an explicit `runtimeShape` (plugin config / OMO_RUNTIME_SHAPE) resolves
   // immediately (source='explicit', NO probe); otherwise the settled probe
   // (bounded, ROUTE_PROVIDER_CHECK_SETTLE_MS precedent) reads the
-  // `subagents` face post-settle and discriminates startActivation ↔
-  // startContinuable. Discrimination failure / unreachable face = loud FAILED
+  // `subagents` face post-settle and discriminates on `startActivation`, the
+  // ONLY mountable arm (the 0.2.0 `startContinuable` arm is deleted: a face that
+  // carries only it gets NO answer, i.e. discrimination failure). Discrimination
+  // failure / unreachable face = loud FAILED
   // marker and ZERO registration — a wrong shape is never registered. The
   // inject(['agentPresets']) callback below hands the handle over; the
   // orchestration runs only once shape AND handle are both present.

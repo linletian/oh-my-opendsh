@@ -10,13 +10,21 @@
  * the set in both directions (a file on disk that the manifest does not list is
  * drift too — so is a manifest entry with no file).
  *
- * Why a script now (the playbook said "not yet, wait for >= 3 packages"): the
- * second vendored package is here, and its manifest has 291 entries — a
- * hand-run "node -e" one-liner is no longer a reviewable operation. This is
- * the tool the playbook §6 deferred; it is NOT wired into a CI gate (gate
- * extension belongs to P4-T16 / the plan's 门 work). It is imported by
- * `tests/vendor/shared-skills-manifest.test.ts`, so the unit-test gate (门 2)
- * does run it on every `pnpm vitest run`.
+ * WHY A SCRIPT EXISTED (historical, P4-T4): the phase 1 playbook said "not yet,
+ * wait for >= 3 packages"; the second vendored package had landed with a
+ * manifest of 291 entries, so a hand-run `node -e` one-liner was no longer a
+ * reviewable operation. That deferral sentence is history, not the current state.
+ *
+ * CURRENT STATE (CL-22, as of P7-T12): the script IS gated, in two places.
+ *   1. 门 2 — imported by `tests/vendor/shared-skills-manifest.test.ts`, so every
+ *      `pnpm vitest run` re-checks the vendored face.
+ *   2. the release builder's vendor hook (T6 `vendorHook` in
+ *      `scripts/build-release-artifact.mjs`) — a release artifact cannot be built
+ *      while a vendored file diverges from its recorded hash.
+ * The census number the hook checks is deliberately NOT pasted here (it moves with
+ * each vendored package); the hook's own log prints it, and its scope is the
+ * packages that actually carry a `VENDOR-MANIFEST.json` — read it from the hook,
+ * do not re-spell it in prose.
  *
  * `origin: "verbatim"` entries are the drift-sensitive ones: any hash mismatch
  * means the vendored copy stopped being byte-identical to the tag. A mismatch

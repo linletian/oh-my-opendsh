@@ -38,9 +38,11 @@
 //     SubagentDepthError(`${attempted} > ${max}`) — child-agent.ts:48-56 —
 //     called on BOTH start paths before any child exists: the one-shot driver
 //     (subagent-in-process-driver/src/index.ts:106-109, reached via
-//     ctx.subagents.start → spawn.start) and the continuable manager
-//     (subagent/src/continuation.ts:408-410, reached via
-//     ctx.subagents.startContinuable — our row's default background mode).
+//     ctx.subagents.start → spawn.start) and the activation manager
+//     (subagent/src/continuation.ts:408-410, reached today via
+//     ctx.subagents.startActivation — our row's default background mode; under the
+//     single child-preset form the legacy continuable entry startContinuable is gone,
+//     which the shape gate below pins by asserting its ABSENCE).
 //   * THE TOOL-BOUNDARY CONTRACT (README: "The tool stays visible at the cap;
 //     each attempted start ... returns an errored tool result when rejected"):
 //     the throw propagates out of the tool's execute() and the tool runtime
@@ -74,8 +76,9 @@
 //                              corrected atlas(1) → worker(2) re-delegation
 //                              path; a depth-2 parent's further attempt is
 //                              REJECTED on BOTH the foreground path and the
-//                              row's default continuable path
-//                              (startContinuable) with the exact errored tool
+//                              row's default activation path
+//                              (startActivation; historically startContinuable)
+//                              with the exact errored tool
 //                              result "Error: subagent depth 3 exceeds maxDepth
 //                              2"; a depth-0 parent PASSES the same gate
 //                              (control); `explore` stays model-visible before

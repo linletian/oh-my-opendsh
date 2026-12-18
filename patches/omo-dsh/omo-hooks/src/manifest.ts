@@ -775,10 +775,12 @@ const MANIFEST_ROWS = [
   //    persona on resume"，dsh-subagent:1656-1666）：它就是该委派行的 persona 文本，
   //    而每份 system-sections/<id>-persona.md 恰好自称一次 `omo-<id>`——故
   //    `omo-prometheus` 是逐行唯一锚点（单测对真实 persona 文件集做漂移守测）。
-  //    读取面 = session.ownEvents()（**内存**，非读盘），descriptor 在子会话创建窗口
+  //    读取面 = session.ownEvents()（**内存**，非读盘；身份读取的唯一入口是
+  //    ulw-execute/identity.ts 的 `readChildIdentity`，此处不再自造读取路径），descriptor 在子会话创建窗口
   //    内（首个请求之前）落地，故首个 write/edit 即已可见。
-  //    ⚠️ **实测边界（T16 e2e 双向读回）**：该字段只在 `mode:'continuable'` 的子会话
-  //    上存在（background 委派 → startContinuable，descriptor 实测键 =
+  //    ⚠️ **实测边界（T16 e2e 双向读回；P3-T16 在 0.2.0 的 startContinuable 臂上测得，
+  //    T12b-B1a 后 background 委派走 startActivation，descriptor 面不变）**：该字段只在
+  //    `mode:'continuable'` 的子会话上存在（background 委派 → 激活臂，descriptor 实测键 =
   //    version/mode/provider/label/agentProvider/agentModel/agentReasoningEffort/
   //    persona）；前台委派走 SubagentRuntime.start，descriptor 逐字构造为
   //    `{mode:'one-shot', provider, label}`（dsh-subagent:3150-3154），one-shot schema
@@ -1042,8 +1044,8 @@ const MANIFEST_ROWS = [
   //      `cold-start.sh` 全仓 grep 零命中建会话调用，从不触缝。
   //    * **建 session 但不挂 omo-hooks：触不到缝**——`scripts/prove-route-logging.mjs`
   //      经 `scripts/run-proofs.sh:104` 在 CI 门 8 跑，进程内经 dsh 自带 AgentLoop 建
-  //      会话（`ctx.agentLoop.create(SessionId('t15-parent'), …)` :310；continuable
-  //      child `ctx.subagents.startContinuable` :332-341，:337 传 parent），但其插件面
+  //      会话（`ctx.agentLoop.create(SessionId('t15-parent'), …)`；continuable child
+  //      走 `ctx.subagents.startActivation` 并把 parent 传入——按符号引，不钉行号），但其插件面
   //      :287-299 只挂 dsh 自带十件、**无 omo-hooks**，listener 从未注册故缝从未触。
   //      它进清单是因为一份关于「建 session 的面」的清单漏掉它就是**假的**，纵使
   //      封网结论不变。

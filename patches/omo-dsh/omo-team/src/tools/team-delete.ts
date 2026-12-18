@@ -74,7 +74,7 @@
 // 事实账留墓碑」的同一裁决的两面（消费面各自具名，不互相冒充）。
 //
 // strip-only 纪律（T5 NOTES-6）：本文件不用参数属性；零 @deepseek-ai
-// import（TeamContinuableChannel/TeamLiveAgents/TeamAgent 复用既有声明）。
+// import（TeamActivationChannel/TeamLiveAgents/TeamAgent 复用既有声明）。
 //
 // ── P6.5-T12b-B1a · 拆除单形（T10-B2 双形只剩 activation 臂）────────────────
 // 本文件的 ④ 段（资源拆除）自 T12b 起只有 **activation 臂**（0.2.2-rc.2）：
@@ -130,7 +130,7 @@
 // 全集，账停在 `deleting`。
 
 import { TEAM_DELETABLE_MEMBER_PHASES, type TeamStateStore } from '../team/team-state.ts'
-import type { TeamAgent, TeamContinuableChannel } from './team-create.ts'
+import type { TeamAgent, TeamActivationChannel } from './team-create.ts'
 import type { TeamLiveAgents } from './team-message.ts'
 
 /**
@@ -180,7 +180,7 @@ export interface TeamDescendantRow {
  *   * `listDescendants` 是公开面上**唯一**带宿主活体观测的一行（list-children.ts:122）。
  * 故冷恢复判据 = 该成员在存活面上「**没有 `activity==='running'` 的行**」。
  */
-export interface TeamSubagentFace extends TeamContinuableChannel {
+export interface TeamSubagentFace extends TeamActivationChannel {
   /**
    * 可选：rc.2 公开服务面（typert.host.js：`listDescendants(rootSessionId,
    * signal?)`）。缺席 = 存活面不可观测 ⇒ **不得**宣称冷恢复，继续按 GAP 处理。
@@ -293,7 +293,7 @@ export class TeamDeleteError extends Error {
 export interface TeamDeleteDeps {
   /**
    * T12b-F9f：通道面即 `TeamSubagentFace`——冷恢复甄别只经公开面
-   * `listDescendants`（见 `TeamSubagentFace` 的 rc.2 能力账）；`TeamContinuableChannel`
+   * `listDescendants`（见 `TeamSubagentFace` 的 rc.2 能力账）；`TeamActivationChannel`
    * 是它的超集，既有装配点（index.ts:357 `ctx.subagents`）零改动。
    */
   readonly subagents: TeamSubagentFace
@@ -319,7 +319,7 @@ export function resolveTeamTeardownShape(
   run: { members: readonly { sessionId?: string; activationName?: string }[] },
   // OPTIONAL 入参保持：判定的对象正是"这面 face 有没有这条收摊路"，
   // 声明成必填就等于把待测的缺席预先补上（那才是假绿的温床）。
-  channel: { drainDescendants?: TeamContinuableChannel['drainDescendants'] },
+  channel: { drainDescendants?: TeamActivationChannel['drainDescendants'] },
 ): TeamTeardownShape {
   const durableActivation = run.members.some((member) => member.activationName !== undefined)
   const hasActivationArm = typeof channel.drainDescendants === 'function'
@@ -469,6 +469,14 @@ export async function executeTeamDelete(
   // 契约自此可兑现）。
   let disposeFaults: string[] = []
   let disposedMemberNames: string[] = []
+  // P7-T4/MU-1：重试腿的两本账——经公开存活面恢复成功的成员，以及
+  // 「关闭事务已被 memoize、且存活面仍报活」的具名 fault（两者都在下面的
+  // fault 聚合与返回面消费，故与 disposeFaults 同域声明）。
+  let recoveredMemberNames: string[] = []
+  // A1（P7-T4 修复段）：上一轮**已成功收摊**（close 账结局=fulfilled）的句柄，
+  // 本轮只退处置账，不读面、不记 fault、不重放那笔已成功的 memoized 事务。
+  let priorCollectedMemberNames: string[] = []
+  let memoizedFaults: string[] = []
   let gapMemberNames: string[] = []
   // T12b-F9b（ARB-5 Q3-B）：**冷恢复**成员（进程重启后句柄账空 + 宿主侧会话
   // 已非 resident）单列一份账——他们不是 GAP，也没有可 dispose 的 epoch。
@@ -597,15 +605,103 @@ export async function executeTeamDelete(
       return verdict?.kind === 'cold' && verdict.rowPresent
     })
     // 逐成员精确 dispose：清单唯一 = 句柄账（B1 的进程内账，Q-6 epoch 身份）。
+    //
+    // **P7-T4 / MU-1（F-7）恢复路径——重试不得再 await 同一笔关闭事务**：
+    // 宿主 `close()` 把一枚 activation 的关闭事务 **memoize**
+    //（dsh-subagent/src/manager.ts `private dispose()`→`close()`；已发布 lib
+    // 锚 `index.js:1878-1888`：`if (activation.closing !== undefined) return
+    // activation.closing`）。首次 dispose 失败 ⇒ 该句柄此后每次 `dispose()`
+    // 都拿回**同一枚已拒 promise**（`finishDisposal` 在尾段 rethrow，lib
+    // `:2120-2179`），所以「留账 + 精确重放 dispose」在真机上永不自愈——
+    // p65t12b/f3-r2 F1 记的就是这条死路，旧单测的二次 dispose 成功是 mock 面。
+    //
+    // 恢复走**公开面**，不重放那笔事务（三态）：
+    //   1. 关闭事务**未发起** ⇒ 第一次也是唯一一次 `dispose()`（正常路径，
+    //      与 F3 完全一致：逐 activation 精确、零整树 drain）。
+    //   2. 已发起 + 公开存活面（`listDescendants`，F9f 已钉的同一枚面）判该
+    //      会话 **cold**（确定不活）⇒ **驻留已经释放**，这是宿主自己给的证据：
+    //      `finishDisposal` 在 rethrow **之前**无条件 `this.resident.delete
+    //      (childId)` + `activation.releaseSlot()`（manager.ts finishDisposal
+    //      尾段）——「关闭事务报了错」≠「驻留还持着」。句柄退账、具名 NOTE、
+    //      **不记 fault**，拆除在此收摊，零整树 drain。
+    //   3'. **A1（仲裁修复段）**：已发起且结局记为 **fulfilled** ⇒ 那笔 memoized
+    //      事务**已经成功收摊**（宿主 memoize 的是同一笔事务，其结局可以是成功：
+    //      lib `:1878-1883`）。本轮**只逻辑跳过**：不读存活面、不记 fault、不
+    //      re-await，**句柄与 fulfilled 结局都留在账上**（仲裁 D1：单项物理
+    //      retire 会让该成员在后续轮被 GAP 判据重吞并开整树 drain）；收账由
+    //      「整 run 无 fault」门 `forgetActivationHandles` 统一完成。
+    //   3. 结局确证 **rejected**（或未确证）+ 存活面仍判 **resident / unobservable** ⇒ 进程内没有任何
+    //      公开面能取到这枚 epoch 的**新**句柄（`startActivation` 的
+    //      reserved-childId 冷 resume 只向**非 resident** 身份开放；external
+    //      后端的 reserved id 一律 `UNSUPPORTED_CAPABILITY`），也没有别的
+    //      in-process 收摊面。保持留账 + **具名** fault，并把可执行的人工
+    //      恢复写进错误面（A3 口径：① 重启宿主并**恢复同一 lead 会话**——
+    //      lead 不在场时重删会先撞 `LEAD_NOT_LIVE`（:437-444 的 ancestor
+    //      authority 要求），"结束 lead 会话"不是可执行前置；② 对同一
+    //      teamRunId 重跑 `team_delete`；③ 只有存活面**可观测且证明**未覆盖成员
+    //      为 cold 时才零 drain 收账，面不可观测时它们落 GAP 臂、整树兜底**可能
+    //      开火**。因此不得无条件承诺 zero drain）。**绝不**为普通 dispose fault
+    //      主动开整树兜底（ARB-4 C3-③），也绝不宣称重试有效。
+    const memberByName = new Map(current.members.map((member) => [member.name, member]))
     for (const [memberName, activation] of retained) {
+      if (deps.store.activationCloseAttempted(teamRunId, memberName)) {
+        const closeOutcome = deps.store.activationCloseOutcome(teamRunId, memberName)
+        if (closeOutcome === 'fulfilled') {
+          // A1 + D1（仲裁修复段）：上一轮那笔 memoized 事务**已 fulfilled** ⇒
+          // epoch 已被宿主收摊。本轮**只逻辑跳过**：不读存活面（面故障因此没有
+          // 把已收口成员谎报成 fault 的机会）、不记 fault、不 re-await，并且
+          // **保留句柄与 fulfilled 结局**——物理 retire 会把结局账抹掉，下一轮
+          // GAP 判据（durable activationName + 无 retained 句柄）就会把这名已
+          // 收账成员重新纳入并开整树 drain（D1 复现形）。统一收账由下面的
+          // 「整 run 无 fault」门 forgetActivationHandles 完成。
+          priorCollectedMemberNames.push(memberName)
+          console.log(
+            `${LOG_PREFIX} NOTE team ${teamRunId}: A1 close-ledger bookkeeping — member '${memberName}' handle's close transaction was already initiated AND completed successfully in an earlier round (the host memoizes the SAME transaction, and its outcome can be success: lib index.js:1878-1883). This retry therefore SKIPPED it logically — no re-await, no survival-face read, no fault, no drain — while the handle and its fulfilled outcome STAY on the ledger, to be forgotten only when the whole run closes fault-free (arbiter D1: physically retiring it here would erase the outcome and let a later round re-swallow this collected member as an activation-ledger GAP)`,
+          )
+          continue
+        }
+        // 只有**确证被拒**（或结局未确证）的句柄才配走下面的公开面恢复/具名
+        // fault 路径——「再 await 必得同一枚已拒 promise」这句话只对它们成立。
+        const member = memberByName.get(memberName)
+        const verdict: TeamLivenessVerdict = member === undefined
+          ? { kind: 'unobservable', reason: 'member is no longer listed in the roster' }
+          : livenessOf(member)
+        if (verdict.kind === 'cold') {
+          recoveredMemberNames.push(memberName)
+          // A4（仅文案）：冷证据按行形状分述——`inactive` 同 id 行 vs **成功遍历后
+          // 无匹配行**（F9g 契约：后者同样归 cold，见 p65t12b/f9g/INDEX.md 与
+          // team-create.ts 的 TeamDescendantRow 注释）；不得对无行也说「reports
+          // NOT resident」，那是越过证据的措辞。
+          // 收口措辞同按 rowPresent 分述（A4 后半句，同一风格）：inactive 行才是
+          // **宿主自己的信号**；成功遍历无行只是**账面判定**（F9g 契约），不是面证明——
+          // 对从不在这张面出现的成员（如 external 后端），旧尾句强于面所能证明的。
+          const coldEvidence = verdict.rowPresent
+            ? `the survival face (listDescendants) still carries this session's child row stamped activity='inactive' (append-only catalog: a row that is present but not live) — that row IS the host's own signal that no live epoch in this process holds the residency (finishDisposal deletes residency and releases the capacity slot BEFORE it rethrows)`
+            : `the survival face enumerated the whole tree successfully and returned NO child row for this session id (F9g contract: a successful enumeration without a matching row is cold, not unobservable) — the ledger therefore closes this member as cold by that bookkeeping contract, NOT by a face proof (a session that never appears on this face offers no host-side signal either way)`
+          console.log(
+            `${LOG_PREFIX} NOTE team ${teamRunId}: MU-1 recovery — member '${memberName}' handle's close transaction was ALREADY initiated and its recorded outcome is NOT success, so this retry did NOT re-await it (a second dispose() on a rejected transaction returns the SAME rejected promise). Cold evidence on the public face: ${coldEvidence}. Teardown completed here — no whole-tree drain, lead stays open for delegation; the handle and its recorded outcome stay on the ledger until the run's fault-free forget gate`,
+          )
+          continue
+        }
+        memoizedFaults.push(
+          `${memberName}: close transaction already initiated and its recorded outcome is ${closeOutcome === 'rejected' ? 'REJECTED' : 'UNCONFIRMED'} (re-awaiting this handle can only return the SAME settled promise — MU-1), and the public survival face still reports it ${verdict.kind === 'resident' ? 'RESIDENT' : `UNOBSERVABLE (${verdict.reason})`}; no public face hands out a NEW handle for a still-resident epoch (reserved-childId cold resume only admits non-resident identities; reserved ids are UNSUPPORTED_CAPABILITY for external backends) — NAMED MANUAL RECOVERY (executable order): (1) restart the host and resume the SAME lead session — team_delete needs a live lead agent as interrupt authority, a deleted lead session makes the retry fail LEAD_NOT_LIVE; (2) re-run ${TEAM_DELETE_TOOL_NAME} for teamRunId ${teamRunId}; (3) the ledger then closes WITHOUT drain ONLY IF the survival face is observable and proves the uncovered members cold (inactive row or a successful enumeration with no row); if the face is unobservable, those members fall into the GAP arm and the whole-tree backstop may fire (DRAINING). No zero-drain outcome is promised unconditionally`,
+        )
+        continue
+      }
+      // 关闭事务发起前先入账：一旦 await 过，这枚句柄在进程内就再也拿不回
+      // 「未发起」状态（宿主 memoize），重试腿必须看得见这件事。
+      deps.store.markActivationCloseAttempted(teamRunId, memberName)
       try {
         await activation.dispose()
+        // A1：结局入账——这枚 memoized 事务确证**成功**，次轮重试只退账。
+        deps.store.markActivationCloseOutcome(teamRunId, memberName, 'fulfilled')
         disposedMemberNames.push(memberName)
       } catch (err) {
-        // MU-1 同构纪律：dispose 失败**不退账**（下面的 forget 由无 fault 全
-        // 成功门控），未收的 epoch 留在账上，重试腿看得见。**也不自动扩大成
-        // 整树关停**（ARB-4 C3-③）：普通 dispose fault 走留账具名重试，
-        // 整树兜底只属于 GAP——留账重试是这条纪律的执行面。
+        // A1：确证**被拒**：下一轮才允许说「再 await 只会拿回同一枚已拒 promise」。
+        deps.store.markActivationCloseOutcome(teamRunId, memberName, 'rejected')
+        // MU-1 纪律：dispose 失败**不退账**（下面的 forget 由无 fault 全
+        // 成功门控），未收的 epoch 留在账上，重试腿走上面的公开面恢复。
+        // **也不自动扩大成整树关停**（ARB-4 C3-③）：整树兜底只属于 GAP。
         disposeFaults.push(`${memberName}: ${err instanceof Error ? err.message : String(err)}`)
       }
     }
@@ -633,10 +729,11 @@ export async function executeTeamDelete(
         `${LOG_PREFIX} NOTE team ${teamRunId}: activation ledger GAP — member(s) ${gapMemberNames.join(', ')} carry an activationName but have NO retained handle in the ledger (违约句柄不入账, OBS-1); precise dispose could not cover them, the whole-tree backstop drainDescendants([lead]) fired once to collect them (loud-but-checked) — EXPLICIT: this lead session's delegation is now DRAINING/CLOSED, further delegation on this root throws DRAINING until the root session disposes, and non-team children of the same tree were drained too`,
       )
     }
-    // 退账门（F3 收紧）：**任一 fault（interrupt/dispose/drain）都不退账**——
-    // 账不收口时句柄留在账上，重试腿逐枚精确重放（dispose Q-6 幂等），
-    // 永远不需要靠整树兜底来找未收的 epoch。
-    if (interruptFaults.length === 0 && disposeFaults.length === 0 && drainFault === undefined) {
+    // 退账门（F3 收紧）：**任一 fault（interrupt/dispose/memoized-retry/drain）
+    // 都不退账**——账不收口时句柄留在账上，重试腿逐枚走上面的公开面恢复，
+    // 永远不需要靠整树兜底来找未收的 epoch。**MU-1 恢复成功（cold 已释放）
+    // 不是 fault**，它正是这条腿要产出的收摊证据。
+    if (interruptFaults.length === 0 && disposeFaults.length === 0 && memoizedFaults.length === 0 && drainFault === undefined) {
       deps.store.forgetActivationHandles(teamRunId)
     }
   }
@@ -663,6 +760,7 @@ export async function executeTeamDelete(
   const faults = [
     ...interruptFaults,
     ...disposeFaults.map((fault) => `dispose: ${fault}`),
+    ...memoizedFaults.map((fault) => `dispose-retry: ${fault}`),
     ...(drainFault === undefined ? [] : [`drain: ${drainFault}`]),
   ]
   if (faults.length > 0) {
@@ -672,7 +770,16 @@ export async function executeTeamDelete(
       // GAP 兜底一旦开火，即便 drain 抛错 root 也已入 closingRoots（rc.2
       // manager.ts:289-298 先入集再 dispose）——抛出的错误同样必须明示（C3-④）。
       + (backstopFired ? `NOTE: the whole-tree backstop drainDescendants([lead]) FIRED for the activation ledger GAP — this lead session's delegation is DRAINING/CLOSED until the root session disposes (non-team children of the same tree were drained too); ` : '')
-      + `re-run ${TEAM_DELETE_TOOL_NAME} for the same teamRunId to finish the teardown (interrupts and dispose are idempotent)`,
+      + (memoizedFaults.length > 0
+        // MU-1：这一类 fault 的重跑**不会**重放那笔被 memoize 的关闭事务
+        //（再 await 只会拿回同一枚已拒 promise）；错误面必须把可执行的人工
+        // 恢复写清楚，而不是重复那句「re-run ... interrupts and dispose are idempotent」。
+        ? `re-run ${TEAM_DELETE_TOOL_NAME} for the same teamRunId to finish the teardown (interrupts are idempotent; a handle whose close transaction already ran is recovered through the host's public survival face, never by re-awaiting that transaction — see the dispose-retry lines above for the named manual recovery)`
+        // A2：首轮 dispose fault / 纯 interrupt fault 的文案也不得再承诺
+        // 「dispose 幂等可重放」——同一枚句柄的 close 事务被宿主 memoize，重放
+        // 只会拿回同一枚已 settle 的 promise。恢复口径与 :733 一致：按**已记
+        // 结局**（fulfilled 退账 / rejected 走公开面）或公开存活面恢复。
+        : `re-run ${TEAM_DELETE_TOOL_NAME} for the same teamRunId to finish the teardown (interrupts are idempotent; a member's close transaction is NOT replayed — the retry recovers each handle by its recorded close outcome, or through the host's public survival face, never by re-awaiting a transaction that already settled)`),
       'TEARDOWN_FAULT',
     )
   }
@@ -698,11 +805,16 @@ export async function executeTeamDelete(
   const unobservableClause = unobservableGapReasons.size > 0 && backstopFired
     ? `; additionally the survival face was UNOBSERVABLE for ${[...unobservableGapReasons].map(([name, reason]) => `${name} [${reason}]`).join('; ')} — an undecidable row is NOT proof of a cold member (F9F-EDGE-1), so those members were treated as GAP, were NOT claimed as cold and their ledger close never swallowed them`
     : ''
+  const recoveredClause = (recoveredMemberNames.length > 0
+    ? ` + ${recoveredMemberNames.length} activation(s) recovered on retry through the host's public survival face (${recoveredMemberNames.join(', ')}: close transaction already initiated, outcome not success, NOT re-awaited; the survival face proves the epoch is not live in this process)`
+    : '') + (priorCollectedMemberNames.length > 0
+    ? ` + ${priorCollectedMemberNames.length} activation(s) whose close transaction had ALREADY completed successfully in an earlier round (${priorCollectedMemberNames.join(', ')}: logically skipped this round — no re-await, no survival-face read, no fault — while the handle and its fulfilled outcome stay on the ledger until the whole run closes fault-free; arbiter D1)`
+    : '')
   const teardownClause = backstopFired
-    ? `activation arm: ${interruptedSessionIds.length} interrupted + ${disposedMemberNames.length} activation(s) disposed precisely + whole-tree drainDescendants([lead]) backstop FIRED ONCE for the activation-ledger GAP (${gapMemberNames.join(', ')})${unobservableClause} — this lead session is now DRAINING: further delegation on this root throws DRAINING until the root session disposes, non-team children of the same tree drained too`
+    ? `activation arm: ${interruptedSessionIds.length} interrupted + ${disposedMemberNames.length} activation(s) disposed precisely${recoveredClause} + whole-tree drainDescendants([lead]) backstop FIRED ONCE for the activation-ledger GAP (${gapMemberNames.join(', ')})${unobservableClause} — this lead session is now DRAINING: further delegation on this root throws DRAINING until the root session disposes, non-team children of the same tree drained too`
     : coldRecoveryClause !== undefined
-      ? `activation arm: ${interruptedSessionIds.length} interrupted + ${disposedMemberNames.length} activation(s) disposed precisely — ${coldRecoveryClause}`
-      : `activation arm: ${interruptedSessionIds.length} interrupted + ${disposedMemberNames.length} activation(s) disposed precisely, NO whole-tree drain (precise-dispose-only; this lead session stays open for new delegation)`
+      ? `activation arm: ${interruptedSessionIds.length} interrupted + ${disposedMemberNames.length} activation(s) disposed precisely${recoveredClause} — ${coldRecoveryClause}`
+      : `activation arm: ${interruptedSessionIds.length} interrupted + ${disposedMemberNames.length} activation(s) disposed precisely${recoveredClause}, NO whole-tree drain (precise-dispose-only; this lead session stays open for new delegation)`
   if (coldRecoveryClause !== undefined && !backstopFired) {
     console.log(`${LOG_PREFIX} NOTE team ${teamRunId}: cold-recovery mutation — member(s) ${coldRecoveryMemberNames.join(', ')} carry a durable activationName but are NOT resident on the host's live subagent face (listDescendants of the lead: no child row with activity='running'; the catalog is append-only, so a disposed or pre-restart row can still be present as activity='inactive'${coldRowsStillPresent.length > 0 ? ` — still present: ${coldRowsStillPresent.join(', ')}` : ' — no row at all'}) and the in-process handle ledger is empty by construction (team-state.ts rebuildIndexes clears it at boot); there is nothing to dispose and nothing to drain — ledger closed without drain (ARB-5 Q3-B / F9f live-residency face)`)
   }
@@ -720,8 +832,11 @@ export async function executeTeamDelete(
       : alreadyDeletedAtEntry
         ? `team ${teamRunId} re-deleted — idempotent re-delete of an already-deleted run: the handles were retired by the earlier delete, nothing was disposed or drained again; the teamRunId stays retired`
         : coldRecoveryClause !== undefined
-          ? `team ${teamRunId} deleted — cold-recovery: member sessions (${coldRecoveryMemberNames.join(', ')}) are not resident on the host's live subagent face (listDescendants: no child row with activity='running'), ledger closed without drain (no activation handle survived the process restart, so there was nothing to dispose and no whole-tree drain was needed); this session stays open for new delegation; the teamRunId is now retired`
-          : `team ${teamRunId} deleted — member sessions interrupted with inbox preserved (native keepInbox); activations disposed precisely with NO whole-tree drain, this session stays open for new delegation; the teamRunId is now retired`,
+          // A1：同一轮里可能既有冷恢复成员（句柄随旧进程消失）又有 fulfilled 退账/
+          // 公开面恢复成员（本进程早前已收）——返回面必须把后者也点到，不得被
+          // 冷恢复措辞吞掉（否则读者看不出这些句柄是本进程内退的账）。
+          ? `team ${teamRunId} deleted — cold-recovery: member sessions (${coldRecoveryMemberNames.join(', ')}) are not resident on the host's live subagent face (listDescendants: no child row with activity='running'), ledger closed without drain (no activation handle survived the process restart, so there was nothing to dispose and no whole-tree drain was needed)${recoveredClause}; this session stays open for new delegation; the teamRunId is now retired`
+          : `team ${teamRunId} deleted — member sessions interrupted with inbox preserved (native keepInbox); activations disposed precisely${recoveredClause}, NO whole-tree drain, this session stays open for new delegation; the teamRunId is now retired`,
   }
 }
 

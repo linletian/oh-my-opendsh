@@ -54,7 +54,20 @@ export type GateStaticFace = {
   deriveVisibleToolFace: (def: unknown, restriction: { allow?: readonly string[]; deny?: readonly string[] } | null | undefined, explicitFsKnobs?: boolean) => DerivedFace
   childSeatFaceProblems: (defs: unknown, entries: readonly any[], tables?: { classTable?: Record<string, Record<string, boolean>>; rc2Deny?: readonly string[]; delegationNames?: readonly string[] }) => string[]
   newShapeCompositionProblems: (defs: unknown, entries: readonly any[]) => string[]
-  newShapeAgentPresetProblems: (rows: unknown, shape?: string) => string[]
+  newShapeAgentPresetProblems: (rows: unknown, shape: string) => string[]
+  /**
+   * P7-T3 — c24's three hoisted pure readers, exported so the vitest negatives
+   * and the static gate judge through the SAME code (see the gate's P7-T3 block
+   * above `run()`): the de-commenter, the function-body reader, and the
+   * child-lift write-face accounting whose count arm closes p65t12b/del-r2 F-1.
+   */
+  stripJsComments: (src: string) => string
+  jsFunctionBody: (src: string, name: string) => string | null
+  c24ChildLiftWriteFace: (body: string, fixtureName: string) => {
+    problems: string[]
+    writes: { key: string; after: string | null }[]
+    writeSyncCount: number
+  }
 }
 
 const GATE_MODULE = '../../scripts/verify-concerto-static.mjs'
@@ -66,6 +79,8 @@ const REQUIRED_EXPORTS = [
   'INDEPENDENT_MODEL_FACING_NAMES', 'SANCTIONED_LEDGER_EXTRAS',
   'collectScopedToolNames', 'deriveVisibleToolFace', 'childSeatFaceProblems',
   'newShapeCompositionProblems', 'newShapeAgentPresetProblems',
+  // P7-T3: c24's child-lift write-face accounting (rename/remove is Loud here).
+  'stripJsComments', 'jsFunctionBody', 'c24ChildLiftWriteFace',
 ] as const
 
 /** Import the gate and assert its export shape before any test touches it. */

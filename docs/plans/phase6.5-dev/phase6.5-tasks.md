@@ -477,11 +477,17 @@
 - **CI 真机第二缺陷与稳定化（2026-12-09/10）**：commit d7368e2 push run 门 2 十条纯超时红（tests/omo-team 等真实异步派发形状在 CI runner 上 21-25× 本地耗时，5s 默认 vitest 超时余量薄）→ CITO 修复 84cdbe6（15 文件 73 处 describe 级 20s ceiling，判据零改动，双评审双 APPROVE，2 核模拟全绿 2558/2558）；同 commit 门 3 又间歇咬到第 6 红 roster-parade（everyChildNoteReturnedToConductor）→ ARB-3 裁定 drive 侧三重判据洞（settle 只等≥1 notice/summary 无 all-of 锚/conductor 上下文检查认 tool-call 参数假绿）→ d7368e2 修复（场景专属 awaitRosterParadeSettled 逐 child noticeSeen+all-of 锚+收紧，双评审双 APPROVE）。**稳定化确认**：commit 84cdbe6 上 push run `48310688496`（18m31s）与 PR run `48310710964`（16m26s）双双 success、八门+门 3 校验步全绿——CI 稳定态成立。
 - **G 族豁免：已退役（F8，业主 2026-12-10 裁定）**——最终 HEAD 全量 e2e **47 PASS/0 RED/47 首次全绿** + ci-local **八门全绿 exit=0、无豁免语义**；`continue-on-error` 已删，校验步反转为全绿才 PASS，roster 空数组漂移钉保留=**回填名即红**。
 - **G 族 4 项：已解决**——G-B1=插件侧 pre-execute 具名 deny 修复、两场景转绿（F2）；G-B2=empty-task detector 与场景退役，上游行为差异正式登记（F7）；G-B3=按上游变好的真实行为重划断言转绿（F7）；G-B4=重划为真实 stdio MCP fixture 触发并转绿（F7）。场景退役与转绿分别记账，最终自然清空红集后才由 F8 退役豁免。
-- **保留登记随 Phase 7**：c24 child-face 对账仍为单向，MEDIUM 非阻断，F8 前各批未修；最小修复=枚举 child-lift body 内全部 `writeFileSync(`，数量 >1 即红，并把 PASS 横幅限定为“仅已识别写形双向”。
+- **保留登记随 Phase 7**：c24 child-face 对账曾为单向，MEDIUM 非阻断，F8 前各批未修；最小修复=枚举 child-lift body 内全部 `writeFileSync(`，数量 >1 即红，并把 PASS 横幅限定为“仅已识别写形双向”。【Phase 7 已闭合（P7-T3，commit 见 docs/plans/phase7-dev/phase7-tasks.md T3 证据栏）：识别形 body 去注释后 `writeFileSync(` 计数 >1 即 fail-loud、横幅改"仅已识别写形双向"，其余写形（appendFileSync 等）为披露残余；历史原文保留于上行】
 - **新增登记/收口**：① **MU-1 留账重试真机不可自愈**=宿主 memoize dispose 在首次失败后复用同一已拒 promise，留账具名重试语义保留，宿主层处置随下一 Team/dispose 触及批；② F4 登记的 `decisions_zh-CN.md` **D22–D25 镜像债已补**（D26 亦已随 F6 登记），中英决策面一致；③ **rollout/rollback marker 措辞的 F5b 臂失真已登记**，F7 已改态相关措辞并补 D1 中英修复记录，不再留作假句。
 - **其余业主裁定**：bundle-ON 真机正式豁免；F-8 v0.2 别名冻结，均不得冒称已真测或擅自移动。
 - **设计保留**：评审 F-2 的安装器源文件旧形字节是 `render_patch_block_child` 的渲染输入，不是挂载面/残留死分支；保留设计，完成门按“零旧形接受臂”而非“全仓零旧形字节”解释。
-- **其余 INFO（逐条归属）**：① `TeamContinuableChannel` 接口残名改名建议，随下一 team 接口触及批；② `prove-route-logging.mjs` 过期注释，随下一 proof 脚本触及批；③ N-1 read-face 双形词汇、N-2 静态门 `shape='legacy'` 标签默认参，归 scripts 单形化专批；④ manual-testing 的 `ci-local.sh` 行号锚改符号/内容锚，随下一文档触及批；⑤ c24-F1 settle 接线取舍沿 ACT-D7 零行为变更结论（当前未接线，若改须重跑门 3）；⑥ `docs/plans/phase1-dev/phase1-tasks.md:290` 为历史台账残留，保留原文，若触及仅加历史限定语、不倒写历史。
+- **其余 INFO（逐条归属；状态由 P7-T12 批3 核对，证据 `.omo/evidence/p7t12/b3/REPORT.md`）**：
+  ① **已闭合（P7-T4 第 8 条）**：`TeamContinuableChannel` 残名已改为 activation 语义（`team-create.ts` 现名 `TeamActivationChannel`，引用面已迁；全仓 grep 仅剩历史叙述注释与本计划文本，无代码引用）——T12 批3 核对后可关闭本条，防回归即可（= CL-15）。
+  ② **已闭合（T12 批3 / CL-02）**：`scripts/prove-route-logging.mjs:71` 的「explore 行 = backgroundMode: continuable（concerto/agent.cordis.yml）」已改为「child-preset 委派行不带 `backgroundMode`（§4.3），continuable 语义由子 preset + activation 面承载」，并登记该文件已不存在；同文件 `:105,556` 的正确「旧臂已删」注记未动。
+  ③ **已闭合（T12 批3 / CL-03·04·05·06）**：read-face 双形词汇（`assert-concerto-read-face.mjs`、`concerto-mode-probe.sh`）已按「默认 child-preset、legacy 只有显式命名的历史腿」单形化，过期行号锚（`:2754`、`child-presets.ts:252-260`、`:1195-1201`）改符号/内容锚；静态门 `newShapeAgentPresetProblems(rows, shape='legacy')` 的隐式默认已删除（参数必填，缺省即 unknown label ⇒ throw），历史 legacy 负例保留为**显式标签 fixture**并重跑变异有牙证明（A：删标签臂 ⇒ c30 红 + 门 43/44；B：删 fail-loud ⇒ 套件红）。
+  ④ **未闭合，归 T16（= CL-09）**：manual-testing 两页对 `scripts/ci-local.sh:191` 的行号锚改 `ci-local: DONE — all 8 gates green` 内容锚（当前 `:191` 仍正确，属脆弱性清理）。
+  ⑤ **仍未接线，结论不变（沿 ACT-D7 零行为变更；= CL-12/CL-13）**：c24-F1 的 settle ceiling 与 `probeEvidence` 的 `rowsFloor` 两调用点都走缺省；T12 批3 只把注释改成真实（机制已实现、调用点未接线），接线须 owner 授权 + 变异有牙 + 重跑门 3。
+  ⑥ **保留原文，本批未触及（= CL-14）**：`docs/plans/phase1-dev/phase1-tasks.md:290` 的历史 PASS 台账不动；若将来触及只加「Phase 1 时点」限定，不倒写历史。
 
 ---
 

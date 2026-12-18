@@ -9,4 +9,4 @@
 # hop keeps the two copies from drifting.
 #
 # Usage: curl -fsSL https://linletian.github.io/oh-my-opendsh/install | sh
-curl -fsSL https://raw.githubusercontent.com/linletian/oh-my-opendsh/v0.2/scripts/install-concerto.sh | sh
+curl -fsSL https://raw.githubusercontent.com/linletian/oh-my-opendsh/v0.3/scripts/install-concerto.sh | sh

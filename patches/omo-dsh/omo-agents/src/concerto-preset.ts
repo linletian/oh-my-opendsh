@@ -108,7 +108,8 @@ import { describeError } from './boot-markers.ts'
 import { buildSisyphusSystemPrompt, renderPersonaIntoComposition } from './system-prompt.ts'
 import { DELEGATION_ENTRIES } from './roster.ts'
 import type { AgentId } from './roster.ts'
-import { resolveModelRoutes, type ModelRoute, type ModelRoutes } from './model-routes.ts'
+import { resolveModelRoutes, type ModelRoute, type ModelRoutes, type ModelRouteEnv } from './model-routes.ts'
+import { applyMockLanePersona } from './mock-lane-marker.ts'
 
 /** The preset's roster id, which is also its directory name. */
 export const CONCERTO_PRESET_ID = 'concerto'
@@ -256,8 +257,11 @@ export function renderAgentPersonaIntoComposition(
   template: string,
   id: string,
   persona: string,
+  env: ModelRouteEnv = process.env,
 ): string {
-  const block = persona
+  // P7-T9 批2 test seam: switch OFF ⇒ marked === persona byte-for-byte.
+  const marked = applyMockLanePersona(id, persona, env)
+  const block = marked
     .split('\n')
     .map((line) => (line.length > 0 ? `${AGENT_ROW_CONTENT_INDENT}${line}` : ''))
     .join('\n')

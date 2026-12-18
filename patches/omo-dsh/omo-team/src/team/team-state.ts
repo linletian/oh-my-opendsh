@@ -342,6 +342,14 @@ export interface TeamRetainedActivation {
   dispose(): Promise<void>
 }
 
+
+/**
+ * P7-T4/MU-1（A1）：一枚 activation 关闭事务在**本进程内**的账目阶段。
+ * 宿主 memoize 的是同一笔事务，其结局可以是 fulfilled 或 rejected；
+ * 只有 `rejected` 才支撑「再 await 必得同一枚已拒 promise」的 dispose-retry 断言。
+ */
+export type TeamActivationCloseOutcome = 'initiated' | 'fulfilled' | 'rejected'
+
 /** 关停请求行：上游 ShutdownRequestSchema 全形状镜像。 */
 export interface TeamShutdownRequest {
   readonly memberId: string
@@ -715,6 +723,20 @@ export class TeamStateStore {
    */
   private readonly activationHandles = new Map<string, TeamRetainedActivation>()
 
+  /**
+   * P7-T4 / MU-1：关闭事务账（进程内，与 `activationHandles` 同生命周期），
+   * **分记「发起」与「结局」**（A1 仲裁修复）：
+   *   * `initiated` = 事务已发起、结局尚未确证（宿主 `close()` memoize：
+   *     `index.js:1878-1883`，再 await 必得**同一枚 promise**）；
+   *   * `fulfilled` = 那笔事务**已成功收摊**（重试腿不得再 await，也不必
+   *     再读存活面——直接退处置账即可，见 team-delete.ts 的 A1 臂）；
+   *   * `rejected` = 那枚 promise **确证被拒**（MU-1 的真形：只有这一类才
+   *     配得上「再 await 必得同一枚已拒 promise」的 dispose-retry 断言）。
+   * 旧形只记「已发起」，会把首轮 **fulfilled** 的句柄在次轮被谎报成已拒，
+   * 面读失败时把已收口的成员卡在 `deleting`（仲裁 A1）。
+   */
+  private readonly activationCloseOutcomes = new Map<string, TeamActivationCloseOutcome>()
+
   constructor(config: TeamModeConfig | (() => TeamModeConfig)) {
     if (typeof config === 'function') {
       this.configProvider = config
@@ -867,6 +889,9 @@ export class TeamStateStore {
     // T10-B1：boot 重建 = 新进程，旧进程的 activation 句柄全部失效（epoch 身份
     // 不跨进程）；整树清理由 B2 的 drainDescendants([lead]) 承担。
     this.activationHandles.clear()
+    // P7-T4/MU-1：close 账（发起+结局）同生命周期——新进程里没有任何已发起的
+    // 关闭事务，跨 boot 的重删走冷恢复臂（不留「已 memoize」的鬼账）。
+    this.activationCloseOutcomes.clear()
     const runtimeRoot = path.join(resolveBaseDir(this.config), 'runtime')
     let entries: Dirent[]
     try {
@@ -1448,6 +1473,53 @@ export class TeamStateStore {
     for (const key of [...this.activationHandles.keys()]) {
       if (key.startsWith(prefix)) this.activationHandles.delete(key)
     }
+    for (const key of [...this.activationCloseOutcomes.keys()]) {
+      if (key.startsWith(prefix)) this.activationCloseOutcomes.delete(key)
+    }
+  }
+
+  // ── P7-T4 / MU-1 · close-transaction 已发起账（进程内）────────────────────────
+  //
+  // 宿主事实（dsh 0.2.2-rc.2 `dsh-subagent/src/manager.ts` `close()`，lib 锚
+  // `index.js:1878-1888`）：一枚 activation 的关闭事务**memoize**——
+  // `if (activation.closing !== undefined) return activation.closing`。于是
+  // 首次 dispose 失败后（`finishDisposal` 末尾 rethrow，lib `:2120-2179`），
+  // 同一句柄的**每一次**再 dispose 都返回**同一枚已拒 promise**：重放
+  // `dispose()` 在真机上永远拿不回成功（MU-1「留账重试不可自愈」的根因）。
+  //
+  // 本账只记一件事：**这枚句柄的关闭事务是否已经发起过**。它是恢复路径的
+  // 承重判别——已发起的句柄绝不能再 await（那必然是同一枚已拒 promise），
+  // 未发起的句柄才允许第一次且仅一次 `dispose()`。与句柄账同生命周期
+  // （进程内、boot 清空、`forgetActivationHandles` **按 run 统一**同撤；
+  // 仲裁 D1：**不**提供单项 retire——结局账必须活到整 run 无 fault 收口，否则
+  // 已 fulfilled 的成员会在后续轮被 GAP 判据重吞），不落盘：句柄本身
+  // 不跨进程，跨 boot 的重删走冷恢复臂。
+
+  /** 标记：这枚句柄的关闭事务已发起（宿主已 memoize，再 await 必得同一 promise）。 */
+  markActivationCloseAttempted(teamRunId: string, memberName: string): void {
+    const key = this.activationKey(teamRunId, memberName)
+    // 已记结局（fulfilled/rejected）不得被降级回 initiated：结局是更强的事实。
+    if (!this.activationCloseOutcomes.has(key)) this.activationCloseOutcomes.set(key, 'initiated')
+  }
+
+  /** 查询：这枚句柄的关闭事务是否已发起（true ⇒ 重试腿不得再 await 它）。 */
+  activationCloseAttempted(teamRunId: string, memberName: string): boolean {
+    return this.activationCloseOutcomes.has(this.activationKey(teamRunId, memberName))
+  }
+
+  /**
+   * 记结局（A1）：只有**已发起**的句柄可升级结局（未发起就记结局 = 账说假话）。
+   * `fulfilled` = 那笔 memoized 事务成功收摊；`rejected` = 确证被拒。
+   */
+  markActivationCloseOutcome(teamRunId: string, memberName: string, outcome: Exclude<TeamActivationCloseOutcome, 'initiated'>): void {
+    const key = this.activationKey(teamRunId, memberName)
+    if (!this.activationCloseOutcomes.has(key)) return
+    this.activationCloseOutcomes.set(key, outcome)
+  }
+
+  /** 读结局（undefined = 未发起；'initiated' = 已发起但结局未确证）。 */
+  activationCloseOutcome(teamRunId: string, memberName: string): TeamActivationCloseOutcome | undefined {
+    return this.activationCloseOutcomes.get(this.activationKey(teamRunId, memberName))
   }
 
   private activationKey(teamRunId: string, memberName: string): string {

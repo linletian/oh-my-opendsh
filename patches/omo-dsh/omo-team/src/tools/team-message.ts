@@ -611,6 +611,33 @@ export async function executeTeamSendMessage(
   //    已送达。此后同 id 的重投才会被**真去重**。
   await deps.store.commitMessageDelivery(clean.teamRunId, messageId, reservationToken)
 
+  // P7-T4 批3（follow-up §5-1 的**代码面补齐**）：停滞消息的**具名告警进成功路径**。
+  // follow-up 文档曾登记这条缓解「已实施」，但代码里只有 `team_status` 的被动读面——
+  // 「丢消息从会报错降级为要主动查」（§3-P1）因此比文档说的更严重。现在每次**成功**
+  // 投递都回头读一次账：`stalledInFlight > 0` 就在返回 note 里点名，并留一行具名
+  // 审计日志。措辞守住合同：TTL 是**推定**死亡不是确认死亡；停滞 id 已封存、
+  // **不自动回收**；它们**可能**落地过（所以不宣称漏投，也不宣称送达）。
+  // F1（P7-T4 批5 · R1 LOW）：审计读**不得**把已成功的投递变成失败结果。
+  // 走到这里时 native 投递已被宿主接受、id 也已进已送达账 ⇒ 辅助审计（回读预算）
+  // 抛错只能降级为 warn + 不带停滞 clause 的成功返回；绝不能因辅助面失败而
+  // 以失败返回（那会让调用方以为可以原 id 重投，正是要防的重复投递窗口）。
+  let stalledClause = ''
+  try {
+    const budgetAfterCommit = await deps.store.messageBudget(clean.teamRunId)
+    stalledClause = budgetAfterCommit.stalledInFlight > 0
+      ? ` — AUDIT WARNING: ${budgetAfterCommit.stalledInFlight} earlier delivery attempt(s) in this run are STALLED (their senders passed the reservation TTL without confirming; that PRESUMES a dead sender, it does not prove one): those correlationIds are QUARANTINED, are NOT auto-reclaimed, and MAY or MAY NOT have landed — read team_status.messageLedger before deciding to re-send under a new id (a new id is best-effort and duplicates content the stalled sender may already have delivered)`
+      : ''
+    if (budgetAfterCommit.stalledInFlight > 0) {
+      console.log(
+        `${LOG_PREFIX} stalled-audit team ${clean.teamRunId}: ${budgetAfterCommit.stalledInFlight} stalled reservation(s) on the ledger after delivering ${messageId} (budget: ${budgetAfterCommit.delivered} delivered + ${budgetAfterCommit.inFlight} in flight of cap ${budgetAfterCommit.cap}) — named in the returned note, not silently visible-only`,
+      )
+    }
+  } catch (err) {
+    console.warn(
+      `${LOG_PREFIX} WARN stalled-audit team ${clean.teamRunId}: the post-commit budget read FAILED (${err instanceof Error ? err.message : String(err)}) — the stalled-message warning is UNAVAILABLE for this response; the message itself WAS delivered and stays COMMITTED as delivered (no re-send under the same id)`,
+    )
+  }
+
   return {
     teamRunId: clean.teamRunId,
     messageId,
@@ -620,9 +647,9 @@ export async function executeTeamSendMessage(
     inFlight: false,
     quarantined: false,
     deliveries,
-    note: isBroadcast
+    note: `${isBroadcast
       ? `broadcast ${messageId} delivered to ${deliveries.length} member(s)`
-      : `message ${messageId} delivered to '${deliveries[0]!.to}'`,
+      : `message ${messageId} delivered to '${deliveries[0]!.to}'`}${stalledClause}`,
   }
 }
 

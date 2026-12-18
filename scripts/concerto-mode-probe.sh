@@ -18,7 +18,9 @@
 # carrier `toolFilter`, no referent here; the 新形 proof above already ran), and
 # maxdepth (prove-explore-maxdepth.mjs: rc.2 dispatch precedes the depth gate; fix
 # belongs to that file = T9). Skips are counted, NEVER silent, NEVER red, NEVER green.
-# The legacy shape runs all three unchanged. FACE B body (child-face / T12-NEW 4 runs
+# The legacy shape — reachable ONLY when a leg names it (OMO_READ_FACE_SHAPE=legacy; the
+# default flipped to child-preset in T12b-B1d) — runs all three unchanged. FACE B body
+# (child-face / T12-NEW 4 runs
 # / T20 routing / negative mechanisms) stays fully in force on 新形.
 #
 # Assertions per boot:
@@ -308,9 +310,12 @@
 #                 target-row semantics (maxDepth 2; D-2026-09-13-01): a
 #                 depth-1 parent's call PASSES the gate (the atlas(1) →
 #                 worker(2) re-delegation path), while a depth-2 parent's
-#                 further attempt is rejected on BOTH the foreground
-#                 (ctx.subagents.start) and continuable (startContinuable)
-#                 starts with the exact errored tool result "Error: subagent
+#                 further attempt is rejected on BOTH start paths — the
+#                 foreground (ctx.subagents.start) and the activation start
+#                 (ctx.subagents.startActivation; the pre-T12b continuable entry
+#                 startContinuable was deleted and its ABSENCE is pinned by
+#                 scripts/prove-explore-maxdepth.mjs:249) —
+#                 with the exact errored tool result "Error: subagent
 #                 depth 3 exceeds maxDepth 2"; the tool stays model-visible at
 #                 the cap, and a depth-0 parent passes the same gate (control).
 #                 Session-free; T20 closes the live-model half.
@@ -1039,8 +1044,9 @@ try {
 const problems = []
 if (validated.provider !== 'spawn') problems.push(`provider=${validated.provider}`)
 if (validated.toolName !== 'explore') problems.push(`toolName=${validated.toolName}`)
-// T5-B3 shape args (7th = shape, 8th = explore's child preset id; ABSENT = legacy,
-// every existing caller keeps its byte-identical behaviour). On the 新形 this row
+// T5-B3 shape inputs travel through the ENVIRONMENT (OMO_READ_FACE_SHAPE,
+// B3_EXPLORE_CHILD_PRESET_ID) — never through extra argv; this validator's argv arity is
+// pinned by c23 because the FACE A leg keeps its 6-argv contract. On the 新形 this row
 // is the conductor's BINDING row: `backgroundMode`/`toolFilter`/`persona` are not
 // just absent, they are banned, and the tool-face closure lives in the CHILD
 // document the binding points at (asserted by the child-face validator). So on
@@ -1050,8 +1056,9 @@ if (validated.toolName !== 'explore') problems.push(`toolName=${validated.toolNa
 // Shape travels through the ENVIRONMENT (never argv: c23 pins one arity per validator across
 // every consumer, and the legacy FACE A call must keep its 6-argv contract). T12b-B1d
 // SINGLE-FORM default flip: ABSENT = child-preset (the live face; legacy only when named —
-// the FACE A leg at :2754 names it explicitly). Same default as its external twin
-// assert-concerto-read-face.mjs:29.
+// the FACE A leg names it on its own command line: grep `OMO_READ_FACE_SHAPE=legacy` in this
+// file, and the FACE_SHAPE_NEW=0 legs export it). Cited by content because these line numbers
+// shift. Same default as its external twin scripts/assert-concerto-read-face.mjs.
 const rowShape = process.env.OMO_READ_FACE_SHAPE === 'legacy' ? 'legacy' : 'child-preset'
 const expectedAgentPreset = process.env.B3_EXPLORE_CHILD_PRESET_ID ?? ''
 if (rowShape === 'child-preset') {
@@ -1422,6 +1429,18 @@ import fs from 'node:fs'
 
 const dumpPath = process.env.DUMP_PATH
 const basePath = process.env.BASE_PATCH
+// P7-T5 (RULING=B′) — the root overlay is a layer of the EXPECTATION, not only an
+// input to the dump. dsh-base pins `fetchProvider: http`; the repo's one id-targeted
+// `web` override re-pins it to the address-pinned provider, and patch layers are
+// last-write-wins per row, so the expected value is base-then-root. The override's
+// own presence is asserted separately: deriving alone would let a DROPPED override
+// row fall back to the base `http` value and stay green — the silent degradation
+// this leg exists to prevent. The heredoc cannot import TypeScript, so the pinned id
+// is stated here; its drift against scripts/doctor-lite-core.ts's
+// EXPECTED_WEB_OVERRIDE_ROW is exactly what `web-face-root-override-pinned` reports.
+const rootOverlayPath = process.env.ROOT_OVERLAY
+const PINNED_FETCH_PROVIDER_ID = 'pinned-http'
+const rootOverlaySrc = rootOverlayPath && fs.existsSync(rootOverlayPath) ? fs.readFileSync(rootOverlayPath, 'utf8') : ''
 const presetId = process.env.PRESET_ID ?? 'preset-standard'
 const dump = fs.readFileSync(dumpPath, 'utf8').split('\n')
 const base = fs.readFileSync(basePath, 'utf8')
@@ -1594,11 +1613,23 @@ if (!expectedWeb || !expectedWeb.config.searchProvider || !expectedWeb.config.fe
   // the same defect this repo's distinctness guard rejects for guard messages.
   check('web-face-host-row-live', !hostWebRow.disabled,
     `the host's top-level \`- id: web\` row carries \`disabled: ${hostWebRow.disabledRaw}\` — the web face is present-but-inert whatever value it states, which is NOT the provider selection being claimed (this is the exact shape a whole-tree grep let through)`)
+  // P7-T5 (RULING=B′) — the root override face, then the derived expectations.
+  const rootWebRowHits = rootOverlaySrc.split('\n').filter((line) => line.trim() === `- id: web` && indent(line) === 0).length
+  check('web-face-root-override-unique', rootWebRowHits <= 1,
+    `the root overlay declares ${rootWebRowHits} column-zero \`- id: web\` rows, not at most 1 — patch layers are last-write-wins per row, so two state the fetch policy twice and patch order decides it silently`)
+  const rootWebRow = readRow(rootOverlaySrc, 'web', 0)
+  check('web-face-root-override-pinned', rootWebRow !== null && rootWebRow.config.fetchProvider === PINNED_FETCH_PROVIDER_ID,
+    `the root overlay (${rootOverlayPath ?? 'not handed in'}) does not carry the \`- id: web\` override pinning fetchProvider=${JSON.stringify(PINNED_FETCH_PROVIDER_ID)} (found ${JSON.stringify(rootWebRow?.config?.fetchProvider ?? null)}) — the product default would revert to the rebinding-capable native \`http\` (plan §5.4, P7-T5 RULING=B′)`)
+  // A patch replaces the targeted row's WHOLE config (dsh-base/cordis.patch.yml:7-10),
+  // so each key is expected from the LAST layer that states it — root first, base as
+  // the fallback.
+  const expectedFor = (key) => (rootWebRow?.config?.[key] !== undefined ? rootWebRow.config[key] : expectedWeb.config[key])
   for (const key of ['searchProvider', 'fetchProvider']) {
-    const want = expectedWeb.config[key]
+    const want = expectedFor(key)
+    const from = rootWebRow?.config?.[key] !== undefined ? `the root overlay ${rootOverlayPath ?? ''}` : `the installed base bundle ${basePath}`
     const got = hostWebRow.config[key]
     check(`web-face-${key}`, got === want,
-      `the host's top-level \`- id: web\` row states ${key}=${JSON.stringify(got ?? null)} but the installed base bundle declares ${JSON.stringify(want)} — the web ${key} selection was dropped or rewritten in composition (fork W silently degraded)`)
+      `the host's top-level \`- id: web\` row states ${key}=${JSON.stringify(got ?? null)} but the derived expectation is ${JSON.stringify(want)} (from ${from}) — the web ${key} selection was dropped or rewritten in composition (fork W silently degraded)`)
   }
 }
 
@@ -1611,6 +1642,15 @@ node --check "$COMPOSE_FACE_MJS" \
 COMPOSE_DUMP_OUT="$SANDBOX/compose-dump.yml"
 COMPOSE_DUMP_ERR="$SANDBOX/compose-dump.err"
 COMPOSE_BASE_PATCH="$DSH_NM/@deepseek-ai/dsh-base/cordis.patch.yml"
+# P7-T5 (RULING=B′): the root overlay is now part of the EXPECTATION chain, not just
+# an input to the dump. dsh-base pins `fetchProvider: http`; the repo's single
+# id-targeted `web` override re-pins it to the address-pinned provider, so the value
+# this probe asserts must be derived as base-then-root (last write wins per row), and
+# the override's own presence is checked by name — a dropped override row has to go
+# red, not fall back to the base value and stay green.
+COMPOSE_ROOT_OVERLAY="$REPO_ROOT/cordis.yml"
+[[ -f "$COMPOSE_ROOT_OVERLAY" ]] \
+  || fail "P7-T5: the root overlay that carries the web fetch-provider override is missing ($COMPOSE_ROOT_OVERLAY) — the expectation has no second layer to derive from"
 [[ -f "$COMPOSE_BASE_PATCH" ]] \
   || fail "P6-T9: the installed base bundle that supplies every expectation is missing ($COMPOSE_BASE_PATCH) — the edit/web legs have no source of truth to check against"
 dsh --profile "$PROFILE" --dump-config --patch ./cordis.yml --patch "$LLM_SEED_PATCH" \
@@ -1627,7 +1667,7 @@ fi
 [[ -s "$COMPOSE_DUMP_OUT" ]] \
   || fail "P6-T9 --dump-config produced an empty tree — there is nothing to assert on, and an empty file must never read as composition success"
 
-COMPOSE_FACE_RESULTS="$(DUMP_PATH="$COMPOSE_DUMP_OUT" BASE_PATCH="$COMPOSE_BASE_PATCH" node "$COMPOSE_FACE_MJS")"
+COMPOSE_FACE_RESULTS="$(DUMP_PATH="$COMPOSE_DUMP_OUT" BASE_PATCH="$COMPOSE_BASE_PATCH" ROOT_OVERLAY="$COMPOSE_ROOT_OVERLAY" node "$COMPOSE_FACE_MJS")"
 COMPOSE_FACE_RC=$?
 printf '%s\n' "$COMPOSE_FACE_RESULTS" | sed 's/^/concerto-probe:   /'
 while IFS= read -r face_line; do
@@ -2259,10 +2299,12 @@ boot_once() {
     # actually read — on this leg that is the read content, not the file.
     # T5-B3 真机腿: the shape travels with the gate. On the 新形 the conductor's
     # delegation row carries `agentPreset` and NOT `toolFilter`/`persona`/
-    # `backgroundMode` (rc.2 rejects the first two; the third is statically banned,
-    # child-presets.ts:252-260), so the 旧形 deny/persona/backgroundMode checks
-    # have no referent HERE — the gate then asserts the 新形 row instead
-    # (`agentPreset == roster presetId`, banned trio ABSENT). ABSENT = legacy.
+    # `backgroundMode` (rc.2 rejects the first two; the third is statically banned in
+    # src/child-presets.ts, by its delegation-key ban comment), so the 旧形
+    # deny/persona/backgroundMode checks have no referent HERE — the gate then asserts the
+    # 新形 row instead (`agentPreset == roster presetId`, banned trio ABSENT). Since
+    # T12b-B1d the default is child-preset; the 旧形 assertions run ONLY on a leg that
+    # names OMO_READ_FACE_SHAPE=legacy.
     local explore_child_preset_id=""
     [[ $FACE_SHAPE_NEW == 1 ]] && explore_child_preset_id="$(cd "$REPO_ROOT" && node --input-type=module -e '
       const r = await import("./patches/omo-dsh/omo-agents/src/roster.ts")
@@ -2632,7 +2674,8 @@ T12NEWEOF
   else
     # T13 ADJUDICATION (Review A MINOR): KEPT — this FACE A branch is reached
     # only when the FACE B marker was absent from THIS boot log (capability
-    # selection, see the FACE A/B block above and :1195-1201); on the pinned
+    # selection, see the FACE A/B selection comment above — cited by content, these line
+    # numbers shift); on the pinned
     # 0.2.x the probe selects FACE B and this leg never runs.
     composition_source="FACE A / 0.1.5 materialized file (file discovery owns the composition)"
     echo "concerto-probe: [$label] $composition_source"
@@ -2793,9 +2836,11 @@ T12NEWEOF
   # start path under the corrected target-row semantics (D-2026-09-13-01,
   # roster maxDepth: $EXPLORE_MAXDEPTH): a depth-1 parent's call PASSES the gate
   # (the atlas(1) → worker(2) re-delegation path), while a depth-2 parent's
-  # further attempt is rejected on BOTH the foreground (ctx.subagents.start →
-  # spawn → startInProcessRun) and continuable (ctx.subagents.startContinuable)
-  # starts with the exact errored tool result "Error: subagent depth 3 exceeds
+  # further attempt is rejected on BOTH start paths — the foreground (ctx.subagents.start →
+  # spawn → startInProcessRun) and the activation start (ctx.subagents.startActivation;
+  # the pre-T12b continuable entry startContinuable was deleted at T12b, and its ABSENCE under
+  # the single child-preset form is pinned by scripts/prove-explore-maxdepth.mjs:249) —
+  # with the exact errored tool result "Error: subagent depth 3 exceeds
   # maxDepth 2"; the tool stays model-visible at the cap; a depth-0 parent
   # passes the same gate (control). A live model session closes the loop in T20.
   # P4.5-T6: same face-derived input as the T12 proof above.

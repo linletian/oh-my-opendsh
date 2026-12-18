@@ -43,7 +43,10 @@ function statusLineReplace(text, oldAlias, newAlias) {
   }
   const hits = []
   for (let i = start; i < end; i++) {
-    if (lines[i].startsWith('🟢 ') && lines[i].includes(oldAlias)) hits.push(i)
+    // The alias sentence may follow the 🟢 implementation line instead of
+    // sharing it. Stay scoped to Current Status so installation instructions
+    // and historical alias references elsewhere are never release mutations.
+    if (lines[i].includes(oldAlias)) hits.push(i)
   }
   if (hits.length !== 1) throw new Error(`expected exactly 1 status line containing ${oldAlias}, found ${hits.length}`)
   lines[hits[0]] = lines[hits[0]].split(oldAlias).join(newAlias)

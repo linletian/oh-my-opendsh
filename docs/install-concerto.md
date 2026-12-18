@@ -1,319 +1,219 @@
-# Installing Concerto Mode
+# Installing the Complete Concerto Product
 
-> How to install the oh-my-opendsh Concerto Mode (协奏模式) MVP on your own DeepSeek Harness.
-> Verified against the current DSH runtime on 2026-09-04 (`concerto_verify` 22/22 PASS,
-> `standingKeyFor` mounted OK) — *that was the 0.1.x era*; on dsh ≥ 0.2 the install face is the
-> declaration row this guide describes (`.agent-presets/` is read by nothing, and
-> `standingKeyFor` is 0.1.x machinery). Full implementation & verification report:
-> [docs/concerto-current-dsh_zh-CN.md](./concerto-current-dsh_zh-CN.md) (Chinese, era-anchored).
-
-## The two pieces
-
-| Piece | Files | Lifetime | Purpose |
-|---|---|---|---|
-| **Persistent preset (core) — dsh ≥ 0.2 (declaration)** | the one declared row `preset-concerto` inside `${DSH_HOME:-$HOME/.dsh}/profiles/web/cordis.patch.yml` (the web profile — the installer pins `web`) | On disk, survives restarts | Day-to-day use: 0.2 does not read `.agent-presets/` — a preset exists only once declared |
-| Dynamic plugin (optional) | `patches/omo-dsh/omo-agents-current/concerto-plugin.host.js` | Process-local, gone on restart | Verification / observability / demo (`concerto_verify`, `concerto_demo`, route enforcement, Hard Blocks injection) |
-
-The base experience needs only the preset: the conductor persona and the explore binding
-(persona + `toolFilter` + `maxDepth:1` + dual route) are all baked into the two YAML files.
-
-> 🚫 **dsh < 0.2 is not supported (ruling D17, 2026-10-06, commit `2323658`).** The installer's
-> former **0.1.x filediscovery face** — writing `agent.cordis.yml` + `preset.yml` into
-> `${DSH_HOME:-$HOME/.dsh}/.agent-presets/concerto/` — was **deleted in P4.5-T13**: the version gate
-> now **refuses dsh < 0.2 by name** (`error: unsupported dsh version '<ver>' — dsh < 0.2 is NOT
-> supported: 0.1.x compatibility was dropped by ruling D17 …`), **before any write**, exit 1. The
-> declaration face is the installer's only face: on 0.2.x the two YAML files are fetched to a temp
-> dir and their content is inlined (re-indented by 8 spaces) into the declared row — nothing is left
-> behind in `.agent-presets/`. Manual 0.1.x steps survive below only as labelled legacy reference.
-
-> 📌 **Scope of this channel (2026-09-14).** Everything below installs the **1+1 preset** — the
-> conductor plus the single `explore` delegation binding — served from the frozen
-> [`patches/omo-dsh/omo-agents-current/`](../patches/omo-dsh/omo-agents-current/) archive
-> (the verbatim v0.2 dynamic-plugin snapshot). The **full 11-agent roster**
-> (conductor `sisyphus` + 10 delegation targets, see the roster route & env override table in
-> the [README](../README.md#roster-routes--env-override-table--名册路由与-env-覆盖表)) lives in the
-> development tree only and ships with a **future release**; whether and when it is pushed down
-> this installer channel is a **Phase 7** release-cadence decision, not a promise of this
-> document. Until then, the install paths here and the development tree's roster are expected to
-> differ, and that difference is recorded rather than papered over.
-
-## Prerequisites
-
-- A DeepSeek Harness with the agent-preset system (the shipped `standard` preset's package set).
-- Credential `DEEPSEEK_API_KEY` configured in DSH credentials (used by both routes).
-- The pi-ai catalog model `deepseek-flash` (adjust `agentOptions` otherwise — see "Adapting").
-- **dsh ≥ 0.2**: `python3` **with the PyYAML module** on PATH (`pip install pyyaml`). On the
-  declaration face the installer renders the row with python3 + PyYAML, guards for it before it
-  creates anything, and stops with `error: PyYAML required for the dsh >= 0.2 install path
-  (pip install pyyaml)` when the module is missing.
-  ~~The dsh 0.1.x face needs neither — unless you set `EXPLORE_PROVIDER` / `EXPLORE_MODEL`, which
-  is the case that already needed `python3`.~~ *(P4.5-T13, ruling D17: there is no 0.1.x face
-  anymore — the installer refuses dsh < 0.2 by name before it checks anything else.)*
-   macOS' built-in python3 ships **without** PyYAML. (Mirrors the `Requirements:` block in the
-  installer's own usage header.)
-
-## Quick install
-
-> ⚠️ **Temporary warning (delete on the v0.2.2 release):** the `v0.2` alias still points at the
-> PRE-cutover release. **Option A** today fetches that tag's installer, which writes into
-> `.agent-presets/` — a directory dsh ≥ 0.2 never reads (a silent zero-preset install), and
-> **Option B**'s prompt pulls the same tag's preset files (stale 0.1.x-era model ids). Until the
-> release moves the alias, use **Option C** — the repo checkout carries the declaration-face
-> installer this page describes. (PR #12 review; the alias content is hard-gated at release.sh
-> step 7b and watched weekly by the compat-probe sentinel.)
-
-> 🧪 **Phase 6.5 activation flip (2026-12-07); DP-1' exact-pin gate (2026-12-10, ARB-4 D1-A).** The compat
-> `tested` row — and now the installer's ONLY supported version — is **0.2.2-rc.2**. DP-1' replaced the old
-> tested-range gate: the installer installs **exactly `0.2.2-rc.2`** and NOTHING else by default; every other
-> version — `0.2.0-rc.1`, `0.2.0-rc.2`, `0.2.1-*`, `0.2.2-rc.1`, the stable `0.2.2`, anything beyond — is
-> **refused BY NAME before any download, directory, or write**, and the refusal prints the upgrade command
-> `npm i -g @deepseek-ai/dsh@0.2.2-rc.2`. Supporting in-range-but-incompatible hosts was the ARB-4 R1-2
-> blocker: on today's single-form child-preset HEAD those hosts cannot run what the old gate let through, and
-> 0.2.0-rc.x installs used to SUCCEED. npm **`next`** and **`latest`** — measured 2026-12-07, raw in
-> `.omo/evidence/p65t12b/flip-fix/` — are **`0.2.2-rc.5`** (`alpha` = `0.2.3-alpha.4`): above the pin, refused
-> by name even under the override. Dist-tag drift is registered weekly by the `check-compat-probes` sentinel.
-> The `v0.2` alias stays frozen (owner ruling F-8). The global dsh **is** `0.2.2-rc.2` since this flip
-> (`npm i -g @deepseek-ai/dsh@0.2.2-rc.2`, verified by `dsh --version`).
-> Isolated `DSH_HOME`, profile, and session store paths are still required for any dual-runtime testing work.
+> Install the single **oh-my-opendsh** product on DeepSeek Harness. English primary; 中文：[安装协奏完整产品](./install-concerto_zh-CN.md).
 >
-> **Version gate (DP-1').** The checkout installer carries `NEW_SHAPE_PIN_EXACT="0.2.2-rc.2"` (the support
-> pin; it moves only together with the compat `tested` row) and `TESTED_MAX="0.2.2-rc.2"` — the latter's
-> former tested-upper-bound gate role is RETIRED, it now serves as the **ceiling of the dev override**.
-> The truth table, pinned by T33 (`tests/omo-agents/installer-declaration-face.test.ts`) and mirrored by
-> c41/c41.1 (`scripts/verify-concerto-static.mjs`):
-> - `0.2.2-rc.2` (exact string match, banner-tolerant) → installs the child-preset shape, **silently**.
-> - any other version, no override → **refused by name** (version + supported pin + upgrade command), zero writes.
-> - `OMO_ALLOW_UNTESTED_DSH=1` + a version **at/below `TESTED_MAX`** → installs the child-preset shape with a
->   **loud WARNING** (development experiment; the combination is covered by NO compat `tested` row and the
->   support declaration stays `0.2.2-rc.2` only). The old 界内/越界 distinction is retired — the override is
->   ONE dev arm with ONE ceiling question.
-> - `OMO_ALLOW_UNTESTED_DSH=1` + a version **above `TESTED_MAX`** → **refused by name** — the ceiling is
->   absolute; even the override never carries a version past `0.2.2-rc.2`.
-> - `dsh < 0.2` / unreadable version → the lower gate's job, unchanged (see below).
-> There is no **legacy** shape any more: the legacy form was proven broken on the rc.2 family (T4-B2b) and
-> was deleted at T12b, so child-preset is the only form the installer renders — the override never picks a
-> shape other than it.
+> **Product entry:** the complete 11-preset/four-plugin installation is selected by `OMO_INSTALL_ARTIFACT`. A bare installer invocation is not the documented complete-product path. Daily configuration, usage, and troubleshooting live in the [User Guide & FAQ](./user-guide.md) ([中文](./user-guide_zh-CN.md)).
 
-All three options run the same `scripts/install-concerto.sh`, and the script branches on your dsh
-version (`dsh --version`) before it installs anything: **exactly dsh `0.2.2-rc.2`** gets the preset
-rendered as a single **declaration row** in `${DSH_HOME:-$HOME/.dsh}/profiles/web/cordis.patch.yml`;
-every other version is refused by name (DP-1' above).
-~~**dsh 0.1.x** installs the two YAML files into `.agent-presets/concerto/` the classic way.~~
-**dsh < 0.2 is REFUSED by name** — `error: unsupported dsh version '<ver>' — dsh < 0.2 is NOT
-supported: 0.1.x compatibility was dropped by ruling D17 …`, exit 1, nothing written
-*(P4.5-T13; the classic 0.1.x face was deleted, it is not an install path anymore)*. If the version
-cannot be detected (dsh not on PATH, or `dsh --version` output without a MAJOR.MINOR), the installer
-stops with a loud error and tells you to install dsh first — it never guesses. On the 0.2 face it
-also does **not** create `profiles/web/package.json` — dsh writes that itself on first boot.
+## 1. Supported target and prerequisites
 
-> 🚫 **The one shape the installer refuses outright (dsh ≥ 0.2).** If your `cordis.patch.yml` already
-> carries a `- id: preset-concerto` row **nested inside the `config:` list of a group row**, the installer
-> stops with a loud `error: … nested INSIDE the config: list …` and exits non-zero. "Group row" means what
-> dsh means by it — `group: true`, `name: cordis:group` **or** `name: @deepseek-ai/cordis-plugin-group`,
-> the same union dsh's own profile preflight applies (dsh-app-boot/lib/index.js:2100), and the installer
-> never asks for less than that. The two `name:` spellings are the ones that mount their `config:` list on
-> their own, so a nested preset row goes live even with no `group:` key at all.
-> The installer cannot replace that nested row without rewriting your own group structure, and installing
-> beside it would leave two presets with `config.id: concerto` — which makes the harness throw
-> `Duplicate agent preset: concerto` on the next boot. Nothing is written when it refuses: not one byte of
-> the patch file, not even a `.bak`. **Fix it by hand**: delete that nested row, then re-run the installer.
-> (A nested preset row that is `disabled: true` is *not* a problem and installs fine — a disabled row is
-> never registered, so it can never duplicate — **unless that same row also carries a truthy `group:`**: the
-> Loader's disabled test short-circuits on `options.group` (cordis-plugin-loader/lib/index.js:335), so a row
-> that declares itself a group **ignores its own `disabled`** and still mounts, and that row is refused like
-> any other nested declaration. A plugin row that merely has `id: preset-concerto` inside
-> its own `config:` block is that plugin's own config id, not a preset declaration, and is left alone too.)
-
-**Option A (fastest) — one line** (script pinned to the v0.2 tag; pi-ai route enabled by default):
+The only supported default runtime is **dsh exactly `0.2.2-rc.2`**. Install and verify it explicitly:
 
 ```bash
-curl -fsSL https://linletian.github.io/oh-my-opendsh/install | sh
+npm install --global @deepseek-ai/dsh@0.2.2-rc.2 \
+  --before=2026-11-12T17:10:58.765Z
+dsh --version
 ```
 
-(fallback direct link: `https://raw.githubusercontent.com/linletian/oh-my-opendsh/v0.2/scripts/install-concerto.sh`)
+Do not substitute `latest`, another rc/stable, an old 0.1.x runtime, or a version with an extra suffix. The `--before` cutoff was verified with this pin and moves only with a newly verified pin.
 
-Optional env vars (prefix the pipe): `NO_PIAI=1` (skip the pi-ai settings section),
-`EXPLORE_PROVIDER`/`EXPLORE_MODEL` (override the explore second route). `CONCERTO_TAG` and
-`DSH_HOME` keep the same meaning on the (single, declarative) install face:
+| Dependency | Installer requirement | How it is used |
+|---|---|---|
+| Node | `>=24.0.0` | Product runtime; never installed by this installer |
+| pnpm | `>=9.0.0` | Presence/version probe only: `pnpm --version` |
+| curl | `>=7.66.0` | Declared bootstrap/download auxiliary dependency and version probe |
+| python3 | `>=3.9.0` | Manifest, closure, and profile-verification core |
+| PyYAML | `>=6.0.0`, importable by that python3 | YAML parsing; check with `import yaml` |
+| POSIX tools | `mktemp`, `sed`, `cut`, normal file/link utilities | Staging, output parsing, and filesystem operations |
+
+Inspect the actual probes without printing credentials:
 
 ```bash
-curl -fsSL https://linletian.github.io/oh-my-opendsh/install | NO_PIAI=1 EXPLORE_MODEL=my-model sh
+node --version
+pnpm --version
+curl --version
+python3 -c 'import sys, yaml; print(sys.version.split()[0], yaml.__version__)'
 ```
 
-Then restart the harness, make sure the `DEEPSEEK_API_KEY` credential is configured, and pick
-Concerto Mode in a new session. (Manual equivalent steps for no-network machines are in the
-details at the bottom.)
+Prepare provider credentials/endpoints for the routes you will use. A typical DeepSeek deployment needs `DEEPSEEK_API_KEY`; never echo its value. Linux x86_64 has the existing baseline. macOS remains a support target whose corresponding final acceptance is a release prerequisite; Windows/WSL are unsupported (D9/D33).
 
-**Option B (most native) — send this prompt to any DSH session and let DSH install itself**:
+The artifact already carries production `node_modules`, the frozen `zod`/`undici` content, vendor links, plugin runtime files, licenses/notices, and acceptance tools. Installation **must not** run npm/pnpm install/update, supplement missing product dependencies from a registry, accept an `.ignored` dependency tree, or implicitly run `pip install` (D35). Install missing host prerequisites yourself, then rerun.
 
-```
-Install the oh-my-opendsh Concerto Mode on this machine (pinned to tag v0.2):
-1) Run `dsh --version` first. If its output carries no MAJOR.MINOR, stop and report — do not guess the version.
-   - dsh < 0.2: STOP and report that dsh < 0.2 is not supported (ruling D17, dropped 2026-10-06) —
-     do NOT create .agent-presets/concerto/ and do NOT download preset files there; that face was
-     deleted and the official installer refuses these versions by name.
-   - dsh >= 0.2: 0.2 does not read .agent-presets/ — download the same two files to a temp dir instead, then
-     append exactly ONE `- insert:` block declaring `- id: preset-concerto` (name: '@deepseek-ai/dsh-agent-preset';
-     config: id concerto, name/description from preset.yml, plugins: the agent.cordis.yml content re-indented by
-     8 spaces) to ${DSH_HOME:-~/.dsh}/profiles/web/cordis.patch.yml. Back that file up first as
-     cordis.patch.yml.bak.<timestamp>. Only add/replace the preset-concerto row — never delete or rewrite the
-     other rows, they are the user's own.
-   If any download fails, stop and report the error — do not invent content.
-2) If ${DSH_HOME:-~/.dsh}/settings.yaml has no llm-pi-ai section yet, append
-   providers.deepseek.apiKeyEnv=DEEPSEEK_API_KEY; do not touch the rest of the file.
-3) Check whether the DEEPSEEK_API_KEY credential is configured (key name only — never print the value); warn me clearly if it is missing.
-4) When done, report: how to select the mode after a restart, and the 30-second self-check steps. Do not modify any other file.
+## 2. Acquire and verify one immutable candidate
+
+A valid release supplies three assets from the **same version and candidate**:
+
+```text
+oh-my-opendsh-<version>-<candidate-short-sha>.tar.gz
+oh-my-opendsh-<version>-<candidate-short-sha>.tar.gz.manifest.json
+<the real companion SHA-256 asset name on that Release>
 ```
 
-**Option C (repeatable / configurable) — the repo script** (idempotent; the same script as
-Option A, run locally with custom parameters):
+Use the real names on the Release page; do not rename bytes to fit an example. The immutable raw `vX.Y.Z` tag supplies the bootstrap installer only. The product payload is the corresponding candidate-keyed GitHub Release asset (D34). Moving `vX.Y` and Pages aliases are updated only after that immutable candidate passes real installation; this guide does not claim a Phase 7 Release is already published.
+
+Example download shape, after replacing every placeholder with real release values:
 
 ```bash
-git clone https://github.com/linletian/oh-my-opendsh.git
-sh oh-my-opendsh/scripts/install-concerto.sh
-NO_PIAI=1 EXPLORE_MODEL=my-model sh oh-my-opendsh/scripts/install-concerto.sh   # custom second route
+VERSION='<X.Y.Z>'
+CANDIDATE='<candidate-short-sha>'
+ARTIFACT="oh-my-opendsh-${VERSION}-${CANDIDATE}.tar.gz"
+SHA256_ASSET='<real companion SHA-256 asset name>'
+RELEASE_BASE="https://github.com/linletian/oh-my-opendsh/releases/download/v${VERSION}"
+
+curl -fLO "$RELEASE_BASE/$ARTIFACT"
+curl -fLO "$RELEASE_BASE/$ARTIFACT.manifest.json"
+curl -fLO "$RELEASE_BASE/$SHA256_ASSET"
+curl -fsSL "https://raw.githubusercontent.com/linletian/oh-my-opendsh/v${VERSION}/scripts/install-concerto.sh" \
+  -o install-concerto.sh
 ```
 
-### What these options actually change (plain words)
-
-Three facts first:
-
-1. Concerto Mode has two players: the **conductor** (your session's default model) and the
-   retrieval helper **explore** (its own separate model route).
-2. The default install already gives explore its route: the pi-ai `deepseek` provider +
-   `deepseek-flash` (fast, cheap).
-3. Every option only changes "who does the work" on the explore side. The conductor, the
-   read-only restrictions, and the no-nested-delegation cap are untouched.
-
-| Option | Plain explanation |
-|---|---|
-| nothing (default) | explore rides the pi-ai route + v4-flash. Fast and cheap; the logs show conductor and explore on two different providers (matches the original design). |
-| `EXPLORE_MODEL=xxx` | Swaps the **model** explore uses. This is the knob that really changes answers: a stronger model (e.g. v4-pro) → deeper, slower, pricier retrieval; a smaller one → faster, cheaper, possibly shallower. |
-| `EXPLORE_PROVIDER=xxx` | Swaps explore's **route identity**. Mostly needed only without pi-ai; for the same model, answers barely change — only the config surface and the logged route pair differ. |
-| `NO_PIAI=1` | Tells the installer "**don't touch my settings.yaml**". ⚠️ Broken on its own: the preset still points explore at the pi-ai route, which is not activated → every delegation errors out. Pair it with `EXPLORE_PROVIDER` (and ideally `EXPLORE_MODEL`). |
-
-How to confirm what actually took effect? Delegate once, then read the child session log (the filename carries the session-format generation — `session.vN.jsonl[.zstd]`, `v3` today; older sessions keep the bare `session.jsonl[.zstd]`):
+On Linux, for a conventional companion whose first field is the 64-character hash:
 
 ```bash
-unzstd -c ~/.dsh/sessions/<workspace-dir>/<child-session-id>/session.v3.jsonl.zstd | grep request/context
-# {"provider":"deepseek","model":"deepseek-flash"}                ← default (pi-ai)
-# {"provider":"deepseek-official","model":"deepseek-flash"}       ← same-provider fallback
+read -r EXPECTED_SHA256 _ < "$SHA256_ASSET"
+printf '%s  %s\n' "$EXPECTED_SHA256" "$ARTIFACT" | sha256sum -c -
 ```
 
-Three common combinations (plain-words annotations):
+On macOS, use `shasum -a 256 "$ARTIFACT"` and compare the companion character for character. A companion check is an additional download check; the installer separately compares the actual artifact with the manifest's `artifactSha256` and validates the inner tar and every shipped file.
+
+## 3. Invoke the complete-product entry
+
+Keep the tarball and manifest together and use absolute paths:
 
 ```bash
-# Default: pi-ai route + v4-flash, least to think about
-curl -fsSL https://linletian.github.io/oh-my-opendsh/install | sh
-
-# No pi-ai: official deepseek route + the same model — answers barely differ from the default
-curl -fsSL https://linletian.github.io/oh-my-opendsh/install | NO_PIAI=1 EXPLORE_PROVIDER=deepseek-official EXPLORE_MODEL=deepseek-flash sh
-
-# Cheaper/faster: give explore a smaller model
-curl -fsSL https://linletian.github.io/oh-my-opendsh/install | EXPLORE_MODEL=<smaller-faster-model> sh
+export DSH_HOME="${DSH_HOME:-$HOME/.dsh}"
+export OMO_INSTALL_ROOT="${OMO_INSTALL_ROOT:-$HOME/.omo/opendsh}"
+export OMO_INSTALL_ARTIFACT="$PWD/$ARTIFACT"
+export OMO_INSTALL_MANIFEST="$PWD/$ARTIFACT.manifest.json"
+bash "$PWD/install-concerto.sh"
 ```
 
-<details><summary>Manual 3-step (LEGACY reference — dsh 0.1.x, UNSUPPORTED since ruling D17, 2026-10-06)</summary>
+`OMO_INSTALL_ARTIFACT` accepts a readable built `.tar.gz`, **not** a directory, checkout, `patches/` tree, or plugin source directory. `OMO_INSTALL_MANIFEST` defaults to `<artifact>.manifest.json` and normally need not be set separately.
 
-> ⚠️ **This whole block is historical reference for machines still holding a pre-cutover 0.1.x
-> install.** dsh 0.1.x is **not a supported target** (ruling D17): the installer refuses it by name
-> and there is no supported way to install Concerto Mode on it. These steps mirror the **0.1.x
-> filediscovery** face the installer used to have; on dsh ≥ 0.2 nothing inside `.agent-presets/` is
-> ever read — a preset must be *declared*: run Option A/C instead, the installer
-> edits `profiles/web/cordis.patch.yml` for you (idempotent, touches only the `preset-concerto` row,
-> backs the file up first).
+The install root must be a dedicated canonical absolute path outside `DSH_HOME`, the source checkout, and the caller's current directory. Relative paths and paths carrying `..` are refused. The resulting layout is:
 
-1. **Copy the preset** (from a clone, or copy the two files from any machine that has them):
+```text
+$OMO_INSTALL_ROOT/releases/<version>-<candidate-short-sha>/   # immutable product root
+$OMO_INSTALL_ROOT/releases/current                            # atomic text pointer to that release
+$OMO_INSTALL_ROOT/.staging/                                   # temporary verification area
+```
 
-   ```bash
-   git clone https://github.com/linletian/oh-my-opendsh.git
-   mkdir -p ~/.dsh/.agent-presets/concerto
-   cp oh-my-opendsh/patches/omo-dsh/omo-agents-current/preset/agent.cordis.yml ~/.dsh/.agent-presets/concerto/
-   cp oh-my-opendsh/patches/omo-dsh/omo-agents-current/preset/preset.yml ~/.dsh/.agent-presets/concerto/
-   ```
+`releases/current` is a pointer file, not a second product installation. Do not run a package manager inside a release; a dependency change requires a newly prepared, built, and verified candidate.
 
-   (`~/.dsh` = `${DSH_HOME:-$HOME/.dsh}`; the roster reports each preset's real path.)
+## 4. What is checked before profile/release promotion
 
-2. **Activate the pi-ai route** (explore's independent model route) — append to
-   `~/.dsh/settings.yaml`:
+The installer fails closed. Before creating its staging area it checks:
 
-   ```yaml
-   llm-pi-ai:
-     providers:
-       deepseek:
-         apiKeyEnv: DEEPSEEK_API_KEY
-   ```
+1. the exact dsh pin and the absolute dev-override ceiling;
+2. Node/pnpm/curl/python3/PyYAML floors and required POSIX tools;
+3. artifact and manifest existence as regular files;
+4. the canonical install-root boundary; and
+5. the web profile's bundle declaration. Only the built-in `@deepseek-ai/dsh-base` + `@deepseek-ai/dsh-web-app` template pair is supported; other combinations are refused by name before this run writes profile content.
 
-   and make sure `DEEPSEEK_API_KEY` is present in DSH credentials.
+It then unpacks only into staging and verifies:
 
-3. **Restart the harness**, open a new session, and pick **协奏模式 (Concerto Mode)** from the
-   preset selector (it appears beside standard/minimal/code/cordis).
+- required manifest fields, a 40-hex source commit, candidate-short-SHA naming, and the pinned vendor-gate hash;
+- artifact SHA-256, inner-tar SHA-256, safe tar members, and exactly one expected top-level directory;
+- bidirectional file inventory, per-file SHA-256/type/mode, manifest counts, and symlink targets;
+- materialized third-party package names/versions/content hashes;
+- all product-relative vendor links; and
+- `exports["."]` for `omo-agents`, `omo-hooks`, `omo-commands`, and `omo-team`.
 
-</details>
+A missing, extra, modified, unsafe, or broken entry is a named failure. Verification failure removes this run's staging output and never promotes a partial release or writes a partial profile. If the versioned release already exists, re-entry re-verifies its installed bytes against the manifest; drift is refused rather than overwritten.
 
-## 30-second verification
+## 5. Managed profile changes and migration
 
-- Ask "what is your role?" → the agent should describe itself as a conductor (orchestrator).
-- Ask "which delegation tools do you have?" → only `call_omo_explore` (the generic
-  `subagent`/`subagent_fork` rows were removed in the P-19 hardening).
-- Give it a retrieval task ("what does this repo's README say?") → the conductor calls
-  `call_omo_explore`, the child reads and reports back, the conductor summarizes. The child
-  has no `write`/`edit` and cannot delegate.
+After verification, the installer maintains only the product-owned faces in `$DSH_HOME/profiles/web/`:
 
-The install aims at one result on the one supported runtime: on dsh ≥ 0.2 the preset is a declared
-row of `profiles/web/cordis.patch.yml` — there is no second install face (the 0.1.x filediscovery
-face was deleted at P4.5-T13; dsh < 0.2 is refused by name, ruling D17). The 0.2 face has been
-verified once on a real machine — a real fresh install in a sandbox plus a real harness start on
-**dsh 0.2.x** — and there the preset came back in the roster (one of 5 entries), its row carried
-no `broken` marker, and a session was created with that preset. That run did **not** exercise the
-runtime behaviour the three checks above describe — including the delegation check: the sandbox had
-no real credentials. Those checks are yours to run.
+- `package.json`: four `@oh-my-opendsh/omo-*` dependencies with `link:` values into the selected release;
+- `node_modules/@oh-my-opendsh/`: four corresponding product symlinks, created directly rather than by a package manager; and
+- `cordis.patch.yml`: one section bounded by `# ── BEGIN oh-my-opendsh MANAGED SECTION` and `# ── END oh-my-opendsh MANAGED SECTION ──`.
 
-The full 9-step manual verification is in
-[docs/concerto-current-dsh_zh-CN.md §10](./concerto-current-dsh_zh-CN.md).
+The MANAGED SECTION is rendered from the artifact's own composition. It carries the four-plugin composition, LSP MCP wiring with its cwd pinned to the product root, the selected Web provider override, and isolation of the native experimental Team face. Do not hand-edit inside the managed anchors. User-owned rows outside them are preserved with minimal text edits; an unowned conflicting dependency, link, or unrepresentable profile shape is refused rather than overwritten.
 
-## Adapting to your environment
+When upgrading a historical 1+1 installation, the installer removes only the old static/overlay byte shapes it can prove it owns. Similar-looking user rows are retained and reported. The dynamic `omo-agents` composition must be the single complete-product owner; duplicate static/dynamic owners are not a supported result.
 
-- **dsh ≥ 0.2**: the live preset lives in `profiles/web/cordis.patch.yml` — change the explore route
-  by editing the `agentOptions` of the `preset-concerto` row there, or just re-run the installer with
-  `EXPLORE_MODEL=…` (idempotent: it replaces only that row and backs the file up first).
-- **No pi-ai**: edit the `tool-subagent-explore` row's `agentOptions` in the preset to your
-  second route, e.g. `provider: deepseek-official`, `model: <your smaller model>` (AC-5 only
-  requires the two route pairs to differ).
-- **Different pi-ai catalog**: adjust `agentOptions.model` accordingly.
-- **Different credential variable**: change `apiKeyEnv` in the settings section.
+Four `dsh.bundle` “plain dependency, not a profile layer” warnings are registered output at this pin. Do not add bundle metadata merely to silence them.
 
-## Optional: the dynamic plugin
+## 6. Backups, idempotence, and failure recovery
 
-In **your own session**, `cordis_define` + `cordis_run` the archived
-`concerto-plugin.host.js` (see [its README](../patches/omo-dsh/omo-agents-current/README.md))
-to get `concerto_verify` (22 assertions), `concerto_demo` (real delegation chain + negative
-probes), route enforcement/observability and Hard Blocks injection. The plugin is
-session-owned and process-local — other users need nothing from it.
+Before replacing an existing profile file, the installer prints a timestamped `.bak.<14-digit timestamp>` path and preserves the first original as `.bak.first`. It retains the newest three installer timestamped backups per profile file and never treats a user's unrelated backup name as its own. Backups may contain sensitive configuration: restrict access and redact before sharing.
 
-## Uninstall
+Reinstalling the same verified artifact is idempotent: the existing release is re-verified, current links/faces are reconciled, and the managed section is replaced in place. Upgrades use the same controlled path with a new verified candidate.
 
-- **LEGACY dsh 0.1.x installs (pre-cutover; unsupported since ruling D17 — the installer no longer
-  installs there, it refuses < 0.2 by name)**: delete `${DSH_HOME:-$HOME/.dsh}/.agent-presets/concerto/`
-  to clean up what a pre-cutover installer left behind — the preset leaves the roster on that runtime.
-- **dsh ≥ 0.2 (declaration)**: ⚠️ do **not** `rm -rf` `${DSH_HOME:-$HOME/.dsh}/profiles/web/cordis.patch.yml`
-  — that file carries your own rows too. Either hand-edit it and remove ONLY the `- insert:` block whose
-  row is `- id: preset-concerto`, or restore the newest **installer** backup:
-  `cp "$(ls -t "${DSH_HOME:-$HOME/.dsh}"/profiles/web/cordis.patch.yml.bak.[0-9]* 2>/dev/null | head -n 1)" "${DSH_HOME:-$HOME/.dsh}/profiles/web/cordis.patch.yml"`
-  — the glob is timestamp-shaped (`.bak.` followed by a digit) **on purpose**: plain `.bak.*` would also
-  match archives *you* named, like `cordis.patch.yml.bak.mine`, and `ls -t` would hand one of those
-  back instead of the backup the installer actually wrote (the installer's own prune never eats those,
-  so they can sit there for years and be the newest file in the directory).
-  — but **only when a backup actually exists**: the installer backs the patch file up only if that
-  file was already there, so a machine you installed on once has backups and a first-time install
-  leaves none. With no backup the glob expands to nothing and the command becomes `cp "" …`, which
-  prints a stat error about the empty path. It does not damage the file — it just reads like a
-  broken install — so on a first install, hand-edit the file and delete the `- insert:` block that
-  carries `- id: preset-concerto`.
-  The state before the installer's **first-ever** rewrite is additionally kept as
-  `cordis.patch.yml.bak.first` — written once, never overwritten, and outside the retention shape
-  (the prune only matches `.bak.<14 digits>`), so the pre-install original survives no matter how
-  many reinstalls follow (PR #12 round 2: with only the newest-3 retention, repeated real-change
-  reinstalls evicted it).
-- Optionally remove the `llm-pi-ai` section from `settings.yaml`.
-- The dynamic plugin disappears with its session (or `cordis_stop` / `cordis_undefine`).
+A normal apply failure uses the installer's reverse-order recovery and exits **1** after reporting what was restored or revoked. If rollback itself cannot restore every named path, the installer exits **2**, says the rollback is **INCOMPLETE**, and deliberately preserves the release/scene for manual repair. Never describe `rc=2` as byte-for-byte recovery. Preserve the output, restore each named path from the matching `.bak.first` or timestamped backup, inspect all profile references, and only then consider removing the retained release/current.
+
+The test-only `OMO_T7_FAIL_AT` and `OMO_T7_FAIL_ROLLBACK` controls exist for failure-matrix tests. Never use them in production.
+
+### When the profile refuses a nested group row
+
+If a `group:` row is **nested inside the `config:` list of a group row**, the Loader refuses the
+composition: it prints `Duplicate agent preset: concerto` and **exits non-zero** before it touches
+the profile, so a failed run of that shape leaves **not even a `.bak`** file behind. The three legal
+group spellings are the short form `group: cordis:group`, the plugin-group form
+`@deepseek-ai/cordis-plugin-group`, and a bare group id under `groups:`. Two other shapes look
+scary but are ordinary plugin rows and never trigger the refusal: a row carrying `disabled: true`,
+and a row that ships with its **own config id**. The fix is mechanical — **delete that nested row**.
+The managed section writes group rows at the top level of the plugin list and never inside another
+row's `config:` list, so the repaired file is produced by rerunning the installer, not by hand.
+
+## 7. Successful output, first start, and health
+
+Success output names the product root, `releases/current`, the two profile files, startup, routes, health/acceptance pointers, and undo guidance. Treat it as a map to the next checks, not as proof of a healthy model workflow; `exit 0` alone is insufficient.
+
+Start with the same intended `HOME`, `DSH_HOME`, route environment, and web profile:
+
+```bash
+dsh --profile web
+```
+
+Open the full authenticated Web URL, create a session, and select **`concerto`**. Ten internal `OMO <Seat>` entries may also be visible under D32's transitional presentation; they are not separate products. Ask for a read-only `explore` delegation and verify the actual child route and `read` result.
+
+`releases/current` is a text pointer, so resolve it before constructing the doctor path. The installed-artifact entry is `acceptance/doctor-lite.mjs`; the source-checkout entry is `scripts/doctor-lite.mjs`. These two entries have the same SHA-256 in the batch-4-tested candidate. Both accept `--cordis <path>` and `--json`, with `-h`/`--help` for usage; doctor-lite has **no `--profile` option**. Select a profile by passing its patch through `--cordis`:
+
+```bash
+CUR=$(cat "$OMO_INSTALL_ROOT/releases/current")
+node "$OMO_INSTALL_ROOT/releases/$CUR/acceptance/doctor-lite.mjs" \
+  --cordis "$DSH_HOME/profiles/web/cordis.patch.yml" --json
+# Source-checkout equivalent:
+node scripts/doctor-lite.mjs \
+  --cordis "$DSH_HOME/profiles/web/cordis.patch.yml" --json
+```
+
+Within the installed-artifact closure, `subagent-config` is expected to SKIP (`validator imports impossible`) because the source `patches/` tree is not shipped; this is expected behavior, not a missing product capability. The source-checkout entry can perform that source-tree validation.
+
+Confirm all 11 presets are free of `broken`; `[omo-agents]`, `[omo-hooks]`, `[omo-commands]`, `[omo-team]`, and `[lsp-mcp]` start; 14 hooks, six command faces, and 19 skills are present; required providers/models are registered and callable. Use the [full-running checklist](./user-guide.md) and [Manual Testing](./manual-testing.md), not a single boot marker.
+
+## 8. Routes, telemetry, and production boundaries
+
+Every seat has an `OMO_<SEAT>_PROVIDER` / `OMO_<SEAT>_MODEL` pair, listed in [User Guide §2](./user-guide.md). Set them in the environment launching DSH and restart. `sisyphus` and `explore` must have different complete provider+model pairs (AC-5), and `multimodal-looker` must remain image-capable. D28 keeps bounded same-route host retry; there is no automatic cross-seat/provider fallback.
+
+`L2_SEAT_ROUTE_OVERRIDE`, `OMO_TEST_SEAT_ROUTE_OVERRIDE`, and `OMO_TEST_MOCKROLE*` are test-only, not installation recommendations. `OMO_ALLOW_UNTESTED_DSH=1` is a capped development experiment, never a production repair, and never crosses the tested ceiling.
+
+The installer adds no telemetry SDK, reporting call, managed default-disable, or URL preflight (D31). The host defaults to `FEEDBACK_ONLY` and `https://dsh-otel-collector.deepseeksvc.com/v1/logs`: ordinary activity is not continuously uploaded, but explicit feedback without your own URL may send the preceding history prefix and context to that production collector. Hard-disable with either `DSH_TELEMETRY_MODE=DISABLED` or any non-empty `DSH_TELEMETRY_DISABLED` (including `0`/`false`). Deliberate opt-in requires both your own `DSH_TELEMETRY_OTLP_URL` and `DSH_TELEMETRY_MODE=FEEDBACK_ONLY`; authorized prefixes may be sent in periodic flushes or bounded shutdown drains. Dynamic destinations, body/redaction, flush/shutdown continuation, and zero upload after either hard disable remain T15 final-live items, not installation claims.
+
+## 9. Upgrade, uninstall, LKG recovery, and channel rollback
+
+- **Upgrade:** stop DSH; download and verify the new exact artifact; rerun with the same intended `HOME`, `DSH_HOME`, profile, and `OMO_INSTALL_ROOT`; inspect backups, pointer, links, managed rows, and a real boot.
+- **Uninstall:** there is no separate declared uninstall command. Stop DSH and copy current user configuration first. Using the printed undo paths, restore the matching two profile backups or manually remove only the product MANAGED SECTION, four `link:` rows, and four product symlinks. After confirming no remaining profile reference, remove the selected version directory and `releases/current`. Never delete the whole patch, profile, or credentials. Merge later user edits instead of blindly overwriting them with an old backup.
+
+Restoring the patch face can only ever select an **installer backup**: the pattern names the 14-digit timestamp the installer printed, never a bare wildcard.
+
+```sh
+cp "$(ls -1t "$DSH_HOME/profiles/<profile>/cordis.patch.yml.bak.[0-9]*" | head -n 1)" \
+   "$DSH_HOME/profiles/<profile>/cordis.patch.yml"
+```
+
+Both sides of the copy are quoted because `DSH_HOME` may itself contain a space, while the glob metacharacters stay outside the quotes so the pattern still expands. Never restore from a `.bak` file the installer did not print, and prefer the newest installer backup over any older hand-made copy.
+- **Recover an upgraded local installation:** rerun with the exact LKG artifact/manifest or restore verified matching backups, then verify pointer, four links/exports, user rows, and real behavior. A pointer change alone is not recovery.
+- **Roll back the publication channel:** maintainers keep/restore moving `vX.Y` and Pages at LKG only after following the [release process](./release-process.md). Never rewrite an immutable `vX.Y.Z` tag or its assets. Channel rollback does not repair an already-upgraded local profile; perform local recovery separately.
+
+If an explicitly chosen historical LKG is 1+1, record its reduced capabilities and ensure exactly one static/dynamic owner remains. Do not present that downgrade as the complete product.
+
+## 10. Dry-run, network, offline, and local-source boundaries
+
+- `install-concerto.sh` has **no installer `--dry-run` mode**. Its real artifact path performs verification and managed writes as described above.
+- Downloading a published Release and its bootstrap installer requires network access. Once the exact tarball/manifest are local, the artifact installer does not download product files or need a checkout; curl remains a declared preflight dependency. This is not permission to delete the hash/manifest checks.
+- Candidate preparation is maintainer work, not an end-user install path. T6's `node scripts/build-release-artifact.mjs --prepare-release X.Y.Z --dry-run` requires a git checkout/executable, writes nothing, and reports the pre-freeze parent plus a placeholder candidate name. It does not create a final commit/hash, run installation acceptance, publish, or prove remote assets exist. Real prepare requires a clean tracked tree and the same-source materialized pnpm store; missing store contents are not silently repaired by the installer.
+- **`OMO_INSTALL_FROM_LOCAL` has different meanings on the two faces.** On the **complete-product artifact face** it is not a checkout/source selector: at most it is a redundant compatibility spelling beside a valid `OMO_INSTALL_ARTIFACT`, and it never turns a checkout into the product payload; use the artifact variable alone. On the **historical 1+1 declaration face**, the old development-only behavior still exists: `OMO_INSTALL_FROM_LOCAL=1` makes `stage_sources` copy `agent.cordis.yml` and `preset.yml` from `patches/omo-dsh/omo-agents-current/preset/` inside the current checkout instead of downloading them (installer source lines 27–35 and `stage_sources`, lines 2787–2802). That arm requires a checkout, cannot work through the curl one-liner, is only historical upgrade/test input, and must not be used to install or supplement the complete product artifact.
+
+For command-by-command quickstart evidence and symptom→cause→recovery steps, continue to the [User Guide & FAQ](./user-guide.md). Release evidence and the distinction between dry-run and publication are defined in the [release process](./release-process.md).

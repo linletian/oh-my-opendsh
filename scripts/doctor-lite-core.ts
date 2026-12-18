@@ -55,6 +55,180 @@ export const LLM_ADAPTER_ROWS = [
 export const EXPECTED_INSERT_ROW_IDS = ['omo-agents', 'omo-hooks', 'omo-commands', 'omo-team', 'omo-lsp'] as const
 
 /**
+ * P7-T5 第三段 (RULING=B′) — THE ONE NON-INSERT ROW THE ROOT OVERLAY CARRIES.
+ *
+ * WHAT IT IS: an id-targeted `config` override of the `web` row that dsh-base
+ * inserts (`@deepseek-ai/dsh-base/cordis.patch.yml:484-487` ships
+ * `fetchProvider: http`). Pinning `fetchProvider: pinned-http` here is what makes
+ * plan §5.4's "默认关闭 rebinding" true for the DEFAULT: dsh-web selects a provider
+ * per call from `config.fetchProvider.get() ?? DSH_WEB_FETCH_PROVIDER`
+ * (`dsh-web/lib/index.js:243-249`), so registering our provider is not enough — the
+ * composition has to name it.
+ *
+ * WHY AN OVERRIDE ROW AND NOT AN INSERT ROW (measured, not assumed —
+ * `.omo/evidence/p7t5/b2/probes/REPORT.md` §2, dumps in `probes/`): on rc.2 a plain
+ * id-targeted row in a `--patch` overlay DOES apply to a row that already exists in
+ * a bundle layer (`fetchProvider: pinned-http` appeared in `--dump-config`, stderr
+ * empty), while the `insert:` form leaves **two** `- id: web` rows coexisting (lines
+ * 368 and 1290 of that dump). So the override form is required, and an insert-form
+ * `web` row must never appear. This also narrows P-8's scope, which had been stated
+ * as a blanket rule (see docs/mvp-pitfalls.md P-8.1, corrected in the same batch):
+ * a plain row is skipped when its target is missing (the always-empty profile root,
+ * or mounting a NEW plugin), not in general.
+ *
+ * VERSION-SENSITIVE BY NATURE: this expectation presumes (a) the base `web` row
+ * exists and (b) rc.2's whole-`config`-replacement patch semantics. A dsh bump must
+ * re-run the override/drift probe; a missing target or a drifted config has to fail
+ * a named gate red rather than skip silently. That is why the shape below is
+ * compared EXACTLY (id, name, and both config keys with their values), not loosely.
+ */
+export const EXPECTED_WEB_OVERRIDE_ROW = {
+  id: 'web',
+  name: '@deepseek-ai/dsh-web',
+  config: { searchProvider: 'deepseek-search-api', fetchProvider: 'pinned-http' },
+} as const
+
+/**
+ * The fetch-provider id the override pins. Kept as a separate constant so the
+ * expectation can be compared against the plugin's own
+ * `PINNED_FETCH_PROVIDER_ID` by a unit leg (tests/omo-hooks/
+ * webfetch-pinned-http-provider.test.ts) without making this script import the
+ * plugin — an import would drag the plugin's undici dependency into every doctor run.
+ */
+export const EXPECTED_WEB_FETCH_PROVIDER_ID = EXPECTED_WEB_OVERRIDE_ROW.config.fetchProvider
+
+/**
+ * Recognizes the ONE recognized non-insert row (P7-T5). Strict on all three faces:
+ * id, `name`, and the complete `config` object (same keys, same values). Anything
+ * looser would let a drifted config — e.g. `fetchProvider` back to `http`, or a
+ * dropped `searchProvider` — pass as "the override is there", which is exactly the
+ * silent-degradation direction this file's other checks exist to block.
+ */
+export function isRecognizedWebOverrideRow(row: unknown): boolean {
+  if (!isMappingRow(row)) return false
+  const want = EXPECTED_WEB_OVERRIDE_ROW
+  if (row.id !== want.id || row.name !== want.name) return false
+  const config = row.config
+  if (!isMappingRow(config)) return false
+  const keys = Object.keys(config).sort()
+  const wantKeys = Object.keys(want.config).sort()
+  if (JSON.stringify(keys) !== JSON.stringify(wantKeys)) return false
+  return keys.every((key) => config[key] === want.config[key as keyof typeof want.config])
+}
+
+/**
+ * The web-override face of the root overlay (P7-T5). Returns the problems that must
+ * make a gate red: zero recognized override rows (the default would silently revert
+ * to the rebinding-capable native `http`), more than one (last-write-wins makes a
+ * second one an anonymous policy change), a non-insert row that looks like a web
+ * override but does not match it exactly (drift), and — the shape the probe proved
+ * dangerous — any INSERT-form row carrying `id: web`, which leaves two live rows.
+ */
+export function analyzeWebOverride(rows: unknown[]): { readonly found: number; readonly problems: string[] } {
+  const problems: string[] = []
+  let found = 0
+  let nearMiss = 0
+  for (const [index, row] of rows.entries()) {
+    const label = `entry ${index + 1}`
+    if (!isMappingRow(row)) continue
+    const inserted = row.insert
+    if (Array.isArray(inserted)) {
+      for (const item of inserted) {
+        if (isMappingRow(item) && item.id === EXPECTED_WEB_OVERRIDE_ROW.id) {
+          problems.push(`${label} inserts a \`- id: ${EXPECTED_WEB_OVERRIDE_ROW.id}\` row — measured on rc.2 an inserted web row COEXISTS with the base row (two live rows, selection undefined); the web row must be overridden by id, never inserted`)
+        }
+      }
+      continue
+    }
+    if (isRecognizedWebOverrideRow(row)) {
+      found += 1
+      continue
+    }
+    if (typeof row.id === 'string' && row.id === EXPECTED_WEB_OVERRIDE_ROW.id) nearMiss += 1
+  }
+  if (found === 0 && nearMiss > 0) {
+    problems.push(`${nearMiss} \`- id: ${EXPECTED_WEB_OVERRIDE_ROW.id}\` override row${nearMiss === 1 ? '' : 's'} present but NOT matching ${EXPECTED_WEB_OVERRIDE_ROW.name} + config ${JSON.stringify(EXPECTED_WEB_OVERRIDE_ROW.config)} exactly — a drifted config silently changes which fetch provider the product uses (P7-T5)`)
+  }
+  if (found === 0 && nearMiss === 0) {
+    problems.push(`no \`- id: ${EXPECTED_WEB_OVERRIDE_ROW.id}\` fetch-provider override row — the composed default reverts to native \`http\`, which resolves and re-dials independently of the address gate (plan §5.4, P7-T5 RULING=B′)`)
+  }
+  if (found > 1) {
+    problems.push(`${found} recognized web override rows — patch layers are last-write-wins per row, so a duplicate states the policy twice and any later divergence decides silently`)
+  }
+  return { found, problems }
+}
+
+/**
+ * P7-T7 (T7-6) — THE THIRD RECOGNIZED NON-INSERT FORM OF THE ROOT OVERLAY: THE
+ * TWO NATIVE-TEAM DISABLE ROWS (D18/F-11 T11-B1 ruling 3: native Team is NOT
+ * adopted; omo-team owns the team surface, fork B).
+ *
+ * WHY THEY LIVE IN THE PRODUCT OVERLAY AND NOT ONLY IN WHAT AN INSTALLER WRITES:
+ * a complete-product install must declare its own native-Team boundary, otherwise
+ * the guarantee depends on a profile that some installer happened to patch. The
+ * byte-text below is copied EXACTLY from what the 1+1 face has always written
+ * (same `OMO-INSTALLER:MANAGED native-team-disable` marker comment, same id /
+ * name / `disabled: true`), so one shape is recognized by the product gate, by the
+ * profile overlay face, and by the installer's byte-level cleanup rule.
+ *
+ * SHAPE: id-targeted override rows, never `insert:` — measured on rc.2 (P7-T5
+ * probes §2) an inserted row COEXISTS with the base row. Their targets exist in a
+ * bundle layer, so an override applies (P-8's skip only happens when the target is
+ * absent). `disabled` must be the literal boolean `true`: `disabled: !!js ...`
+ * parses to a string/object under the js tag and would not be recognized here.
+ */
+export const EXPECTED_NATIVE_TEAM_DISABLE_ROWS = [
+  {
+    id: 'agent-team',
+    name: '@deepseek-ai/dsh-agent-team',
+    marker: "# OMO-INSTALLER:MANAGED native-team-disable id=agent-team name=@deepseek-ai/dsh-agent-team (D18/F-11 T11-B1 ruling 3 — 不采用原生 Team；boot 后工具目录验证归 B2 驱动)",
+  },
+  {
+    id: 'tool-agent-team',
+    name: '@deepseek-ai/dsh-tool-agent-team',
+    marker: "# OMO-INSTALLER:MANAGED native-team-disable id=tool-agent-team name=@deepseek-ai/dsh-tool-agent-team (D18/F-11 T11-B1 ruling 3 — 不采用原生 Team；boot 后工具目录验证归 B2 驱动)",
+  },
+] as const
+
+/** Strict on id + name + `disabled: true` (a renamed or loosened row is drift). */
+export function isRecognizedNativeTeamDisableRow(row: unknown): boolean {
+  if (!isMappingRow(row)) return false
+  return EXPECTED_NATIVE_TEAM_DISABLE_ROWS.some(
+    (want) => row.id === want.id && row.name === want.name && row.disabled === true,
+  )
+}
+
+/**
+ * The native-team-disable face of a patch file. Red by name on: a missing expected
+ * row (the product would silently keep native Team mounted next to omo-team), a
+ * duplicate (patch layers are last-write-wins per row), and an id from this
+ * namespace that does not match the pinned shape exactly (drift or a name swap).
+ */
+export function analyzeNativeTeamDisableRows(rows: unknown[]): { readonly found: number; readonly problems: string[] } {
+  const problems: string[] = []
+  let found = 0
+  for (const want of EXPECTED_NATIVE_TEAM_DISABLE_ROWS) {
+    let matches = 0
+    let nearMiss = 0
+    for (const [index, row] of rows.entries()) {
+      if (!isMappingRow(row) || row.id !== want.id) continue
+      if (isRecognizedNativeTeamDisableRow(row)) { matches += 1; continue }
+      if (Array.isArray(row.insert)) continue // the web-row rule covers insert-form ids
+      if (row.name === want.name || row.disabled !== undefined) {
+        nearMiss += 1
+        problems.push(`entry ${index + 1} is \`- id: ${want.id}\` but NOT ${want.name} + \`disabled: true\` exactly (name=${JSON.stringify(row.name)} disabled=${JSON.stringify(row.disabled)}) — the native-Team disable contract drifts silently (P7-T7 T7-6)`)
+      }
+    }
+    if (matches === 0) problems.push(`no \`- id: ${want.id}\` native-team disable row — the complete product would mount native Team beside the omo-team surface (D18/F-11 ruling 3; the marker comment is ${want.marker})`)
+    if (matches > 1) problems.push(`${matches} native-team disable rows for \`${want.id}\` — last-write-wins per row makes the extra one an unowned policy copy`)
+    found += matches > 1 ? 1 : matches
+    void nearMiss
+  }
+  return { found, problems }
+}
+
+
+/**
  * WHY `omo-lsp` HAS AN ARM HERE AND `ast-grep` DELIBERATELY DOES NOT
  * (P6-T9 adjudication, task book 门 4 「`sg`/LSP 检查」 — resolved as (b)
  * cover-by-record rather than (a) add-an-arm, and the reason is scope, not
@@ -154,6 +328,13 @@ export interface PatchEntryAnalysis {
   nonMapping: number
   /** One human-readable entry per silent-skip candidate / rejection. */
   issues: string[]
+  /**
+   * Ids of the non-insert rows that are EXEMPT because they are the recognized
+   * web-provider override (P7-T5, RULING=B′). Reported rather than counted as
+   * `insertForm`, so a caller can distinguish "5 insert rows + 1 override" from
+   * "5 insert rows and no override" — the second one silently means `http`.
+   */
+  recognizedOverrides: string[]
 }
 
 function isMappingRow(row: unknown): row is Record<string, unknown> {
@@ -172,6 +353,7 @@ function isMappingRow(row: unknown): row is Record<string, unknown> {
  */
 export function analyzePatchEntries(rows: unknown[]): PatchEntryAnalysis {
   const issues: string[] = []
+  const recognizedOverrides: string[] = []
   let insertForm = 0
   let nonMapping = 0
   for (const [index, row] of rows.entries()) {
@@ -190,9 +372,28 @@ export function analyzePatchEntries(rows: unknown[]): PatchEntryAnalysis {
       continue
     }
     const id = typeof row.id === 'string' && row.id.length > 0 ? `id=${row.id}` : 'no id'
-    issues.push(`${label} (${id}) lacks insert: — a plain row only overrides an existing row and is silently skipped (P-8)`)
+    // P7-T5 (RULING=B′) — the ONE exempted row. P-8's blanket sentence ("a plain row
+    // is silently skipped") was measured against the always-empty profile root and
+    // against MOUNTING a new plugin; rc.2 applies an id-targeted override to a row
+    // that already exists in a bundle layer (probes/REPORT.md §2). So the exemption
+    // is exactly the recognized web override — every other non-insert row keeps
+    // reporting as a silent skip, and the exemption itself is policed by
+    // {@link analyzeWebOverride} (missing / drifted / duplicated rows go red).
+    if (isRecognizedWebOverrideRow(row)) {
+      recognizedOverrides.push(row.id as string)
+      continue
+    }
+    // P7-T7 (T7-6) — the third recognized form: a native-team disable override row.
+    // Same reasoning as the web exemption above: the target row exists in a bundle
+    // layer, so this is a real applied override, not a P-8 silent skip. The
+    // exemption itself is policed by {@link analyzeNativeTeamDisableRows}.
+    if (isRecognizedNativeTeamDisableRow(row)) {
+      recognizedOverrides.push(row.id as string)
+      continue
+    }
+    issues.push(`${label} (${id}) lacks insert: — a plain row only overrides an existing row by id, and is skipped when that target is absent (P-8)`)
   }
-  return { insertForm, nonMapping, issues }
+  return { insertForm, nonMapping, issues, recognizedOverrides }
 }
 
 /**
@@ -222,11 +423,18 @@ export function collectInsertRowIds(rows: unknown[]): string[] {
  * Collects every row with the given id, descending through group `config`
  * lists (the delegation group nests its tool rows in `config`).
  */
-export function findRowsById(rows: unknown[], id: string): Array<Record<string, unknown>> {
+export function findRowsById(rows: readonly unknown[], id: string): Array<Record<string, unknown>> {
   const found: Array<Record<string, unknown>> = []
-  const walk = (list: unknown[]): void => {
+  const seen = new Set<unknown>()
+  const walk = (list: readonly unknown[]): void => {
     for (const row of list) {
       if (!isMappingRow(row)) continue
+      // identity guard: a row can be reachable twice — directly in the list AND through a
+      // container row's `config` array (the preset form), or when the caller hands over an
+      // already-expanded list. Counting it twice makes one row look like two, and the
+      // layer verdicts then disagree with the row face.
+      if (seen.has(row)) continue
+      seen.add(row)
       if (row.id === id) found.push(row)
       if (Array.isArray(row.config)) walk(row.config)
     }
@@ -539,3 +747,304 @@ export function shapeCensusSummary(input: ShapeCensusInput): string {
   return `census rendered=${String(input.renderedRowIds.length)} childPresetMounted=${String(input.newFormMountedRowIds.length)} delegationRows=${String(input.delegationRowIds.length)}`
 }
 
+
+// ─────────────────────────────────────────────────────────────────────────────
+// P7-T8 批1 · LSP 运行面「三层区分」(安装根独立化第一段)
+//
+// WHY THREE LAYERS AND NOT ONE BOOLEAN
+// The omo-lsp row can be *in the composition* (layer 1), and the composition can
+// be *correct*, and the child can still never start (layer 2: the entry script is
+// gone or the row's `cwd` scalar still says `process.cwd()`, i.e. the row only
+// resolves while somebody happens to stand inside a repo checkout), and even a
+// started server can be *useless* (layer 3: no language server binary on PATH, so
+// every request answers `missing_dependency`). P6-T9 deliberately kept `ast-grep`
+// out of doctor-lite (it is not a composition row — see the block above
+// `EXPECTED_INSERT_ROW_IDS`), so this section covers ONLY the omo-lsp row and the
+// language servers THAT row's server would spawn. It never boots and never spawns:
+// every fact is read off the composed row + the filesystem + PATH, which is what
+// keeps it usable as an absence signal (a boot cannot report why it did not boot).
+//
+// THE PORTABILITY TEST IS THE POINT OF LAYER 2
+// `cwd: !!js process.cwd()` (the repo/dev form, cordis.yml:168) resolves the row's
+// RELATIVE args against the invoker's directory — that is exactly the T6 boot-B
+// failure (3× `Cannot find module` from a scratch cwd). The installer's artifact
+// face rewrites it to an absolute quoted literal (T7-2), and only that form is
+// install-root portable. A row in the dev form is therefore a WARN with a named
+// remedy, never a silent pass.
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** The one row this section inspects (P6-T4; the fifth insert row). */
+export const LSP_RUNTIME_ROW_ID = 'omo-lsp'
+
+/** The dev-form cwd scalar: resolves relative to the invoker's cwd, not the install root. */
+export const LSP_REPO_COUPLED_CWD = 'process.cwd()'
+
+export interface LspRowFacts {
+  readonly rowFound: boolean
+  readonly rowIds: readonly string[]
+  readonly serverName: string | null
+  /** every non-empty `args` entry, verbatim (the entry script is args[0]) */
+  readonly args: readonly string[]
+  /** raw `cwd` scalar text with the `!!js ` tag stripped, as composed */
+  readonly cwdScalar: string | null
+  /** set only when the cwd scalar is a QUOTED ABSOLUTE literal ⇒ a product root */
+  readonly productRoot: string | null
+  /** true ⇒ the row resolves its relative args from the invoker's cwd (repo-coupled) */
+  readonly repoCoupledCwd: boolean
+  readonly problems: string[]
+}
+
+/** Read the omo-lsp row's launch facts out of composed patch rows (never a boot). */
+export function readLspRowFacts(rows: readonly unknown[]): LspRowFacts {
+  const found = findRowsById(expandPatchRows(rows), LSP_RUNTIME_ROW_ID)
+  const problems: string[] = []
+  if (found.length === 0) {
+    return {
+      rowFound: false, rowIds: [], serverName: null, args: [], cwdScalar: null,
+      productRoot: null, repoCoupledCwd: false,
+      problems: [`no insert row with id '${LSP_RUNTIME_ROW_ID}' — the LSP surface is not mounted at all (the plugin row face, not the server face)`],
+    }
+  }
+  const row = found[0] as Record<string, unknown>
+  const cfg = (row.config ?? {}) as Record<string, unknown>
+  const args = Array.isArray(cfg.args) ? (cfg.args as unknown[]).map((a) => String(a)).filter((a) => a.length > 0) : []
+  const cwdRaw = unwrapJsScalar(cfg.cwd)
+  const serverName = unwrapJsScalar(cfg.serverName)
+  // a quoted absolute literal: `!!js '"/abs/root"'` / `"/abs/root"` (the installer's form)
+  let productRoot: string | null = null
+  if (cwdRaw !== null) {
+    const m = /^!!js\s*(['"])(\/[^'"]*)\1$/.exec(cwdRaw.trim()) ?? (/^(['"])(\/[^'"]*)\1$/.exec(cwdRaw.trim()))
+    if (m) productRoot = m[2]
+  }
+  const repoCoupledCwd = cwdRaw !== null && cwdRaw.includes(LSP_REPO_COUPLED_CWD)
+  if (args.length === 0) problems.push(`row '${LSP_RUNTIME_ROW_ID}' carries no args — there is no entry script to launch, so no marker line can ever appear`)
+  if (cwdRaw === null) problems.push(`row '${LSP_RUNTIME_ROW_ID}' carries no cwd — relative args would resolve from the harness cwd`)
+  if (productRoot === null && !repoCoupledCwd) problems.push(`row '${LSP_RUNTIME_ROW_ID}' cwd scalar «${cwdRaw}» is neither a quoted absolute product root nor the documented dev form — its relative args are not resolvable by inspection`)
+  return {
+    rowFound: true,
+    rowIds: found.map((r) => String((r as Record<string, unknown>).id)),
+    serverName, args, cwdScalar: cwdRaw, productRoot, repoCoupledCwd, problems,
+  }
+}
+
+/**
+ * Patch overlays wrap their rows: a top-level entry is `{ insert: [...] }`, and the
+ * plugin rows live INSIDE `insert` (cordis.yml:160 is two levels down). findRowsById
+ * descends `config` arrays (the in-row child rows) but not `insert`, so the row list
+ * is expanded here rather than teaching a shared helper about a second container.
+ */
+export function expandPatchRows(rows: readonly unknown[]): unknown[] {
+  const out: unknown[] = []
+  const seen = new Set<unknown>()
+  const walk = (list: readonly unknown[]): void => {
+    for (const row of list) {
+      // identity-dedupe: findRowsById descends `config` again, so an in-row child would
+      // otherwise be found twice (its id counted twice) once the list is expanded
+      if (seen.has(row)) continue
+      seen.add(row)
+      out.push(row)
+      if (isMappingRow(row)) {
+        if (Array.isArray(row.insert)) walk(row.insert)
+        if (Array.isArray(row.config)) walk(row.config)
+      }
+    }
+  }
+  walk(rows)
+  return out
+}
+
+/**
+ * The loader keeps a `!!js` scalar as `{ __jsExpr: '<source text>' }`; the row's
+ * launch facts are exactly that source text, so they must be unwrapped before any
+ * string test on them (String() would give «[object Object]» and every layer would
+ * silently report an unusable row).
+ */
+export function unwrapJsScalar(value: unknown): string | null {
+  if (value === undefined || value === null) return null
+  if (isMappingRow(value) && typeof value.__jsExpr === 'string') return value.__jsExpr
+  return String(value)
+}
+
+/**
+ * The four profile links that make the concerto's plugin rows resolvable
+ * (`<profileDir>/node_modules/@oh-my-opendsh/omo-{agents,hooks,commands,team}`).
+ * In an artifact-installed profile they are symlinks into the SAME install root the omo-lsp
+ * row pins, so a link that is missing, dangling, or aimed at another root is launch data
+ * that has drifted even though the LSP row itself still looks perfect.
+ */
+export const LSP_PLUGIN_LINKS = ['omo-agents', 'omo-commands', 'omo-hooks', 'omo-team'] as const
+
+export interface LspLinkFacts {
+  readonly linksDir: string
+  readonly linksDirPresent: boolean
+  /**
+   * Whether THIS patch lives in a dsh profile layout, where the four links are mandatory.
+   * Derived from the patch facts (its name/path shape + the row names it carries), never
+   * from the link directory's own existence — deciding the layout from the thing we are
+   * about to check is the fail-open reviewers caught (B2-01).
+   */
+  readonly profileLayout: boolean
+  readonly layoutEvidence: string
+  readonly links: readonly {
+    name: string
+    target: string | null
+    resolves: boolean
+    insideAnchor: boolean
+    /** false when the path exists but is a plain directory/file rather than a link */
+    isSymbolicLink: boolean
+    /** whether anything at all sits at the link path (lstat succeeded) */
+    exists: boolean
+  }[]
+}
+
+/**
+ * A profile layout is where dsh keeps a profile: `<…>/profiles/<name>/cordis.patch.yml`,
+ * and the concerto rows name the four @oh-my-opendsh plugins. Both halves must hold, which
+ * is what keeps the repo's own `cordis.yml` (same five rows, different shape) out of the
+ * "links are mandatory" bucket instead of turning it red.
+ */
+export function lspProfileLayoutExpected(patchPath: string, patchText: string): { profileLayout: boolean; evidence: string } {
+  const namesRows = LSP_PLUGIN_LINKS.filter((n) => patchText.includes(`@oh-my-opendsh/${n}`))
+  const fileShape = patchPath.endsWith('cordis.patch.yml') || patchPath.split('/').includes('profiles')
+  const evidence = `${namesRows.length}/4 @oh-my-opendsh row name(s) in ${patchPath}${fileShape ? ' + profile file shape (cordis.patch.yml under profiles/)' : ' but NOT a profile file shape'}`
+  return { profileLayout: namesRows.length > 0 && fileShape, evidence }
+}
+
+export function analyzeLspPluginLinks(facts: LspLinkFacts): { problems: string[]; status: 'pass' | 'warn' | 'fail' } {
+  if (!facts.profileLayout) {
+    return {
+      status: 'warn',
+      problems: [`no profile link directory required at ${facts.linksDir} — the four @oh-my-opendsh plugin links cannot be verified in this layout (a repo cordis.yml resolves differently; this is reported, not guessed; layout evidence: ${facts.layoutEvidence})`],
+    }
+  }
+  const problems: string[] = []
+  const notes: string[] = []
+  if (!facts.linksDirPresent) {
+    // B2-01: a profile patch whose link directory is GONE must not read as "cannot check".
+    for (const name of LSP_PLUGIN_LINKS) {
+      problems.push(`plugin link '${name}' is MISSING at ${facts.linksDir}/${name} — the link directory itself is absent although this is a profile layout (${facts.layoutEvidence}), so the row names @oh-my-opendsh/${name} and nothing resolves it: that plugin silently never mounts`)
+    }
+    return { problems, status: 'fail' }
+  }
+  for (const link of facts.links) {
+    if (link.exists && !link.isSymbolicLink) {
+      // a plain directory at the link path is a different fact from "nothing there":
+      // node still resolves it, so it is named as a shape surprise, never as MISSING (R1-B2-04)
+      notes.push(`plugin link path '${link.name}' is a plain directory, not a link (${facts.linksDir}/${link.name}) — it resolves through ordinary lookup rather than through the installer's link, so verify it is the payload you expect; not counted as missing`)
+      continue
+    }
+    if (!link.exists || link.target === null) problems.push(`plugin link '${link.name}' is MISSING at ${facts.linksDir}/${link.name} — the row names @oh-my-opendsh/${link.name} but nothing resolves it, so that plugin silently never mounts`)
+    else if (!link.resolves) problems.push(`plugin link '${link.name}' → ${link.target} is DANGLING (target does not exist) — re-run the installer for this install root`)
+    else if (!link.insideAnchor) problems.push(`plugin link '${link.name}' → ${link.target} points OUTSIDE the install root anchored by the omo-lsp row — the rows and the links disagree about which root is live (link drift, not a missing plugin)`)
+  }
+  const status = problems.length > 0 ? 'fail' : notes.length > 0 ? 'warn' : 'pass'
+  return { problems: [...problems, ...notes], status }
+}
+
+export interface LspRuntimeLayer {
+  readonly layer: 1 | 2 | 3
+  readonly name: string
+  readonly status: 'pass' | 'warn' | 'fail'
+  readonly detail: string
+  readonly problems: readonly string[]
+}
+
+/**
+ * The three-layer verdict. Inputs are facts the CALLER has already read (the
+ * composed row, an existsSync of the resolved entry, and a PATH probe per
+ * language-server command) so the classifier itself stays pure and testable.
+ */
+export function analyzeLspRuntimeLayers(opts: {
+  readonly facts: LspRowFacts
+  /** resolved entry script path (args[0] against the row's own product root, or against the repo in dev form) */
+  readonly entryPath: string | null
+  readonly entryExists: boolean
+  /** the checkout this doctor run is standing in — layer 2 flags an entry that ONLY exists there */
+  readonly repoRoot: string
+  readonly servers: readonly { id: string; bin: string; available: boolean; hint: string }[]
+  /** how many server keys the definition table actually carries (parsed < total ⇒ the probe is blind) */
+  readonly serverKeyTotal: number
+  /** omit when the layout has no profile link dir to inspect (see analyzeLspPluginLinks) */
+  readonly links?: LspLinkFacts
+}): readonly LspRuntimeLayer[] {
+  const { facts } = opts
+  const layers: LspRuntimeLayer[] = []
+
+  layers.push({
+    layer: 1,
+    name: 'plugin row present',
+    status: facts.rowFound ? 'pass' : 'fail',
+    detail: facts.rowFound ? `row '${LSP_RUNTIME_ROW_ID}' present (serverName=${facts.serverName ?? '?'}, args=${facts.args.length})` : `row '${LSP_RUNTIME_ROW_ID}' absent`,
+    // a present row's launch problems are LAYER-2 problems; repeating them under L1
+    // would make one defect look like two
+    problems: facts.rowFound ? [] : facts.problems,
+  })
+
+  if (!facts.rowFound) {
+    layers.push({ layer: 2, name: 'server entry resolvable', status: 'fail', detail: 'not evaluated — no row to launch', problems: [`layer 2 cannot be evaluated while '${LSP_RUNTIME_ROW_ID}' is absent`] })
+    layers.push({ layer: 3, name: 'language server usable', status: 'warn', detail: 'not evaluated — the server never starts without layer 2', problems: [`layer 3 cannot be evaluated while the entry is unresolved`] })
+    return layers
+  }
+
+  // layer 2 — does the row's OWN launch data name a file that exists, and does it do
+  // so without borrowing the checkout the doctor happens to run from?
+  const p2: string[] = [...facts.problems]
+  let status2: 'pass' | 'warn' | 'fail' = 'pass'
+  let detail2: string
+  if (facts.args.length === 0) {
+    status2 = 'fail'
+    detail2 = 'no args to resolve'
+  } else if (!opts.entryExists || opts.entryPath === null) {
+    status2 = 'fail'
+    detail2 = `entry script MISSING at ${opts.entryPath ?? '(unresolvable: no product root and no repo fallback)'}`
+    p2.push(`the omo-lsp entry script named by the row does not exist at ${opts.entryPath ?? '(unresolvable)'} — re-run the installer for this install root (the artifact ships it at plugins/vendor/lsp-core/src/cli.ts); a row pointing at a deleted entry still composes and still boots green because failOnStartupError:false`)
+  } else if (facts.repoCoupledCwd) {
+    status2 = 'warn'
+    detail2 = `entry resolves ONLY from a checkout cwd: ${opts.entryPath} (cwd scalar is ${LSP_REPO_COUPLED_CWD})`
+    p2.push(`row '${LSP_RUNTIME_ROW_ID}' keeps cwd = ${LSP_REPO_COUPLED_CWD}: its relative args resolve against the invoker's directory, so from any other cwd the child dies with Cannot find module (T6 boot B, 3×). The artifact-installed form pins an ABSOLUTE product root; re-run the installer (OMO_INSTALL_ARTIFACT) instead of booting the repo row from elsewhere`)
+  } else if (opts.entryPath.startsWith(`${opts.repoRoot}/`)) {
+    status2 = 'warn'
+    detail2 = `entry lives inside the checkout: ${opts.entryPath}`
+    p2.push(`the entry resolved inside the checkout (${opts.repoRoot}) — the install root is not being used, so an install without this checkout would fail at this row`)
+  } else {
+    detail2 = `entry resolves inside the install root: ${opts.entryPath}`
+  }
+  // link drift is a LAYER-2 problem, not a layer-1 one: the row is present and its own
+  // entry resolves, but the neighbours the rows depend on point somewhere else.
+  const links = opts.links
+  if (links !== undefined) {
+    const verdict = analyzeLspPluginLinks(links)
+    p2.push(...verdict.problems)
+    if (verdict.status === 'fail') status2 = 'fail'
+    else if (verdict.status === 'warn' && status2 === 'pass') status2 = 'warn'
+    detail2 += verdict.status === 'pass'
+      ? ` + all ${LSP_PLUGIN_LINKS.length} @oh-my-opendsh plugin links resolve inside the anchored root`
+      : ` + plugin links: ${links.links.filter((l) => l.target !== null && l.resolves && l.insideAnchor).length}/${LSP_PLUGIN_LINKS.length} healthy (dir ${links.linksDir})`
+  }
+  layers.push({ layer: 2, name: 'server entry resolvable', status: status2, detail: detail2, problems: p2 })
+
+  // layer 3 — language servers the started server would spawn (PATH semantics).
+  const missing = opts.servers.filter((s) => !s.available)
+  const blind: string[] = []
+  if (opts.servers.length === 0) {
+    blind.push(`layer 3 parsed NO language-server definition (the table carries ${opts.serverKeyTotal} key(s)) — an unparsed table is a BLIND probe, not a healthy one; the parser and the definition table have drifted`)
+  } else if (opts.servers.length < opts.serverKeyTotal) {
+    blind.push(`layer 3 parsed ${opts.servers.length} of ${opts.serverKeyTotal} language-server definitions — quoted keys (e.g. "ruby-lsp", "bash-ls") were dropped, so their absence can never be reported`)
+  }
+  // LAYER 3 IS NEVER A FAIL, and that is a deliberate asymmetry with layer 2:
+  // a missing language-server binary is a DEGRADED surface the product already handles
+  // per request (missing_dependency, with the engine's own install hint), and a host is
+  // allowed to install the product without ever using a given language. Layer 1/2 failures
+  // are different: there the row itself cannot start, so nothing answers at all. Making
+  // layer 3 a fail would also make `doctor-lite` exit non-zero on a healthy install
+  // (measured: it broke doctor-lite-shape-gate's two legs that execFile the doctor and
+  // treat a non-zero exit as a crash).
+  layers.push({
+    layer: 3,
+    name: 'language server usable',
+    detail: `${opts.servers.length - missing.length}/${opts.servers.length} language-server command(s) resolvable on PATH (parsed ${opts.servers.length}/${opts.serverKeyTotal} definition keys)` + (missing.length > 0 ? ` — absent: ${missing.map((m) => m.id).join(', ')}` : ''),
+    status: blind.length > 0 || missing.length > 0 || layers[1].status === 'fail' ? 'warn' : 'pass',
+    problems: [...blind, ...missing.map((m) => `language server '${m.id}' is not resolvable on PATH (command '${m.bin}') — the LSP server starts but every request for that language answers missing_dependency: ${m.hint}`)],
+  })
+  return layers
+}

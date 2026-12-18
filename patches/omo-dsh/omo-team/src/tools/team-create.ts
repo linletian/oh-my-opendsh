@@ -317,8 +317,17 @@ export interface TeamMemberActivation {
  * ——startActivation + drainDescendants 必选声明；臂缺席 = 通道组装说谎，
  * executeTeamCreate 具名 fail-loud，不回落。
  * interrupt 保留（rc.2 index.d.ts:196，authority 形不变）。
+ *
+ * **P7-T4 第 8 条 · 命名收口**：本类型原名 `TeamContinuableChannel`（legacy
+ * continuable 时代的名字）。T12b-B1a 单形化之后它承载的**全部**是 activation
+ * 语义（`startActivation`/`drainDescendants`/`listDescendants`/`interrupt`），
+ * 旧名会让读者以为还有 legacy continuable 臂可走，遂改名
+ * `TeamActivationChannel`（纯类型面改名：0 运行时语义、0 行为改动；引用点
+ * = team-delete.ts / index.ts / team-create.test.ts /
+ * roster-seats-activation-cold.test.ts）。宿主侧的 "continuable" 措辞
+ * （dsh-subagent 的服务名与注释）不属本仓，不在本次改名范围。
  */
-export interface TeamContinuableChannel {
+export interface TeamActivationChannel {
   interrupt(targetSessionId: string, authority: { kind: 'ancestor'; agent: TeamAgent } | { kind: 'user'; parentSessionId: string }): unknown
   /** activation 主臂（必为函数，缺席具名抛）。 */
   startActivation(spec: TeamActivationSpec): Promise<TeamMemberActivation>
@@ -337,7 +346,7 @@ export interface TeamContinuableChannel {
    * 由 ARB-5 自查阻断 A 的裁定授权保留——理由：stop-continuation 的精确
    * dispose 路径（`stop-continuation-guard.ts` → `team-delete.ts` 的 GAP
    * 甄别）必须能问出"该会话在本宿主存活面上还有没有 child 行"，而它能接到的
-   * 通道类型就是这一枚（`TeamDeleteDeps.subagents: TeamContinuableChannel`）；
+   * 通道类型就是这一枚（`TeamDeleteDeps.subagents: TeamActivationChannel`）；
    * 不补类型只剩 `as` 强转，等于把这次要修的"面不对齐"再藏回类型系统。
    * 结构性替代方案（在 team-delete.ts 内部声明窄接口）会把类型真话降级成
    * 断言，故不采。
@@ -436,7 +445,7 @@ interface TeamToolExec {
 
 /** 工具层装配依赖：通道 + 状态机（单测注入 mock，生产由 index.ts 供真件）。 */
 export interface TeamCreateDeps {
-  readonly subagents: TeamContinuableChannel
+  readonly subagents: TeamActivationChannel
   readonly store: TeamStateStore
   /**
    * P5-T14（门 4）：挂载行 row Config 的成员上限（team-row-config.ts 校验后

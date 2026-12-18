@@ -72,8 +72,10 @@ export interface RosterEntry {
   /**
    * T3-B1 (phase6.5-plan.md §4.3 WP-2) — the row's OWN agent-preset id, and
    * the PRODUCTION TRUTH SOURCE for it: `child-presets.ts` reads this field for
-   * every `PresetDefinition.id` (L263), every delegation row's `agentPreset`
-   * (L230) and every description (L179), so what is authored here is what gets
+   * every `PresetDefinition.id` (`buildChildPresetDefinition`'s id), every
+   * delegation row's `agentPreset` (`delegationRows`) and every `description`
+   * (`childPresetDescription`) — cited by symbol, not by line number, because the
+   * file shifts, so what is authored here is what gets
    * registered. The 10 delegation rows author `omo-<seatId>`; the conductor row
    * authors `concerto`, the ONE authored exception — its preset is the concerto
    * mode preset whose id is `concerto` (not `omo-sisyphus`) and whose

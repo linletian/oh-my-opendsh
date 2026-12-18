@@ -67,9 +67,13 @@
 // Note on one-shot children (not our row): the one-shot descriptor schema
 // omits agentProvider/agentModel (descriptor.ts:60-68; start path
 // subagent/src/index.ts:419-423 ≡ lib/index.js:2509-2513) — a one-shot
-// child's route is still recorded by its own request/header. Our explore row
-// is backgroundMode: continuable (concerto/agent.cordis.yml), so the stronger
-// pre-turn descriptor record applies.
+// child's route is still recorded by its own request/header. Our explore row is
+// a child-preset delegation: since plan §4.3 the delegation row carries NO
+// `backgroundMode` at all (rc.2 rejects the key), and the continuable semantics
+// are carried by the child preset + the activation face, so the stronger
+// pre-turn descriptor record still applies. (The old sentence named
+// `backgroundMode: continuable` and a `concerto/agent.cordis.yml` that no longer
+// exists — INFO F-3 in .omo/evidence/p65t12b/del-r2/REVIEW-SUMMARY.md.)
 //
 // Modes:
 //   (default | --expect logged)    full real-stack drive; the conductor route

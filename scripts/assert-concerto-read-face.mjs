@@ -16,19 +16,25 @@
 import { readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 const [nm, contentPath, expectPath, expectedProvider, expectedModel, expectedJsCountRaw] = process.argv.slice(2)
-// T5-B3 真机腿 — SHAPE argument (7th argv: child-preset; ABSENT = legacy, so every existing
-// caller keeps byte-identical behaviour). Declared HERE because the text anchors at :70+ run
-// before the comparison block; a const declared further down would sit in its own TDZ.
+// T5-B3 真机腿 — SHAPE selector. The shape arrives through the ENVIRONMENT, never through an
+// extra argv (c23 pins one argv arity for every consumer of this file, so a trailing optional
+// argv would silently break the OTHER consumer, tests/e2e/drive.mjs). Declared HERE because the
+// text-anchor block below runs before the comparison block; a const declared further down would
+// sit in its own TDZ.
 // Measured on a real 0.2.2-rc.2 boot: the 新形 conductor document binds each seat with
 // `agentPreset:` and carries NO delegation `persona:`, NO `toolFilter`, NO `backgroundMode`
-// (rc.2 rejects the first two; the third is statically banned — child-presets.ts:252-260).
+// (rc.2 rejects the first two; the third is statically banned in child-presets.ts, by its
+// delegation-key ban comment rather than by a line number).
 // The shape arrives through the ENVIRONMENT (OMO_READ_FACE_SHAPE), the same variable that
 // selects the shape at boot — c23 pins one argv arity across every consumer of this file, so a
 // trailing optional argv here would silently break the OTHER consumer (drive.mjs). T12b-B1d
 // SINGLE-FORM default flip: ABSENT = child-preset (the only live face since the T12b flip);
-// `OMO_READ_FACE_SHAPE=legacy` is still ACCEPTED for the probe's FACE A legacy leg
-// (concerto-mode-probe.sh:2754 names it explicitly), but it is no longer the default — a
-// caller that forgot to name the shape audits the LIVE face, not the retired one.
+// `OMO_READ_FACE_SHAPE=legacy` is still ACCEPTED, but only as an explicitly named historical
+// leg: the probe's FACE A legacy branch exports it when FACE_SHAPE_NEW=0, and the explicit
+// legacy proof call names it on its own command line. Cite that by content — grep
+// `OMO_READ_FACE_SHAPE=legacy` in scripts/concerto-mode-probe.sh — because that file's line
+// numbers shift; it is NOT the default: a caller that forgot to name the shape audits the LIVE
+// face, not the retired one.
 const READ_FACE_SHAPE = process.env.OMO_READ_FACE_SHAPE === 'legacy' ? 'legacy' : 'child-preset'
 // The expected number of `!!js` gates comes from OUTSIDE this face — the
 // probe passes the count it greps off the materialized file, which both faces
@@ -83,6 +89,9 @@ if (text.includes('__OMO_')) {
 if (!/^    prefix: \|[-+]?$/m.test(text)) {
   problems.push('read content has no `prefix: |-` block scalar for the conductor persona')
 }
+// EXPLICIT LEGACY LEG only — a historical negative, not a live runtime arm: it can only be
+// reached by a caller that names `OMO_READ_FACE_SHAPE=legacy` (the probe's retired-shape leg).
+// The default below is the live single form; nothing here implies dual runtime support.
 if (READ_FACE_SHAPE === 'legacy') {
   if (!/^        persona: \|[-+]?$/m.test(text)) {
     problems.push('read content has no `persona: |-` block scalar on a delegation row')
@@ -113,6 +122,8 @@ if (READ_FACE_SHAPE === 'legacy') {
 for (const marker of ['      # Orchestrator Role', '      # Delegation Discipline', '      ## Hard Blocks']) {
   if (!text.includes(marker)) problems.push(`read content missing conductor persona section: ${marker}`)
 }
+// Historical negative, legacy leg only: on the live child-preset face the explore persona
+// heading lives in the bound CHILD document, asserted through B3_CHILD_READ_DIR above.
 if (READ_FACE_SHAPE === 'legacy' && !text.includes('          # Explore: Read-Only Retrieval Agent')) {
   problems.push('read content missing the explore persona heading')
 }

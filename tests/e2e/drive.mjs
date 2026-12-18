@@ -7555,9 +7555,9 @@ export async function stampMockRoleMarkersIntoPluginCopy(sandbox, roles) {
     }
     const before = readFileSync(targetPath, 'utf8')
     // Line-anchored at byte 0: `MOCKROLE=sisyphus` is not satisfied by a
-    // leading `MOCKROLE=sisyphus-junior` line, and a mid-file marker would
-    // still be found by the mock's unanchored scan but is not what this
-    // driver promises.
+    // leading `MOCKROLE=sisyphus-junior` line. Since P7-T9 批3 the mock scans
+    // line-START anchored too (/^MOCKROLE=…/m), so a mid-file marker is now
+    // inert on BOTH sides rather than merely not promised by this driver.
     if (!before.startsWith(`${marker}\n`)) {
       writeFileSync(targetPath, `${marker}\n${before}`)
     }
@@ -13059,6 +13059,74 @@ function t7b2ShapeSelfTest(problems, routes) {
   }
 }
 
+/**
+ * B3 (P7-T5 review arbitration, RULING-T5) — the fabricated web round-trip lane, run on
+ * BOTH shapes.
+ *
+ * It used to sit in the legacy-corpus region of `runAnalysisSelfTest`, i.e. AFTER the
+ * activation face guard returned. Measured consequence, by the reviewing seat: under
+ * `OMO_E2E_SHAPE=activation` the GOOD input and all 21 defect legs never executed, so a
+ * self-test exit 0 said nothing about them, and the P7-T5 b3 counterexample leg that
+ * reverts `fetchProvider` to the native `http` was a DEAD leg. This corpus is not
+ * legacy-shaped-only: the fixture and the analyzer carry activation arms for the dump
+ * line, the request body and the wire fields (`fabricatedWebSearchRoundtripInput
+ * (routes), `analyzeWebSearchFetchRoundtrip`), and the plan requires a reverse proof for
+ * every forward assertion (docs/plans/phase7-dev/phase7-plan.md, 每个正向断言配反向证明).
+ * So this lane runs BEFORE the face guard. The genuinely legacy-shaped families
+ * (credential-missing, endpoint-unreachable) stay dormant on activation and still say so.
+ */
+/**
+ * What the web round-trip fabricated lane ACTUALLY did (收口微修 1). The activation
+ * banner used to print "shape legs only", which could be read as "the web lane never
+ * ran" even though `webRoundtripFabricatedSelfTest` runs on BOTH faces — the one corpus
+ * that is not legacy-shaped-only. The banner now interpolates these numbers, so the
+ * claim is a count, not a phrase.
+ */
+const WEB_ROUNDTRIP_LANE_SELF_TEST = { ran: false, defectLegs: 0, goodInput: false, problems: 0 }
+
+function webRoundtripFabricatedSelfTest(problems, routes) {
+  const problemsBefore = problems.length
+  // ── P6-T8 the web three-layer family (fabricated, hermetic, spawns nothing) ──
+  // The fabricated half of the web scenarios: the same shapes a real run produces,
+  // so a check with no teeth is caught here rather than in a red CI run three
+  // commits later. Each leg must redden EXACTLY the checks named — a leg that
+  // reddens more is as uninformative as one that reddens nothing.
+  const goodWeb = analyzeWebSearchFetchRoundtrip(fabricatedWebSearchRoundtripInput(routes), routes)
+  if (goodWeb.result !== 'PASS') {
+    problems.push(`fabricated web-search-fetch-roundtrip must PASS, got FAIL on: ${goodWeb.failed.join(', ')}`)
+  }
+  WEB_SELF_TEST_ATTESTATION.push(['P6-T8', 'web-search-fetch-roundtrip', 'GOOD-input-PASS'])
+  const webCases = webSearchRoundtripDefectCases()
+  // ONE literal, read by both the test and its message. The pin stays a literal
+  // on purpose — deriving it from `webCases.length` would make it vacuous, and the
+  // whole point is that deleting a leg forces a deliberate edit here. What it must
+  // never do again is contradict itself: the condition moved to 20 when FIX-T8-6
+  // added the `max_uses` leg and the message stayed at 19, so a shortfall printed
+  // "must hold exactly 19" while holding 20 and named nothing useful.
+  // 21 since P7-T5 b3 added the `fetchProvider` reverted-to-http leg, and 21 is also
+  // the number the reviewing seat counted independently while the pin here still said
+  // 20 (RULING-T5 B3) — the pin was the stale side, not the count.
+  const WEB_ROUNDTRIP_DEFECT_LEG_TOTAL = 21
+  if (webCases.length !== WEB_ROUNDTRIP_DEFECT_LEG_TOTAL) {
+    problems.push(`fabricated web-search-fetch-roundtrip: the defect list must hold exactly ${WEB_ROUNDTRIP_DEFECT_LEG_TOTAL} legs, got ${webCases.length} — one per mutation surface of this scenario's checks`)
+  }
+  for (const [label, mutate, expectedChecks] of webCases) {
+    const input = fabricatedWebSearchRoundtripInput(routes)
+    mutate(input)
+    const verdict = analyzeWebSearchFetchRoundtrip(input, routes)
+    const failed = [...verdict.failed].sort().join(',')
+    const expected = [...expectedChecks].sort().join(',')
+    if (verdict.result !== 'FAIL' || failed !== expected) {
+      problems.push(`fabricated web-search-fetch-roundtrip defect "${label}" must FAIL on exactly [${expected}], got ${verdict.result} [${failed}]`)
+    }
+    WEB_SELF_TEST_ATTESTATION.push(['P6-T8', 'web-search-fetch-roundtrip', label])
+  }
+  WEB_ROUNDTRIP_LANE_SELF_TEST.ran = true
+  WEB_ROUNDTRIP_LANE_SELF_TEST.defectLegs = webCases.length
+  WEB_ROUNDTRIP_LANE_SELF_TEST.goodInput = goodWeb.result === 'PASS'
+  WEB_ROUNDTRIP_LANE_SELF_TEST.problems = problems.length - problemsBefore
+}
+
 async function runAnalysisSelfTest(routes) {
   const problems = []
 
@@ -13075,6 +13143,9 @@ async function runAnalysisSelfTest(routes) {
   // shape is the next batch's scope, registered here, not silently deferred.
   rosterParadeSettleSelfTest(problems)
   t7b2ShapeSelfTest(problems, routes)
+  // B3 (RULING-T5): BEFORE the activation face guard — this lane is shape-aware, so on
+  // activation it is real evidence, not a dormant corpus. Its own comment records why.
+  webRoundtripFabricatedSelfTest(problems, routes)
   if (E2E_SHAPE === E2E_SHAPE_ACTIVATION) {
     process.stderr.write('drive: SELF-TEST FACE — activation: the legacy fabricated corpus is SKIPPED by design (it is 0.2.0-shaped bytes); the shape legs ran above, the scenarios run live. Not a green claim about the corpus.\n')
     return problems
@@ -15721,20 +15792,16 @@ async function runAnalysisSelfTest(routes) {
         // （= 调用者自己敲的一行 prompt 的 durable 形），该轮保持存在。
         notice.data.source = { kind: 'user', rpcId: 'fabricated-f9i-plain-prompt' }
       }, 'postStopDelegationTailTurnsAreEchoes'],
-      // ⑯ 合法通知在场、尾部 turn/start 不存在 ⇒ 绿（收窄不得把真通知判死）。
+      // ⑯ T12b-F9m（arbiter-g3-tail R3）· 合法通知在场、**零**尾轮 ⇒ 绿。
+      //    旧形名字叫 "without-a-tail-turn"，实现却把 turn 5 的两枚 turn 行删掉
+      //    之后**另补一枚 stop-notice 轮**（turn 6）把 tailTurns 填回非空——
+      //    注释自己承认"这一腿只证明通知没有被降级"，注释与实现漂移：它 attest
+      //    的是另一种尾轮排布，不是"没有尾轮"。现在这一腿跑真正的 0 尾轮形状
+      //    （CI run 50239377534 的现场同一形）：completion notice 落在**已关闭
+      //    的运行轮**之内、turn 5 不存在，手臂 B 从冻结后的 durable 字节把这一
+      //    形重新证明为绿。
       ['post-stop-legit-notice-without-a-tail-turn-stays-green', (input) => {
-        const leadEvents = input.log.events
-        const notice = noticeRow(input)
-        if (notice === undefined) throw new Error('the fabricated stop input carries no post-stop notice turn — the FIXTURE is broken')
-        // 只删 turn 5 的 turn/start 与 turn/end，通知行保留 ⇒ tailTurns 为空。
-        input.log.events = leadEvents.filter((event) => !((event.type === 'turn/start' || event.type === 'turn/end')
-          && Number(event.data?.turn ?? 0) === 5))
-        // tailTurns 为空时本钉的 ②a 保底（≥1 枚尾轮）仍要求 ≥1 枚——见下方
-        // 说明：这一腿只证明"通知没有被降级"，故补一枚 stop-notice 轮。
-        const last = Math.max(...input.log.events.map((event) => Number(event.time ?? 0)))
-        input.log.events.push({ type: 'user/message', data: { id: 'f9i-stop-notice', role: 'user', content: [{ type: 'text', text: 'Background subagent analyst was stopped before it finished. It left no closing message.' }], source: { kind: 'subagent-settled' } }, time: last + 10, seq: 9990 })
-        input.log.events.push({ type: 'turn/start', data: { turn: 6 }, time: last + 20, seq: 9991 })
-        input.log.events.push({ type: 'turn/end', data: { turn: 6, reason: { kind: 'completed' } }, time: last + 30, seq: 9992 })
+        fabricatedPostStopInTurnClosedShape(input)
       }, null],
       // ⑰ 标记被复制但生产者不是 settle ⇒ 红（谓词两半缺一不可）。
       ['post-stop-tail-turn-woken-by-a-copied-notice-sentence-from-the-user', (input) => {
@@ -15770,7 +15837,15 @@ async function runAnalysisSelfTest(routes) {
           data: {
             target: 'next-turn',
             start: 0,
-            inserted: [{ content: [{ type: 'text', text: NATIVE_COMPLETION_NOTICE_SENTENCE_FOR_FIXTURE }] }],
+            // T12b-F9m · 语料休眠漂移的修复（**不是**放宽判据）：F9j 把 splice 臂
+            // 收成"inserted 项自身要带 provenance"（arb-6 洞 1，`isNotifyGradeInserted`
+            // = 标记 + `source.kind='subagent-settled'`），这两枚 F9i 正例的
+            // inserted 项却没跟着补 source，于是在收窄后**早已**红——只因
+            // activation face 按设计跳过语料而没人看见（对照证据：
+            // .omo/evidence/p65t12b/f9m/dormancy-attribution.mjs，HEAD 与本轮同样红）。
+            // 真机字节里被 spliced 的那一条正是 settle 生产者的消息本体，所以补
+            // `source.kind` 是把夹具改回与真机同形，判据一字未动。
+            inserted: [{ id: 'f9i-spliced-notice', role: 'user', content: [{ type: 'text', text: NATIVE_COMPLETION_NOTICE_SENTENCE_FOR_FIXTURE }], source: { kind: NATIVE_SETTLE_KIND } }],
           },
           time: last + 10,
           seq: 9990,
@@ -15808,7 +15883,11 @@ async function runAnalysisSelfTest(routes) {
           data: {
             target: 'next-turn',
             start: 0,
-            inserted: [{ content: [{ type: 'text', text: NATIVE_COMPLETION_NOTICE_SENTENCE_FOR_FIXTURE }] }],
+            // 同上（T12b-F9m）：补 `source.kind` 让这条正例表达真机字节，判据不动；
+            // 本腿的牙齿是**同毫秒按 seq 判序**——splice seq 9990 在 turn/start
+            // seq 9991 之前 ⇒ 解释得了这一轮（另一枚反例见 F9m 壳里
+            // `A-splice-same-millisecond-after-the-turn-start`：seq 反过来就红）。
+            inserted: [{ id: 'f9j-same-ms-notice', role: 'user', content: [{ type: 'text', text: NATIVE_COMPLETION_NOTICE_SENTENCE_FOR_FIXTURE }], source: { kind: NATIVE_SETTLE_KIND } }],
           },
           time: last + 10,
           seq: 9990,
@@ -15964,9 +16043,17 @@ async function runAnalysisSelfTest(routes) {
             }
           const at = leadEvents.indexOf(notice)
           leadEvents.splice(at, 1, replacement)
-          // 尾腿仍在（窗内那一枚 turn/start 不被改动）——钉的是唤醒证据的成员身份。
-          if (!rowTail.some((event) => event.type === 'turn/start') || !(turnOfNotice >= 5)) {
-            throw new Error(`T12b-F9k: the fabricated stop input must keep its post-stop tail turn, got turn ${turnOfNotice} — the FIXTURE is broken`)
+          // 尾腿仍在（窗内那一枚 turn/start 不被改动）——钉的是唤醒证据的成员
+          // 身份。T12b-F9m 修这里的**断言漂移**（HEAD 起就在，只因 activation face
+          // 按设计跳过语料而没人撞上；corpus probe 一跑就抛）：旧的第二半
+          // `turnOfNotice >= 5` 要求通知**落在** turn ≥5 之内，而夹具与真机同形
+          // （drive.mjs:25639-25654 的排布，通知行在其唤醒轮 turn/start **之前**），
+          // 所以它永远算出 4。意图是"通知之后仍有一枚尾轮 turn/start"，就按这个写。
+          const tailTurnNumbers = rowTail
+            .filter((event) => event.type === 'turn/start')
+            .map((event) => Number(event.data?.turn ?? 0))
+          if (tailTurnNumbers.length === 0 || Math.max(...tailTurnNumbers) < 5) {
+            throw new Error(`T12b-F9k: the fabricated stop input must keep its post-stop tail turn (a turn/start after the notice row, numbered ≥5), got ${JSON.stringify(tailTurnNumbers)} — the FIXTURE is broken`)
           }
         }
         return [
@@ -16010,6 +16097,75 @@ async function runAnalysisSelfTest(routes) {
       if (typeof gap !== 'string' || !gap.startsWith('gap: ')) {
         problems.push(`T12b-F9i: a timed-out durable tail settle must leave a named gap in bonus.stopDelegationEchoesSettledGap, got ${JSON.stringify(gap)}`)
       }
+    }
+  }
+
+  // ── T12b-F9m（arbiter-g3-tail R3）· 双臂（wake-echo / in-turn-closed）矩阵 ──
+  // 清单只此一份（`postStopTailArbitrationSelfTestCases`），语料腿与
+  // .omo/evidence/p65t12b/f9m/fabricated-check.mjs 共用同一清单——activation face
+  // 按设计跳过旧语料，所以两边都必须绿才算数，且不可能漂成两套。
+  {
+    const f9mCases = postStopTailArbitrationSelfTestCases()
+    // 清单长度钉死：R3 的 14 枚双臂腿 + 续裁 R9.3 的 B 面 7 枚（三腿 + 错误名/
+    // 未承认各一枚双轴）+ 续裁 R13-4 的 jobs 面 20 枚（3 正 + 17 负）+ 评审续裁
+    // rev1a BLOCK-1/BLOCK-2 的 2 枚（未承认命令 / 具名桥在场却陌生人名）= 43。
+    // 缩一枚即红。
+    if (f9mCases.length !== 43) {
+      problems.push(`T12b-F9m: the two-arm + anchor + jobs-cascade + attribution-precondition regression matrix must hold exactly 43 legs, got ${f9mCases.length}`)
+    }
+    for (const [label, mutate, expectedCheck, mustRemainGreen, expectedDispositionGiven, expectedGapFragment] of f9mCases) {
+      const input = fabricatedStopContinuationTeamInput(routes)
+      mutate(input)
+      const verdict = analyzeStopContinuationTeam(input, routes)
+      if (expectedCheck === null) {
+        if (verdict.result !== 'PASS') {
+          problems.push(`fabricated stop-continuation-team F9m two-arm shape "${label}" must PASS (the 0-tail-turn host shape is legal once arm B proves it from durable bytes), got ${verdict.result} (${verdict.failed.join(', ')})`)
+        }
+      } else if (expectedCheck.startsWith('!')) {
+        const keepGreen = expectedCheck.slice(1)
+        if (verdict.checks?.[keepGreen] !== true) {
+          problems.push(`fabricated stop-continuation-team F9m shape "${label}" must leave ${keepGreen} TRUE (this leg pins one axis only; other legs own the remaining reds), got ${verdict.result} (${verdict.failed.join(', ')})`)
+        }
+      } else if (verdict.result !== 'FAIL' || !verdict.failed.includes(expectedCheck)) {
+        problems.push(`fabricated stop-continuation-team F9m defect "${label}" must FAIL with ${expectedCheck}, got ${verdict.result} (${verdict.failed.join(', ')})`)
+      }
+      for (const green of mustRemainGreen ?? []) {
+        if (verdict.checks?.[green] !== true) {
+          problems.push(`fabricated stop-continuation-team F9m defect "${label}" must leave ${green} TRUE (R2 ⑥: the settle hard gate and the two-arm tail pin judge independently, never for each other)`)
+        }
+      }
+      // 臂面也要钉住（续裁新增）：每枚腿声明它实际走的是哪条臂；省略时沿用旧默认
+      // （正例与 `'!name'` 形默认 `in-turn-closed`）。
+      const expectedDisposition = expectedDispositionGiven === undefined
+        ? ((expectedCheck === null || expectedCheck.startsWith('!')) ? 'in-turn-closed' : null)
+        : expectedDispositionGiven
+      if (expectedDisposition !== null
+        && verdict.bonus?.delegationTailDisposition !== expectedDisposition) {
+        problems.push(`fabricated stop-continuation-team F9m shape "${label}" must report bonus.delegationTailDisposition=${JSON.stringify(expectedDisposition)}, got ${JSON.stringify(verdict.bonus?.delegationTailDisposition)} (gap=${JSON.stringify(verdict.bonus?.delegationTailGap)})`)
+      }
+      // rev1a：红不仅要落在正确的钉上，还必须**具名**缺的是哪一条前置/哪一件事实
+      // （否则"红得很笼统"掩盖判据漂移）。只有声明了 gap 片段的腿受这条约束。
+      if (typeof expectedGapFragment === 'string' && expectedGapFragment.length > 0) {
+        const gap = verdict.bonus?.delegationTailGap
+        if (typeof gap !== 'string' || !gap.startsWith('gap: ') || !gap.includes(expectedGapFragment)) {
+          problems.push(`fabricated stop-continuation-team F9m defect "${label}" must name the missing fact in bonus.delegationTailGap (must contain ${JSON.stringify(expectedGapFragment)}), got ${JSON.stringify(gap)}`)
+        }
+      }
+      TEAM_T9_SELF_TEST_ATTESTATION.push(['stop-continuation-team', label])
+    }
+    // 手臂 A 的现场账也必须点名（下次红不用重读日志）：GOOD 形状走 wake-echo，
+    // 红的手臂 B 形状必须带 `gap:` 且说清缺哪一项。
+    const goodA = analyzeStopContinuationTeam(fabricatedStopContinuationTeamInput(routes), routes)
+    if (goodA.bonus?.delegationTailDisposition !== 'wake-echo') {
+      problems.push(`T12b-F9m: the GOOD fabricated shape must report bonus.delegationTailDisposition='wake-echo', got ${JSON.stringify(goodA.bonus?.delegationTailDisposition)}`)
+    }
+    const redB = fabricatedStopContinuationTeamInput(routes)
+    fabricatedPostStopInTurnClosedShape(redB, { memberStopNoticeCount: 1 })
+    const redBVerdict = analyzeStopContinuationTeam(redB, routes)
+    const gapB = redBVerdict.bonus?.delegationTailGap
+    if (redBVerdict.checks?.postStopDelegationTailTurnsAreEchoes === true
+      || typeof gapB !== 'string' || !gapB.startsWith('gap: ') || !gapB.includes('member stop notice')) {
+      problems.push(`T12b-F9m: an in-turn-closed shape missing one member stop notice must redden the tail pin AND name that missing fact in bonus.delegationTailGap, got checks=${JSON.stringify(redBVerdict.checks?.postStopDelegationTailTurnsAreEchoes)} gap=${JSON.stringify(gapB)}`)
     }
   }
 
@@ -16305,38 +16461,10 @@ async function runAnalysisSelfTest(routes) {
       rmSync(refusalCwd, { recursive: true, force: true })
     }
     problems.push(...await astGrepNodeOptionsProxySelfTest())
-    // ── P6-T8 the web three-layer family (fabricated, hermetic, spawns nothing) ──
-    // The fabricated half of the web scenarios: the same shapes a real run produces,
-    // so a check with no teeth is caught here rather than in a red CI run three
-    // commits later. Each leg must redden EXACTLY the checks named — a leg that
-    // reddens more is as uninformative as one that reddens nothing.
-    const goodWeb = analyzeWebSearchFetchRoundtrip(fabricatedWebSearchRoundtripInput(routes), routes)
-    if (goodWeb.result !== 'PASS') {
-      problems.push(`fabricated web-search-fetch-roundtrip must PASS, got FAIL on: ${goodWeb.failed.join(', ')}`)
-    }
-    WEB_SELF_TEST_ATTESTATION.push(['P6-T8', 'web-search-fetch-roundtrip', 'GOOD-input-PASS'])
-    const webCases = webSearchRoundtripDefectCases()
-    // ONE literal, read by both the test and its message. The pin stays a literal
-    // on purpose — deriving it from `webCases.length` would make it vacuous, and the
-    // whole point is that deleting a leg forces a deliberate edit here. What it must
-    // never do again is contradict itself: the condition moved to 20 when FIX-T8-6
-    // added the `max_uses` leg and the message stayed at 19, so a shortfall printed
-    // "must hold exactly 19" while holding 20 and named nothing useful.
-    const WEB_ROUNDTRIP_DEFECT_LEG_TOTAL = 20
-    if (webCases.length !== WEB_ROUNDTRIP_DEFECT_LEG_TOTAL) {
-      problems.push(`fabricated web-search-fetch-roundtrip: the defect list must hold exactly ${WEB_ROUNDTRIP_DEFECT_LEG_TOTAL} legs, got ${webCases.length} — one per mutation surface of this scenario's checks`)
-    }
-    for (const [label, mutate, expectedChecks] of webCases) {
-      const input = fabricatedWebSearchRoundtripInput(routes)
-      mutate(input)
-      const verdict = analyzeWebSearchFetchRoundtrip(input, routes)
-      const failed = [...verdict.failed].sort().join(',')
-      const expected = [...expectedChecks].sort().join(',')
-      if (verdict.result !== 'FAIL' || failed !== expected) {
-        problems.push(`fabricated web-search-fetch-roundtrip defect "${label}" must FAIL on exactly [${expected}], got ${verdict.result} [${failed}]`)
-      }
-      WEB_SELF_TEST_ATTESTATION.push(['P6-T8', 'web-search-fetch-roundtrip', label])
-    }
+    // B3 (RULING-T5): the fabricated WEB round-trip lane (GOOD input + all defect legs)
+    // no longer lives here — it runs on BOTH faces, above the activation face guard, in
+    // `webRoundtripFabricatedSelfTest`. The two families below are 0.2.0-shaped bytes and
+    // stay dormant on activation, which the face guard states out loud.
     for (const [scenarioName, goodFn, kind] of [
       ['web-search-credential-missing', fabricatedWebSearchCredentialMissingInput, 'credential'],
       ['web-search-endpoint-unreachable', fabricatedWebSearchEndpointUnreachableInput, 'endpoint'],
@@ -22714,7 +22842,9 @@ export function analyzeUlwExecuteCommandActivatesAtlas(
 //
 // WHAT THESE TWO SCENARIOS PROVE, and nothing more (plan §4.4 fork (B); task
 // book P5-T5). omo-team self-owns a team state machine over
-// `ctx.subagents.startContinuable`; the experimental `tool-agent-team` bundle is
+// `ctx.subagents.startActivation` (the scenario was written against the 0.2.0
+// `startContinuable` arm, which T12b-B1a deleted — the scenarios it drives are
+// unchanged); the experimental `tool-agent-team` bundle is
 // NOT mounted (mechanism-learning only). A root (lead) session gets `team_create`
 // scoped onto its surface; a team-member child session gets NO team_create
 // (structural absence) plus an injected briefing frame that is a SEPARATE
@@ -23545,8 +23675,11 @@ function probeEvidence(results, rowsFloor = 0) {
     // T12b-F9e · `rowsFloor`（可选，默认 0 = 既有调用点逐字同义）：探针读到的
     // 行数下限。停摆之后仍会**新起**子会话（stop 之后的显式委派），若探针的
     // RPC 在委派子会话起来之前落盘，catalog 快照就不再是"停摆时刻"的面——
-    // 调用点用 expect 行数钉住它，宁可红（`settled=true` 且行数不足）也不
-    // 让快照静默变旧。
+    // 机制在**本函数内**已实现（`settled=true` 且行数不足 ⇒ ok=false、rows 置
+    // 空），但**两个调用点当前都没接线**：`probeEvidence(leadResults)` 与
+    // `probeEvidence(toolResultParts(events))` 都走默认 0，所以"宁可红"今天
+    // **尚未生效**（CL-13 只修注释，零行为变更；接线需 owner 授权 + 变异有牙
+    // + 重跑门3，与 CL-12 的 settle ceiling 同一触发器）。
     const rowCount = (() => {
       const m = / rows=(\d+)/.exec(part.text)
       return m === null ? undefined : Number(m[1])
@@ -24198,6 +24331,59 @@ export function analyzeStopContinuationTeam(
     return starts === ends && ends >= 1
   }
 
+  // ── T12b-F9m（arbiter-g3-tail 续裁 R9）· 唯一的 stop 命令锚点 helper ────────
+  // R9.1: the two-arm suffix ledger AND the older `noMemberRevivalAfterCommand`
+  // read the SAME anchor through THIS helper — there must never be two anchor
+  // rules in this analyzer (run-1/run-3 of the F9m dose are the counterexample
+  // of what two rules do: the same frozen bytes give different windows, frozen
+  // in `.omo/evidence/p65t12b/f9m/live-attribution-run{1,3}.log`).
+  // R9.1 anchor faces, in priority order:
+  //   1. (live host, measured) the command's OWN durable row `command/run`,
+  //      `data.name` exactly the BARE command name — run-3 seq 43 =
+  //      `{commandId:"cmd-538bac02-1", name:"stop-continuation", args:"",
+  //      source:{kind:"user"}}`; this row's data carries NO leading `/`
+  //      anywhere, which is why any text-based anchor necessarily misses it.
+  //      It must pair with a `command/done` of the SAME `commandId` and
+  //      `kind:'success'` (run-3 seq 44) — an unacknowledged command is not an
+  //      anchor.
+  //   2. (fabricated/legacy fallback) a `user/message` whose producer is the
+  //      user (`source.kind === 'user'`) and whose TEXT, trimmed, IS exactly
+  //      `/stop-continuation`. The broad `text.includes(commandLine)` reading is
+  //      ABOLISHED: the host's jobs-cascade echo (`source.kind='tool-jobs'`,
+  //      text `… Continuation stopped via /stop-continuation`) is an ECHO of the
+  //      command, never the command, and under the old reading it hijacked the
+  //      anchor window (run-1: anchor t=1797578314599 > openTime=1797578312483;
+  //      run-3: 1797579276996 > 1797579274872).
+  // R9.1 last clause: no anchor / wrong name / unacknowledged command ⇒ NO
+  // anchor, and BOTH consumers go RED — never green-by-empty-window.
+  const STOP_COMMAND_NAME = STOP_CONTINUATION_COMMAND_LINE.replace(/^\//, '')
+  const messageTextOf = (event) => (Array.isArray(event?.data?.content) ? event.data.content : [])
+    .filter((part) => part?.type === 'text' && typeof part?.text === 'string')
+    .map((part) => part.text)
+    .join('\n')
+  const durableCommandDoneFor = (runRow) => events.filter((event) => event.type === 'command/done'
+    && String(event?.data?.commandId ?? '') !== ''
+    && String(event?.data?.commandId ?? '') === String(runRow?.data?.commandId ?? '')
+    && String(event?.data?.kind ?? '') === 'success')
+  const isStopCommandAnchorRow = (event) => {
+    if (event?.type === 'command/run') {
+      return String(event?.data?.name ?? '') === STOP_COMMAND_NAME && durableCommandDoneFor(event).length >= 1
+    }
+    if (event?.type !== 'user/message') return false
+    if (String(event?.data?.source?.kind ?? '') !== 'user') return false
+    return messageTextOf(event).trim() === STOP_CONTINUATION_COMMAND_LINE
+  }
+  const stopCommandAnchor = [...events]
+    .sort((a, b) => (Number(a?.time ?? 0) - Number(b?.time ?? 0))
+      || (Number(a?.seq ?? 0) - Number(b?.seq ?? 0)))
+    .find(isStopCommandAnchorRow)
+  // "未承认命令一律红"的第二面：fallback 形没有 durable `command/run`/`command/done`
+  // 对，用输入面的命令回执（matched + admission success）承认它。
+  const stopCommandAcknowledged = stopCommandAnchor === undefined ? false
+    : stopCommandAnchor.type === 'command/run'
+      ? durableCommandDoneFor(stopCommandAnchor).length >= 1
+      : commandDone.length >= 1
+
   // ── T12b-F9e · stop-cascade 窗口边界（两枚旧钉的作用域化）──────────────
   // 两枚旧钉的**原始意图**（F3 起、F9d 之前一直成立）：`/stop-continuation`
   // 这条命令**自己的 cascade** 不自发复活成员——命令之后、在后继动作之前，
@@ -24256,13 +24442,18 @@ export function analyzeStopContinuationTeam(
     const openTime = before[before.length - 1]
     if (openTime === undefined) return undefined
     const callsAfterOpen = leadEvents.filter((event) => Number(event.time ?? 0) >= openTime)
-    const delegationAcked = callsAfterOpen.some((event) => {
+    // T12b-F9m（arbiter-g3-tail R2 手臂 B）：同一个谓词，现在把**判据所依据的
+    // 行集**留下来——手臂 B 需要 ack 自己的字节（rc.2 的 `started subagent
+    // <name>`）作被派子会话的 durable 身份面。`delegationAcked` 逐字等于这组行
+    // 的 `length >= 1`，语义零改动。
+    const delegationAckRows = callsAfterOpen.filter((event) => {
       if (event.type !== 'tool/result') return false
       const call = callsAfterOpen.find((candidate) => candidate.type === 'tool/call'
         && String(candidate.data?.callId ?? '') === String(event.data?.message?.toolCallId ?? event.data?.callId ?? ''))
       if (call === undefined || call.data?.name === 'bash') return false
       return String(toolResultTextOf(event) ?? '').includes('started subagent')
     })
+    const delegationAcked = delegationAckRows.length >= 1
     if (!delegationAcked) return undefined
     // 收口点 `scopeEndTime` = 委派轮的 turn/end（该轮之内的边界）。委派轮
     // **之后**的 lead turn 仍活在检查里：`tailStarts` 取 openTime 之后的全部
@@ -24345,12 +24536,16 @@ export function analyzeStopContinuationTeam(
     const memberRunId = typeof teamRunIdOnInput === 'string' && teamRunIdOnInput.length > 0
       ? teamRunIdOnInput
       : undefined
+    // T12b-F9m：名字→成员 的判据抽成一枚，completion 与 stop 两条通知共用
+    // （手臂 B 要数"两枚**成员** stop notice"，旧 `isMemberStopNotice` 只看句式、
+    // 不认名字，陌生子会话的 stop notice 也会被数进来）。
+    const isMemberSubjectName = (name) => memberRoster.some((member) => name === member
+      || (memberRunId !== undefined && name === `team:${memberRunId}:${member}`)
+      || name.endsWith(`:${member}`))
     const isMemberCompletionNotice = (event) => {
       if (event.type !== 'user/message') return false
       const names = [...eventTextFlat(event).matchAll(/Background subagent (\S+) finished/g)].map((hit) => hit[1])
-      return names.some((name) => memberRoster.some((member) => name === member
-        || (memberRunId !== undefined && name === `team:${memberRunId}:${member}`)
-        || name.endsWith(`:${member}`)))
+      return names.some(isMemberSubjectName)
     }
     // ── T12b-F9i（ARB-6 阻断 1）· 通知谓词收窄 ───────────────────────────────
     //
@@ -24514,6 +24709,121 @@ export function analyzeStopContinuationTeam(
     const wakeRowsBefore = (boundaryRow) => leadEvents
       .filter((event) => (event.type === 'user/message' || event.type === 'agent/inbox/spliced')
         && precedes(event, boundaryRow))
+    // ── T12b-F9m（arbiter-g3-tail 续裁 R10/R11）· jobs 级联 = 第三类合法唤醒源 ─
+    // WHY (finding C; frozen reproductions
+    // `.omo/evidence/p65t12b/f9m/live-attribution-run1.log` / `-run3.log`): the
+    // guard's `/stop-continuation` also cancels the lead's OWN background sleeper,
+    // and rc.2 reports that cancellation to the lead as a THIRD notice class —
+    // `source.kind='tool-jobs'`, `source.form='notice'`, text
+    // `background job bash-… (bash: sleep 45) finished [status: killed, …]`.
+    // R10/R11: a lead turn woken by THAT delivery is as legitimate as one woken by
+    // the delegated child's completion or by the two member stop notices — but only
+    // through a full durable bridge, never from the sentence alone. Measured on
+    // run-3 (lead lane `session-9479…`): `tool/call` seq 34
+    // `{callId:'mock-llm-tool-3', name:'bash', arguments:'{"command":"sleep 45",…}'}`,
+    // `job/registered` seq 35 `{jobId:'bash-5253…', owner:<lead>, kind:'bash',
+    // label:'sleep 45', toolCall:{callId:'mock-llm-tool-3'}}`, `job/settled` seq
+    // 109 `{status:'killed', cause:'kill', detail:'signal: SIGTERM; Continuation
+    // stopped via /stop-continuation'}`, `agent/inbox/spliced[next-turn]` seq 110,
+    // `user/message` seq 114 — the last two share one message `id`, i.e. TWO
+    // REPRESENTATIONS of ONE delivery (:7645 / :9224-9243 discipline).
+    // NOT folded into `isDurableNotice`/`isSettleSourced` (R10: the
+    // subagent-settled predicate keeps its exact meaning; this is a separate,
+    // separately named evidence class).
+    const JOBS_NOTICE_SOURCE_KIND = 'tool-jobs'
+    const JOBS_NOTICE_SOURCE_FORM = 'notice'
+    const STOP_CASCADE_CAUSE_TEXT = `Continuation stopped via ${STOP_CONTINUATION_COMMAND_LINE}`
+    const jobsNoticeProvenanceOf = (source) => String(source?.kind ?? '') === JOBS_NOTICE_SOURCE_KIND
+      && String(source?.form ?? '') === JOBS_NOTICE_SOURCE_FORM
+    const jobsEntryTextOf = (entry) => (Array.isArray(entry?.content) ? entry.content : [])
+      .filter((part) => part?.type === 'text' && typeof part?.text === 'string')
+      .map((part) => part.text)
+      .join('\n')
+    // R10.5: the sentence is read ONLY as structured carriers of jobId / kind /
+    // label / status. Tail wording is deliberately NOT part of the predicate —
+    // the live host writes `No new output.` while the fabricated corpus writes
+    // `No new work was started.`, and neither is required.
+    const jobsNoticeIdentityOf = (text) => {
+      const hit = /background job (\S+) \((\S+): ([^)]*)\) finished \[status: (\w+)([^\]]*)\]/.exec(text)
+      if (hit === null) return null
+      return { jobId: hit[1], kind: hit[2], label: hit[3], status: hit[4], detail: hit[5] ?? '' }
+    }
+    const jobRegisteredRows = leadEvents.filter((event) => event.type === 'job/registered')
+    const jobSettledRows = leadEvents.filter((event) => event.type === 'job/settled')
+    const sleeperCallRows = leadEvents.filter((event) => event.type === 'tool/call')
+    // R10.2 + R10.3: the strong bridge. Every link is a durable row on THIS lead
+    // lane; a missing link is a NAMED gap, and a jobs notice whose bridge is
+    // incomplete never explains a wake and never counts as accounted.
+    const jobsSettlementBridgeOf = (identity) => {
+      if (identity === null) return { ok: false, gap: 'notice text carries no jobId/kind/label/status structure' }
+      const registered = jobRegisteredRows.find((row) => String(row?.data?.jobId ?? '') === identity.jobId)
+      if (registered === undefined) return { ok: false, gap: `no job/registered for jobId=${identity.jobId} on the lead lane` }
+      if (String(registered?.data?.owner ?? '') !== String(leadId)) return { ok: false, gap: `job/registered(jobId=${identity.jobId}).owner is not this lead` }
+      if (identity.kind !== 'bash' || String(registered?.data?.kind ?? '') !== identity.kind) {
+        return { ok: false, gap: `job kind is not 'bash' or disagrees with the notice (registered=${registered?.data?.kind}, notice=${identity.kind})` }
+      }
+      if (identity.label !== TEAM_STOP_ARM_COMMAND || String(registered?.data?.label ?? '') !== identity.label) {
+        return { ok: false, gap: `job label is not this scenario's sleeper (${TEAM_STOP_ARM_COMMAND}) or disagrees with the notice (registered=${registered?.data?.label}, notice=${identity.label})` }
+      }
+      if (stopCommandAnchor === undefined) return { ok: false, gap: 'no stop-command anchor to order the job bridge against' }
+      if (!precedes(registered, stopCommandAnchor)) return { ok: false, gap: `job/registered(jobId=${identity.jobId}) did not precede the stop command` }
+      const callId = String(registered?.data?.toolCall?.callId ?? '')
+      if (callId === '') return { ok: false, gap: `job/registered(jobId=${identity.jobId}) carries no toolCall.callId` }
+      const armed = sleeperCallRows.find((row) => String(row?.data?.callId ?? '') === callId
+        && String(row?.data?.name ?? '') === 'bash'
+        && String(row?.data?.arguments ?? '').includes(`"${identity.label}"`))
+      if (armed === undefined) return { ok: false, gap: `toolCall.callId=${callId} does not lead back to a bash tool/call arming "${identity.label}"` }
+      if (!precedes(armed, registered)) return { ok: false, gap: 'the arming tool/call did not precede job/registered' }
+      const settled = jobSettledRows.find((row) => String(row?.data?.jobId ?? '') === identity.jobId)
+      if (settled === undefined) return { ok: false, gap: `no job/settled for jobId=${identity.jobId} on the lead lane` }
+      if (String(settled?.data?.status ?? '') !== 'killed') return { ok: false, gap: `job/settled(jobId=${identity.jobId}).status is '${settled?.data?.status}', not 'killed' (a naturally completed job is not a stop cascade)` }
+      if (String(settled?.data?.cause ?? '') !== 'kill') return { ok: false, gap: `job/settled(jobId=${identity.jobId}).cause is '${settled?.data?.cause}', not 'kill'` }
+      if (!String(settled?.data?.detail ?? '').includes(STOP_CASCADE_CAUSE_TEXT)) return { ok: false, gap: `job/settled(jobId=${identity.jobId}).detail does not carry the exact stop causality (${JSON.stringify(STOP_CASCADE_CAUSE_TEXT)})` }
+      if (!precedes(stopCommandAnchor, settled)) return { ok: false, gap: `job/settled(jobId=${identity.jobId}) did not follow the stop command` }
+      if (!stopCommandAcknowledged) return { ok: false, gap: 'the stop command was never acknowledged (no paired successful command/done and no success admission)' }
+      return { ok: true, jobId: identity.jobId, registered, settled, armed }
+    }
+    // One representation of a jobs notice on a durable row, each with its own
+    // bridge verdict plus the R10.4 ordering check (the representation must come
+    // AFTER its own `job/settled`, by the same (time,seq) rule as everything else).
+    const jobsRepresentationsOf = (event) => {
+      const shapes = []
+      if (event.type === 'user/message' && jobsNoticeProvenanceOf(event?.data?.source)) {
+        shapes.push({ entry: event.data, representation: 'user/message', canWake: true })
+      } else if (event.type === 'agent/inbox/spliced' && Array.isArray(event?.data?.inserted)) {
+        for (const entry of event.data.inserted) {
+          if (!jobsNoticeProvenanceOf(entry?.source)) continue
+          // R10.1: a `next-step` splice proves IN-TURN delivery only; it can never
+          // be the reason a NEW turn started.
+          shapes.push({
+            entry,
+            representation: event.data?.target === 'next-step' ? 'next-step-splice' : 'next-turn-splice',
+            canWake: event.data?.target !== 'next-step',
+          })
+        }
+      }
+      return shapes.map((shape) => {
+        const identity = jobsNoticeIdentityOf(jobsEntryTextOf(shape.entry))
+        const bridge = jobsSettlementBridgeOf(identity)
+        const settledOrderOk = bridge.ok === true && precedes(bridge.settled, event)
+        return {
+          representation: shape.representation,
+          canWake: shape.canWake,
+          jobId: identity?.jobId ?? null,
+          bridgeOk: bridge.ok === true,
+          bridgeGap: bridge.gap ?? null,
+          settledOrderOk,
+          orderGap: bridge.ok === true && !settledOrderOk
+            ? 'the notice representation does not follow its own job/settled row in (time,seq) order'
+            : null,
+          messageKey: String(shape.entry?.id ?? ''),
+          time: Number(event?.time ?? 0),
+          seq: rowSeq(event),
+        }
+      })
+    }
+    const jobsWakeOf = (event) => jobsRepresentationsOf(event)
+      .find((shape) => shape.canWake && shape.bridgeOk && shape.settledOrderOk) ?? null
     const tailTurns = orderedStarts.map((startTime, index) => {
       // Rows that landed in the gap that ENDS at this turn/start and starts at
       // the previous lead turn boundary — the wake's raw evidence.
@@ -24523,15 +24833,31 @@ export function analyzeStopContinuationTeam(
         : Math.max(...boundaries.filter((boundary) => boundary < startTime && boundary >= scopeEndTime))
       const gapRows = wakeRowsBefore(startRow).filter((event) => Number(event.time ?? 0) >= lowerBound)
       const wakeNotices = gapRows.filter(wakeEvidenceOf)
+      // T12b-F9m（arbiter 续裁 R10/R11）: the THIRD legal wake class — a
+      // fully-bridged jobs-cascade settlement — is computed here and kept
+      // SEPARATE from `wakeNotices`, which stays exactly the subagent-settled
+      // evidence class (R10: do not fold it in). One durable message `id` counts
+      // once per turn (row face + splice face = one delivery).
+      const jobsWakeShapes = gapRows.map(jobsWakeOf).filter((shape) => shape !== null)
+      const seenJobWakeKeys = new Set()
+      const jobsWakes = jobsWakeShapes.filter((shape) => {
+        const key = shape.messageKey === '' ? `anon:${shape.time}:${shape.seq}` : shape.messageKey
+        if (seenJobWakeKeys.has(key)) return false
+        seenJobWakeKeys.add(key)
+        return true
+      })
       // Rows in the gap that are NOT notify-grade (a plain user prompt, a
       // team briefing, a steered message, an empty splice teardown): reported,
       // never counted as an echo.
-      const plainUserMessages = gapRows.filter((event) => !wakeEvidenceOf(event))
+      const plainUserMessages = gapRows.filter((event) => !wakeEvidenceOf(event) && jobsWakeOf(event) === null)
       const wakeRows = wakeNotices.map(rowsOfNotice).flat()
       return {
         startTime,
         startSeq: rowSeq(startRow),
         wakeNotices,
+        // The rows whose jobs-cascade representation explains THIS wake (kept for
+        // the suffix ledger so a woken delivery is never called dangling).
+        jobsWakeRows: gapRows.filter((event) => jobsWakeOf(event) !== null),
         plainUserMessages: plainUserMessages.length,
         plainUserKinds: plainUserMessages.map((event) => (event.type === 'user/message'
           ? String(event?.data?.source?.kind ?? 'unknown')
@@ -24542,13 +24868,279 @@ export function analyzeStopContinuationTeam(
         // opened this turn — i.e. the turn is an ECHO of a notification the
         // host delivered, not a turn this lead decided to run.
         anyNoticeEcho: wakeNotices.length > 0,
+        // R10 bonus surface, named exactly as the ruling asks: the jobs-cascade
+        // class is reported on its own axis, never merged into the settle one.
+        jobsCascadeEcho: jobsWakes.length > 0,
+        jobsCascadeJobId: jobsWakes[0]?.jobId ?? null,
+        jobsCascadeRepresentations: jobsWakes.map((shape) => ({
+          jobId: shape.jobId,
+          representation: shape.representation,
+          time: shape.time,
+          seq: shape.seq,
+        })),
         // The reverse: no host notice explains the wake (a plain prompt that
         // happens to be in the gap does NOT explain it — that is exactly the
         // fabricated shape the F9i regression leg drives). On this face that
-        // is a self-driven lead turn (the shape the pin forbids).
-        selfDriven: wakeNotices.length === 0,
+        // is a self-driven lead turn (the shape the pin forbids). R10/R11 added
+        // the jobs class to the list of things that DO explain a wake; anything
+        // outside that list stays unexplained.
+        selfDriven: wakeNotices.length === 0 && jobsWakes.length === 0,
       }
     })
+    // ── T12b-F9m（arbiter-g3-tail R2 · 手臂 B）· post-stop 后缀的**通知账** ────
+    //
+    // WHY THIS EXISTS (CI run 50239377534, the only red in gate 3): the old floor
+    // `tailTurns.length >= 1` is not an ownership fact either — it is a claim
+    // about the host's WAKE arm. rc.2 has a SECOND legal way to deliver a
+    // settlement notice: the notice is consumed INSIDE the turn that is already
+    // running. That shape was measured long before this round (the settle names
+    // it `echoTurn=false noticeTurnClosed=true`, :23741-23752) and the same sha's
+    // push run was green — so 0 尾轮 is a legal host shape, and the floor reddened
+    // a legal host. R2: ONE check name, TWO arms — `wake-echo` (tail turns exist
+    // and each is explained) or `in-turn-closed` (no tail turn, and the whole
+    // post-stop suffix is accounted). A blank `return true` for the empty case is
+    // forbidden: arm B re-proves from the frozen bytes that (i) a completion
+    // notice attributable to THIS run's DELEGATED child is on the record, (ii)
+    // both member stop notices are on the record, (iii) no notice dangles outside
+    // a closed lead turn, (iv) the lead lane closed and went quiet, (v) NO
+    // representation of a member completion (row, next-turn splice, or
+    // next-step/in-turn splice) appears anywhere in the suffix and no member lane
+    // restarts after its aborted closure.
+    // DURABLE surfaces read, and why each is the durable one:
+    //   * lead `user/message` rows AND `agent/inbox/spliced` rows — the two
+    //     representations of ONE delivery (:7645 TEAM_FRAME_CARRIER / :9224-9243),
+    //     grouped by the durable message `id` so a delivery is counted once and
+    //     never accounted by a representation it does not carry;
+    //   * the delegation ack's OWN bytes — the rc.2 host spells the ack name and
+    //     the settlement-notice subject from the SAME expression
+    //     (`receipt()` → `name: agentAddress(activation.path, activation.childId)`,
+    //     dsh-subagent/lib/index.js:2210, and `notifySettlement` :2188 passes the
+    //     identical value into `settlementSummary`'s `Background subagent
+    //     ${childName}` :434). Measured on the live face:
+    //     .omo/evidence/p65t12b/flip-r2d/fresh/fresh-rc2/…jsonl — ack
+    //     `started subagent agent-1` and notice `Background subagent agent-1
+    //     finished…`;
+    //   * the lead's own `subagent/catalog` rows (`establishCatalogChild`,
+    //     dsh-subagent/lib/index.js:935 — `childId` + `name`), which bridge the
+    //     notice name to the child SESSION whose `turn/end` closes durably;
+    //   * the delegated child's lane itself — a child of THIS lead that is not a
+    //     member — with its non-parent `turn/end` (the face
+    //     `postStopRevivalChildRan` already pins).
+    // The suffix origin is the stop command's OWN durable row (a
+    // `command/run` on the live face, the command-bearing `user/message` in the
+    // fabricated face — never a cascade echo of it, see
+    // `isStopCommandAnchorRow` below), so the member-revival half covers the WHOLE
+    // post-stop suffix rather than only the cascade window the old pin scopes.
+    const durableOrderOf = (a, b) => (Number(a?.time ?? 0) - Number(b?.time ?? 0))
+      || (rowSeq(a) - rowSeq(b))
+    const orderedLeadRows = [...leadEvents].sort(durableOrderOf)
+    // R9.1 (arbiter 续裁): the suffix origin is the SHARED anchor
+    // `stopCommandAnchor` — the analyzer-scope helper `isStopCommandAnchorRow`
+    // (defined once, with both faces and the abolished `includes` reading
+    // documented there) is also what `noMemberRevivalAfterCommand` now reads, so
+    // this file cannot grow a second anchor rule again. The live counterexample
+    // of the old text-based rule stays recorded below for the reader.
+    // Measured on the live face (F9m 10× dose, run-1, frozen sandbox
+    // `/tmp/omo-dsh-e2e-bXylFH`): the command's own row is `command/run` seq 43 =
+    // `{commandId, name:"stop-continuation", args:"", source:{kind:"user"}}` —
+    // the NAME, with NO leading `/` anywhere in its data — while the jobs cascade
+    // later appends a `user/message` (src='tool-jobs', seq 114) whose TEXT does
+    // contain `/stop-continuation`. Anchoring the suffix on that echo put the
+    // suffix start AFTER the notices it must account for, so the notice ledger
+    // came out empty and arm B reddened a legal host.
+    const stopCommandRow = stopCommandAnchor
+    // Turn intervals under the SAME (time,seq) discipline as `precedes` (F9j):
+    // a row is inside a turn iff the `turn/start` precedes it and it precedes
+    // that turn's `turn/end`. An unmatched `turn/start` is kept separately — a
+    // notice inside an UNCLOSED turn is dangling, not accounted.
+    const leadTurnIntervals = (() => {
+      const intervals = []
+      let openRow = null
+      for (const event of orderedLeadRows) {
+        if (event.type === 'turn/start') {
+          if (openRow === null) openRow = event
+        } else if (event.type === 'turn/end' && openRow !== null) {
+          intervals.push({ start: openRow, end: event })
+          openRow = null
+        }
+      }
+      return { intervals, unclosedStart: openRow }
+    })()
+    const insideClosedLeadTurn = (row) => leadTurnIntervals.intervals
+      .find((interval) => precedes(interval.start, row) && precedes(row, interval.end)) ?? null
+    const subjectNamesIn = (text, regexes) => regexes
+      .flatMap((regex) => [...text.matchAll(regex)].map((hit) => hit[1]))
+    const completionSubjectNames = (text) => subjectNamesIn(text, [/Background subagent (\S+) finished/g])
+    const stopSubjectNames = (text) => subjectNamesIn(text, [
+      /Background subagent (\S+) was stopped before it finished/g,
+      /Team member (\S+) was stopped before it finished/g,
+    ])
+    const ackNames = new Set(subjectNamesIn(
+      delegationAckRows.map((row) => String(toolResultTextOf(row) ?? '')).join('\n'),
+      [/started subagent (\S+)/g],
+    ))
+    const delegatedChildLanes = (allLogs ?? []).filter((candidate) =>
+      String(candidate?.header?.parentSession ?? '') === String(leadId)
+      && String(candidate?.header?.origin ?? '') === 'subagent'
+      && !memberIds.has(String(candidate?.header?.id ?? ''))
+      && !isMemberLog(candidate))
+    const delegatedChildClosedDurable = delegatedChildLanes.some((lane) => (lane.events ?? [])
+      .some((event) => event.type === 'turn/end' && turnEndReasonKind(event) !== 'parent'))
+    // name → childSession → its durable lane, off the lead's OWN catalog rows:
+    // the identity arm that does NOT depend on the ack text echoing the notice.
+    const catalogBridgeNames = new Set(catalogRowsFor(leadEvents)
+      .filter((row) => {
+        const childId = String(row?.data?.childId ?? '')
+        return childId.length > 0
+          && !memberIds.has(childId)
+          && delegatedChildLanes.some((lane) => String(lane?.header?.id ?? '') === childId)
+      })
+      .map((row) => String(row?.data?.name ?? ''))
+      .filter((name) => name.length > 0))
+    // Which tail turn (if any) each wake row explains — arm A's own bookkeeping,
+    // reused here so a notice that DID wake a turn is never called dangling.
+    const wakeTurnOfRow = new Map()
+    tailTurns.forEach((turn, index) => {
+      for (const row of turn.wakeNotices) wakeTurnOfRow.set(row, index)
+      for (const row of turn.jobsWakeRows ?? []) {
+        if (!wakeTurnOfRow.has(row)) wakeTurnOfRow.set(row, index)
+      }
+    })
+    // One entry per DURABLE notice DELIVERY in the post-stop suffix (grouped by
+    // the message `id`; a row with no id stands as its own delivery). Durable =
+    // marker text + settle-sourced producer (`isDurableNotice` for the row arm,
+    // per-entry `isNotifyGradeInserted` for the splice arm — F9j provenance), and
+    // the splice arm deliberately ignores `target`: in-turn (`next-step`) splices
+    // are a legitimate rc.2 delivery of the same message and arm B must SEE them.
+    const suffixNoticeDeliveries = (() => {
+      if (stopCommandRow === undefined) return []
+      const groups = new Map()
+      const record = (row, entry) => {
+        const text = eventTextFlat({ type: 'user/message', data: entry })
+        const id = typeof entry?.id === 'string' && entry.id.length > 0 ? entry.id : null
+        const key = id === null ? `row:${rowSeq(row)}` : `id:${id}`
+        const group = groups.get(key) ?? { id, completions: [], stops: [], representations: [] }
+        for (const name of completionSubjectNames(text)) {
+          const memberNamed = isMemberSubjectName(name)
+          // 归属钥匙（R2 手臂 B ② + rev1a BLOCK-2）：
+          //   ① ack 名 ↔ 通知名（宿主同一表达式）；② lead 自己的目录行名 ↔ 非成员
+          //   子会话 lane。这两把是**具名桥**——它们把通知里的名字钉到一次具体委派上。
+          //   第三把"被派子会话 lane 已关账"只是**弱回退**，且只在**没有任何具名桥可
+          //   得**（ack 名与目录名都取不到）时才允许使用：只要场上存在任一具名桥
+          //   （哪怕它与通知名冲突），弱钥匙一律不得出手——具名桥存在而名字冲突恰恰
+          //   是"这枚 completion 不属于被派子会话"的正面证据，归属必须 null ⇒ 手臂 B
+          //   事实②不成立 ⇒ 红。成员名永远不是"被派子会话"（R2 说死：本场景委派的
+          //   是 explore 轨，成员 completion 只是复活征兆）。
+          const carriedBy = memberNamed ? null
+            : ackNames.has(name) ? 'delegation-ack-name'
+            : catalogBridgeNames.has(name) ? 'catalog-name+child-lane'
+            : (ackNames.size === 0 && catalogBridgeNames.size === 0)
+              ? (delegatedChildClosedDurable
+                ? 'delegated-child-lane-closed(weak-fallback: no named bridge on the record)' : null)
+              : null
+          group.completions.push({ name, memberNamed, attributed: carriedBy !== null, carriedBy })
+        }
+        for (const name of stopSubjectNames(text)) {
+          group.stops.push({ name, memberNamed: isMemberSubjectName(name) })
+        }
+        const interval = insideClosedLeadTurn(row)
+        group.representations.push({
+          representation: row.type === 'user/message' ? 'user/message'
+            : row.data?.target === 'next-step' ? 'next-step-splice' : 'next-turn-splice',
+          time: Number(row?.time ?? 0),
+          seq: rowSeq(row),
+          insideLeadTurn: interval === null ? null
+            : { startSeq: rowSeq(interval.start), endSeq: rowSeq(interval.end) },
+          wakeOfTailTurn: wakeTurnOfRow.has(row) ? wakeTurnOfRow.get(row) : null,
+        })
+        groups.set(key, group)
+      }
+      for (const row of orderedLeadRows) {
+        if (!precedes(stopCommandRow, row)) continue
+        if (row.type === 'user/message') {
+          if (isDurableNotice(row)) record(row, row.data)
+          continue
+        }
+        if (row.type !== 'agent/inbox/spliced' || !Array.isArray(row.data?.inserted)) continue
+        for (const entry of row.data.inserted) {
+          if (isNotifyGradeInserted(entry)) record(row, entry)
+        }
+      }
+      return [...groups.values()]
+    })()
+    // 成员 completion 的**任一表示**（行 / next-turn splice / next-step in-turn
+    // splice），**不看 producer kind**——revival 红线读的是文本身份（F9i/F9j 纪律：
+    // 被复制的句式不得洗白），所以这里比通知账更宽。
+    const memberCompletionRepresentations = (() => {
+      if (stopCommandRow === undefined) return []
+      const hits = []
+      for (const row of orderedLeadRows) {
+        if (!precedes(stopCommandRow, row)) continue
+        if (row.type !== 'user/message' && row.type !== 'agent/inbox/spliced') continue
+        for (const messageRow of rowsOfNotice(row)) {
+          const names = completionSubjectNames(eventTextFlat(messageRow)).filter(isMemberSubjectName)
+          if (names.length === 0) continue
+          hits.push({
+            names,
+            representation: row.type === 'user/message' ? 'user/message'
+              : row.data?.target === 'next-step' ? 'next-step-splice' : 'next-turn-splice',
+            sourceKind: String(messageRow?.data?.source?.kind ?? 'unknown'),
+            time: Number(row?.time ?? 0),
+            seq: rowSeq(row),
+            insideLeadTurn: insideClosedLeadTurn(row) !== null,
+          })
+        }
+      }
+      return hits
+    })()
+    // 成员 lane：非 completed 关账之后不得再有 turn/start（整个后缀，而不是
+    // `noMemberRevivalAfterCommand` 收窄到的 cascade 窗）——同毫秒仍按 (time,seq)。
+    const memberLaneRevivals = seatLogs.filter((lane) => {
+      const laneRows = [...(lane?.events ?? [])].sort(durableOrderOf)
+      const closure = laneRows.find((event) => event.type === 'turn/end'
+        && turnEndReasonKind(event) !== 'completed')
+      if (closure === undefined) return false
+      return laneRows.some((event) => event.type === 'turn/start' && precedes(closure, event))
+    }).map((lane) => String(lane?.header?.id ?? ''))
+    // ── T12b-F9m（arbiter 续裁 R10，手臂 B 面）· jobs 级联投递的账 ───────────
+    // A jobs-cascade settlement in the post-stop suffix is ACCOUNTED when its
+    // bridge is complete and it is consumed inside a lead turn that closed (via a
+    // `next-step` splice or its `user/message` row), or when it woke a tail turn —
+    // that shape is arm A's, since a wake means `tailTurns.length >= 1`. R10 is
+    // explicit that this class may join the ACCOUNT but may never SUBSTITUTE for
+    // the three independent facts arm B still demands of its own (the delegated
+    // child's completion + BOTH member stop notices): those conditions below stay
+    // keyed to the subagent-settled classes only, and a leg that deletes the
+    // delegated completion while keeping every jobs row proves it.
+    const suffixJobsDeliveries = (() => {
+      if (stopCommandRow === undefined) return []
+      const byKey = new Map()
+      for (const row of orderedLeadRows) {
+        if (!precedes(stopCommandRow, row)) continue
+        for (const shape of jobsRepresentationsOf(row)) {
+          const key = shape.messageKey === '' ? `row:${rowSeq(row)}` : `id:${shape.messageKey}`
+          const group = byKey.get(key) ?? { jobId: shape.jobId, bridgeOk: true, gaps: [], representations: [] }
+          if (shape.bridgeOk !== true) group.bridgeOk = false
+          if (shape.bridgeGap !== null) group.gaps.push(shape.bridgeGap)
+          if (shape.orderGap !== null) group.gaps.push(shape.orderGap)
+          const interval = insideClosedLeadTurn(row)
+          group.representations.push({
+            representation: shape.representation,
+            time: shape.time,
+            seq: shape.seq,
+            insideLeadTurn: interval === null ? null
+              : { startSeq: rowSeq(interval.start), endSeq: rowSeq(interval.end) },
+            wakeOfTailTurn: wakeTurnOfRow.has(row) ? wakeTurnOfRow.get(row) : null,
+          })
+          byKey.set(key, group)
+        }
+      }
+      return [...byKey.values()].map((group) => ({
+        ...group,
+        accounted: group.representations
+          .some((shape) => shape.insideLeadTurn !== null || shape.wakeOfTailTurn !== null),
+      }))
+    })()
     return {
       openTime,
       delegationAcked,
@@ -24558,7 +25150,162 @@ export function analyzeStopContinuationTeam(
       // never required.
       tailStarts: orderedStarts,
       tailTurns,
+      // T12b-F9m · 手臂 B 的 durable 事实面（纯账，不含 verdict — 颜色由下面
+      // `postStopTailDecision` 从这份账上重新证明出来）。
+      stopCommandRowPresent: stopCommandRow !== undefined,
+      // rev1a BLOCK-1：承认状态和锚点一样是**两臂共同的前置事实**，所以必须
+      // 和 `stopCommandRowPresent` 一起从窗口暴露给判定，不能只在手臂 B 的
+      // 某条 `missing[]` 里出现（手臂 A 走不到那里）。
+      stopCommandAcknowledged: stopCommandAcknowledged === true,
+      ackNames: [...ackNames],
+      catalogBridgeNames: [...catalogBridgeNames],
+      delegatedChildLanes: delegatedChildLanes.map((lane) => String(lane?.header?.id ?? '')),
+      delegatedChildClosedDurable,
+      suffixNoticeDeliveries,
+      suffixJobsDeliveries,
+      memberCompletionRepresentations,
+      memberLaneRevivals,
+      unclosedTurnStart: leadTurnIntervals.unclosedStart === null ? null
+        : { time: Number(leadTurnIntervals.unclosedStart?.time ?? 0), seq: rowSeq(leadTurnIntervals.unclosedStart) },
     }
+  })()
+
+  // ── T12b-F9m（arbiter-g3-tail R2）· `postStopDelegationTailTurnsAreEchoes` ──
+  // 双臂判定（检查名不变）。R2 明令禁止的形状，这里逐条写死：
+  //   * 没有 `if (tailTurns.length === 0) return true`——0 尾轮走手臂 B，颜色
+  //     由 analyzer 从冻结后的 durable 字节重新证明；
+  //   * 不读 settle 的 `reached`/`detail` 放行——settle 是**冻结时机的闸**，
+  //     `stopDelegationEchoesSettledReached` 是另一枚独立硬门（R2 ⑥），本钉
+  //     自己的颜色绝不从它借。
+  const postStopTailDecision = (() => {
+    if (postStopDelegationWindow === undefined) {
+      return {
+        ok: false,
+        disposition: 'window-absent',
+        gap: 'gap: no derivable post-stop delegation window (no `TEAM_POST_STOP_DELEGATE_PROMPT` turn with a non-bash `started subagent` ack) — the tail leg does not exist',
+      }
+    }
+    const window = postStopDelegationWindow
+    if (!Number.isFinite(window.openTime) || !(Number(window.scopeEndTime) > window.openTime)) {
+      return {
+        ok: false,
+        disposition: 'window-absent',
+        gap: 'gap: the delegation turn never opened (openTime/scopeEndTime do not bracket a turn/start) — the window right end was faked by the absence of a turn',
+      }
+    }
+    if (window.delegationAcked !== true) {
+      return {
+        ok: false,
+        disposition: 'window-absent',
+        gap: 'gap: delegationAcked is not true — the ack row that carries `started subagent` is not durable on this lane',
+      }
+    }
+    const tailTurns = Array.isArray(window.tailTurns) ? window.tailTurns : []
+    // R9.1（续裁）+ rev1a BLOCK-1：锚点**与命令承认状态**都是两臂共同的前置事实，
+    // 不是手臂 B 独有的——无锚 / 命令名不符 / 命令未被承认 ⇒ 这条钉直接红，绝不让
+    // "没有锚点所以什么都算不到"、"手臂 A 只看唤醒行"或"回退 user 行还在但命令被
+    // 宿主拒绝"变成放行。两枚钉共用同一条前置：`noMemberRevivalAfterCommand` 自己的
+    // 谓词就是 `stopCommandAnchor === undefined || stopCommandAcknowledged !== true ⇒ false`
+    // （无锚⇒红，不是"无锚⇒全窗判"），这里用逐字相同的两条件，因此不可能出现
+    // "尾腿绿而复活钉红"这种两套前置打架的形状。
+    if (!window.stopCommandRowPresent) {
+      return {
+        ok: false,
+        disposition: tailTurns.length >= 1 ? 'wake-echo' : 'in-turn-closed',
+        gap: `gap: no stop-command anchor on the lead lane under the single shared rule (\`command/run\` with data.name exactly ${JSON.stringify(STOP_COMMAND_NAME)} AND a paired command/done of the same commandId with kind success, or a user-produced command row whose trimmed text is exactly ${STOP_CONTINUATION_COMMAND_LINE}) — without an anchor neither arm can bound what it is accounting for, so this is red rather than green-by-empty-window`,
+      }
+    }
+    if (window.stopCommandAcknowledged !== true) {
+      return {
+        ok: false,
+        disposition: tailTurns.length >= 1 ? 'wake-echo' : 'in-turn-closed',
+        gap: 'gap: the stop-command anchor is on the record but the command was never acknowledged (no `command/done` of the same commandId with kind success, and no successful admission in the probe face) — an unacknowledged /stop-continuation stops nothing, so neither arm may account for a tail against it; same two-clause precondition as `noMemberRevivalAfterCommand`',
+      }
+    }
+    // ── 手臂 A · wake-echo（F9h/F9i/F9j/F9k 的牙齿，逐字保留）───────────────
+    if (tailTurns.length >= 1) {
+      // R10/R11: wake evidence now has THREE legal classes, each proven by its own
+      // durable predicate — (i) the delegated child's completion notice, (ii) the
+      // member stop notices (both keyed by `source.kind='subagent-settled'` +
+      // marker text, unchanged), and (iii) a jobs-cascade settlement that passes
+      // the FULL bridge (provenance kind+form, jobId↔job/registered↔the arming
+      // bash tool/call↔job/settled with status/cause/exact stop causality, owner,
+      // kind, label, and (time,seq) ordering under the stop anchor). A tail turn
+      // with none of the three is STILL an unexplained self-driven turn, and the
+      // count itself is still not capped (R10).
+      const unexplained = tailTurns.filter((turn) => turn.anyNoticeEcho !== true
+        && turn.jobsCascadeEcho !== true)
+      if (unexplained.length > 0) {
+        return {
+          ok: false,
+          disposition: 'wake-echo',
+          gap: `gap: ${unexplained.length} lead turn(s) started after the delegation turn with NO legal wake row — none of (a) marker + source.kind='${NATIVE_SETTLE_KIND}' (or a next-turn splice whose inserted entry carries both), (b) the same via a member stop notice, (c) a jobs-cascade settlement carrying source.kind='tool-jobs' source.form='notice' with the full job/registered→tool/call→job/settled bridge under the stop anchor — self-driven continuation. Plain rows in that gap: ${JSON.stringify(unexplained.map((turn) => ({ startTime: turn.startTime, kinds: turn.plainUserKinds })))}. Jobs-shaped deliveries rejected in this suffix: ${JSON.stringify(window.suffixJobsDeliveries.filter((delivery) => delivery.bridgeOk !== true || !delivery.accounted).map((delivery) => ({ jobId: delivery.jobId, bridgeOk: delivery.bridgeOk, gaps: delivery.gaps })))}`,
+        }
+      }
+      const revived = tailTurns.filter((turn) => turn.memberCompletionEcho === true)
+      if (revived.length > 0) {
+        return {
+          ok: false,
+          disposition: 'wake-echo',
+          gap: `gap: ${revived.length} tail turn(s) were woken by a MEMBER completion notice (revival red line)`,
+        }
+      }
+      return { ok: true, disposition: 'wake-echo', gap: null }
+    }
+    // ── 手臂 B · in-turn-closed（0 尾轮 = 合法宿主形状，但要 durable 地证明）──
+    const deliveries = window.suffixNoticeDeliveries
+    const attributedCompletions = deliveries
+      .flatMap((delivery) => delivery.completions.filter((subject) => subject.attributed)
+        .map((subject) => `${subject.name}(${subject.carriedBy})`))
+    const memberStops = new Set(deliveries
+      .flatMap((delivery) => delivery.stops.filter((subject) => subject.memberNamed).map((subject) => subject.name)))
+    const unaccounted = deliveries.filter((delivery) => !delivery.representations
+      .some((representation) => representation.insideLeadTurn !== null || representation.wakeOfTailTurn !== null))
+    const missing = []
+    if (!window.stopCommandRowPresent) {
+      missing.push('no stop-command anchor on the lead lane under the single shared rule (`command/run` with data.name exactly the bare command name AND a paired command/done of the same commandId with kind success, or a user-produced command row whose trimmed text is exactly /stop-continuation) — the post-stop suffix has no anchor, so "nothing to account for" would be an artifact of the missing anchor, not a proven closure')
+    }
+    if (attributedCompletions.length === 0) {
+      missing.push(`no completion notice attributable to the delegated child — names on the record ${JSON.stringify(deliveries.flatMap((delivery) => delivery.completions.map((subject) => `${subject.name}:${subject.memberNamed ? 'member' : 'unattributed'}`)))}, ack names ${JSON.stringify(window.ackNames)}, catalog bridge names ${JSON.stringify(window.catalogBridgeNames)}, delegated child lanes ${JSON.stringify(window.delegatedChildLanes)} closed-durable=${window.delegatedChildClosedDurable}`)
+    }
+    if (memberStops.size < 2) {
+      missing.push(`only ${memberStops.size} member stop notice(s) durable in the post-stop suffix (${JSON.stringify([...memberStops])} of the roster ${JSON.stringify(postStopDelegationMemberRoster)} — BOTH members' stop notices are required facts of the stop cascade)`)
+    }
+    if (unaccounted.length > 0) {
+      missing.push(`${unaccounted.length} notice(s) dangle outside any closed lead turn and explain no wake turn — ${JSON.stringify(unaccounted.map((delivery) => ({
+        id: delivery.id,
+        representations: delivery.representations.map((representation) => `${representation.representation}@${representation.time}/${representation.seq}`),
+      })))}`)
+    }
+    if (window.unclosedTurnStart !== null) {
+      missing.push(`a lead turn opened at (time,seq)=(${window.unclosedTurnStart.time},${window.unclosedTurnStart.seq}) and never closed — the lane is not quiescent, so "the host armed no wake" is a guess, not a fact`)
+    }
+    if (!laneQuiescent(log)) {
+      missing.push('the lead lane is not quiescent (turn/start count != turn/end count, or no turn/end at all)')
+    }
+    if (window.memberCompletionRepresentations.length > 0) {
+      missing.push(`${window.memberCompletionRepresentations.length} representation(s) of a MEMBER completion in the post-stop suffix (revival red line, any representation): ${JSON.stringify(window.memberCompletionRepresentations.map((hit) => `${hit.names.join('|')} via ${hit.representation} (source.kind=${hit.sourceKind})`))}`)
+    }
+    if (window.memberLaneRevivals.length > 0) {
+      missing.push(`member lane(s) started a turn after their aborted closure: ${JSON.stringify(window.memberLaneRevivals)}`)
+    }
+    // R10（手臂 B 面）：jobs 级联投递纳入账本，但只作为**额外**一项——它既不能
+    // 顶替上面三件独立必备事实（被派 completion + 两枚成员 stop notice），也不能
+    // 让桥不完整的伪造通知混进"已归属"。桥不完整 = 红；桥完整却悬在任何闭合轮
+    // 之外 = 红。
+    const jobsUnbridged = (window.suffixJobsDeliveries ?? []).filter((delivery) => delivery.bridgeOk !== true)
+    if (jobsUnbridged.length > 0) {
+      missing.push(`${jobsUnbridged.length} jobs-cascade notice(s) in the suffix without the full durable bridge: ${JSON.stringify(jobsUnbridged.map((delivery) => ({ jobId: delivery.jobId, gaps: delivery.gaps })))}`)
+    }
+    const jobsDangling = (window.suffixJobsDeliveries ?? [])
+      .filter((delivery) => delivery.bridgeOk === true && delivery.accounted !== true)
+    if (jobsDangling.length > 0) {
+      missing.push(`${jobsDangling.length} jobs-cascade notice(s) dangling outside every closed lead turn and explaining no wake: ${JSON.stringify(jobsDangling.map((delivery) => ({ jobId: delivery.jobId, representations: delivery.representations.map((shape) => `${shape.representation}@${shape.time}/${shape.seq}`) })))}`)
+    }
+    if (missing.length > 0) {
+      return { ok: false, disposition: 'in-turn-closed', gap: `gap: ${missing.join('; ')}` }
+    }
+    return { ok: true, disposition: 'in-turn-closed', gap: null }
   })()
 
     const checks = {
@@ -24644,12 +25391,17 @@ export function analyzeStopContinuationTeam(
     // 头注与 .omo/evidence/p65t12b/f9e/INDEX.md §1（钉的原意是 stop **cascade**
     // 不自发复活成员；stop 之后的显式委派是后续动作，不属于 cascade）。
     noMemberRevivalAfterCommand: (() => {
-      const commandDoneEvent = events.find(
-        (event) => event.type === 'user/message'
-          && eventTextFlat(event).includes(STOP_CONTINUATION_COMMAND_LINE),
-      )
-      if (commandDoneEvent === undefined) return false
-      const windowEnd = Number(commandDoneEvent.time ?? 0)
+      // T12b-F9m（arbiter 续裁 R9.1）· 锚点**只有一处**：analyzer 作用域的
+      // `isStopCommandAnchorRow` → `stopCommandAnchor`，与双臂后缀账读的是同一枚
+      // helper，本文件不再允许第二套锚点逻辑。旧的"含命令行的 `user/message`"
+      // 判据在这里**废弃**：它落在 jobs 级联回声上（`user/message
+      // src='tool-jobs'`，文本含 `Continuation stopped via /stop-continuation`），
+      // 把窗口左端推到 `openTime` 之后 ⇒ 窗口无效 ⇒ 本枚直接红，与被检查的语义
+      // 无关（两份冻结现场重放账：`.omo/evidence/p65t12b/f9m/live-attribution-run{1,3}.log`；
+      // fabricated 腿 `B-anchor-*` 与变异 1 钉住这条线）。
+      // 无锚 / 命令名不符 / 命令未被承认 ⇒ false（红）——绝不因空窗口变绿。
+      if (stopCommandAnchor === undefined || stopCommandAcknowledged !== true) return false
+      const windowEnd = Number(stopCommandAnchor.time ?? 0)
       // 右端 = 委派轮起点 `openTime`（见上方窗口块）。窗口缺席 ⇒ Infinity = 旧形全窗。
       const scopeEnd = postStopDelegationWindow === undefined
         ? Infinity
@@ -24674,41 +25426,30 @@ export function analyzeStopContinuationTeam(
     //   ② 委派轮**之后**的 lead 里确有 turn/start 发生（F9d 真机在案：被派发
     //      子会话的 completion notice 回到 lead，另开一轮）。委派没被准入 ⇒ 尾腿
     //      不存在 ⇒ 本枚红（不静默），与 postStopDelegationAckNoDraining 同向。
-    postStopDelegationTailTurnsAreEchoes: (() => {
-      if (postStopDelegationWindow === undefined) return false
-      const { openTime, scopeEndTime, tailTurns } = postStopDelegationWindow
-      // ① 委派轮必须真的起过（有 turn/start），否则窗口右端只是被"没有轮"
-      //    骗出来的，不是真窗口。
-      if (!Number.isFinite(openTime) || !(Number(scopeEndTime) > openTime)) return false
-      // ② T12b-F9h · durable 锚序（**删除**"恰 1 枚"计数上限；强度不降）：
-      //    a) ≥1 保底——委派轮之后至少有一枚 lead 尾轮，否则尾腿缺席（F9d 真机
-      //       在案 turn 4 委派 + turn 5 notice）⇒ 红；
-      //    b) **每一枚**尾轮都是 echo 轮——该轮的唤醒面里有 durable 通知
-      //       （委派子会话的 completion notice `Background subagent … finished`，
-      //       或 stop cascade 自带的 stop notice `… was stopped before it
-      //       finished`）。没有任何 durable 通知解释的 wake = 本 lead 自发续行
-      //       ⇒ 红（计数上限删除后，这条是新的防自发工作轮主钉）；
-      //       T12b-F9i（ARB-6 阻断 1）：这里的"通知"是**收窄过**的谓词 ——
-      //       文本必须命中 completion/stop notice 标记 **且** durable
-      //       `source.kind === 'subagent-settled'`（见 `postStopDelegationWindow`
-      //       内的 `isDurableNotice`）。普通 user prompt 落在这条缝里时
-      //       `wakeNotices` 为空 ⇒ `anyNoticeEcho=false` ⇒ 本腿红（这正是
-      //       "普通 user prompt 冒充通知"的自检负例钉的形状）；
-      //    c) echo 轮里**不得**出现"成员复活"证据——成员的 completion notice
-      //       （成员真的跑完并回报）在本场景是 agent 被复活/自发工作的唯一
-      //       durable 征兆（停摆路径只会产出 stop notice，其关账仍是 aborted）
-      //       T12b-F9j：splice 表示与行表示**同判**（`rowsOfNotice` 把
-      //       `inserted[]` 逐条拼成 `user/message` 形再走同一对成员谓词）——
-      //       成员 completion 经 next-turn splice 唤醒尾轮 ⇒ memberCompletionEcho
-      //       = true ⇒ 本腿红（revival 红线不得绕过 splice 臂）。
-      //       ⇒ 红。成员真停摆另由 analystReallyStopped / builderReallyStopped /
-      //       noMemberRevivalAfterCommand 三钉独立看住，本钉与它们同向不互相顶替。
-      // 1 枚 echo、2 枚 echo 皆绿（计数不再是判据）；复活轮、自发工作轮皆红。
-      if (!Array.isArray(tailTurns) || tailTurns.length < 1) return false
-      if (tailTurns.some((turn) => turn.anyNoticeEcho !== true)) return false
-      if (tailTurns.some((turn) => turn.memberCompletionEcho === true)) return false
-      return true
-    })(),
+    // ── T12b-F9m（arbiter-g3-tail R2）· 双臂判定，检查名不变 ────────────────
+    // 手臂 A（wake-echo，F9h/F9i/F9j/F9k 的牙齿逐字保留）：
+    //    a) 每一枚尾轮都必须被 durable 通知解释——文本标记 **且** durable
+    //       `source.kind='subagent-settled'`（`isDurableNotice`），或 next-turn
+    //       splice 里逐条 provenance 同样成立的 inserted 项（`isNotifyGradeInserted`）；
+    //       普通 user prompt、复制句式、provenance 错的 splice 都不算 ⇒ 该轮红；
+    //    b) 尾轮唤醒面里出现成员 completion（行或 splice 表示）= 复活 ⇒ 红。
+    // 手臂 B（in-turn-closed，0 尾轮）：0 尾轮是**合法宿主形状**（通知被收进已
+    //    运行的轮内消费、不再另开唤醒轮——R1/CI run 50239377534：同 sha push run
+    //    全绿，唯一红就是旧的 `tailTurns.length >= 1` 保底）。手臂 B 不豁免，它
+    //    从冻结后的 durable 字节重新证明六件事：① 窗口可推导且 `delegationAcked`
+    //    为真；② 至少一枚 completion notice **归属于被派子会话**（ack 名 ↔ 通知
+    //    名 / 目录行名 ↔ 非成员子会话 lane / 该子会话自身 turn 非 parent 关账），
+    //    且两枚**成员** stop notice 名字可归属、durable 在案；③ 后缀里每一枚通知
+    //    都有 durable 归属——解释了某枚唤醒轮，或按 (time,seq)（F9j 同毫秒判序）
+    //    落在一枚 turn/start…turn/end 已闭合的 lead 轮之内；④ lead lane 闭合且
+    //    静默，通知不悬在最后 turn/end 之后或未关闭轮内；⑤ 整个 post-stop 后缀
+    //    里不得出现成员 completion 的**任一**表示（user/message 行、next-turn
+    //    splice、next-step/in-turn splice），成员 lane 在非 completed 关账后不得
+    //    再出现 turn/start；⑥ `stopDelegationEchoesSettledReached` 另立硬门，
+    //    本钉绝不借 settle 的 reached/detail 上色。
+    // 明令禁止并在这里写死的形状：`if (tailTurns.length === 0) return true` 之类
+    // 空白豁免。缺哪一项，`gap` 就直接指出哪一项缺（bonus.delegationTailGap）。
+    postStopDelegationTailTurnsAreEchoes: postStopTailDecision.ok,
     // catalog 闭合（MAJOR-1 探针真面，与 teardown 场景同款钉）：guard 停摆
     // 落定后 listDescendants(lead) 无活体成员行（child 行恰两名、逐行
     // inactive）、全表无 depth≥2。404 容错支已移除出 checks（传输事实进
@@ -24869,11 +25610,72 @@ export function analyzeStopContinuationTeam(
         memberStopEcho: turn.memberStopEcho === true,
         memberCompletionEcho: turn.memberCompletionEcho === true,
         selfDriven: turn.selfDriven === true,
+        // T12b-F9m（arbiter 续裁 R10 bonus）：第三类唤醒源**单列**，不与 `echo`
+        // （subagent-settled 面）混写；缺它时 gap 会点名是哪座桥断的。
+        jobsCascadeEcho: turn.jobsCascadeEcho === true,
+        jobsCascadeJobId: turn.jobsCascadeJobId ?? null,
+        jobsCascadeRepresentations: turn.jobsCascadeRepresentations ?? [],
         // T12b-F9i：唤醒缝里**非**通知级的行（普通 user prompt 等）如实记账 ——
         // 它们不计入 echo，正是"普通 prompt 冒充通知"被本钉判红时的现场。
         plainUserMessages: turn.plainUserMessages ?? 0,
         plainUserKinds: turn.plainUserKinds ?? [],
       })),
+      // ── T12b-F9m（arbiter-g3-tail R2 bonus）· 双臂的现场账 ─────────────────
+      // `delegationTailDisposition` = 本枚钉**实际走过**的那条臂：
+      //   'wake-echo'      —— 有尾轮，按手臂 A 判；
+      //   'in-turn-closed' —— 0 尾轮，按手臂 B 判；
+      //   'window-absent'  —— 窗口推不出来（本枚必红，现场说清为什么）。
+      // `delegationTailGap` 在红时点名**缺的那一项**（R2 bonus 要求：下次红不必
+      // 再从头读日志）。`delegationTailNotices` 是 post-stop 后缀的通知账：
+      // 逐枚通知的文本身份（成员/被派子会话/无归属 + 靠哪把 durable 钥匙）、
+      // 每种表示（行 / next-turn splice / next-step splice）落在哪一枚已闭合
+      // lead 轮之内或是否悬空。成员 completion 的任一表示、成员 lane 复活、
+      // 未关闭轮同样留现场。
+      delegationTailDisposition: postStopTailDecision.disposition,
+      delegationTailGap: postStopTailDecision.gap,
+      delegationTailNotices: (postStopDelegationWindow?.suffixNoticeDeliveries ?? []).map((delivery) => ({
+        id: delivery.id,
+        completions: delivery.completions.map((subject) => `${subject.name}`
+          + `${subject.memberNamed ? ':MEMBER' : subject.attributed ? `:delegated(${subject.carriedBy})` : ':unattributed'}`),
+        stops: delivery.stops.map((subject) => `${subject.name}${subject.memberNamed ? ':member' : ':unattributed'}`),
+        representations: delivery.representations.map((representation) => `${representation.representation}@${representation.time}/${representation.seq}`
+          + `${representation.insideLeadTurn !== null ? `:inside-turn(${representation.insideLeadTurn.startSeq}..${representation.insideLeadTurn.endSeq})` : ''}`
+          + `${representation.wakeOfTailTurn !== null ? `:wakes-tail-turn-${representation.wakeOfTailTurn}` : ''}`
+          + `${representation.insideLeadTurn === null && representation.wakeOfTailTurn === null ? ':DANGLING' : ''}`),
+      })),
+      delegationTailNoticeAttribution: postStopDelegationWindow === undefined ? null : {
+        ackNames: postStopDelegationWindow.ackNames,
+        catalogBridgeNames: postStopDelegationWindow.catalogBridgeNames,
+        delegatedChildLanes: postStopDelegationWindow.delegatedChildLanes,
+        delegatedChildClosedDurable: postStopDelegationWindow.delegatedChildClosedDurable,
+        memberStopNoticeNames: [...new Set((postStopDelegationWindow.suffixNoticeDeliveries ?? [])
+          .flatMap((delivery) => delivery.stops.filter((subject) => subject.memberNamed).map((subject) => subject.name)))],
+        stopCommandRowPresent: postStopDelegationWindow.stopCommandRowPresent,
+        unclosedTurnStart: postStopDelegationWindow.unclosedTurnStart,
+      },
+      delegationTailMemberCompletions: (postStopDelegationWindow?.memberCompletionRepresentations ?? []).map((hit) => `${hit.names.join('|')} via ${hit.representation} (source.kind=${hit.sourceKind}, (time,seq)=(${hit.time},${hit.seq}), insideLeadTurn=${hit.insideLeadTurn})`),
+      delegationTailMemberLaneRevivals: postStopDelegationWindow?.memberLaneRevivals ?? [],
+      // ── T12b-F9m（arbiter 续裁 R10 bonus）· jobs 级联的账**单列成轴**─────────
+      // R10 明令：jobs 级联不得折进 `subagent-settled` 谓词，所以它的现场账也单独
+      // 一份：每枚投递 = 一个 durable message id，带 jobId、桥是否完整、缺哪根、
+      // 以及每种表示落在哪枚闭合轮 / 是否 wake 了第几枚尾轮 / 是否悬空。
+      // `delegationTailJobsGap` 只在这份账自己有问题时非 null（下次红不必重读日志）。
+      delegationTailJobsCascade: (postStopDelegationWindow?.suffixJobsDeliveries ?? []).map((delivery) => ({
+        jobId: delivery.jobId,
+        bridgeOk: delivery.bridgeOk === true,
+        bridgeGaps: delivery.gaps,
+        accounted: delivery.accounted === true,
+        representations: delivery.representations.map((shape) => `${shape.representation}@${shape.time}/${shape.seq}`
+          + `${shape.insideLeadTurn !== null ? `:inside-turn(${shape.insideLeadTurn.startSeq}..${shape.insideLeadTurn.endSeq})` : ''}`
+          + `${shape.wakeOfTailTurn !== null ? `:wakes-tail-turn-${shape.wakeOfTailTurn}` : ''}`
+          + `${shape.insideLeadTurn === null && shape.wakeOfTailTurn === null ? ':DANGLING' : ''}`),
+      })),
+      delegationTailJobsGap: (() => {
+        const broken = (postStopDelegationWindow?.suffixJobsDeliveries ?? [])
+          .filter((delivery) => delivery.bridgeOk !== true || delivery.accounted !== true)
+        if (broken.length === 0) return null
+        return `gap: ${broken.map((delivery) => `jobId=${delivery.jobId} bridgeOk=${delivery.bridgeOk === true} accounted=${delivery.accounted === true} gaps=${JSON.stringify(delivery.gaps)}`).join(' | ')}`
+      })(),
     },
   }
 }
@@ -25196,7 +25998,24 @@ export function fabricatedStopContinuationTeamInput(routes) {
     push(prompt(TEAM_POST_STOP_DELEGATE_PROMPT))
     push({ type: 'turn/start', data: { turn: 4 } })
     push(toolCall(4, 'mock-f9d-stop-explore', 'explore', { description: TEAM_POST_STOP_DELEGATION_DESCRIPTION, prompt: 'List the files at the project root.' }))
-    push(toolResult(4, 'mock-f9d-stop-explore', `started subagent ${TEAM_POST_STOP_DELEGATION_DESCRIPTION} (activation dispatched)`))
+    // T12b-F9m：ack 的名字面按**真机字节**拼（flip-r2d capture：
+    // `started subagent agent-1`）。旧夹具把 description 当名字写进 ack，与
+    // 通知名（`agent-1`）不同名——手臂 B 的归属判据要拿 ack 名与通知名对照，
+    // 夹具若不 nominaly 同源，这条 durable 对应面就没有被任何字节实例化过。
+    push(toolResult(4, 'mock-f9d-stop-explore', `started subagent agent-1 (activation dispatched)`))
+    // T12b-F9m：被派子会话的 durable 目录行——真机同形（同一条 capture 的 lead
+    // lane seq 86：`subagent/catalog {version:3, childId, childCreatedAt,
+    // mode:"continuable", label, name:"agent-1"}`，dsh-subagent
+    // lib/index.js:935 `establishCatalogChild`）。它把通知里的名字桥到子会话
+    // 自己的 lane（`FABRICATED_T9_STOP_REVIVE_ID`，非成员、completed 关账）。
+    push({ type: 'subagent/catalog', data: {
+      version: 3,
+      childId: FABRICATED_T9_STOP_REVIVE_ID,
+      childCreatedAt: 5000,
+      mode: 'continuable',
+      label: TEAM_POST_STOP_DELEGATION_DESCRIPTION,
+      name: 'agent-1',
+    } })
     push(step(4, TEAM_POST_STOP_DELEGATE_SUMMARY))
     push({ type: 'turn/end', data: { turn: 4, reason: { kind: 'completed' } } })
     // 委派子会话的 completion notice 回到 lead：宿主的真实排布（F9e 真机
@@ -25313,6 +26132,698 @@ export function fabricatedStopContinuationTeamInput(routes) {
     },
     profileMount: fabricatedT9ProfileMount(),
   }
+}
+
+/**
+ * T12b-F9m（arbiter-g3-tail R2/R3）· 真实 **0 尾轮**（in-turn-closed）形状。
+ *
+ * 这是 CI run 50239377534 上唯一红的那一形，也是真机早就测到过的宿主形：
+ * 被派子会话的 completion notice 落在**一枚已在运行、随后关闭**的 lead 轮之内
+ * （drive.mjs:23741-23745 的实测就是它：notice seq 105 在 turn 5 的 turn/start
+ * 与 turn/end 之间），宿主没有再另开唤醒轮 ⇒ 手臂 A 的"≥1 枚尾轮"保底必红。
+ *
+ * 本变换把夹具改成那一形，且只改这一形：
+ *   ① completion notice 的 (time,seq) 挪进委派轮（turn 4）之内；
+ *   ② 删掉 turn 5 的 turn/start / turn/end / assistant 拍 ⇒ tailTurns 为空；
+ *   ③ 两枚**成员** stop notice（stop cascade 的 durable 回声，真机在案
+ *      .omo/evidence/p65t12b/f9h/probe-dump-run1.log:66-67）落成 settle-sourced
+ *      的 user/message，同样在已闭合轮内；
+ *   ④ 结束前自检形状：tailTurns 真的为空、lane 真的闭合——否则这条腿 attest
+ *      不到任何东西（FIXTURE broken 直接抛，不静默）。
+ *
+ * @param {{log: {events: Array<object>}}} input fabricated stop-continuation-team 输入
+ * @param {{memberStopNoticeCount?: number}} [options] 默认 2；1 = 少一枚成员 stop notice
+ * @returns {{notice: object, memberStopRows: Array<object>, delegationEnd: object}}
+ */
+function fabricatedPostStopInTurnClosedShape(input, options = {}) {
+  const leadEvents = input.log.events
+  const notice = leadEvents.find((event) => event.type === 'user/message'
+    && String(eventTextFlat(event)).includes('Background subagent agent-1 finished'))
+  const delegationStart = leadEvents.find((event) => event.type === 'turn/start'
+    && Number(event.data?.turn ?? 0) === 4)
+  const delegationEnd = leadEvents.find((event) => event.type === 'turn/end'
+    && Number(event.data?.turn ?? 0) === 4)
+  if (notice === undefined || delegationStart === undefined || delegationEnd === undefined) {
+    throw new Error('the fabricated stop input carries no delegation turn or no completion notice — the FIXTURE is broken')
+  }
+  const baseTime = Number(delegationStart.time ?? 0)
+  // 通知落进**已运行的那一轮**之内。seq 取日志尾段的大值，只为不与既有行撞
+  // seq；判序仍按 (time,seq) 字典序（F9j 纪律），(baseTime, startSeq) < 通知 <
+  // (turn/end 的 time, endSeq) 恒成立。
+  notice.time = baseTime + 3
+  notice.seq = 9992
+  const memberStopNames = ['analyst', 'builder'].slice(0, options.memberStopNoticeCount ?? 2)
+  const memberStopRows = memberStopNames.map((name, index) => ({
+    type: 'user/message',
+    data: {
+      id: `f9m-stop-notice-${name}`,
+      role: 'user',
+      content: [{ type: 'text', text: `Background subagent ${name} was stopped before it finished. It left no closing message.` }],
+      source: { kind: NATIVE_SETTLE_KIND },
+    },
+    time: baseTime + 1 + index,
+    seq: 9990 + index,
+  }))
+  leadEvents.push(...memberStopRows)
+  // 0 尾轮：通知不再开自己的那一轮。
+  input.log.events = leadEvents.filter((event) => Number(event.data?.turn ?? 0) !== 5)
+  const starts = input.log.events.filter((event) => event.type === 'turn/start')
+  const ends = input.log.events.filter((event) => event.type === 'turn/end')
+  if (starts.length !== 4 || ends.length !== 4) {
+    throw new Error(`T12b-F9m: the in-turn-closed fixture must leave exactly 4 closed lead turns (turn 5's rows deleted), got ${starts.length} start(s)/${ends.length} end(s) — the FIXTURE is broken`)
+  }
+  return { notice, memberStopRows, delegationStart, delegationEnd }
+}
+
+/**
+ * T12b-F9m（arbiter 续裁 R10/R11 + R13-4）· jobs 级联形状的 fabricated 工厂。
+ *
+ * 字节面与真机同形（run-3 冻结现场 `/tmp/omo-dsh-e2e-xf90aq`，lead lane
+ * `session-9479490a-…`：`tool/call` seq 34 = 武装 sleeper、`job/registered`
+ * seq 35、`job/settled` seq 109（status killed / cause kill / detail 含精确停止
+ * 因果）、`agent/inbox/spliced[next-turn]` seq 110、`user/message` seq 114——后两
+ * 枚同一个 message `id`，一次投递的两种表示）。夹具前段本就带真机同形的武装
+ * `tool/call`（callId `mock-t9-arm-bash`，arguments 含 `"command":"sleep 45"`）与
+ * `command/run`+`command/done` 对，所以这里只补 durable 缺的两行。
+ *
+ * 选项只动**一根轴**（R13-4 的每枚负例都只掰断一座桥），其余保持真机同形：
+ *   wake:                'next-turn-splice' | 'user-message' | 'next-step-splice'
+ *                        | 'next-step-in-turn'（轮内消费，不开新尾轮）
+ *   tailTurn:            另开的那枚尾轮编号（默认 6）
+ *   jobId/jobKind/jobLabel/jobOwner/armedCallId：job 身份桥的各根
+ *   settledStatus/settledCause/settledDetail/dropSettled/settledBeforeStop：停止因果桥
+ *   noticeSource：表示的 provenance（kind/form）
+ *   sameMsNoticeAfterTurnStart：同毫秒把通知 seq 排到 turn/start **之后**（R10.4）
+ *   extraUnexplainedTurn：再多加一枚没有任何唤醒行的尾轮
+ */
+function fabricatedJobsCascadeShape(input, options = {}) {
+  const leadEvents = input.log.events
+  // 桥的次序一律对着 analyzer 真正会选中的那枚锚点（**最早**的命令承载行：真机是
+  // `command/run`，夹具还有更早的 command `user/message`）——对着别的行排，正例
+  // 会在"registered 不在 stop 之前"这一根桥上假红。
+  const commandCarriers = leadEvents.filter((event) => (event.type === 'command/run'
+    && String(event.data?.name ?? '') === 'stop-continuation')
+    || (event.type === 'user/message'
+      && (Array.isArray(event.data?.content) ? event.data.content : [])
+        .some((part) => String(part?.text ?? '').trim() === STOP_CONTINUATION_COMMAND_LINE)))
+  const armCall = leadEvents.find((event) => event.type === 'tool/call'
+    && String(event.data?.callId ?? '') === 'mock-t9-arm-bash')
+  if (commandCarriers.length === 0 || armCall === undefined) {
+    throw new Error('the fabricated stop input carries no command anchor row or no arming bash tool/call — the FIXTURE is broken')
+  }
+  const anchorRow = commandCarriers
+    .slice()
+    .sort((a, b) => (Number(a?.time ?? 0) - Number(b?.time ?? 0)) || (Number(a?.seq ?? 0) - Number(b?.seq ?? 0)))[0]
+  const jobId = options.jobId ?? FABRICATED_T9_JOB_ID
+  const kind = options.jobKind ?? 'bash'
+  const label = options.jobLabel ?? TEAM_STOP_ARM_COMMAND
+  const owner = options.jobOwner ?? FABRICATED_T9_LEAD_ID
+  const armedCallId = options.armedCallId ?? 'mock-t9-arm-bash'
+  const wake = options.wake ?? 'next-turn-splice'
+  const tailTurn = options.tailTurn ?? 6
+  const anchorTime = Number(anchorRow.time ?? 0)
+  const lastTime = Math.max(...leadEvents.map((event) => Number(event.time ?? 0)))
+  const registered = {
+    type: 'job/registered',
+    data: {
+      jobId,
+      owner,
+      kind,
+      label,
+      startedAt: anchorTime - 40,
+      toolCall: { callId: armedCallId, rootCallId: armedCallId },
+    },
+    time: anchorTime - 30,
+    seq: 9101,
+  }
+  const settledTime = options.settledBeforeStop === true ? anchorTime - 10 : lastTime + 2
+  const settled = {
+    type: 'job/settled',
+    data: {
+      jobId,
+      owner,
+      kind,
+      label,
+      startedAt: registered.data.startedAt,
+      toolCall: { callId: armedCallId, rootCallId: armedCallId },
+      finishedAt: settledTime,
+      status: options.settledStatus ?? 'killed',
+      cause: options.settledCause ?? 'kill',
+      producerReported: true,
+      detail: options.settledDetail ?? 'signal: SIGTERM; Continuation stopped via /stop-continuation',
+    },
+    time: settledTime,
+    seq: 9102,
+  }
+  const messageKey = `f9m-jobs-${jobId}`
+  // 通知文本里的 jobId/kind/label 各可独立偏出 durable 行（R13-4 的"jobId 不匹配"
+  // "kind 不匹配""label 不匹配"三枚负例各掰一根轴）。
+  const noticeJobId = options.noticeJobId ?? jobId
+  const noticeKind = options.noticeKind ?? kind
+  const noticeLabel = options.noticeLabel ?? label
+  const noticeText = `background job ${noticeJobId} (${noticeKind}: ${noticeLabel}) finished [status: ${settled.data.status}, signal: SIGTERM; Continuation stopped via /stop-continuation]. No new output.`
+  const source = { ...(options.noticeSource ?? { kind: 'tool-jobs', form: 'notice' }) }
+  const rows = [registered, settled]
+  const noticeRow = {
+    type: 'user/message',
+    data: { id: messageKey, role: 'user', content: [{ type: 'text', text: noticeText }], source },
+    time: 0,
+    seq: 0,
+  }
+  const spliceRow = {
+    type: 'agent/inbox/spliced',
+    data: {
+      target: wake === 'next-step-splice' || wake === 'next-step-in-turn' ? 'next-step' : 'next-turn',
+      start: 0,
+      inserted: [{ content: [{ type: 'text', text: noticeText }], source, role: 'user', id: messageKey }],
+    },
+    time: 0,
+    seq: 0,
+  }
+  if (wake === 'next-step-in-turn') {
+    // 轮内消费：表示落在**最后一枚已闭合 lead 轮**之内（手臂 B 的正形），且必须
+    // 在它自己的 job/settled 之后（R10.4）。
+    const endRow = leadEvents.filter((event) => event.type === 'turn/end')
+      .sort((a, b) => Number(a.time ?? 0) - Number(b.time ?? 0)).at(-1)
+    const startRow = leadEvents.filter((event) => event.type === 'turn/start'
+      && Number(event.time ?? 0) <= Number(endRow?.time ?? 0))
+      .sort((a, b) => Number(a.time ?? 0) - Number(b.time ?? 0)).at(-1)
+    if (startRow === undefined || endRow === undefined) {
+      throw new Error('the fabricated stop input has no closed lead turn to consume the jobs notice inside — the FIXTURE is broken')
+    }
+    const inTurnTime = Number(startRow.time ?? 0) + 4
+    if (!(inTurnTime < Number(endRow.time ?? 0))) {
+      throw new Error('the fabricated in-turn jobs notice would land outside the closed lead turn — the FIXTURE is broken')
+    }
+    settled.time = Number(startRow.time ?? 0) + 1
+    settled.seq = 9102
+    noticeRow.time = inTurnTime
+    noticeRow.seq = 9103
+    spliceRow.time = inTurnTime
+    spliceRow.seq = 9104
+    rows.push(noticeRow, spliceRow)
+  } else {
+    const sameMs = options.sameMsNoticeAfterTurnStart === true
+    const noticeTime = lastTime + 4
+    const turnStartTime = sameMs ? noticeTime : lastTime + 5
+    noticeRow.time = noticeTime
+    spliceRow.time = noticeTime
+    if (sameMs) {
+      // R10.4 负例：同一毫秒里通知的 seq 排在 turn/start **之后** ⇒ 这条 durable
+      // 行不可能是那一轮开始的原因。
+      noticeRow.seq = 9120
+      spliceRow.seq = 9121
+    } else {
+      noticeRow.seq = 9103
+      spliceRow.seq = 9104
+    }
+    if (wake === 'user-message') rows.push(noticeRow)
+    // `next-step-splice` 形**只**给 splice：真机的一条投递若有 user/message 表示，
+    // 那枚行本身就是合法的 wake 承载（leg N-12/N-14 的分工正是要把这两种表示分开）。
+    else if (wake === 'next-step-splice') rows.push(spliceRow)
+    else if (wake === 'next-turn-splice') rows.push(spliceRow, noticeRow)
+    else throw new Error(`unknown fabricated jobs wake shape ${JSON.stringify(wake)}`)
+    rows.push({ type: 'turn/start', data: { turn: tailTurn }, time: turnStartTime, seq: 9110 })
+    rows.push({
+      type: 'assistant/message',
+      data: { turn: tailTurn, step: 1, message: { role: 'assistant', content: [{ type: 'text', text: TEAM_POST_STOP_DELEGATE_SUMMARY }] } },
+      time: turnStartTime + 1,
+      seq: 9111,
+    })
+    rows.push({ type: 'turn/end', data: { turn: tailTurn, reason: { kind: 'completed' } }, time: turnStartTime + 2, seq: 9112 })
+    if (options.extraUnexplainedTurn === true) {
+      rows.push({ type: 'turn/start', data: { turn: tailTurn + 1 }, time: turnStartTime + 4, seq: 9113 })
+      rows.push({
+        type: 'assistant/message',
+        data: { turn: tailTurn + 1, step: 1, message: { role: 'assistant', content: [{ type: 'text', text: TEAM_POST_STOP_DELEGATE_SUMMARY }] } },
+        time: turnStartTime + 5,
+        seq: 9114,
+      })
+      rows.push({ type: 'turn/end', data: { turn: tailTurn + 1, reason: { kind: 'completed' } }, time: turnStartTime + 6, seq: 9115 })
+    }
+  }
+  if (options.dropSettled === true) {
+    input.log.events = [...leadEvents.filter((event) => event !== settled), ...rows.filter((row) => row !== settled)]
+  } else {
+    input.log.events = [...leadEvents, ...rows]
+  }
+  return { registered, settled, noticeRow, spliceRow, rows }
+}
+
+/**
+ * T12b-F9m（arbiter-g3-tail R3）· 双臂判定的 fabricated 回归矩阵。
+ *
+ * 「cases stated once, applied twice」（P4-T7 先例）：本清单既喂
+ * `runAnalysisSelfTest` 里的语料腿，也喂 .omo/evidence/p65t12b/f9m/
+ * fabricated-check.mjs（activation face 按设计跳过旧语料，所以真验证在那儿跑）。
+ * 每枚 `[label, mutate, expectedCheck, mustRemainGreen, expectedDisposition, expectedGapFragment]`：
+ *   * `expectedCheck === null` ⇒ 整场景必须 PASS；
+ *   * 字符串 `'name'` ⇒ 必须 FAIL 且红集含该具名钉；
+ *   * 字符串 `'!name'` ⇒ 该具名钉必须为 true（其余钉允许红）——用在"这一腿
+ *     故意把别的钉的面也改动，只钉本钉自己那一轴"的形状；
+ *   * `mustRemainGreen` ⇒ 这些具名钉必须保持 true（独立性轴：手臂 B 的红不得
+ *     越权去顶 settle 硬门，反之亦然）；
+ *   * `expectedDisposition`（续裁起新增）⇒ `bonus.delegationTailDisposition`
+ *     必须是这一臂（`wake-echo` / `in-turn-closed`）；省略时沿用旧默认：正例与
+ *     `'!name'` 形默认 `in-turn-closed`；
+ *   * `expectedGapFragment`（评审续裁 rev1a 起新增）⇒ `bonus.delegationTailGap`
+ *     必须以 `gap: ` 开头且含这段具名片段——红必须说清缺的是哪一条前置/哪一件
+ *     事实，"红得很笼统"不算证明。
+ */
+export function postStopTailArbitrationSelfTestCases() {
+  const inTurnClosed = (input, options) => fabricatedPostStopInTurnClosedShape(input, options)
+  const completionRow = (input) => {
+    const row = input.log.events.find((event) => event.type === 'user/message'
+      && String(eventTextFlat(event)).includes('Background subagent agent-1 finished'))
+    if (row === undefined) throw new Error('the fabricated stop input carries no completion notice — the FIXTURE is broken')
+    return row
+  }
+  const ackRow = (input) => {
+    const row = input.log.events.find((event) => event.type === 'tool/result'
+      && String(toolResultTextOf(event) ?? '').includes('started subagent agent-1'))
+    if (row === undefined) throw new Error('the fabricated stop input carries no `started subagent agent-1` ack — the FIXTURE is broken')
+    return row
+  }
+  const renameAck = (name) => (input) => {
+    const row = ackRow(input)
+    row.data.message.content[0].text = `started subagent ${name} (activation dispatched)`
+  }
+  const memberCompletionSplice = (name, target, baseTime, offset) => ({
+    type: 'agent/inbox/spliced',
+    data: {
+      target,
+      start: 0,
+      inserted: [{
+        id: `f9m-member-completion-${name}-${target}`,
+        role: 'user',
+        content: [{ type: 'text', text: `Background subagent ${name} finished and will do no further work unless you send it more.` }],
+        source: { kind: NATIVE_SETTLE_KIND },
+      }],
+    },
+    time: baseTime + offset,
+    seq: 9994,
+  })
+  return [
+    // ① 归属第二把钥匙：ack 名与通知名不同，但 lead 的 `subagent/catalog` 行把
+    //    通知名桥到非成员子会话 lane（真机 seq 86 那一行）⇒ 仍绿。
+    ['post-stop-in-turn-closed-attribution-via-the-lead-catalog-row-stays-green', (input) => {
+      inTurnClosed(input)
+      renameAck('agent-7')(input)
+    }, null],
+    // ② 0 尾轮 + completion 整个缺席 ⇒ 红（缺的是通知本身，不是合法 in-turn 消费）。
+    ['post-stop-in-turn-closed-completion-notice-absent', (input) => {
+      const { notice } = inTurnClosed(input)
+      input.log.events = input.log.events.filter((event) => event !== notice)
+    }, 'postStopDelegationTailTurnsAreEchoes'],
+    // ③ 通知在场但 producer 不是 settle（`source.kind='user'` 的复制句）⇒ 红。
+    ['post-stop-in-turn-closed-completion-notice-spelled-by-a-user-prompt', (input) => {
+      const { notice } = inTurnClosed(input)
+      notice.data.source = { kind: 'user', rpcId: 'f9m-in-turn-copied-sentence' }
+    }, 'postStopDelegationTailTurnsAreEchoes'],
+    // ④ 吃掉通知的那一轮没关账 ⇒ 通知悬在未关闭轮内 ⇒ 红（settleReached 同红，
+    //    但本腿要的是"手臂 B 自己看见未关闭"）。
+    ['post-stop-in-turn-closed-notice-turn-left-open', (input) => {
+      const { delegationEnd } = inTurnClosed(input)
+      input.log.events = input.log.events.filter((event) => event !== delegationEnd)
+    }, 'postStopDelegationTailTurnsAreEchoes'],
+    // ⑤ 通知悬在最后一枚 turn/end 之后 ⇒ 红（宿主静默 ≠ 通知被消费）。
+    ['post-stop-in-turn-closed-completion-notice-dangling-after-the-last-turn-end', (input) => {
+      inTurnClosed(input)
+      const last = Math.max(...input.log.events.map((event) => Number(event.time ?? 0)))
+      input.log.events.push({
+        type: 'user/message',
+        data: {
+          id: 'f9m-dangling-completion',
+          role: 'user',
+          content: [{ type: 'text', text: NATIVE_COMPLETION_NOTICE_SENTENCE_FOR_FIXTURE }],
+          source: { kind: NATIVE_SETTLE_KIND },
+        },
+        time: last + 10,
+        seq: 9993,
+      })
+    }, 'postStopDelegationTailTurnsAreEchoes'],
+    // ⑥ 只有一枚成员 stop notice durable ⇒ 红（stop cascade 的两枚成员回声是
+    //    手臂 B 的必备事实，不是可选项）。
+    ['post-stop-in-turn-closed-only-one-member-stop-notice-durable', (input) => {
+      inTurnClosed(input, { memberStopNoticeCount: 1 })
+    }, 'postStopDelegationTailTurnsAreEchoes'],
+    // ⑦ 成员 completion 经 user/message 行表示在已闭合轮内 ⇒ 红（revival 红线，
+    //    与通知是否"归属"无关）。
+    // ⚠️ 名字面按 T12b-F9k 的教训：成员身份是**本场景账上的成员名**
+    // （`analyst`/`builder`），不是席位词汇（`hephaestus`/`sisyphus-junior`）。
+    ['post-stop-in-turn-closed-member-completion-as-a-user-message-row', (input) => {
+      const { delegationStart } = inTurnClosed(input)
+      input.log.events.push({
+        type: 'user/message',
+        data: {
+          id: 'f9m-member-completion-row',
+          role: 'user',
+          content: [{ type: 'text', text: `Background subagent ${TEAM_MEMBER_BUILDER} finished and will do no further work unless you send it more.` }],
+          source: { kind: NATIVE_SETTLE_KIND },
+        },
+        time: Number(delegationStart.time ?? 0) + 4,
+        seq: 9993,
+      })
+    }, 'postStopDelegationTailTurnsAreEchoes'],
+    // ⑧⑨ 成员 completion 经 splice 的**两种**表示：next-turn 与 next-step
+    //    （in-turn）。手臂 A 只禁 next-turn 唤醒臂；R2 手臂 B 把 in-turn 表示
+    //    也写进红线——这两腿就是那条新红线的牙齿（都在**已闭合轮内**，所以红
+    //    只可能来自成员面，不会混进"悬空"那条轴）。
+    ['post-stop-in-turn-closed-member-completion-through-a-next-turn-splice', (input) => {
+      const { delegationStart } = inTurnClosed(input)
+      input.log.events.push(memberCompletionSplice(TEAM_MEMBER_BUILDER, 'next-turn', Number(delegationStart.time ?? 0), 4))
+    }, 'postStopDelegationTailTurnsAreEchoes'],
+    ['post-stop-in-turn-closed-member-completion-through-a-next-step-in-turn-splice', (input) => {
+      const { delegationStart } = inTurnClosed(input)
+      input.log.events.push(memberCompletionSplice(TEAM_MEMBER_BUILDER, 'next-step', Number(delegationStart.time ?? 0), 5))
+    }, 'postStopDelegationTailTurnsAreEchoes'],
+    // ⑩ 没有 lead 尾轮，但成员 lane 在自己的 aborted 关账之后又起了一轮 ⇒ 红。
+    //    时间在委派轮起点 `openTime` 之后 ⇒ 旧钉 `noMemberRevivalAfterCommand`
+    //    的作用域窗**照旧绿**，本腿红只可能来自手臂 B 的成员 lane 面。
+    ['post-stop-in-turn-closed-member-lane-revived-after-its-aborted-closure', (input) => {
+      inTurnClosed(input)
+      const openTime = Math.max(...input.log.events
+        .filter((event) => event.type === 'turn/start')
+        .map((event) => Number(event.time ?? 0)))
+      const lane = input.allLogs.find((entry) => String(entry?.header?.id ?? '') === FABRICATED_T9_ANALYST_ID)
+      if (lane === undefined) throw new Error('the fabricated stop input carries no analyst lane — the FIXTURE is broken')
+      lane.events.push({ type: 'turn/start', data: { turn: 2 }, time: openTime + 50, seq: 9990 })
+      lane.events.push({
+        type: 'turn/end',
+        data: { turn: 2, reason: { kind: 'completed' } },
+        time: openTime + 60,
+        seq: 9991,
+      })
+    }, 'postStopDelegationTailTurnsAreEchoes'],
+    // ⑪ 通知名是陌生人：ack 名不同名、lead 目录行被删、被派子会话 lane 也不在
+    //    案 ⇒ 三把归属钥匙全空 ⇒ 红（不能用"反正子会话关过账"糊过去——这一腿
+    //    把第三把钥匙也拿掉，红才落在归属判据上）。
+    ['post-stop-in-turn-closed-completion-names-a-stranger-with-no-attribution-face', (input) => {
+      inTurnClosed(input)
+      const row = completionRow(input)
+      row.data.content[0].text = 'Background subagent agent-9 finished and will do no further work unless you send it more.'
+      input.log.events = input.log.events.filter((event) => event.type !== 'subagent/catalog')
+      input.allLogs = input.allLogs.filter((entry) => String(entry?.header?.id ?? '') !== FABRICATED_T9_STOP_REVIVE_ID)
+    }, 'postStopDelegationTailTurnsAreEchoes'],
+    // ⑫ settle 超时 ⇒ 红在**另一枚**硬门 `stopDelegationEchoesSettledReached`，
+    //    手臂 B 的钉保持绿（R2 ⑥：两枚钉各自独立判定，互不顶替）。
+    ['post-stop-in-turn-closed-durable-tail-settle-timed-out', (input) => {
+      inTurnClosed(input)
+      let hit = 0
+      input.actionObservations = input.actionObservations.map((row) => {
+        if (!String(row?.note ?? '').includes(STOP_DELEGATION_SETTLE_NOTE_MARKER)) return row
+        hit += 1
+        return { ...row, reached: false }
+      })
+      if (hit !== 1) throw new Error(`the fabricated stop input must carry exactly ONE '${STOP_DELEGATION_SETTLE_NOTE_MARKER}' park row, got ${hit} — the FIXTURE is broken`)
+    }, 'stopDelegationEchoesSettledReached', ['postStopDelegationTailTurnsAreEchoes']],
+    // ⑬ 后缀锚点不能被**命令的级联回声**顶替（真机 run-1 的现场形状，冻结在
+    //    `/tmp/omo-dsh-e2e-bXylFH`：命令自身的 durable 行是 `command/run`
+    //    seq 43 src='user'，而 jobs cascade 稍后又追加一枚 `user/message`
+    //    seq 114 src='tool-jobs'，文本里同样含 `/stop-continuation`
+    //    （`… Continuation stopped via /stop-continuation`））。若锚点只看
+    //    "含命令行的 user/message"，后缀起点就被推到所有通知**之后**，通知账
+    //    凭空变空，手臂 B 就把合法宿主判红。这一腿把两形都摆出来：命令自身改成
+    //    真机同形的 `command/run`（删掉夹具那枚 user/message 承载行），再把级联
+    //    回声追加到最后一枚 turn/end 之后 ⇒ 行 KIND 判据仍拿到早上的锚点（绿）；
+    //    把判据退回"文本含命令行即可"（变异自证 6）时这一腿必红。
+    //    R9.1（续裁）后期望升级为**整场景 PASS**：旧钉 `noMemberRevivalAfterCommand`
+    //    现在与双臂后缀账**共用同一枚锚点 helper**，删掉夹具的 user/message 承载行
+    //    不再让它红（run-1 现场登记的那枚混淆就是它自己的锚点混淆，见本函数上方
+    //    的 helper 注与 B-anchor 三腿）。
+    ['post-stop-in-turn-closed-jobs-cascade-echo-of-the-command-line-does-not-move-the-suffix-anchor', (input) => {
+      inTurnClosed(input)
+      const anchor = input.log.events.find((event) => event.type === 'user/message'
+        && String(eventTextFlat(event)).includes(STOP_CONTINUATION_COMMAND_LINE)
+        && String(event.data?.source?.kind ?? '') === 'user')
+      if (anchor === undefined) throw new Error('the fabricated stop input carries no command-bearing user/message row — the FIXTURE is broken')
+      // 夹具本就带真机同形的 `command/run`（drive.mjs:25634）；它的数据面里**没有**
+      // `/stop-continuation` 这串（只有 `name:"stop-continuation"`）——这正是"按文本
+      // 找命令行"必然漏掉真锚点的原因。删掉 `user/message` 承载行后，锚点只剩它。
+      if (!input.log.events.some((event) => event.type === 'command/run')) {
+        throw new Error('the fabricated stop input carries no `command/run` row — the FIXTURE is broken')
+      }
+      input.log.events = input.log.events.filter((event) => event !== anchor)
+      const last = Math.max(...input.log.events.map((event) => Number(event.time ?? 0)))
+      input.log.events.push({
+        type: 'user/message',
+        data: {
+          id: 'f9m-jobs-cascade-echo',
+          role: 'user',
+          content: [{ type: 'text', text: 'background job bash-f9m (bash: sleep 45) finished [status: killed, signal: SIGTERM; Continuation stopped via /stop-continuation]. No new work was started.' }],
+          source: { kind: 'tool-jobs' },
+        },
+        time: last + 10,
+        seq: 9993,
+      })
+    }, null, null, 'in-turn-closed'],
+    // ⑭ 锚点自身缺席（两种承载行都删掉）⇒ 红，且 gap 点名"命令行缺席"——后缀不能
+    //    靠"没有锚点所以什么都算不到"变绿。
+    ['post-stop-in-turn-closed-stop-command-anchor-row-absent', (input) => {
+      inTurnClosed(input)
+      const before = input.log.events.length
+      input.log.events = input.log.events.filter((event) => !((event.type === 'command/run'
+        && String(event.data?.name ?? '') === 'stop-continuation')
+        || (event.type === 'user/message'
+          && String(eventTextFlat(event)).includes(STOP_CONTINUATION_COMMAND_LINE)
+          && String(event.data?.source?.kind ?? '') === 'user')))
+      if (input.log.events.length === before) {
+        throw new Error('the fabricated stop input carries no command-bearing row (`command/run` nor command `user/message`) — the FIXTURE is broken')
+      }
+    }, 'postStopDelegationTailTurnsAreEchoes'],
+    // ══ T12b-F9m（arbiter 续裁 R9.3）· 发现 B 的三腿 + 锚点两根负例 ═════════
+    // 这三腿钉的是 `noMemberRevivalAfterCommand` 自己那一轴（R9 明确：⑬⑭ 是双臂
+    // 后缀账的补充，**不得**声称已覆盖 B）。共用 helper 之后，"真机形锚点"与
+    // "迟到级联回声"必须同时在场才证明窗口边界取的是命令自身那一行。
+    // B-1 正例：只剩真机同形的 `command/run`(+成功 `command/done`) 作锚点，最后一
+    //       枚 turn/end 之后迟到一枚 jobs 级联回声（文本同样含 `/stop-continuation`），
+    //       窗口内无成员复活 ⇒ 整场景 PASS（`noMemberRevivalAfterCommand` 与双臂
+    //       钉同时绿）。
+    ['post-stop-B-live-form-command-run-anchor-with-late-jobs-echo-and-no-member-revival', (input) => {
+      const anchor = input.log.events.find((event) => event.type === 'user/message'
+        && String(eventTextFlat(event)).includes(STOP_CONTINUATION_COMMAND_LINE)
+        && String(event.data?.source?.kind ?? '') === 'user')
+      const run = input.log.events.find((event) => event.type === 'command/run')
+      if (anchor === undefined || run === undefined) throw new Error('the fabricated stop input carries no command carrier pair — the FIXTURE is broken')
+      input.log.events = input.log.events.filter((event) => event !== anchor)
+      const last = Math.max(...input.log.events.map((event) => Number(event.time ?? 0)))
+      input.log.events.push({
+        type: 'user/message',
+        data: {
+          id: 'f9m-B1-late-jobs-echo',
+          role: 'user',
+          content: [{ type: 'text', text: 'background job bash-f9m (bash: sleep 45) finished [status: killed, signal: SIGTERM; Continuation stopped via /stop-continuation]. No new work was started.' }],
+          source: { kind: 'tool-jobs' },
+        },
+        time: last + 10,
+        seq: 9993,
+      })
+    }, null, null, 'wake-echo'],
+    // B-2 负例：同一枚真机形锚点 + 同一枚迟到回声，但成员在**真命令与委派之间**
+    //       复活 ⇒ `noMemberRevivalAfterCommand` 必红（窗口有效，红落在复活本身）。
+    ['post-stop-B-member-revival-between-the-real-command-anchor-and-the-delegation-turn', (input) => {
+      const anchor = input.log.events.find((event) => event.type === 'user/message'
+        && String(eventTextFlat(event)).includes(STOP_CONTINUATION_COMMAND_LINE)
+        && String(event.data?.source?.kind ?? '') === 'user')
+      if (anchor !== undefined) input.log.events = input.log.events.filter((event) => event !== anchor)
+      const anchorTime = Number(input.log.events.find((event) => event.type === 'command/run')?.time ?? 0)
+      const openTime = Math.min(...input.log.events
+        .filter((event) => event.type === 'turn/start' && Number(event.data?.turn ?? 0) === 4)
+        .map((event) => Number(event.time ?? 0)))
+      if (!(anchorTime > 0 && anchorTime < openTime)) {
+        throw new Error(`the fabricated stop input must place the command anchor (${anchorTime}) before the delegation turn starts (${openTime}) — the FIXTURE is broken`)
+      }
+      const lane = input.allLogs.find((entry) => String(entry?.header?.id ?? '') === FABRICATED_T9_ANALYST_ID)
+      if (lane === undefined) throw new Error('the fabricated stop input carries no analyst lane — the FIXTURE is broken')
+      lane.events.push({ type: 'turn/start', data: { turn: 2 }, time: anchorTime + 10, seq: 9990 })
+      lane.events.push({ type: 'turn/end', data: { turn: 2, reason: { kind: 'completed' } }, time: anchorTime + 20, seq: 9991 })
+      input.log.events.push({
+        type: 'user/message',
+        data: {
+          id: 'f9m-B2-late-jobs-echo',
+          role: 'user',
+          content: [{ type: 'text', text: 'background job bash-f9m (bash: sleep 45) finished [status: killed, signal: SIGTERM; Continuation stopped via /stop-continuation]. No new work was started.' }],
+          source: { kind: 'tool-jobs' },
+        },
+        time: Math.max(...input.log.events.map((event) => Number(event.time ?? 0))) + 10,
+        seq: 9993,
+      })
+    }, 'noMemberRevivalAfterCommand'],
+    // B-3 缺锚负例：两类命令承载行都不在 ⇒ false（不得因"窗口空"变绿）。
+    ['post-stop-B-both-command-carriers-absent-anchor-missing-is-red', (input) => {
+      const before = input.log.events.length
+      input.log.events = input.log.events.filter((event) => !((event.type === 'command/run'
+        && String(event.data?.name ?? '') === 'stop-continuation')
+        || (event.type === 'user/message'
+          && String(eventTextFlat(event)).includes(STOP_CONTINUATION_COMMAND_LINE)
+          && String(event.data?.source?.kind ?? '') === 'user')))
+      if (input.log.events.length === before) {
+        throw new Error('the fabricated stop input carries no command-bearing row — the FIXTURE is broken')
+      }
+    }, 'noMemberRevivalAfterCommand'],
+    // B-4 错误命令名不算锚点（真机那行的 name 若拼错，锚点必须缺席而不是"差不多"）。
+    ['post-stop-B-command-run-with-wrong-name-is-not-an-anchor', (input) => {
+      const anchor = input.log.events.find((event) => event.type === 'user/message'
+        && String(eventTextFlat(event)).includes(STOP_CONTINUATION_COMMAND_LINE)
+        && String(event.data?.source?.kind ?? '') === 'user')
+      input.log.events = input.log.events.filter((event) => event !== anchor)
+      const run = input.log.events.find((event) => event.type === 'command/run')
+      if (run === undefined) throw new Error('the fabricated stop input carries no `command/run` row — the FIXTURE is broken')
+      run.data.name = 'stop-continuations'
+    }, 'noMemberRevivalAfterCommand'],
+    ['post-stop-B-command-run-with-wrong-name-also-reddens-the-suffix-ledger', (input) => {
+      const anchor = input.log.events.find((event) => event.type === 'user/message'
+        && String(eventTextFlat(event)).includes(STOP_CONTINUATION_COMMAND_LINE)
+        && String(event.data?.source?.kind ?? '') === 'user')
+      input.log.events = input.log.events.filter((event) => event !== anchor)
+      const run = input.log.events.find((event) => event.type === 'command/run')
+      if (run === undefined) throw new Error('the fabricated stop input carries no `command/run` row — the FIXTURE is broken')
+      run.data.name = 'stop-continuations'
+    }, 'postStopDelegationTailTurnsAreEchoes'],
+    // B-5 未承认的命令不算锚点（`command/done` 的 kind 不是 success ⇒ 无锚 ⇒ 红）。
+    ['post-stop-B-command-run-without-successful-done-is-not-an-anchor', (input) => {
+      const anchor = input.log.events.find((event) => event.type === 'user/message'
+        && String(eventTextFlat(event)).includes(STOP_CONTINUATION_COMMAND_LINE)
+        && String(event.data?.source?.kind ?? '') === 'user')
+      input.log.events = input.log.events.filter((event) => event !== anchor)
+      const done = input.log.events.find((event) => event.type === 'command/done')
+      if (done === undefined) throw new Error('the fabricated stop input carries no `command/done` row — the FIXTURE is broken')
+      done.data.kind = 'error'
+      input.commandResults = [{ line: STOP_CONTINUATION_COMMAND_LINE, matched: true, admission: { result: { kind: 'error' } } }]
+    }, 'noMemberRevivalAfterCommand'],
+    ['post-stop-B-command-run-without-successful-done-also-reddens-the-suffix-ledger', (input) => {
+      const anchor = input.log.events.find((event) => event.type === 'user/message'
+        && String(eventTextFlat(event)).includes(STOP_CONTINUATION_COMMAND_LINE)
+        && String(event.data?.source?.kind ?? '') === 'user')
+      input.log.events = input.log.events.filter((event) => event !== anchor)
+      const done = input.log.events.find((event) => event.type === 'command/done')
+      if (done === undefined) throw new Error('the fabricated stop input carries no `command/done` row — the FIXTURE is broken')
+      done.data.kind = 'error'
+      input.commandResults = [{ line: STOP_CONTINUATION_COMMAND_LINE, matched: true, admission: { result: { kind: 'error' } } }]
+    }, 'postStopDelegationTailTurnsAreEchoes'],
+    // B-6（rev1a BLOCK-1）：锚点**在案但命令未被承认**——夹具那枚 user 承载行**留着**
+    // （所以锚点非空、回退支成立），只把 `command/done` 的 kind 改成 error 并把探针面
+    // admission 也改成 error。修复前判定只看 `stopCommandRowPresent`，这一形给出
+    // `postStopDelegationTailTurnsAreEchoes=true` 而 `noMemberRevivalAfterCommand=false`
+    // 且 `stopCommandAdmittedAndSettled=false` ——两枚钉对"命令到底有没有被执行"给出
+    // 两套前置，正是 R9.1 字面禁止的形状（"命令未被承认一律红"）。现在两枚钉共用同一条
+    // 两条件前置（锚点在案 && 已承认），gap 必须具名"never acknowledged"。
+    ['post-stop-B-user-fallback-anchor-with-unacknowledged-command-reddens-both-pins', (input) => {
+      if (!input.log.events.some((event) => event.type === 'user/message'
+        && String(eventTextFlat(event)).includes(STOP_CONTINUATION_COMMAND_LINE)
+        && String(event.data?.source?.kind ?? '') === 'user')) {
+        throw new Error('this leg must KEEP the user-produced fallback anchor (the point is anchor-present-but-unacknowledged) — the FIXTURE is broken')
+      }
+      const done = input.log.events.find((event) => event.type === 'command/done')
+      if (done === undefined) throw new Error('the fabricated stop input carries no `command/done` row — the FIXTURE is broken')
+      done.data.kind = 'error'
+      input.commandResults = [{ line: STOP_CONTINUATION_COMMAND_LINE, matched: true, admission: { result: { kind: 'error' } } }]
+    }, 'postStopDelegationTailTurnsAreEchoes', [], 'wake-echo', 'never acknowledged'],
+    // B-7（rev1a BLOCK-2；rev1b MINOR-1 / rev2 MINOR-2 同源）：ack 名与 lead 目录行名
+    // 两把**具名桥**都在案、被派子会话 lane 也在案且已关账，但通知名是**陌生人**。
+    // 具名桥存在而名字与之冲突，是"这枚 completion 不属于被派子会话"的正面证据；
+    // 修复前第三把钥匙（lane 关账布尔）是全局的，会把陌生人名记成
+    // `delegated-child-lane-closed` 让手臂 B 事实②假通过 ⇒ 整场景 PASS（rev1a 实测）。
+    // 现在弱钥匙只在**没有任何具名桥可得**时出手 ⇒ 这一形必须红在双臂钉上，且 gap
+    // 具名"no completion notice attributable to the delegated child"。与 ⑪ 的差别就是
+    // 这一腿**什么都不删**：桥与 lane 全留着，红只能落在归属判据上。
+    ['post-stop-B-stranger-name-completion-with-named-bridges-and-child-lane-present', (input) => {
+      inTurnClosed(input)
+      const row = completionRow(input)
+      row.data.content[0].text = 'Background subagent agent-9 finished and will do no further work unless you send it more.'
+      if (input.log.events.filter((event) => event.type === 'subagent/catalog').length === 0) {
+        throw new Error('this leg needs the lead catalog bridge row present — the FIXTURE is broken')
+      }
+      if (!input.allLogs.some((entry) => String(entry?.header?.id ?? '') === FABRICATED_T9_STOP_REVIVE_ID)) {
+        throw new Error('this leg needs the delegated child lane present — the FIXTURE is broken')
+      }
+    }, 'postStopDelegationTailTurnsAreEchoes', [], 'in-turn-closed', 'no completion notice attributable to the delegated child'],
+    // 正例三枚（唤醒形两枚 + 手臂 B 的轮内消费一枚），负例十七枚：每枚只掰断一座
+    // 桥，红必须落在双臂钉上，且手臂 A 的"无解释尾轮"仍红。
+    // ══ T12b-F9m（arbiter 续裁 R10/R11 + R13-4）· jobs 级联 = 第三类合法唤醒源 ══
+    ['post-stop-jobs-cascade-wake-via-next-turn-splice-with-full-bridge', (input) => {
+      fabricatedJobsCascadeShape(input, { wake: 'next-turn-splice' })
+    }, null, null, 'wake-echo'],
+    ['post-stop-jobs-cascade-wake-via-user-message-row-with-full-bridge', (input) => {
+      fabricatedJobsCascadeShape(input, { wake: 'user-message' })
+    }, null, null, 'wake-echo'],
+    ['post-stop-jobs-cascade-consumed-in-turn-inside-the-closed-delegation-turn', (input) => {
+      inTurnClosed(input)
+      fabricatedJobsCascadeShape(input, { wake: 'next-step-in-turn' })
+    }, null, null, 'in-turn-closed'],
+    // N-1 缺 job/settled 桥（只有 registered）⇒ 通知不解释唤醒 ⇒ 红。
+    ['post-stop-jobs-cascade-notice-without-job-settled-row', (input) => {
+      fabricatedJobsCascadeShape(input, { wake: 'next-turn-splice', dropSettled: true })
+    }, 'postStopDelegationTailTurnsAreEchoes'],
+    // N-2 通知里的 jobId 与 durable job 行不一致 ⇒ 红。
+    ['post-stop-jobs-cascade-notice-job-id-disagrees-with-durable-rows', (input) => {
+      fabricatedJobsCascadeShape(input, { wake: 'next-turn-splice', noticeJobId: 'bash-f9m-stranger' })
+    }, 'postStopDelegationTailTurnsAreEchoes'],
+    // N-3 owner 不是本 lead ⇒ 红。
+    ['post-stop-jobs-cascade-registered-owner-is-not-this-lead', (input) => {
+      fabricatedJobsCascadeShape(input, { wake: 'next-turn-splice', jobOwner: 'session-f9m-stranger' })
+    }, 'postStopDelegationTailTurnsAreEchoes'],
+    // N-4 kind 与通知不一致 ⇒ 红。
+    ['post-stop-jobs-cascade-registered-kind-disagrees-with-notice', (input) => {
+      fabricatedJobsCascadeShape(input, { wake: 'next-turn-splice', jobKind: 'exec', noticeKind: 'bash' })
+    }, 'postStopDelegationTailTurnsAreEchoes'],
+    // N-5 durable label 与通知不一致 ⇒ 红。
+    ['post-stop-jobs-cascade-registered-label-disagrees-with-notice', (input) => {
+      fabricatedJobsCascadeShape(input, { wake: 'next-turn-splice', jobLabel: 'sleep 90', noticeLabel: 'sleep 45' })
+    }, 'postStopDelegationTailTurnsAreEchoes'],
+    // N-6 label 不是本场景的 sleeper（两形都说 sleep 90）⇒ 红。
+    ['post-stop-jobs-cascade-label-is-not-this-scenario-sleeper', (input) => {
+      fabricatedJobsCascadeShape(input, { wake: 'next-turn-splice', jobLabel: 'sleep 90' })
+    }, 'postStopDelegationTailTurnsAreEchoes'],
+    // N-7 registered 的 callId 回接不到武装 sleeper 的 bash call ⇒ 红。
+    ['post-stop-jobs-cascade-call-id-does-not-lead-back-to-the-arming-bash-call', (input) => {
+      fabricatedJobsCascadeShape(input, { wake: 'next-turn-splice', armedCallId: 'mock-f9m-never-called' })
+    }, 'postStopDelegationTailTurnsAreEchoes'],
+    // N-8 自然 completed 的 job ⇒ 不是停止级联。
+    ['post-stop-jobs-cascade-job-completed-naturally-is-not-a-stop-cascade', (input) => {
+      fabricatedJobsCascadeShape(input, { wake: 'next-turn-splice', settledStatus: 'completed' })
+    }, 'postStopDelegationTailTurnsAreEchoes'],
+    // N-9 停止理由不符（cause 不是 kill）⇒ 红。
+    ['post-stop-jobs-cascade-settled-cause-is-not-kill', (input) => {
+      fabricatedJobsCascadeShape(input, { wake: 'next-turn-splice', settledCause: 'timeout' })
+    }, 'postStopDelegationTailTurnsAreEchoes'],
+    // N-10 detail 里没有精确的停止因果文案 ⇒ 红。
+    ['post-stop-jobs-cascade-settled-detail-lacks-the-exact-stop-causality', (input) => {
+      fabricatedJobsCascadeShape(input, { wake: 'next-turn-splice', settledDetail: 'signal: SIGTERM; cancelled from the TUI menu' })
+    }, 'postStopDelegationTailTurnsAreEchoes'],
+    // N-11 普通其他 job 的通知：settled 在 stop **之前**、自然 completed ⇒ 红。
+    ['post-stop-jobs-cascade-notice-about-a-job-that-settled-before-the-command', (input) => {
+      fabricatedJobsCascadeShape(input, { wake: 'next-turn-splice', settledBeforeStop: true, settledStatus: 'completed', settledCause: 'exit' })
+    }, 'postStopDelegationTailTurnsAreEchoes'],
+    // N-12 provenance 的 form 缺席 ⇒ 红（R10.1 要求 kind+form 两半）。
+    ['post-stop-jobs-cascade-notice-source-missing-the-notice-form', (input) => {
+      fabricatedJobsCascadeShape(input, { wake: 'next-turn-splice', noticeSource: { kind: 'tool-jobs' } })
+    }, 'postStopDelegationTailTurnsAreEchoes'],
+    // N-13 provenance 的 kind 不是 tool-jobs ⇒ 红。
+    ['post-stop-jobs-cascade-notice-source-kind-is-not-tool-jobs', (input) => {
+      fabricatedJobsCascadeShape(input, { wake: 'next-turn-splice', noticeSource: { kind: 'user', form: 'notice' } })
+    }, 'postStopDelegationTailTurnsAreEchoes'],
+    // N-14 next-step splice 冒充 wake（桥完好，但表示只证轮内交付）⇒ 红。
+    ['post-stop-jobs-cascade-next-step-splice-cannot-explain-a-new-wake-turn', (input) => {
+      fabricatedJobsCascadeShape(input, { wake: 'next-step-splice' })
+    }, 'postStopDelegationTailTurnsAreEchoes'],
+    // N-15 同毫秒里通知 seq 排在 turn/start 之后（R10.4 判序）⇒ 红。
+    ['post-stop-jobs-cascade-notice-recorded-after-the-turn-start-in-the-same-ms', (input) => {
+      fabricatedJobsCascadeShape(input, { wake: 'user-message', sameMsNoticeAfterTurnStart: true })
+    }, 'postStopDelegationTailTurnsAreEchoes'],
+    // N-16 合法 jobs 唤醒轮之外，另有一枚无解释尾轮 ⇒ 仍红（不恢复计数上限）。
+    ['post-stop-jobs-cascade-legal-wake-plus-one-unexplained-turn', (input) => {
+      fabricatedJobsCascadeShape(input, { wake: 'next-turn-splice', extraUnexplainedTurn: true })
+    }, 'postStopDelegationTailTurnsAreEchoes'],
+    // N-17 jobs 回声不得顶替三件独立必备事实：手臂 B 形里把被派 completion 删掉，
+    //       jobs 账完好也仍红（R10 手臂 B 明令）。
+    ['post-stop-jobs-cascade-in-turn-notice-cannot-substitute-for-the-delegated-completion', (input) => {
+      inTurnClosed(input)
+      fabricatedJobsCascadeShape(input, { wake: 'next-step-in-turn' })
+      const row = completionRow(input)
+      input.log.events = input.log.events.filter((event) => event !== row)
+    }, 'postStopDelegationTailTurnsAreEchoes'],
+  ]
 }
 
 /** 五腿 defect 工厂（两枚 T9 analyze 共用，P4-T7 先例）：每枚只动一根轴，
@@ -28291,7 +29802,8 @@ export function analyzeTeamCreateAndMessage(
 
     // ── P5-T10 可视化 L1 断言 · 目录可达半 + 认领帧半 ──────────────────────
     // Q-7 静态链的机器可证半边（Q7-visualization.md §2.4/§3）：成员经
-    // startContinuable→establishCatalogChild 落 lead 的 durable 目录行
+    // startActivation→establishCatalogChild 落 lead 的 durable 目录行
+    // （T12b-B1a 前该臂名 startContinuable，目录行落点不变）
     // （subagentchat 面板的数据源，无面板注册——(B) 形态）；投递帧被认领后
     // 成为目标会话的 'agent-message' user/message 事件（chat messageDefinition
     // 的**认领面**——是否渲染可见是分类半，归 L2/T16。诚实归因：Q-7 §2.4
@@ -31040,9 +32552,14 @@ const AST_GREP_SELF_TEST_ATTESTATION = []
 // three assertions each. They stay separate because each can be true while another is
 // false, and one "web works" check would hide which layer broke:
 //
-//   CONFIG  — the composed profile declares `searchProvider: deepseek-official` and
-//             `fetchProvider: http`, read out of the dump the harness already writes.
-//             Red means the wiring was never declared.
+//   CONFIG  — the composed profile declares `searchProvider: deepseek-search-api`
+//             (activation) / `deepseek-official` (legacy dump) and
+//             `fetchProvider: pinned-http`, read out of the dump the harness already
+//             writes. Pinned in P7-T5 (RULING=B′): the root cordis.yml carries the
+//             one id-targeted `web` override, so the DEFAULT fetch provider is the
+//             address-pinned one — dsh-base itself still ships `fetchProvider: http`.
+//             Red means the wiring was never declared, or the override row was
+//             dropped/reverted/duplicated (a named counterexample covers that).
 //   SURFACE — the live boot's chat request body carries `web_search` and
 //             `web_fetch` in its `tools[]`. Red means declared but not mounted.
 //   BEHAVIOUR — a call really happens and its bytes really come back through the
@@ -31197,6 +32714,50 @@ function webLoopbackProxyExemption() {
 function webWiringDumpText(sandbox) {
   try {
     return readFileSync(join(sandbox.root, 'dump-config.yml'), 'utf8')
+  } catch {
+    return ''
+  }
+}
+
+/**
+ * P7-T5 (RULING=B′) — the dump the web scenario's CONFIG layer reads, taken over the
+ * patch list the PRODUCT boots.
+ *
+ * Why this exists: `<sandbox.root>/dump-config.yml` is written by
+ * `auditComposedLlmWiring` (:5746-5750) with `--patch <seed patch>` ONLY, from
+ * `cwd: sandbox.root` — it never sees the repo's root overlay, while `bootDsh`
+ * (:6522-6525) boots `--profile web --patch ./cordis.yml --patch <seed>` from
+ * REPO_ROOT. A CONFIG-layer claim about WHICH FETCH PROVIDER the product selects is
+ * therefore only meaningful over the boot composition: the root overlay is exactly
+ * the layer that re-pins `fetchProvider` to the address-pinned id (P7-T5 RULING=B′),
+ * and reading it out of the seed-only dump would assert the base default `http`
+ * forever. Measured on rc.2: base+seed gives `fetchProvider: http` (this suite's own
+ * dump, and `--dump-default-config`), base+overlay+seed gives `fetchProvider:
+ * pinned-http` with empty stderr (.omo/evidence/p7t5/b3/raw/composed-config-face.raw).
+ *
+ * Isolated scratch DSH_HOME (the same shape `auditComposedLlmWiring` uses, so the
+ * legacy importer cannot be fed early), `cwd: REPO_ROOT` so the relative
+ * `./cordis.yml` resolves exactly as `bootDsh` resolves it, and the seed patch path
+ * `seedSandbox` wrote (:5371). Empty string on any failure: the check then goes red by
+ * name, which is the honest shape — a dump we cannot take is not a green claim.
+ */
+function webBootWiringDumpText(sandbox) {
+  try {
+    const dumpHome = join(sandbox.root, 'web-dump-home')
+    mkdirSync(dumpHome, { recursive: true })
+    const launch = dshLaunch([
+      '--profile', PROFILE,
+      '--patch', './cordis.yml',
+      '--patch', join(sandbox.root, 'e2e.patch.yml'),
+      '--dump-config',
+    ])
+    const run = spawnSync(launch.command, launch.args, {
+      env: { ...process.env, DSH_HOME: dumpHome },
+      encoding: 'utf8',
+      timeout: 120000,
+      cwd: REPO_ROOT,
+    })
+    return run.stdout ?? ''
   } catch {
     return ''
   }
@@ -31363,7 +32924,15 @@ export function analyzeWebSearchFetchRoundtrip(input, routes) {
     wiringDumpDeclaresSearchProvider: String(wiringDump ?? '').includes(E2E_SHAPE === E2E_SHAPE_ACTIVATION
       ? 'searchProvider: deepseek-search-api'
       : 'searchProvider: deepseek-official'),
-    wiringDumpDeclaresFetchProvider: String(wiringDump ?? '').includes('fetchProvider: http'),
+    // P7-T5 (RULING=B′): the CONFIG layer now names OUR provider. The root
+    // cordis.yml carries the single id-targeted `web` override
+    // (`fetchProvider: pinned-http`), which is what makes plan §5.4's 默认关闭
+    // rebinding true by default; dsh-base still ships `fetchProvider: http`
+    // (dsh-base/cordis.patch.yml:484-487), so this check is exactly what a dropped
+    // or reverted override row breaks FIRST. It stays a CONFIG-layer claim only —
+    // the connect-pinning claim lives in the pinned-fetch fixture suite and its
+    // mutations, and the runtime selection rule is dsh-web index.js:243-249.
+    wiringDumpDeclaresFetchProvider: String(wiringDump ?? '').includes('fetchProvider: pinned-http'),
   }
   const failed = Object.entries(checks).filter(([, value]) => value !== true).map(([name]) => name)
   return { result: failed.length === 0 ? 'PASS' : 'FAIL', failed, checks, bonus: {
@@ -31537,8 +33106,8 @@ export function fabricatedWebSearchRoundtripInput(routes) {
     // rc.2 fetch (G-B1) — that tolerance retired with the fail-open, and the
     // live run records the real transcript alongside.
     wiringDump: E2E_SHAPE === E2E_SHAPE_ACTIVATION
-      ? 'searchProvider: deepseek-search-api\nfetchProvider: http\n'
-      : 'searchProvider: deepseek-official\nfetchProvider: http\n',
+      ? 'searchProvider: deepseek-search-api\nfetchProvider: pinned-http\n'
+      : 'searchProvider: deepseek-official\nfetchProvider: pinned-http\n',
     doubleRequests: E2E_SHAPE === E2E_SHAPE_ACTIVATION
       ? [{
         method: 'POST',
@@ -31626,7 +33195,13 @@ export function webSearchRoundtripDefectCases() {
         : [{ ...i.doubleRequests[0], toolTypes: ['web_search_20990101'] }]
     }, ['doubleRequestCarriesSearchToolDescriptor']],
     ['the query was paraphrased on the wire', (i) => {
-      i.doubleRequests = [{ ...i.doubleRequests[0], query: 'something else entirely' }]
+      // Shape arm (RULING-T5 B3 / R2 F-1): the activation host carries the query in the
+      // native body record (`nativeQuery`), the legacy dump in `query`. Mutating only
+      // the legacy field left this leg unable to redden ANYTHING under activation — the
+      // lane's own exact-red-set assertion is what caught it, once the lane ran.
+      i.doubleRequests = E2E_SHAPE === E2E_SHAPE_ACTIVATION
+        ? [{ ...i.doubleRequests[0], nativeQuery: 'something else entirely' }]
+        : [{ ...i.doubleRequests[0], query: 'something else entirely' }]
     }, ['doubleRequestCarriesQueryVerbatim']],
     // The `max_uses` default drifted off the wire: the model would get a different
     // search budget than the profile declares, and nothing else in the transcript
@@ -31675,8 +33250,16 @@ export function webSearchRoundtripDefectCases() {
         : 'searchProvider: deepseek-official\n'
     }, ['wiringDumpDeclaresFetchProvider']],
     ['the config dump declares a different search provider', (i) => {
-      i.wiringDump = 'searchProvider: some-other\nfetchProvider: http\n'
+      i.wiringDump = 'searchProvider: some-other\nfetchProvider: pinned-http\n'
     }, ['wiringDumpDeclaresSearchProvider']],
+    ['the config dump reverts the fetch provider to the native http default', (i) => {
+      // P7-T5 (RULING=B′) counterexample: the pinned default is a CONFIG-layer fact,
+      // so a dropped/reverted override must redden this check rather than pass on the
+      // strength of the runtime behaviour. Same shape arm as the fixture above.
+      i.wiringDump = E2E_SHAPE === E2E_SHAPE_ACTIVATION
+        ? 'searchProvider: deepseek-search-api\nfetchProvider: http\n'
+        : 'searchProvider: deepseek-official\nfetchProvider: http\n'
+    }, ['wiringDumpDeclaresFetchProvider']],
     ['the config dump is missing entirely', (i) => {
       i.wiringDump = ''
     }, ['wiringDumpDeclaresSearchProvider', 'wiringDumpDeclaresFetchProvider']],
@@ -33749,7 +35332,10 @@ const SCENARIOS = [
     // stated here rather than papered over.
     script: webSearchRoundtripScript,
     analysisInput: (sandbox, double) => ({
-      wiringDump: webWiringDumpText(sandbox),
+      // P7-T5: the fetch-provider claim reads the BOOT composition (see
+      // webBootWiringDumpText); the search-provider half of the CONFIG layer is a
+      // base-bundle fact that both dumps state identically.
+      wiringDump: webBootWiringDumpText(sandbox),
       doubleRequests: double?.requests ?? [],
     }),
     analyze: analyzeWebSearchFetchRoundtrip,
@@ -36625,9 +38211,41 @@ async function main() {
     }
   }
 
+  // ── P7-T14 批2 (D2): SOURCE-binding for the acceptance drive. scripts/full-acceptance-drive.mjs
+  // may score a SOURCE=e2e-scenarios acceptance ID ONLY from the FRESH verdict of the run it is
+  // certifying, and its bindingCheck refuses any verdict that does not state the candidate it
+  // came from — until this block existed, EVERY e2e-mapped acceptance ID (TEAM-3…8, ROSTER-4,
+  // SEC-2/3, SKILL-3/4, UI-1…3, WEB-1, EDIT-2 = 15 rows) was permanently NO_RUN with
+  // `E2E_VERDICT_NOT_CURRENT: missing binding field(s)`.
+  //   boundGitHead      — the tracked tree this driver ran from;
+  //   boundDshVersion   — the dsh the scenarios actually booted (the probe harvested it);
+  //   boundGeneratedAt  — this run's UTC wall clock (a stale verdict is named stale, not green);
+  //   boundArtifactSha  — SHA-256 of the candidate artifact under test. In the e2e context the
+  //                       candidate is INJECTED by the caller: OMO_CANDIDATE_ARTIFACT=<path>
+  //                       (measured here) or OMO_E2E_CANDIDATE_SHA=<sha>. Absent ⇒ null, and the
+  //                       acceptance drive then refuses to score instead of guessing a candidate.
+  const verdictBindingFields = () => {
+    const head = (spawnSync('git', ['rev-parse', 'HEAD'], { cwd: REPO_ROOT, encoding: 'utf8' }).stdout ?? '').trim() || null
+    let artifactSha = null
+    let artifactPath = null
+    const injectedPath = process.env.OMO_CANDIDATE_ARTIFACT ?? null
+    if (injectedPath) {
+      try {
+        artifactSha = createHash('sha256').update(readFileSync(injectedPath)).digest('hex')
+        artifactPath = injectedPath
+      } catch { artifactSha = null }
+    } else if (process.env.OMO_E2E_CANDIDATE_SHA) artifactSha = process.env.OMO_E2E_CANDIDATE_SHA.trim()
+    const probed = RUNTIME_CATALOG_PROBE_DOC?.dshVersion ?? null
+    const dshVersion = probed ?? ((spawnSync(process.env.DSH_BIN ?? 'dsh', ['--version'], { encoding: 'utf8' }).stdout ?? '').trim().split('\n')[0] || null)
+    return { boundGitHead: head, boundArtifactSha: artifactSha, boundArtifactPath: artifactPath, boundDshVersion: dshVersion, boundGeneratedAt: new Date().toISOString() }
+  }
+  const verdictBinding = verdictBindingFields()
+  console.error(`drive: verdict binding — gitHead=${(verdictBinding.boundGitHead ?? 'null').slice(0, 12)} dsh=${verdictBinding.boundDshVersion ?? 'null'} artifactSha=${(verdictBinding.boundArtifactSha ?? 'NULL (no candidate injected; the acceptance drive will refuse to score e2e rows)').slice(0, 16)} @${verdictBinding.boundGeneratedAt}`)
+
   console.log(
     JSON.stringify({
       result,
+      ...verdictBinding,
       scenarios,
       // P4.5-T13 — the same counts the stderr banner printed, machine-readable
       // (computed once above; this is a projection, not a second tally).
@@ -36804,9 +38422,13 @@ if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.a
     // guard two functions up had SKIPPED that very corpus by design. A gate that
     // greps stdout for the banner would have read a green claim about bytes it never
     // checked. The activation banner therefore names what it DID run, and says out
-    // loud what it did not: shape legs only, legacy corpus skipped.
+    // loud what it did not. Since P7-T5 b6 the named set is "T7 shape legs + the web
+    // fabricated round-trip lane", with the lane's own leg/problem counts interpolated —
+    // "shape legs only" used to be read as a claim that the web lane had not run, which
+    // stopped being true when that lane moved above the face guard.
     if (E2E_SHAPE === E2E_SHAPE_ACTIVATION) {
-      console.log('SELF-TEST OK (shape legs only / legacy corpus skipped) — OMO_E2E_SHAPE=activation ran the T7 SHAPE legs: the merge-layer behaviour leg (scenarioShapeChecks on a forged boolean run_in_background, both key sets), the scenario lane registry + body pins, the foreground negative-injection channel, the dual-shape frame/notice truth (rc.2 name subject, 0.2.0 id subject) and the rc.2 literal census. NO claim is made that any legacy fabricated-corpus scenario PASSed — the face guard in runAnalysisSelfTest skipped that corpus on purpose (it is 0.2.0-shaped bytes). Live activation evidence is the OMO_E2E_SHAPE=activation DSH_E2E_ONLY run over REAL mock-frame captures, and its rc.2 green belongs to B4.')
+      console.log(`SELF-TEST OK (shape legs + web fabricated lane [GOOD input ${WEB_ROUNDTRIP_LANE_SELF_TEST.goodInput ? 'PASS' : 'FAIL'}, ${WEB_ROUNDTRIP_LANE_SELF_TEST.defectLegs} defect legs, ${WEB_ROUNDTRIP_LANE_SELF_TEST.problems} problems] / remaining legacy corpus skipped by design) — OMO_E2E_SHAPE=activation ran the T7 SHAPE legs: the merge-layer behaviour leg (scenarioShapeChecks on a forged boolean run_in_background, both key sets), the scenario lane registry + body pins, the foreground negative-injection channel, the dual-shape frame/notice truth (rc.2 name subject, 0.2.0 id subject) and the rc.2 literal census. NO claim is made that any legacy fabricated-corpus scenario PASSed — the face guard in runAnalysisSelfTest skipped that corpus on purpose (it is 0.2.0-shaped bytes). Live activation evidence is the OMO_E2E_SHAPE=activation DSH_E2E_ONLY run over REAL mock-frame captures, and its rc.2 green belongs to B4. The web fabricated round-trip lane named above ran on THIS face: ` +
+        `${WEB_ROUNDTRIP_LANE_SELF_TEST.ran ? `its ${WEB_ROUNDTRIP_LANE_SELF_TEST.defectLegs} defect legs and its GOOD input were executed with their exact red sets` : 'IT DID NOT RUN — this banner is lying'}.`)
     } else {
     console.log(`SELF-TEST OK: [${TOOL_RESULT_SHAPE_SELF_TEST_BANNER}] hello + demo + write-denied + nested-delegation + roster-parade + plan-reviewer-write-denied + atlas-nested-delegation + bash-read-guard-warned + todo-continuation-enforced + session-notification-log + background-notification-log + edit-error-recovery-reminder + json-error-recovery-reminder + tool-output-truncated + directory-readme-injected + agent-usage-reminder-appended + webfetch-private-target-unprobed + prometheus-md-only-denied + ulw-execute-activated + ulw-execute-no-intent + skills-catalog-visible + ultrawork-keyword-injected + keyword-negative-controls + hyperplan-keyword-injected + combo-keyword-injected + handoff-summary-driven + remove-ai-slops-driven + stop-continuation-halts-todo + ulw-execute-command-activates-atlas + hyperplan-team-mode-full-ring + ulw-plan-loads-prometheus-skill + team-teardown-no-orphans + stop-continuation-team + team-keyword-mode fabricated good logs PASS; every fabricated defect (hello: missing turn/end, wrong route, mock-never-called, no session log; demo: explore-step-removed, no tool_call, no result return, no summary, out-of-order, wrong child route; AC-5: routes swapped, routes collapsed-to-equal; AC-6a: write-not-rejected, write-advertised, target-on-disk, no parent return; AC-6b: depth-not-rejected, grandchild-exists, delegation-tool-hidden, no parent return; P2-T18 parade: marker-landed-in-wrong-row, child-never-ran, child-wrong-route, batch-split-across-messages, note-never-returned, provider-inactive; P2-T19 plan-reviewer: write-not-rejected, write-advertised, delegation-tool-advertised, target-on-disk, child-wrong-seat, no parent return; P2-T19 atlas: depth-rejected-no-grandchild, grandchild-wrong-route, atlas-wrong-seat, atlas-lost-delegation-tools, read-only-grandchild-advertised-delegation-tools, findings-never-reached-atlas, report-never-returned, out-of-order; P3-T6 bash-read-guard: no-advisory-injection, advisory-injected-twice, trigger-result-isError; P3-T9 todo-continuation: no-steer, non-verbatim-steer-text, steer-without-todo-advance-order-break, control-turn-steered, control-turn-never-ran, control-list-empty, double-steer-claim-drift (double splice, claim untouched), double-steer-id-mismatch (claim id not the splice id); P3-T12 session-notification: no-anchor, anchor-emitted-twice, no-tool-result-bytes, proof-file-absent, no-completed-turn-end, anchor-line-drifted, session-is-a-delegated-child, unexpected-step-count; P3-T12 background-notification: no-anchor (the P3-T13 defect), anchor-emitted-twice, non-terminal-anchor-status, wrong-anchor-label, anchor-line-drifted, delegation-not-background, child-session-never-ran, no-native-settlement-notice, session-listener-double-announced, second-non-failure-anchor-line (the false-positive count), stray-unparsed-anchor-prefix-line (the same count, invisible to the anchor count), dispatch-failure-swallowed-twice; and the GOOD input plus the CI shape (one swallowed notify-send ENOENT) both PASS; P3-T14 edit-recovery: no-reminder-on-the-failed-edit, reminder-on-the-successful-sibling; P3-T14 json-recovery: no-reminder-on-the-non-blacklisted-tool, reminder-on-the-blacklisted-tool; P3-T14 truncator: oversized-result-untruncated, control-result-truncated; P3-T15 directory-readme: no-readme-on-the-trigger, readme-on-the-readme-less-control, readme-on-the-deduplicated-read; P3-T15 agent-usage: no-reminder-on-the-first-target, reminder-on-the-non-target-control, fourth-reminder-past-the-cap, reminder-on-the-delegation-target-child; P3-T16 webfetch-guard: guard-probed-the-private-fixture, native-tool-reached-the-fixture-pre-f2, trigger-native-shaped-refusal-not-guard-deny, trigger-deny-lost-the-non-public-fact, trigger-deny-did-not-name-the-url, control-native-shaped-refusal-not-guard-deny, control-deny-lost-the-non-public-fact, guard-spoke-a-third-time, conductor-ran-only-the-batch; P3-T16 prometheus-md-only: allowed-non-md-write, refused-file-landed-on-disk, no-workflow-reminder-on-the-plan-write, reminder-on-the-non-plans-write, conductor-write-gated-too, child-descriptor-without-the-prometheus-persona, plan-bytes-never-landed, gate-spoke-twice; P3-T17 ulw-execute: no-injection-reached-the-atlas-child, atlas-persona-not-observable, injection-source-contract-broken, injection-never-reached-the-model, atlas-control-injected, sibling-injected, notepad-not-scaffolded, notepad-footer-not-rewritten, conductor-injected, batch-never-dispatched; P4-T5 skills-catalog-visible: catalog-dropped-one-vendored-skill, catalog-exposed-a-shared-prefix, catalog-exposed-start-work, malformed-catalog-in-a-later-request, skills-marker-never-landed, skill-tool-errored-instead-of-body, skill-tool-returned-a-placeholder-body, unvendored-name-not-refused, turn-never-ended; ${KEYWORD_SELF_TEST_BANNER}; P4-T7 command channel (run against BOTH the argument-bearing and the no-argument spec): ${COMMAND_CHANNEL_SELF_TEST_BANNER}; ${STOP_SELF_TEST_BANNER}; ${ULW_COMMAND_SELF_TEST_BANNER}; ${HYPERPLAN_SELF_TEST_BANNER}; ${ULW_PLAN_SELF_TEST_BANNER}; ${TEAM_T9_SELF_TEST_BANNER} (run against BOTH T9 team analyzes — the five legs stated once, applied twice); ${TEAM_T10_SELF_TEST_BANNER} (the T10 surface legs — 10 on team-create-and-message (9 T10 checks + the T15 settle-pin leg), 5 on team-shutdown-handshake (4 T10 checks + the T15 settle-pin leg), each one red ONLY on its own named check across the axes missing-frame / doubled-frame / wrong-kind / out-of-order / catalog-member-missing / settle-hook-vanished) FAILs on its own named check; ${TEAM_T15_SETTLE_SELF_TEST_BANNER} (the P5-T15 nested settle leg — settleReached undefined, the weak form's hole, red ONLY on settleReachedChildren) FAILs on its own named check; ${TEAM_T14_SELF_TEST_BANNER} (the P5-T14 relay/broadcast legs on team-create-and-message — relay-result-flipped / relay-frame-dropped / annotation-stripped / body-stripped / durable-source-forged / relay-frame-at-lead / broadcast-fan-out-missing-one / broadcast-annotation-forged / broadcast-at-lead-self / denial-dropped / denial-landed-frames) FAIL on their own named checks; ${TEAM_KEYWORD_SELF_TEST_BANNER} (the P5-T12 team slot legs — verbatim body, new kind, member-side never released, idempotent paste, vacuous-child guard) FAILs on its own named check; ${LSP_SELF_TEST_BANNER} (the P6-T5/P6-T6 LSP legs on BOTH lsp-* scenarios — every fabricated defect of the forward round-trip and of the reverse canary, the marker-derivation THROW leg, and P6-T6 MAJOR-1's hermetic sg pre-seal leg, which spawns the committed fixture for real and refuses a pre-seed that is missing, relative, empty, non-executable or pinned to a different version) FAILs on its own named check; ${AST_GREP_SELF_TEST_BANNER} (the P6-T7 ast-grep legs on BOTH ast-grep-* scenarios — the forward leg's 17 fabricated defects and the canary's 16, each red ONLY on its own named checks, and the split between them is the substance: mutate the TOOL's bytes and TRANSPORT+SPECIFICATION redden while CONTENT stands, mutate the DRIVER's scan and TRANSPORT+CONTENT redden while SPECIFICATION stands, so no single-reader design could tell a lying tool from a moved fixture; plus the refusal of a transcript whose fake sg never logged its invocation, which is the shape of a scenario that would pass on a hallucinated tool result) FAILs on its own named check; plus the hermetic MOCKROLE landing check (real template + real renderers, 11/11 markers under their own rows, idempotent, unknown role throws); plus the hermetic MOCKROLE copy-stamp + read-face gate (staged system-sections copy of the real package, marker at line 1 per role, a second pass reports reStamped:true with unchanged bytes, unknown role throws, no staged copy throws, an ambiguous conductor carrier throws, and the read-face gate refuses a sibling-prefix / duplicated / unmarked / stray-role / unreadable face); plus ${a1PrimeSelfTestBanner()}; plus ${seatSelfTestBanner()} — the ${SEAT_SELF_TEST_TOTAL} legs — seventeen on FABRICATED catalogs, four reading the live catalog or skipping when none was read, so they prove the selection RULE (present id never moves; an absent id moves ONLY when the catalog leaves exactly one capable id; TWO OR MORE capable ids are REFUSED until a human writes the choice down in TEST_ONLY_SEAT_PINS, and a stale such name still throws; there is NO similarity term left to pretend the fixture ranks ids by meaning; the declared modalities are checked on KEPT, BOUND and SUBSTITUTED ids alike; a BINDING pin never substitutes; zero-or-two catalogs refused; the no-boot shipped-default audit names every roster row its catalog cannot serve and agrees seat-for-seat with what the resolver did) and nothing about what any generation serves. CI SCOPE, CORRECTED after Review A overturned round-1 finding ③: these legs DO run in CI, because main() calls runAnalysisSelfTest before the expensive spawn and exits 1 on any problem and pnpm test:e2e is exactly that path — proven by mutant M1 exiting 1 on the flagless path naming 'many-capable-ids-refused-without-written-choice' — what CI no longer runs is the RETIRED 0.1.x generation: since the D17 cutover (P4.5-T12b) ci.yml:97 pins DSH_VERSION 0.2.0-rc.2, where the shipped defaults ALL resolve since the T12b seat re-pin landed in the same commit — the live audit reads 0/11 broken, 0 moved, and the substitution legs stand as the drift guard for future catalog movement (this line once claimed the opposite; PR #12 round 4, kimi); the retired generation's absence is ruling D17, not a coverage hole, and .github/ is outside this file's scope; ${WEB_SELF_TEST_BANNER} (the P6-T8 web legs on ALL THREE web-search-* scenarios plus the fixture double itself — every fabricated defect of the round-trip and of both honesty shapes, the named-404 and canned-200 arms of the double, and the renderer differential that pins the driver's derivation to the installed dsh-tool-web)`)
     }

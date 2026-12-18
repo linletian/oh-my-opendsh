@@ -678,6 +678,16 @@ export type WebFetchRedirectPolicyErrorCode =
   | 'WEB_REDIRECT_BLOCKED'
   | 'WEB_PROVIDER_ERROR'
   | 'WEB_ABORTED'
+  // P7-T5: the pinned fetch core also carries native's size refusal
+  // (`dsh-web-fetch-http` `readCapped`, WEB_FETCH_TOO_LARGE) so the shared code
+  // vocabulary stays one vocabulary.
+  | 'WEB_FETCH_TOO_LARGE'
+  | 'WEB_FETCH_TIMEOUT'
+  // P7-T5 第二段: the provider half also carries native's content-policy refusal
+  // (`unsupported content type "…"`, `unsupported charset "…"`, and the
+  // malformed-charset decode arm — dsh-web-fetch-http index.js:271, 297, 97), so
+  // the shared code vocabulary stays one vocabulary across the three web files.
+  | 'WEB_UNSUPPORTED_CONTENT_TYPE'
 
 /**
  * A full IPv4 prefix that is NOT globally reachable unicast — the IPv4 half of
@@ -962,9 +972,23 @@ export function isPublicIpAddress(input: string): boolean {
 }
 
 /** Race a non-cancellable OS lookup without letting it delay tool cancellation. */
-function raceWithSignal<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+function raceWithSignal<T>(
+  promise: Promise<T>,
+  signal: AbortSignal,
+  // B2 (P7-T5 review arbitration, RULING-T5): the resolution arm used to be the ONE
+  // arm that could not tell our own timeout budget from the caller's cancellation —
+  // it received only the composed `AbortSignal.any([caller, timeout])`, which reports
+  // `aborted` for either cause, so a hanging resolver that hit our budget came back
+  // `WEB_ABORTED` in 32 ms instead of the `WEB_FETCH_TIMEOUT` the budget names. The
+  // transport arm and the body arm already take the two signals apart
+  // (`classifyTransportFailure`); this is the same distinction, and the guard's own
+  // single-signal call sites keep the cancellation default.
+  timeoutSignal?: AbortSignal,
+): Promise<T> {
   const abortError = (): WebFetchRedirectPolicyError =>
-    new WebFetchRedirectPolicyError('WEB_ABORTED', 'web fetch aborted during hostname resolution')
+    timeoutSignal?.aborted === true
+      ? new WebFetchRedirectPolicyError('WEB_FETCH_TIMEOUT', 'web fetch timed out during hostname resolution')
+      : new WebFetchRedirectPolicyError('WEB_ABORTED', 'web fetch aborted during hostname resolution')
   if (signal.aborted) return Promise.reject(abortError())
   return new Promise<T>((resolve, reject) => {
     const abort = (): void => {
@@ -995,6 +1019,11 @@ export async function resolvePublicAddresses(
   hostname: string,
   signal: AbortSignal,
   resolver: RedirectLookupLike = lookup as unknown as RedirectLookupLike,
+  // B2 (RULING-T5): the caller's own timeout signal, handed in apart from the composed
+  // one so the resolution arm can name a budget expiry as a timeout. Omitted = the
+  // pre-execute listener's single-signal face, where an interruption is a cancellation
+  // (WEB_ABORTED) exactly as before.
+  timeoutSignal?: AbortSignal,
 ): Promise<readonly PublicRedirectAddress[]> {
   const unbracketed = stripIpv6Brackets(hostname)
   const literalFamily = isIP(unbracketed)
@@ -1009,9 +1038,17 @@ export async function resolvePublicAddresses(
     // native provider's own error text; retry is the remedy, and no request
     // ever went out either way — the deny costs an attempt, not a socket.
     try {
-      resolved = await raceWithSignal(resolver(unbracketed, { all: true, order: 'verbatim' }), signal)
+      resolved = await raceWithSignal(resolver(unbracketed, { all: true, order: 'verbatim' }), signal, timeoutSignal)
     } catch (error) {
       if (error instanceof WebFetchRedirectPolicyError) throw error // WEB_ABORTED keeps its own code
+      // B2 (RULING-T5): a resolver that rejects only AFTER our budget fired is still a
+      // budget expiry, not a bare resolution failure — raceWithSignal wins the race
+      // when it aborts first, this arm covers the other arrival order.
+      if (timeoutSignal?.aborted === true) {
+        throw new WebFetchRedirectPolicyError('WEB_FETCH_TIMEOUT', 'web fetch timed out during hostname resolution', {
+          cause: error,
+        })
+      }
       throw new WebFetchRedirectPolicyError(
         'WEB_PROVIDER_ERROR',
         `hostname "${hostname}" could not be resolved: ${error instanceof Error ? error.message : String(error)}`,

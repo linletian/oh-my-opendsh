@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// scripts/doctor-lite.mjs — T21 (PRD §8 L3): a 5-check environment gate for the
+// scripts/doctor-lite.mjs — T21 (PRD §8 L3): a 6-check environment gate for the
 // oh-my-opendsh MVP. Reference pattern: OMO doctor (feasibility report §14.6,
 // docs/feasibility-report_zh-CN.md:1522-1557) — every check returns
 // { status: "pass"|"fail"|"warn"|"skip", message, issues[] }, `skip` is a
@@ -7,7 +7,7 @@
 // reason, never faked into pass/fail), `--json` emits a single machine-readable
 // object, and any fail exits 1 — so doctor-lite doubles as a CI gate.
 //
-// The five checks (PRD §8 L3; 2b added by P3-T3):
+// The six checks (PRD §8 L3; 2b added by P3-T3; 6. lsp-runtime added by P7-T8 批1):
 //   1. dsh-version     `dsh --version` exists and is the pinned 0.2.x
 //                      (decision D7, minor flipped 1→2 by the D17 cutover,
 //                      P4.5-T12b) — fail if missing or outside 0.2.x,
@@ -56,6 +56,22 @@
 //                      shipped because schema legality was the ONLY gate
 //                      (docs/dsh-0.1.5-rc.1-review.md §6). Imports impossible
 //                      → skip with reason, not fail.
+//   6. lsp-runtime     three layers, kept apart on purpose (P7-T8 批1): L1 the
+//                      omo-lsp plugin row is PRESENT in the profile; L2 the row's
+//                      own launch data resolves — its entry script exists and its
+//                      cwd scalar anchors the install root rather than the
+//                      invoker's cwd (a `process.cwd()` scalar is a WARN, the T6
+//                      boot-B shape); L3 which language servers are actually
+//                      resolvable on PATH, named one by one with the ENGINE's own
+//                      install hint. No boot, no spawn: rows + filesystem + PATH.
+//                      Layer 2 ALSO verifies the four @oh-my-opendsh plugin links that sit
+//                      next to the profile patch: MISSING / DANGLING / pointing OUTSIDE the
+//                      anchored root each get their own named problem and turn L2 red; a
+//                      layout without that link dir (a repo cordis.yml) is reported as
+//                      unverifiable, never guessed.
+//                      L3 degrades to WARN (the product answers missing_dependency
+//                      per request), and a table it cannot fully parse is reported
+//                      as a blind probe instead of a pass.
 //
 // Zero npm dependencies of its own: the only external modules are read-only
 // imports from the installed dsh (checks 2, 2b and 4). No boot anywhere: checks
@@ -70,9 +86,9 @@
 // Exit code: 1 iff any check reported FAIL (warn/skip do not affect it).
 
 import { execFile } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { accessSync, constants, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import {
@@ -81,6 +97,7 @@ import {
   collectInsertRowIds,
   collectRowsByName,
   DSH_BUNDLED_INSERT_ROW_NAMES,
+  analyzeWebOverride,
   EXPECTED_INSERT_ROW_IDS,
   expectedDelegationRowContract,
   findRowsById,
@@ -96,6 +113,7 @@ import {
   shapeCensusProblems,
   shapeCensusSummary,
   staticRuntimeShape,
+  readLspRowFacts, analyzeLspRuntimeLayers, LSP_PLUGIN_LINKS, lspProfileLayoutExpected,
 } from './doctor-lite-core.ts'
 
 const execFileAsync = promisify(execFile)
@@ -295,6 +313,15 @@ async function checkCordis(cordisPath) {
     ])
   }
   const analysis = analyzePatchEntries(rows)
+  // P7-T7 (T7-6): `recognizedOverrides` is the count of ALL recognized non-insert
+  // override rows (the web fetch-provider row AND the two native-team disable
+  // rows). The duplicate-policy rule below is about the FETCH policy specifically,
+  // so it counts through analyzeWebOverride — reusing the combined count would
+  // state "3 web override rows" on a file that carries one web row and two disable
+  // rows, which is exactly the kind of wrong-but-green number this gate exists to
+  // prevent.
+  const webOverride = analyzeWebOverride(rows)
+  const disableRows = analysis.recognizedOverrides.length - webOverride.found
   if (analysis.nonMapping > 0) {
     return check(
       'cordis',
@@ -303,18 +330,29 @@ async function checkCordis(cordisPath) {
       analysis.issues,
     )
   }
+  // P7-T5 (RULING=B′): more than one recognized web override would be resolved by
+  // dsh's last-write-wins per row, i.e. the fetch policy decided by patch order —
+  // a silent policy fork, so it fails rather than warns.
+  if (webOverride.found > 1) {
+    return check(
+      'cordis',
+      'fail',
+      `cordis.yml carries ${webOverride.found} recognized web fetch-provider override rows — the composition states ONE fetch policy; with two, patch order decides it silently`,
+      ['keep exactly one `- id: web` override row (P7-T5 RULING=B′); analyzeWebOverride in scripts/doctor-lite-core.ts names the expectation'],
+    )
+  }
   if (analysis.issues.length > 0) {
     return check(
       'cordis',
       'warn',
-      `cordis.yml parses (${rows.length} top-level entr${rows.length === 1 ? 'y' : 'ies'}, ${analysis.insertForm} insert-form) — ${analysis.issues.length} row${analysis.issues.length === 1 ? '' : 's'} would be silently skipped (P-8)`,
+      `cordis.yml parses (${rows.length} top-level entr${rows.length === 1 ? 'y' : 'ies'}, ${analysis.insertForm} insert-form, ${webOverride.found} web fetch-provider override, ${disableRows} native-team disable) — ${analysis.issues.length} row${analysis.issues.length === 1 ? '' : 's'} would be silently skipped (P-8: no matching target row by id)`,
       analysis.issues,
     )
   }
   return check(
     'cordis',
     'pass',
-    `cordis.yml parses: ${rows.length} insert-form patch entr${rows.length === 1 ? 'y' : 'ies'} (no silent-skip rows)`,
+    `cordis.yml parses: ${analysis.insertForm} insert-form patch entr${analysis.insertForm === 1 ? 'y' : 'ies'} + ${webOverride.found} web fetch-provider override row(s) + ${disableRows} native-team disable row(s) (no silent-skip rows)`,
   )
 }
 
@@ -387,10 +425,28 @@ async function checkCordisPlugins(cordisPath, check1, check2) {
       ],
     )
   }
+  // P7-T5 (RULING=B′) — the same check owns the ONE non-insert row, because it is
+  // the other half of "what this overlay actually mounts and selects": five plugin
+  // rows plus the `web` fetch-provider override. Missing, drifted, duplicated, or
+  // inserted-as-a-web-row all fail here by name; the default silently reverting to
+  // the rebinding-capable native `http` is the failure mode being guarded.
+  const override = analyzeWebOverride(rows)
+  if (override.problems.length > 0) {
+    return check(
+      'cordis-plugins',
+      'fail',
+      `cordis.yml web fetch-provider override face is wrong: ${override.problems.join('; ')}`,
+      [
+        'expected exactly one non-insert row `- id: web`, name @deepseek-ai/dsh-web, config '
+        + '{searchProvider: deepseek-search-api, fetchProvider: pinned-http} — see EXPECTED_WEB_OVERRIDE_ROW in scripts/doctor-lite-core.ts',
+        'never express it with `insert:` (measured on rc.2: an inserted web row coexists with the base row)',
+      ],
+    )
+  }
   return check(
     'cordis-plugins',
     'pass',
-    `cordis.yml inserts exactly the ${expected.length} plugin rows in mount order: ${expected.join(' + ')}`,
+    `cordis.yml inserts exactly the ${expected.length} plugin rows in mount order: ${expected.join(' + ')} + 1 web fetch-provider override row (P7-T5 RULING=B′)`,
   )
 }
 
@@ -1119,8 +1175,199 @@ async function checkSubagentConfig(check1) {
   }
 }
 
+// ── check 6: the LSP runtime face in three layers (P7-T8 批1, 安装根独立化) ────
+
 /**
- * Runs the five checks in order (3 and 4 depend on 1's cascade state; 2b reads
+ * Layer 1 = the omo-lsp plugin row is in the composition. Layer 2 = the row's own
+ * launch data (cwd scalar + relative args) resolves to an entry script that EXISTS
+ * and does it WITHOUT borrowing the checkout this doctor happens to run from. Layer
+ * 3 = the language servers that started server would spawn are resolvable.
+ * The three are reported SEPARATELY: a green layer 1 says nothing about 2, and a
+ * green 2 says nothing about 3 (failOnStartupError:false means a dead child never
+ * fails the boot, so this is the only channel that can say WHY nothing answers).
+ * No boot, no spawn: rows + filesystem + PATH only.
+ */
+async function checkLspRuntime(cordisPath) {
+  let rows = []
+  try {
+    rows = await loadYamlDialect(cordisPath)
+  } catch {
+    return check('lsp-runtime', 'skip', 'cannot read patch rows — layer 1/2/3 not evaluated')
+  }
+  const facts = readLspRowFacts(Array.isArray(rows) ? rows : [])
+  const entry = facts.args[0] ?? null
+  // The row carries its own anchor, so the install root is NEVER assumed from here:
+  // an absolute quoted cwd scalar ⇒ the product root; the dev form ⇒ this checkout.
+  const anchorRoot = facts.productRoot ?? REPO_ROOT
+  const entryPath = entry === null ? null : (entry.startsWith('/') ? entry : join(anchorRoot, entry))
+  const defFile = join(anchorRoot, facts.productRoot ? 'plugins/vendor/lsp-core/src/lsp/server-definitions.ts' : 'patches/omo-dsh/vendor/lsp-core/src/lsp/server-definitions.ts')
+  const servers = []
+  let serverKeyTotal = 0
+  if (existsSync(defFile)) {
+    const text = readFileSync(defFile, 'utf8')
+    const block = lspServerBlock(text)
+    if (block !== null) {
+      // BOTH key forms count and both must parse: the table mixes bare keys (typescript,
+      // deno) with quoted ones ("ruby-lsp", "bash-ls", "yaml-ls" …). A key pattern that
+      // accepts only bare identifiers silently drops 11 of 42 servers, and those 11 can
+      // then never be reported absent — the face stays green while it is blind.
+      const keyRe = /(?:^|[,{])\s*(?:"([^"]+)"|([A-Za-z][\w-]*))\s*:\s*\{/gm
+      let km
+      while ((km = keyRe.exec(block)) !== null) serverKeyTotal += 1
+      const hints = lspInstallHints(text)
+      const entryRe = /(?:^|[,{])\s*(?:"([^"]+)"|([A-Za-z][\w-]*))\s*:\s*\{[\s\S]{0,240}?command:\s*\[\s*"([^"]+)"/gm
+      let m
+      while ((m = entryRe.exec(block)) !== null) {
+        const id = m[1] ?? m[2]
+        servers.push({ id, bin: m[3], available: whichOnPath(m[3]) !== null, hint: hints.get(id) ?? `install the '${id}' language server so its command resolves on PATH` })
+      }
+    } else {
+      servers.push({ id: '(server definitions unreadable)', bin: defFile, available: false, hint: `no BUILTIN_SERVERS table at ${defFile} — the LSP engine in this root is incomplete; re-install the artifact` })
+    }
+  } else {
+    servers.push({ id: '(server definitions unreadable)', bin: defFile, available: false, hint: `no server-definitions.ts at ${defFile} — the LSP engine in this root is incomplete; re-install the artifact` })
+  }
+  // The four @oh-my-opendsh plugin links live NEXT TO the profile patch. MISSING (no
+  // entry) and DANGLING (entry, dead target) are different facts and get different
+  // wording; a link that resolves but lands outside the root the omo-lsp row anchors is
+  // drift — the rows and the links disagree about which root is live.
+  const linksDir = join(dirname(cordisPath), 'node_modules', '@oh-my-opendsh')
+  const linksDirPresent = (() => {
+    try { return statSync(linksDir).isDirectory() } catch { return false }
+  })()
+  // B2-01: the layout is decided from the PATCH (its file shape + the plugin row names it
+  // carries), never from whether the link directory happens to exist — deriving the layout
+  // from the very thing being checked is fail-open: deleting the whole directory would then
+  // read as "not a profile layout, cannot check" and stay green.
+  // the evidence is read from the patch TEXT (the parsed rows only carry part of the
+  // structure, and a name we cannot see must not silently flip the layout verdict)
+  const patchText = (() => { try { return readFileSync(cordisPath, 'utf8') } catch { return JSON.stringify(rows) } })()
+  const layout = lspProfileLayoutExpected(cordisPath, patchText)
+  const links = {
+    linksDir,
+    linksDirPresent,
+    profileLayout: layout.profileLayout,
+    layoutEvidence: layout.evidence,
+    links: LSP_PLUGIN_LINKS.map((name) => {
+      const linkPath = join(linksDir, name)
+      let target = null
+      let isSymbolicLink = false
+      let resolves = false
+      let exists = false
+      let probePath = linkPath
+      try {
+        const st = lstatSync(linkPath)
+        exists = true
+        isSymbolicLink = st.isSymbolicLink()
+        if (isSymbolicLink) {
+          target = readlinkSync(linkPath)
+          probePath = resolve(isAbsolute(target) ? target : join(linksDir, target))
+          resolves = existsSync(probePath)
+        } else {
+          // a plain directory/file sitting at the link path is a shape surprise, not a hole
+          resolves = true
+        }
+      } catch { /* nothing at the path at all: MISSING */ }
+      let real = null
+      try { real = realpathSync(probePath) } catch { real = null }
+      return {
+        name,
+        target,
+        isSymbolicLink,
+        exists,
+        resolves,
+        insideAnchor: real !== null && anchorRoot !== null && (real === anchorRoot || real.startsWith(`${anchorRoot}/`)),
+      }
+    }),
+  }
+  const layers = analyzeLspRuntimeLayers({
+    facts,
+    entryPath,
+    entryExists: entryPath !== null && existsSync(entryPath),
+    repoRoot: REPO_ROOT,
+    servers,
+    serverKeyTotal,
+    links,
+  })
+  const order = { pass: 0, warn: 1, fail: 2 }
+  const worst = layers.reduce((acc, l) => (order[l.status] > order[acc] ? l.status : acc), 'pass')
+  const issues = layers.flatMap((l) => [...l.problems])
+  const detail = layers.map((l) => `L${l.layer} ${l.name}=${l.status}`).join(' · ')
+  // R1-R4: the HUMAN report prints each check's message, and issues[] only reach a reader
+  // through --json. A 42-item issue array therefore stays invisible in the default output,
+  // so the message carries a bounded summary (first ids + the true count) and the full
+  // list stays in the JSON channel. Two channels, one fact — the message never claims to
+  // be exhaustive.
+  // the link verdict rides in the message too: a reader must be able to see WHY L2 is
+  // green/red without opening the JSON channel.
+  // keyed on the LAYOUT, not on the directory's own presence (that would hide the count
+  // exactly in the whole-directory-deleted case reviewers flagged as B2-01)
+  const linkSummary = links.profileLayout
+    ? ` · links=${links.links.filter((l) => l.target !== null && l.resolves && l.insideAnchor).length}/${LSP_PLUGIN_LINKS.length} in-anchor${links.links.some((l) => !l.isSymbolicLink && l.resolves) ? ' (+plain-dir)' : ''}`
+    : ' · links=n/a (the patch is not a profile layout: no mandatory node_modules/@oh-my-opendsh here)'
+  const missingIds = servers.filter((x) => !x.available && !x.id.startsWith('(')).map((x) => x.id)
+  const missingSummary = missingIds.length === 0
+    ? ''
+    : ` · L3 缺席 ${missingIds.length} 个: ${missingIds.slice(0, 8).join(', ')}${missingIds.length > 8 ? ` …（共 ${missingIds.length} 个，全清单见 --json 的 issues 数组）` : ''}`
+  return check(
+    'lsp-runtime',
+    worst,
+    // "L2 entry resolvable", NOT "L2 server 真启动": nothing in this check starts a server,
+    // the layer only proves the row's launch data points at a file that exists in the root.
+    `L1 插件行在场 / L2 entry resolvable(入口可解析) / L3 语言服务器可用 → ${detail}${linkSummary} · anchor=${anchorRoot} · entry=${entryPath ?? 'none'}  · servers=${servers.filter((s) => s.available).length} available / ${servers.length} parsed / ${serverKeyTotal} keys${missingSummary}`,
+    issues,
+    { layers },
+  )
+}
+
+/** `which` over the ambient PATH (same order discipline as the sg resolver: first hit wins). */
+function whichOnPath(bin) {
+  if (bin.includes('/')) return existsSync(bin) ? bin : null
+  for (const dir of (process.env.PATH ?? '').split(delimiter)) {
+    if (!dir) continue
+    const candidate = join(dir, bin)
+    try {
+      accessSync(candidate, constants.X_OK)
+      if (statSync(candidate).isFile()) return candidate
+    } catch { /* not here */ }
+  }
+  return null
+}
+
+/**
+ * The engine's own install hints, parsed from `LSP_INSTALL_HINTS` in the same file and
+ * built from REGEX LITERALS on purpose: an earlier version interpolated `\s` into a
+ * template string, JS collapsed the escape to a bare `s`, every lookup fell through to
+ * the generic sentence, and 31/31 servers "named" a hint the engine never wrote — a
+ * green face that proved nothing. Both key forms are accepted, exactly like the table:
+ * bare (`typescript:`) and quoted (`"kotlin-ls":`). A value split across lines with `+`
+ * yields its first chunk, which is still the engine's own wording.
+ */
+function lspInstallHints(text) {
+  const hints = new Map()
+  const at = text.indexOf('LSP_INSTALL_HINTS')
+  if (at === -1) return hints
+  const block = /LSP_INSTALL_HINTS[^{]*\{([\s\S]*?)\n\}/.exec(text.slice(at))
+  if (block === null) return hints
+  const re = /(?:^|[,{])\s*(?:"([^"]+)"|([A-Za-z][\w-]*))\s*:\s*(?:"((?:[^"\\]|\\.)*)"|`((?:[^`\\]|\\.)*)`)/gm
+  let m
+  while ((m = re.exec(block[1])) !== null) {
+    const value = m[3] ?? m[4]
+    if (value !== undefined) hints.set(m[1] ?? m[2], value)
+  }
+  return hints
+}
+
+/** The body of the engine's `BUILTIN_SERVERS` table, or null when it is absent. */
+function lspServerBlock(text) {
+  const at = text.indexOf('BUILTIN_SERVERS')
+  if (at === -1) return null
+  const block = /BUILTIN_SERVERS[^{]*\{([\s\S]*?)\n\}/.exec(text.slice(at))
+  return block === null ? null : block[1]
+}
+
+/**
+ * Runs the six checks in order (3 and 4 depend on 1's cascade state; 2b reads
  * the same file 2 parsed). Returns { checks: [{name, status, message, issues}],
  * pass } where `pass` is false iff any check reported FAIL. Never throws:
  * unexpected errors are folded into a final fail check so the doctor never
@@ -1136,6 +1383,7 @@ export async function runDoctor(cordisPath) {
     results.push(await checkCordisPlugins(cordisPath, c1, c2))
     results.push(await checkLlmAdapters(cordisPath, c1))
     results.push(await checkSubagentConfig(c1))
+    results.push(await checkLspRuntime(cordisPath))
   } catch (error) {
     results.push(check(
       'doctor-lite',
@@ -1171,10 +1419,12 @@ function parseArgs(argv) {
     else if (arg === '--cordis') cordisPath = argv[++i]
     else if (arg === '-h' || arg === '--help') {
       console.log(
-        'doctor-lite: 5-check environment gate (PRD §8 L3)\n'
+        'doctor-lite: 6-check environment gate (PRD §8 L3; P7-T8 批1 adds lsp-runtime)\n'
+        // the OLD five-check line is gone: it still advertised the pre-T8 surface and
+        // contradicted the list above. Its exit-code sentence rides the current list.
+        + 'checks: dsh-version · cordis · cordis-plugins · llm-adapters · subagent-config · lsp-runtime (L1 插件行在场 / L2 entry resolvable + 四条 @oh-my-opendsh 链接指向 / L3 语言服务器可用) — exit 1 iff any FAIL\n'
         + 'usage: node scripts/doctor-lite.mjs [--json] [--cordis <path>]\n'
-        + '       OMO_DOCTOR_CORDIS_PATH=<path> overrides the cordis.yml location (env form)\n'
-        + 'checks: dsh-version, cordis, cordis-plugins, llm-adapters, subagent-config — exit 1 iff any FAIL',
+        + '       OMO_DOCTOR_CORDIS_PATH=<path> overrides the cordis.yml location (env form)',
       )
       process.exit(0)
     }
